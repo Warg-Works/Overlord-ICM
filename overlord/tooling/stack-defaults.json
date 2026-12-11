@@ -1,0 +1,8 @@
+{
+  "script": ["Python"],
+  "web_ui": ["React", "TypeScript", "Tailwind CSS"],
+  "desktop_ui": ["React", "Electron"],
+  "native": ["Rust"],
+  "backend_api": ["FastAPI"],
+  "relational_db": ["PostgreSQL"]
+}

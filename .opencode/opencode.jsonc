@@ -1,0 +1,10 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "overlord": {
+      "description": "Runs the Overlord ICM workflow for software projects.",
+      "mode": "primary",
+      "system": "{file:../overlord/agent.md}"
+    }
+  }
+}

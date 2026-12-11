@@ -1,0 +1,5 @@
+# 8.2 Verify in the target environment
+
+Use the documented setup and launch paths on the available target. Run a finite startup or behavior check with `overlord_check`. Record the target, actual result, and any gaps in [Handoff](../../docs/handoff.md).
+
+On failure, record a failed handoff checkpoint, fix the issue, and rerun. Continue to [8.3](../3_hand_over/skills.md) after verification.
