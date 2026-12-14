@@ -19,4 +19,4 @@ Expected and observed outcomes in [Validation Results](../../docs/validation-res
 
 Checkpoint `finalization` as `passed` with the passing behavior `check_id` and the scope evidence when all accepted requirements are met. The cursor moves to [Stage 5](../../5_handoff_and_deployment/skills.md).
 
-For an unmet or unverified requirement, checkpoint `finalization` as `failed` with the gap. Fix it ([4.2](../2_fix_and_retest/skills.md)) and rerun from this step. If a fix would change accepted scope, seek user approval first.
+For an unmet or unverified requirement, checkpoint `validation` as `failed` with the gap. Fix it ([4.2](../2_fix_and_retest/skills.md)) and rerun from this step. If a fix would change accepted scope, seek user approval first.

@@ -7,7 +7,7 @@
 
 ## Process
 
-Run the full suite with `overlord_check` using `--id <module>` and include the changed source and test files. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. Update the [architecture graph](../../tooling/graph.md) if boundaries or interfaces changed. Then `python3 -B overlord/tooling/work.py gate --id <module>`.
+Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = changed source and test paths) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. Update the [architecture graph](../../tooling/graph.md) if boundaries or interfaces changed. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
 
 ## Outputs
 

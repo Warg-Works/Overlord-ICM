@@ -6,7 +6,7 @@
 
 ## Process
 
-Run the feature's tests with `overlord_check` (or `work.py check --id <feature> ...`), including changed source and test files. Then `python3 -B overlord/tooling/work.py gate --id <feature>`.
+Run the feature's tests with `overlord_check` (`id:"<feature>"`, `kind:"behavior"`, `command` argv array, `files` = test + source paths) or `python3 overlord/tooling/work.py check --kind=behavior --id=<feature> --command=EXECUTABLE --command=ARG --file=PATH`. Then gate: `overlord_work` with `action:"gate"`, `id:"<feature>"`, or `python3 overlord/tooling/work.py gate --id=<feature>`.
 
 ## Outputs
 

@@ -9,12 +9,16 @@
 
 Per task:
 
+Check (tool): `overlord_check` with `id:"<item>"`, `kind:"behavior"`, `command` as an argv array, and `files` = test + source paths.
+Check (shell): `python3 overlord/tooling/work.py check --kind=behavior --id=<item> --command=EXECUTABLE --command=ARG --file=PATH` (one option per argv item or file).
+Gate (tool): `overlord_work` with `action:"gate"`, `id:"<item>"`. Gate (shell): `python3 overlord/tooling/work.py gate --id=<item>`.
+
 1. Write the task's test (its `test:` path).
-2. `python3 -B overlord/tooling/work.py check --id <task> ...` must fail (red).
+2. Check with `<item>` = the task ID. It must fail (red).
 3. Write the least code to pass.
-4. `check --id <task> ...` must pass (green).
-5. Refactor against `principles.md`, then rerun `check --id <task> ...`.
-6. `python3 -B overlord/tooling/work.py gate --id <task>`. If the project is a git repo, commit `v<id>: <title>`.
+4. Check again. It must pass (green).
+5. Refactor against `principles.md`, then check again.
+6. Gate the task. If the project is a git repo, commit `v<id>: <title>`.
 
 Build one behavior through the real app. Match approved routes, request bodies and responses. Write a finite test that reads the change back with independent data. Give `overlord_check` the test command as an argument array and both test and source paths in `files`.
 

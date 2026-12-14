@@ -7,7 +7,7 @@
 
 ## Process
 
-Run `python3 -B overlord/tooling/work.py gate --verify`. Run the full behavioral suite from the documented directory. Cover accepted user flows and expected failures. Run client builds and browser checks when applicable. Read the exit code and assertions. Verify persisted state directly when scope requires it. An import verifies loading only.
+Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Run the full behavioral suite from the documented directory. Cover accepted user flows and expected failures. Run client builds and browser checks when applicable. Read the exit code and assertions. Verify persisted state directly when scope requires it. An import verifies loading only.
 
 For screenshots or large binary outputs, compare bytes or a bounded pixel metric and report a short failure message. A deep assertion can allocate a full diff of both files on failure.
 
@@ -15,4 +15,4 @@ Record the check, working directory, and covered criteria in [Test Results](../.
 
 ## Outputs
 
-Command, working directory, result, and covered criteria in [Test Results](../../docs/test-results.md). On failure: [4.2](../2_fix_and_retest/skills.md). When the latest behavior check passes, checkpoint `finalization` with `outcome:"passed"`, its `check_id`, and the results summary, then [4.3](../3_validate_against_scope/skills.md).
+Command, working directory, result, and covered criteria in [Test Results](../../docs/test-results.md). On failure: [4.2](../2_fix_and_retest/skills.md). When the latest behavior check passes, checkpoint `testing` with `outcome:"passed"`, its `check_id`, and the results summary, then [4.3](../3_validate_against_scope/skills.md).
