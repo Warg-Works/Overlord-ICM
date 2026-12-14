@@ -55,7 +55,8 @@ overlord/
   agent.md                         Layer 0: identity, routing, output rules
   _config/principles.md            ref: coding principles (OOP/SOLID/YAGNI/KISS/DRY, least code)
   1_intake/                        old 1 + 2 + 3 merged
-    1_project_status/ 2_brief/ 3_requirements/ 4_confirm_scope/
+    1_determine_project_status/ 2_project_brief/ 3_functional_requirements/
+    4_nonfunctional_requirements/ 5_confirm_scope/
     established/{bug_hunter,discovery,feature,refactor_or_optimize,resume,security_review}/
   2_architecture_and_planning/     old 4 + roadmap + old 5.1 setup
     1_user_flows/ 2_high_level_architecture/ 3_modules_and_interfaces/
@@ -64,7 +65,7 @@ overlord/
     1_finalize_module_plan/ 2_features/ 3_tasks/ 4_build_task/
     5_validate_feature/ 6_validate_module/ 7_user_check/
   4_finalization/                  old 6 + 7
-    1_full_test_suite/ 2_validate_against_scope/
+    1_full_test_suite/ 2_fix_and_retest/ 3_validate_against_scope/
   5_handoff_and_deployment/        old 8
     1_prepare/ 2_verify_target/ 3_hand_over/
   docs/
@@ -184,7 +185,7 @@ Intake routes stay. Discovery builds the roadmap from the existing code: existin
 | `overlord/_config/principles.md` | New |
 | `overlord/docs/roadmap.md`, `feedback.md`, `modules/` | New templates (`scope-and-acceptance.md` stays) |
 | `overlord/tooling/work.py` | Remove cursor/checkpoint; add `gate`, `--id` on check; re-point stage numbers |
-| `overlord/tooling/intake.py` | Re-point step IDs (1.1–3.3 → 1.1–1.4) |
+| `overlord/tooling/intake.py` | Re-point step IDs (old 2.1, 3.1–3.3 → 1.2–1.5; design entry 4.1 → 2.1); drop v0.1 legacy-cursor shims |
 | `overlord/tooling/info.md` | Cursor keeps substeps for Stages 1, 2, 4, 5; inside Stage 3 it records only the current module, and the roadmap gives the rest. Checklist updated to new stages |
 | `overlord/agent.md` | New flow, output rules, version bump to v0.2.0 |
 | `.opencode/plugins/overlord-work`, `overlord-continue`, `overlord-intake` | Add `gate` action; drop `checkpoint`/phase; new step IDs |
