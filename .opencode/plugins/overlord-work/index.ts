@@ -49,7 +49,7 @@ interface WorkInput {
 }
 
 const designApproval = /^approve (?:the )?design[.!]?$/i
-const moduleApproval = /\bapprove module\b/i
+const moduleApproval = /^approve module(?: \d+(?:\.\d+)*)?[.!]?$/i
 
 function commandResource(command: string[]) {
   return command.map((arg) => /^[a-zA-Z0-9_./:=@+,%\-]+$/.test(arg)
@@ -119,12 +119,13 @@ export default Plugin.define({
       if (!canCheckpoint) delete request.tools.overlord_checkpoint
       if (!tool) return
 
-      const { stack_needs, ...properties } = tool.input.properties as Record<string, object>
+      // Some providers reject an empty enum, so phase exists only while a phase is active.
+      const { stack_needs, phase: _phase, ...properties } = tool.input.properties as Record<string, object>
       request.tools = { ...request.tools, overlord_work: {
         description: canCheckpoint ? "Read the saved step or checkpoint verified work." : loop ? "Read the saved step or gate roadmap items." : "Resume the active step.",
         input: { ...tool.input, properties: { ...properties,
           action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint"] : loop ? ["resume", "gate"] : ["resume"] },
-          phase: { type: "string", enum: phase ? [phase] : [], description: "Use on checkpoint." },
+          ...(phase ? { phase: { type: "string", enum: [phase], description: "Use on checkpoint." } } : {}),
           markdown: { type: "string", description: "Completed work and evidence. For handoff, include run instructions." },
         } },
       } }
