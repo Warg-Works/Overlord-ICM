@@ -6,7 +6,7 @@
 
 ## Process
 
-Run the feature's tests with `overlord_check` (`id:"<feature>"`, `kind:"behavior"`, `command` argv array, `files` = test + source paths) or `python3 overlord/tooling/work.py check --kind=behavior --id=<feature> --command=EXECUTABLE --command=ARG --file=PATH`. Then gate: `overlord_work` with `action:"gate"`, `id:"<feature>"`, or `python3 overlord/tooling/work.py gate --id=<feature>`.
+Run the feature's tests with `overlord_check` (`id:"<feature>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the feature's task `test:` paths + source paths; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<feature> --command=EXECUTABLE --command=ARG --file=PATH`. Then gate: `overlord_work` with `action:"gate"`, `id:"<feature>"`, or `python3 overlord/tooling/work.py gate --id=<feature>`.
 
 ## Outputs
 

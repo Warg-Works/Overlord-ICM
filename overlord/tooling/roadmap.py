@@ -5,7 +5,7 @@ from dataclasses import dataclass
 ITEM = re.compile(r"^(?P<prefix>### |- |  - )\[(?P<mark>[ xX])\] (?P<id>\d+(?:\.\d+){1,3}) (?P<rest>.*)$")
 VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
 # Item- or Version-shaped lines that must match ITEM/VERSION; un-numbered backlog lines stay prose.
-SUSPECT = re.compile(r"^(### |- |  - )\[.\]\s*\d|^Version:")
+SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*\d|^#+ \[.\]\s*\d|^Version:")
 KINDS = {2: "module", 3: "feature", 4: "task"}
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
 
@@ -114,15 +114,20 @@ def is_red(check, item_id, test_path):
             and test_path in (check.get("files") or {}))
 
 
-def _passed(check, item_id, test=None):
+def _passed(check, item_id, tests=()):
     return (check.get("item") == item_id and check.get("passed") is True
-            and (test is None or test in (check.get("files") or {})))
+            and all(t in (check.get("files") or {}) for t in tests))
 
 
-def _last_pass(checks, item_id, after, test=None):
-    """Index of the last passing check for item_id with index > after, or None."""
+def _last_pass(checks, item_id, after, tests=()):
+    """Index of the last passing check for item_id with index > after that ran every test in tests."""
     return next((n for n in range(len(checks) - 1, after, -1)
-                 if _passed(checks[n], item_id, test)), None)
+                 if _passed(checks[n], item_id, tests)), None)
+
+
+def _task_tests(rm, item_id):
+    """Every test: path under a feature or module; its gating check must run them all."""
+    return sorted({d.fields.get("test", "") for d in rm.descendants(item_id) if d.kind == "task"})
 
 
 def _log(checks):
@@ -186,7 +191,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         test = it.fields.get("test")
         if not test:
             raise GateError(f"task {item_id} has no test: field")
-        g = _last_pass(checks, item_id, -1, test)
+        g = _last_pass(checks, item_id, -1, (test,))
         if g is None:
             raise GateError(f"no passing check for {item_id} that ran {test}")
         r = next((n for n in range(g - 1, -1, -1) if is_red(checks[n], item_id, test)), None)
@@ -212,9 +217,11 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         if unsigned:
             raise GateError(f"module {item_id} depends on modules not signed off: {', '.join(unsigned)}")
     log = _log(checks)  # verify passed, so every child's evidence is in the log
-    g = _last_pass(checks, item_id, max(log[_evidence(k)][0] for k in kids))
+    tests = _task_tests(rm, item_id)
+    g = _last_pass(checks, item_id, max(log[_evidence(k)][0] for k in kids), tests)
     if g is None:
-        raise GateError(f"no passing check for {item_id} after its children were gated")
+        raise GateError(f"no passing check for {item_id} after its children were gated "
+                        f"that ran all its task tests: {', '.join(tests)}")
     it.done = True
     it.fields["gate"] = checks[g].get("id")
     return checks[g]
@@ -231,7 +238,7 @@ def verify(rm, checks, items=None):
         if it.done and it.kind == "task":
             test = f.get("test", "")
             r, g = log.get(f.get("red")), log.get(f.get("green"))
-            if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, test)):
+            if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, (test,))):
                 problems.append("red/green evidence missing or does not match the check log")
         elif it.done:
             kids = rm.children(it.id)
@@ -240,7 +247,7 @@ def verify(rm, checks, items=None):
             c = log.get(f.get("gate"))
             if _baseline(it):
                 pass
-            elif not (c and _passed(c[1], it.id)):
+            elif not (c and _passed(c[1], it.id, _task_tests(rm, it.id))):
                 problems.append("gate evidence missing or does not match the check log")
             elif any(log.get(_evidence(k), (-1,))[0] >= c[0] for k in kids if k.done):
                 problems.append("gate check is not after every child's evidence")

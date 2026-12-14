@@ -63,6 +63,12 @@ class RoadmapTests(unittest.TestCase):
             with self.assertRaisesRegex(RoadmapError, r"line 13"):
                 Roadmap.parse(SAMPLE.replace("## Backlog\n", "## Backlog\n" + bad))
 
+    def test_parse_rejects_misindented_and_star_items(self):
+        for bad in ("    - [ ] 0.2.2 F x\n", "* [ ] 0.2.2 F x\n", "  * [ ] 0.2.1.2 T x\n", "#### [ ] 0.3 M3 x\n"):
+            with self.assertRaisesRegex(RoadmapError, r"line 13"):
+                Roadmap.parse(SAMPLE.replace("## Backlog\n", "## Backlog\n" + bad))
+        Roadmap.parse(SAMPLE + "* [ ] F Idea without an id\n    - [ ] Note without an id\n")
+
     def test_parse_rejects_bad_version_line(self):
         with self.assertRaisesRegex(RoadmapError, r"line 3"):
             Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4", "Version: 0.2.3"))
@@ -147,8 +153,10 @@ RED = {"id": "r1", "item": "0.2.1.1", "passed": False, "exit_code": 1, "error": 
        "files": {"tests/test_pw.py": "h"}}
 GREEN = {"id": "g1", "item": "0.2.1.1", "passed": True, "exit_code": 0, "error": None,
          "files": {"tests/test_pw.py": "h2"}}
-FEAT = {"id": "f1", "item": "0.2.1", "passed": True, "exit_code": 0, "error": None, "files": {}}
-MOD = {"id": "m1", "item": "0.2", "passed": True, "exit_code": 0, "error": None, "files": {}}
+FEAT = {"id": "f1", "item": "0.2.1", "passed": True, "exit_code": 0, "error": None,
+        "files": {"tests/test_pw.py": "h2"}}
+MOD = {"id": "m1", "item": "0.2", "passed": True, "exit_code": 0, "error": None,
+       "files": {"tests/test_pw.py": "h2"}}
 
 
 def gated_children(rm):
@@ -216,6 +224,17 @@ class GateTests(unittest.TestCase):
         self.assertIs(gate(rm, "0.2.1", [RED, GREEN, FEAT], today=TODAY), FEAT)
         self.assertTrue(rm.items["0.2.1"].done)
         self.assertEqual(rm.items["0.2.1"].fields["gate"], "f1")
+
+    def test_feature_and_module_gates_need_every_task_test(self):
+        rm = Roadmap.parse(BASE)
+        gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+        with self.assertRaisesRegex(GateError, "tests/test_pw.py"):
+            gate(rm, "0.2.1", [RED, GREEN, {**FEAT, "files": {"main.py": "h"}}], today=TODAY)
+        rm = gated_children(Roadmap.parse(BASE))
+        with self.assertRaisesRegex(GateError, "tests/test_pw.py"):
+            gate(rm, "0.2", [RED, GREEN, FEAT, {**MOD, "files": {}}], today=TODAY)
+        self.assertFalse(rm.items["0.2"].done)
+        self.assertEqual(len(verify(rm, [RED, GREEN, {**FEAT, "files": {}}], [rm.items["0.2.1"]])), 1)
 
     def test_gate_module_requires_signed_off_dependency(self):
         checks = [RED, GREEN, FEAT, MOD]
@@ -296,8 +315,9 @@ RED2 = {"id": "r2", "item": "0.2.1.2", "passed": False, "exit_code": 1, "error":
         "files": {"tests/test_lock.py": "h"}}
 GREEN2 = {"id": "g2", "item": "0.2.1.2", "passed": True, "exit_code": 0, "error": None,
           "files": {"tests/test_lock.py": "h"}}
-FEAT2 = {**FEAT, "id": "f2"}
-MOD2 = {**MOD, "id": "m2"}
+BOTH = {"tests/test_pw.py": "h2", "tests/test_lock.py": "h"}
+FEAT2 = {**FEAT, "id": "f2", "files": BOTH}
+MOD2 = {**MOD, "id": "m2", "files": BOTH}
 # hand-written module 0.2 with one feature and one task, used by the verify probes
 PROBE = ("Version: 0.0.0.0\n### [x] 0.1 M1 Old | gate: baseline | signoff: baseline\n"
          "### [ ] 0.2 M2 New | depends: 0.1\n- [x] 0.2.1 F f | gate: {fgate}\n"
