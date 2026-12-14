@@ -66,15 +66,15 @@ export default Plugin.define({
         await permit([info])
         const profile = await readFile(info, "utf8")
         const cursor = profile.split(/^## Resume Cursor\s*$/m)[1]?.split(/^## /m)[0] || ""
-        const step = cursor.match(/^- Current step and substep: ([5-8]\.\d+)\s*$/m)?.[1]
+        const step = cursor.match(/^- Current step and substep: (2\.7|[3-5]\.\d+)\s*$/m)?.[1]
         if (!step || !/^- Status: Active\s*$/m.test(cursor) || !/^- Session type: New Project\s*$/m.test(cursor)) return
         const hasBrief = /^- (?:Project Name|Project Purpose): \S/m.test(profile)
         const question = finishPlan && hasBrief ? text.replace(/what are you trying to build today\?\s*$/i, "") : text
         if (waiting.test(question)) return
 
         const reads = [file("docs/test-results.md")]
-        if (step.startsWith("5.")) reads.push(file("docs/design-record.md"))
-        if (step.startsWith("5.") || step.startsWith("7.")) reads.push(file("docs/scope-and-acceptance.md"))
+        if (step === "2.7" || step.startsWith("3.")) reads.push(file("docs/design-record.md"))
+        if (step === "2.7" || step.startsWith("3.") || step === "4.3") reads.push(file("docs/scope-and-acceptance.md"))
         await permit(reads)
         const { stdout } = await run("python3", ["-B", file("tooling/work.py"), "resume"], { timeout: 5000 })
         const saved = JSON.parse(stdout)
@@ -84,7 +84,7 @@ export default Plugin.define({
         if (!finishPlan && !passing) return
         let rerun = false
         const accepted = new Map(Array.from(String(saved.accepted_scope || "").matchAll(/^- ([A-Z]+-\d+):[ \t]*(.+)$/gm), match => [match[1], match[2]] as const))
-        if (finishPlan && step === "7.1" && passing && check.kind === "behavior" && observedReport(text, accepted, check.check_id)) {
+        if (finishPlan && step === "4.3" && passing && check.kind === "behavior" && observedReport(text, accepted, check.check_id)) {
           const ranHere = after.some(message => message.type === "assistant" && message.agent === "overlord" &&
             message.content.some(part => part.type === "tool" && part.name === "overlord_check" && part.state.status === "completed" &&
               part.state.content.some(item => {
@@ -111,9 +111,9 @@ export default Plugin.define({
               const args = ["-B", file("tooling/work.py"), "checkpoint", "--phase=validation", "--outcome=passed",
                 "--pin-evidence", "--check-id=" + check.check_id, "--markdown=" + text, ...check.files.map((name: string) => "--file=" + name)]
               const result = JSON.parse((await run("python3", args, { timeout: 5000 })).stdout)
-              if (result.step === "8.1" && result.status === "Active" && !result.error) {
+              if (result.step === "5.1" && result.status === "Active" && !result.error) {
                 if (current()) await ctx.session.synthetic({ sessionID, delivery: "queue",
-                  description: "Continue the approved work", text: "Saved step 8.1. Call overlord_check with repeat:true to verify the documented local launch." })
+                  description: "Continue the approved work", text: "Saved step 5.1. Call overlord_check with repeat:true to verify the documented local launch." })
                 return
               }
               rerun = /checked files changed|rerun the check/i.test(result.error || "")
@@ -125,17 +125,19 @@ export default Plugin.define({
           instruction = "Checked files changed. Run overlord_check with repeat:true on the current files."
         } else if (passing) {
           const detail: Record<string, string> = {
-            "5": "Record the verified slice. Only set finish_implementation:true if the full suite covers the approved scope.",
-            "6": "Summarize the full suite and covered criteria. If required coverage is missing, test it first.",
-            "7": "Give the observed result for each accepted criterion" + (accepted.size ? " (" + [...accepted.keys()].join(", ") + ")" : "") + ". Verify any missing criterion first.",
-            "8": "Include the verified local launch command, working directory, usage and limits.",
+            "4.1": "Summarize the full suite and covered criteria. If required coverage is missing, test it first.",
+            "4.2": "Summarize the full suite and covered criteria. If required coverage is missing, test it first.",
+            "4.3": "Give the observed result for each accepted criterion" + (accepted.size ? " (" + [...accepted.keys()].join(", ") + ")" : "") + ". Verify any missing criterion first.",
+            "5.1": "Include the verified local launch command, working directory, usage and limits.",
           }
-          instruction = "Call overlord_checkpoint using the summary. " + detail[step[0]]
+          instruction = step.startsWith("3.") || step === "2.7"
+            ? "Call overlord_work resume and carry out the saved action. In Stage 3, tick the item with overlord_work gate."
+            : "Call overlord_checkpoint using the summary. " + (detail[step] ?? detail["5.1"])
         } else if (check && !check.passed) {
           instruction = "Repair the saved failure, then run overlord_check with repeat:true."
-        } else if (step === "5.1") {
+        } else if (step === "2.7") {
           instruction = "Create the real launch files now. Use overlord_setup when available, then run its startup check."
-        } else if (step === "5.2" && !passing) {
+        } else if (step.startsWith("3.") && !passing) {
           instruction = "Write the next behavior from the saved plan using a file tool, then run its behavior test."
         } else if (saved.suggested_check) {
           instruction = "Call overlord_check with repeat:true to collect fresh evidence for this phase."
@@ -144,7 +146,7 @@ export default Plugin.define({
         }
         // Count only distinct contents of deliverables touched by successful file tools.
         const deliverables: [string, string][] = []
-        if (finishPlan && step.startsWith("5.")) {
+        if (finishPlan && (step === "2.7" || step.startsWith("3."))) {
           const root = await realpath(file(".."))
           const paths = new Set<string>()
           const addTarget = (path: unknown) => {
@@ -159,7 +161,7 @@ export default Plugin.define({
             if (message.type !== "assistant" || message.agent !== "overlord") continue
             for (const part of message.content) {
               if (part.type !== "tool" || part.state.status !== "completed") continue
-              if (part.name === "overlord_setup" && step === "5.1") {
+              if (part.name === "overlord_setup" && step === "2.7") {
                 const result = part.state.content.find(item => item.type === "text")
                 if (result?.type !== "text") continue
                 try {
