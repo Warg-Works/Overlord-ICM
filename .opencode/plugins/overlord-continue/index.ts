@@ -81,7 +81,8 @@ export default Plugin.define({
         if (saved.step !== step || saved.status !== "Active") return
         const check = saved.latest_check
         const passing = check?.passed === true && check.exit_code === 0 && saved.next_action?.includes(check.check_id)
-        if (!finishPlan && !passing) return
+        // Stage 3 has no checkpoint receipt; the roadmap position drives it.
+        if (!finishPlan && !passing && !step.startsWith("3.")) return
         let rerun = false
         const accepted = new Map(Array.from(String(saved.accepted_scope || "").matchAll(/^- ([A-Z]+-\d+):[ \t]*(.+)$/gm), match => [match[1], match[2]] as const))
         if (finishPlan && step === "4.3" && passing && check.kind === "behavior" && observedReport(text, accepted, check.check_id)) {
@@ -123,6 +124,8 @@ export default Plugin.define({
         let instruction
         if (rerun) {
           instruction = "Checked files changed. Run overlord_check with repeat:true on the current files."
+        } else if (step.startsWith("3.") && saved.next_action) {
+          instruction = "Act: " + saved.next_action
         } else if (passing) {
           const detail: Record<string, string> = {
             "4.1": "Summarize the full suite and covered criteria. If required coverage is missing, test it first.",
@@ -130,15 +133,13 @@ export default Plugin.define({
             "4.3": "Give the observed result for each accepted criterion" + (accepted.size ? " (" + [...accepted.keys()].join(", ") + ")" : "") + ". Verify any missing criterion first.",
             "5.1": "Include the verified local launch command, working directory, usage and limits.",
           }
-          instruction = step.startsWith("3.") || step === "2.7"
-            ? "Call overlord_work resume and carry out the saved action. In Stage 3, tick the item with overlord_work gate."
+          instruction = step === "2.7"
+            ? "Call overlord_work resume and carry out the saved action."
             : "Call overlord_checkpoint using the summary. " + (detail[step] ?? detail["5.1"])
         } else if (check && !check.passed) {
           instruction = "Repair the saved failure, then run overlord_check with repeat:true."
         } else if (step === "2.7") {
           instruction = "Create the real launch files now. Use overlord_setup when available, then run its startup check."
-        } else if (step.startsWith("3.") && !passing) {
-          instruction = "Write the next behavior from the saved plan using a file tool, then run its behavior test."
         } else if (saved.suggested_check) {
           instruction = "Call overlord_check with repeat:true to collect fresh evidence for this phase."
         } else {
