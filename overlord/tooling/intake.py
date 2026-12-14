@@ -15,11 +15,11 @@ from requirements_draft import parse_draft, render_draft
 
 
 INFO_PATH = Path(__file__).with_name("info.md")
-BRIEF_STEP = "2.1"
-FIRST_REQUIREMENTS_STEP = "3.1"
-NEXT_REQUIREMENTS_STEP = "3.2"
-SCOPE_STEP = "3.3"
-DESIGN_ENTRY_STEP = "4.1"
+BRIEF_STEP = "1.2"
+FIRST_REQUIREMENTS_STEP = "1.3"
+NEXT_REQUIREMENTS_STEP = "1.4"
+SCOPE_STEP = "1.5"
+DESIGN_ENTRY_STEP = "2.1"
 DRAFT_FILE = "overlord/docs/requirements-and-scope.md"
 DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
@@ -39,24 +39,24 @@ STEPS = {
         "What are you trying to build today?",
     ),
     BRIEF_STEP: (
-        "overlord/2_workflow/1_project_brief/skills.md",
+        "overlord/1_intake/2_project_brief/skills.md",
         "What should the project do?",
     ),
     "established": ("overlord/1_intake/established/skills.md", None),
     FIRST_REQUIREMENTS_STEP: (
-        "overlord/3_requirements_and_scope/1_functional_requirements/skills.md",
+        "overlord/1_intake/3_functional_requirements/skills.md",
         None,
     ),
     NEXT_REQUIREMENTS_STEP: (
-        "overlord/3_requirements_and_scope/2_nonfunctional_requirements/skills.md",
+        "overlord/1_intake/4_nonfunctional_requirements/skills.md",
         None,
     ),
     SCOPE_STEP: (
-        "overlord/3_requirements_and_scope/3_confirm_scope/skills.md",
+        "overlord/1_intake/5_confirm_scope/skills.md",
         None,
     ),
     DESIGN_ENTRY_STEP: (
-        "overlord/4_design/1_user_flows/skills.md",
+        "overlord/2_architecture_and_planning/1_user_flows/skills.md",
         None,
     ),
 }
@@ -67,27 +67,12 @@ HANDOFFS = {
     SCOPE_STEP: SCOPE_PROMPT,
     DESIGN_ENTRY_STEP: "Map the first version’s main user flows from the confirmed scope.",
 }
-LEGACY_HANDOFF_PROMPTS = {
-    (FIRST_REQUIREMENTS_STEP, "What should people be able to do with this project?"): HANDOFFS[FIRST_REQUIREMENTS_STEP],
-    (NEXT_REQUIREMENTS_STEP, "What quality requirements or constraints should the project meet?"): QUALITY_PROMPT,
-    (
-        NEXT_REQUIREMENTS_STEP,
-        "Any quality constraints, such as accessibility or supported devices? Say “none” if there are no specific constraints.",
-    ): QUALITY_FOLLOWUP,
-    (SCOPE_STEP, "Which requirements belong in the first release, and which should wait?"): SCOPE_PROMPT,
-}
 STATUS_ANSWERS = {
     "New": ("new", "new project", "a new project"),
     "Established": (
         "established", "established project", "an established project",
         "existing", "existing project", "an existing project",
     ),
-}
-LEGACY_BRIEF_FILES = {
-    "2.1": "overlord/2_workflow/1_select_workflow/skills.md",
-    "2.2": "overlord/2_workflow/2_name_project/skills.md",
-    "2.3": "overlord/2_workflow/3_identify_audience/skills.md",
-    "2.4": "overlord/2_workflow/4_describe_project/skills.md",
 }
 BRIEF_FIELDS = {
     "name": "Project Name",
@@ -141,7 +126,7 @@ def _set_checks(text, heading, choices, selected):
 
 def _complete_step(text, step):
     return _edit_section(text, "### Step Checklist", [
-        (rf"^- \[[ xX]\](?= \[Step {step}:)", "- [x]"),
+        (rf"^- \[[ xX]\](?= \[(?:Step|Stage) {step}:)", "- [x]"),
     ])
 
 
@@ -205,21 +190,6 @@ def _read_cursor(text, info_path):
     step_file = path.as_posix()
     identifier = re.match(r"^(?:Step +)?(\d+(?:\.\d+)*)(?:\b|$)", current, re.I)
     step = identifier[1] if identifier else current.split(maxsplit=1)[0].rstrip(".:")
-    if status in ("Active", "Blocked") and LEGACY_BRIEF_FILES.get(step) == step_file:
-        brief = _intake_result(BRIEF_STEP)
-        step, step_file = brief["step"], brief["step_file"]
-        if status == "Active":
-            action = brief["next_action"]
-    if (
-        status == "Active"
-        and step == "3"
-        and step_file == "overlord/3_requirements_and_scope/skills.md"
-        and action == "Open Step 3: Requirements and Scope."
-    ):
-        step = FIRST_REQUIREMENTS_STEP
-        step_file, _ = STEPS[step]
-        action = HANDOFFS[step]
-
     if status != "Complete" and info_path.parent.name == "tooling" and info_path.parent.parent.name == "overlord":
         workflow = info_path.parent.parent
         target = (workflow.parent / step_file).resolve()
@@ -231,7 +201,7 @@ def _read_cursor(text, info_path):
         and step in (FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP)
         and step_file == STEPS[step][0]
     ):
-        prompt = LEGACY_HANDOFF_PROMPTS.get((step, action), action)
+        prompt = action
         if step == SCOPE_STEP and prompt == DRAFT_REVIEW_PROMPT.replace("approve requirements", "approve"):
             prompt = DRAFT_REVIEW_PROMPT
         if (
@@ -474,7 +444,7 @@ def advance(
         if expected_step is not None and step != expected_step and not (late_functional or early_scope or early_design):
             return {**pending, "error": "The cursor moved. Use the saved step."}
         if (scope_all or in_scope) and not collecting_scope:
-            return {**pending, "error": "Scope is confirmed at Step 3.3."}
+            return {**pending, "error": "Scope is confirmed at Step 1.5."}
         if pending["question"] is None and not (collecting_requirements or collecting_quality or collecting_scope):
             return {**pending, "error": "Intake is not awaiting an answer."}
         project_status = _answer_label(answer, STATUS_ANSWERS) if step == "1.1" else None
@@ -506,7 +476,7 @@ def advance(
                         return {**pending, "error": "Save revisions and review them before approving."}
                     updates.extend(_approved_draft_updates(path))
                     text = _complete_substeps(
-                        _complete_step(text, 3), FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP,
+                        _complete_step(text, 1), FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP,
                     )
                     label = "Approved requirements and first-version scope."
                     next_step = DESIGN_ENTRY_STEP
@@ -534,7 +504,7 @@ def advance(
                 updates.append(_scope_update(path, include_everything, in_scope or ()))
             except ValueError as error:
                 return {**pending, "error": str(error)}
-            text = _complete_substeps(_complete_step(text, 3), SCOPE_STEP)
+            text = _complete_substeps(_complete_step(text, 1), SCOPE_STEP)
             label = "Confirmed the first version’s scope."
             next_step = DESIGN_ENTRY_STEP
         elif collecting_quality:
@@ -572,7 +542,7 @@ def advance(
             label = project_status
             next_step = "established"
             if project_status == "New":
-                text = _complete_substeps(_complete_step(text, 1), "1.2")
+                text = _complete_substeps(text, "1.2")
                 if profile and not brief:
                     text = _edit_section(text, "### Project Info", _field_changes(profile))
                 next_step = BRIEF_STEP
@@ -587,7 +557,7 @@ def advance(
                 profile["Project Purpose"] = description
 
             text = _edit_section(text, "### Project Info", _field_changes(profile))
-            text = _complete_substeps(_complete_step(text, 2), BRIEF_STEP)
+            text = _complete_substeps(text, BRIEF_STEP)
             label = "Recorded the project brief."
             next_step = FIRST_REQUIREMENTS_STEP
             if confirmed:
