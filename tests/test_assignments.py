@@ -30,6 +30,20 @@ class Assignments(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "codex gpt"):
             assignments.parse("| `4` | x | codex gpt | |\n")
 
+    def test_parse_refuses_misshaped_rows_and_strips_backticks(self):
+        with self.assertRaisesRegex(ValueError, "Notes"):
+            assignments.parse("| Key | Steps | Harness | Model | Notes |\n")
+        self.assertEqual(assignments.parse("| `4` | x | `codex` | `gpt-5` |\n")["4"], {"harness": "codex", "model": "gpt-5"})
+
+    def test_attach_falls_back_to_any_on_bad_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "_config"; cfg.mkdir()
+            (cfg / "assignments.md").write_text("| `4` | x | codex gpt | |\n", encoding="utf-8")
+            r = assignments.attach({"step": "4.1"}, Path(d) / "tooling" / "info.md")["assigned"]
+        self.assertEqual((r["key"], r["harness"]), ("4", "any"))
+        self.assertIn("one word", r["error"])
+
     def test_key_for_steps(self):
         cases = {("1.3", ""): "1", ("2.7", ""): "2", ("3.1", ""): "3-plan", ("3.3", ""): "3-plan",
                  ("3.4", "Write a failing test for 0.1.1.1"): "3.4-test",

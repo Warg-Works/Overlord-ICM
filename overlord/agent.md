@@ -15,8 +15,9 @@ Begin your first visible reply with “Hello, I am Overlord v0.2.0, and I will b
 
 Steps are assigned in [assignments.md](_config/assignments.md); resume results carry `assigned` (`key`, `harness`, `model`). Before each step, compare it with yourself (harness: `claude-code`, `codex`, `opencode`, …; your model).
 
-- Not yours: append one row to [handoff-log.md](docs/handoff-log.md), reply `Next: <step> → <harness> <model>. Open it and say resume.` and stop.
-- The user opened you for a step assigned elsewhere: ask once to take over; on yes, set that row to you and continue.
+- Finished a step and the next is not yours: append one row to [handoff-log.md](docs/handoff-log.md), reply `Next: <step> → <harness> <model>. Open it and say resume.` and stop.
+- Resumed on a step that is not yours: ask once to take over. Yes: set that row to you and continue. No: reply `Next:` as above and stop.
+- `assigned.error`: tell the user the bad row once; treat the step as `any`.
 - "Hand off to X" or "use X for Y": edit the rows, write the log row, stop if the current step is now X's.
 - On resume, read the last handoff-log row first.
 

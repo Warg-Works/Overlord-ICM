@@ -163,7 +163,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"{item_id} is not a module")
         if "signoff" in it.fields:
             raise GateError(f"module {item_id} is already signed off")
-        if not it.done:
+        # an ungated module may still reopen for new items: it was reopened before they were added
+        if not it.done and (signoff or not unticked):
             raise GateError(f"module {item_id} is not gated yet")
         if signoff:
             if unticked:

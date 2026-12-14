@@ -148,7 +148,9 @@ export default Plugin.define({
         const evidence = canCheckpoint ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result."
           : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
         const a = state.assigned
-        const who = a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : ""
+        // In Stage 3 the saved cursor can lag the roadmap; there only overlord_work resume says who owns the step.
+        const who = " You are opencode." + (a?.error ? ` assignments.md: ${a.error}` : "") + (loop ? " Check assigned in overlord_work resume."
+          : a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : "")
         request.system.push({ type: "text", text: `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}.${who} Use the saved project. On resume, call overlord_work resume. ${evidence}\n${guidance}` })
       }
     })

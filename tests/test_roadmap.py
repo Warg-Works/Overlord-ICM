@@ -329,6 +329,18 @@ TICKED = " | red: r1 | green: g1"
 
 
 class GateHoleTests(unittest.TestCase):
+    def test_reopen_first_then_new_task_reopens_feature(self):
+        rm = Roadmap.parse(BASE)
+        log = [RED, GREEN, FEAT, MOD]
+        for item in ("0.2.1.1", "0.2.1", "0.2"):
+            gate(rm, item, log, today=TODAY)
+        gate(rm, "0.2", [], today=TODAY, reopen=True)  # reopened before the fix task was added
+        rm = Roadmap.parse(rm.render().replace("## Backlog\n", TASK2 + "## Backlog\n"))
+        gate(rm, "0.2", [], today=TODAY, reopen=True)
+        self.assertFalse(rm.items["0.2.1"].done)
+        with self.assertRaisesRegex(GateError, "not gated"):  # all ticked but module ungated: nothing to reopen
+            gate(gated_children(Roadmap.parse(BASE)), "0.2", [], today=TODAY, reopen=True)
+
     def test_reopen_unticks_feature_with_new_task(self):
         rm = Roadmap.parse(BASE)
         log = [RED, GREEN, FEAT, MOD]

@@ -6,9 +6,9 @@
 
 ## Process
 
-With local Ollama, call `overlord_setup` to write the entry point, dependency manifest, startup test and run instructions. Otherwise create those files using the approved design. Run a bounded startup check through that entry point with configured dependencies. A passing setup check is enough to start Stage 3.
+First ask once: "Who should run each step (harness, optional model)? Default: any." Write the answer into [assignments.md](../../_config/assignments.md).
 
-Ask once: "Who should run each step (harness, optional model)? Default: any." Write the answer into [assignments.md](../../_config/assignments.md).
+With local Ollama, call `overlord_setup` to write the entry point, dependency manifest, startup test and run instructions. Otherwise create those files using the approved design. Run a bounded startup check through that entry point with configured dependencies. A passing setup check is enough to start Stage 3.
 
 ## Outputs
 

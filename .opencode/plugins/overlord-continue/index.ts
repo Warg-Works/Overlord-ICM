@@ -79,6 +79,8 @@ export default Plugin.define({
         const { stdout } = await run("python3", ["-B", file("tooling/work.py"), "resume"], { timeout: 5000 })
         const saved = JSON.parse(stdout)
         if (saved.step !== step || saved.status !== "Active") return
+        // A step assigned to another harness is handed off, not continued here.
+        if (saved.assigned && !["any", "opencode"].includes(saved.assigned.harness)) return
         const check = saved.latest_check
         const passing = check?.passed === true && check.exit_code === 0 && saved.next_action?.includes(check.check_id)
         // Stage 3 has no checkpoint receipt; the roadmap position drives it.
