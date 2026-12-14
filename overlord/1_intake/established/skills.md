@@ -8,4 +8,4 @@ Read the [resume cursor](../../tooling/info.md#resume-cursor) without changing i
 - [Refactor or Optimize](refactor_or_optimize/skills.md)
 - [Security Review](security_review/skills.md)
 
-Keep the cursor for Resume. Choosing a route from this selector continues intake. Record the selected session type and mark 1.2 and Step 1 complete. Read the selected route.
+Keep the cursor for Resume. Choosing a route from this selector continues intake. Record the selected session type and mark 1.1 and Stage 1 complete. Read the selected route.

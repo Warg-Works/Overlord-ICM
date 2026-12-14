@@ -1,0 +1,13 @@
+# 2.7 Set up the project
+
+## Inputs
+
+- **ref**: [confirmed plan](../../docs/design-record.md), [accepted scope](../../docs/scope-and-acceptance.md).
+
+## Process
+
+With local Ollama, call `overlord_setup` to write the entry point, dependency manifest, startup test and run instructions. Otherwise create those files using the approved design. Run a bounded startup check through that entry point with configured dependencies. A passing setup check is enough to start Stage 3.
+
+## Outputs
+
+Runnable entry point, run instructions, and startup evidence in [Test Results](../../docs/test-results.md). A passing `kind:"startup"` check records setup (version `0.0.0.0`) and moves to [3.1](../../3_development_loop/1_finalize_module_plan/skills.md).

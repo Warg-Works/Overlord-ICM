@@ -1,0 +1,17 @@
+# 3.7 User check
+
+## Inputs
+
+- **work**: gated module in the [roadmap](../../docs/roadmap.md), [feedback](../../docs/feedback.md).
+
+## Process
+
+Post a summary of at most 10 lines: version, what was built, how to try it, known limits. Wait.
+
+- Feedback on this module: log it in [feedback.md](../../docs/feedback.md), add features or fix tasks to the roadmap (new IDs), run `python3 -B overlord/tooling/work.py gate --id <module> --reopen`, and go to [3.1](../1_finalize_module_plan/skills.md) for this module.
+- Defect in an earlier signed-off module: add a `Fix M<n>: <problem>` feature to the current module, naming the earlier files it touches. Never reopen a signed-off module.
+- `approve module`: run `gate --id <module> --signoff --approved`. In a git repo, tag `v<MASTER>.<MAJOR>.0.0`.
+
+## Outputs
+
+Signed-off module. Next module: [3.1](../1_finalize_module_plan/skills.md). None left: [Stage 4](../../4_finalization/skills.md).
