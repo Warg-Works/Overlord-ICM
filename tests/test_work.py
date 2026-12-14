@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import intake  # noqa: E402
 import work  # noqa: E402
 import workspace  # noqa: E402
 
@@ -87,15 +88,58 @@ class WorkFlow(unittest.TestCase):
         self.assertEqual(self.roadmap(), before)
 
     def test_last_signoff_moves_to_finalization(self):
+        self.gate_module()
+        self.assertIn("approv", work.work("gate", path=self.info, item="0.1", signoff=True)["error"])
+        r = work.work("gate", path=self.info, item="0.1", signoff=True, approved=True)
+        self.assertEqual(r["step"], "4.1", r)
+        self.assertIn("- [x] [Stage 3:", self.info.read_text(encoding="utf-8"))
+
+    def gate_module(self):
         self.red_green()
         for item in ("0.1.1.1", "0.1.1", "0.1"):
             if item != "0.1.1.1":
                 self.assertTrue(self.check(item)["passed"])
             self.assertNotIn("error", work.work("gate", path=self.info, item=item))
-        self.assertIn("approv", work.work("gate", path=self.info, item="0.1", signoff=True)["error"])
+
+    def test_check_id_refused_outside_stage3(self):
+        self.cursor("2.7", "overlord/2_architecture_and_planning/7_set_up_project/skills.md", gate=True)
+        self.assertIn("Stage 3", self.check("0.1.1.1", script="main.py", kind="startup")["error"])
+
+    def test_gate_refuses_item_of_another_module(self):
+        later = "### [ ] 0.2 M2 Later | depends: 0.1\n- [ ] 0.2.1 F More\n  - [ ] 0.2.1.1 T y | test: check_x.py\n"
+        self.write_roadmap(tasks=TASK + later)
+        # run 0.2.1.1 red/green while 0.1 reads as signed off, then restore the real roadmap
+        (self.docs / "roadmap.md").write_text(self.roadmap().replace(
+            "### [ ] 0.1 M1 Core | depends: none", "### [x] 0.1 M1 Core | gate: baseline | signoff: baseline"), encoding="utf-8")
+        self.cursor("3.4", LOOP.format("4_build_task"))
+        self.assertFalse(self.check("0.2.1.1")["passed"])
+        (self.root / "check_x.py").write_text(PASS, encoding="utf-8")
+        self.assertTrue(self.check("0.2.1.1")["passed"])
+        self.write_roadmap(tasks=TASK + later)
+        r = work.work("gate", path=self.info, item="0.2.1.1")
+        self.assertIn("module 0.1", r.get("error", ""), r)
+        self.assertIn("Version: 0.0.0.0", self.roadmap())
+
+    def test_reopen_through_work(self):
+        self.gate_module()
+        (self.docs / "roadmap.md").write_text(self.roadmap().replace(
+            "## Backlog", "  - [ ] 0.1.1.2 T More | test: check_ok.py\n## Backlog"), encoding="utf-8")
+        r = work.work("gate", path=self.info, item="0.1", reopen=True)
+        self.assertEqual((r.get("error"), r["step"], r["item"]), (None, "3.4", "0.1.1.2"), r)
+        self.assertIn("### [ ] 0.1 M1 Core", self.roadmap())
+
+    def test_stage3_check_moves_cursor(self):
+        self.cursor("3.1", LOOP.format("1_finalize_module_plan"))
+        self.assertFalse(self.check("0.1.1.1")["passed"])
+        r = intake.resume(self.info)
+        self.assertEqual((r["step"], r["step_file"]), ("3.4", LOOP.format("4_build_task")))
+
+    def test_signoff_refuses_changed_module_check_files(self):
+        self.gate_module()
+        (self.root / "main.py").write_text("print(3)\n", encoding="utf-8")
         r = work.work("gate", path=self.info, item="0.1", signoff=True, approved=True)
-        self.assertEqual(r["step"], "4.1", r)
-        self.assertIn("- [x] [Stage 3:", self.info.read_text(encoding="utf-8"))
+        self.assertIn("Rerun the module check before signoff", r.get("error", ""), r)
+        self.assertNotIn("signoff", self.roadmap())
 
     def test_validation_and_handoff_phases(self):
         self.cursor("4.1", "overlord/4_finalization/1_full_test_suite/skills.md", gate=True)

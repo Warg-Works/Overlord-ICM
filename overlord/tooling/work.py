@@ -93,6 +93,15 @@ def _roadmap(path):
     return doc, Roadmap.parse(doc.read_text(encoding="utf-8"))
 
 
+def _current_module(rm, checks):
+    """ID of the module the loop is on, or "" once every module is signed off."""
+    return ".".join((roadmap.position(rm, checks)[1] or "").split(".")[:2])
+
+
+def _in_module(item, module):
+    return bool(module) and (item == module or item.startswith(module + "."))
+
+
 def _checks(path):
     """Every check record in test-results.md that has an id, oldest first."""
     text = _project_doc(path, "test-results.md").read_text(encoding="utf-8")
@@ -405,10 +414,12 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
         raise ValueError("Run checks during project setup (2.7) or Stages 3 to 5.")
     if kind not in {"startup", "behavior"} or not command or not all(command):
         raise ValueError("Give command as argv and kind as startup or behavior.")
+    if item and step[0] != "3":
+        raise ValueError("Pass --id only during the development loop (Stage 3).")
     if step[0] == "3":
         rm = _roadmap(path)[1]
-        module = ".".join((roadmap.position(rm, _checks(path))[1] or "").split(".")[:2])
-        if not item or item not in rm.items or not (item == module or item.startswith(module + ".")):
+        module = _current_module(rm, _checks(path))
+        if not item or item not in rm.items or not _in_module(item, module):
             raise ValueError(f"Pass --id with a roadmap item of module {module}.")
         if kind != "behavior":
             raise ValueError("Use kind behavior for development loop checks.")
@@ -481,14 +492,18 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
         return {**_pending(updated, path, include_context=True), "check_id": evidence["id"], "passed": True,
                 "exit_code": exit_code, "cwd": evidence["cwd"], "command": command, "output": output_text}
     if step[0] == "3":
-        next_action = roadmap.position(_roadmap(path)[1], _checks(path))[2]
-    elif passed and kind == "startup" and step[0] == "4":
-        next_action = "Run a behavior check before completing this phase."
-    elif passed:
-        next_action = f"Use check_id {evidence['id']} in the checkpoint for the current work."
+        # Move the whole cursor so resume and step guidance follow the roadmap, not just Next action.
+        loop_step, _, next_action = roadmap.position(_roadmap(path)[1], _checks(path))
+        updated = _move(text, loop_step, f"Check {evidence['id']} {status.lower()} for {item}.", next_action)
+        saved = _pending(updated, path)
     else:
-        next_action = "Read the first failure and its enclosing block. Repair the complete block, then rerun this check."
-    updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
+        if passed and kind == "startup" and step[0] == "4":
+            next_action = "Run a behavior check before completing this phase."
+        elif passed:
+            next_action = f"Use check_id {evidence['id']} in the checkpoint for the current work."
+        else:
+            next_action = "Read the first failure and its enclosing block. Repair the complete block, then rerun this check."
+        updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
     _atomic_write(path, updated)
     return {
         **saved, "check_id": evidence["id"], "passed": passed, "exit_code": exit_code,
@@ -745,10 +760,17 @@ def work(
                     return refused("Gate roadmap items during the development loop (Stage 3).")
                 if not item:
                     return refused("Pass --id with a roadmap item.")
+                module = _current_module(rm, checks)
+                if item in rm.items and not _in_module(item, module):
+                    return refused(f"{item} is outside the current module {module or '(all signed off)'}.")
                 if signoff and item in rm.items:
                     bad = roadmap.verify(rm, checks, [rm.items[item]] + rm.descendants(item))
                     if bad:
                         return refused(f"{item} refused, {bad[0]}")
+                    module_check = next((c for c in checks if c["id"] == rm.items[item].fields.get("gate")), None)
+                    hashes = (module_check or {}).get("files") or {}
+                    if _hash_files(path.parent.parent.parent, _files(path, hashes)) != hashes:
+                        return refused("Checked files changed. Rerun the module check before signoff.")
                 green = roadmap.gate(rm, item, checks, today=str(date.today()),
                                      signoff=signoff, approved=approved, reopen=reopen)
                 hashes = (green or {}).get("files") or {}
