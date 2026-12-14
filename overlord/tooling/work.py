@@ -580,7 +580,8 @@ def _checkpoint(text, path, phase, markdown, files, outcome):
         message = f"{phase.capitalize()} recorded."
         if phase == "handoff":
             doc, rm = _roadmap(path)
-            rm.version = f"{int(rm.version.partition('.')[0] or 0) + 1}.0.0.0"
+            # From module IDs (first part = MASTER), not Version:, so a retried handoff can't bump twice.
+            rm.version = f"{max((int(m.id.partition('.')[0]) for m in rm.modules()), default=0) + 1}.0.0.0"
             records.append((doc, rm.render()))
 
     if files:

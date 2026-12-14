@@ -92,7 +92,7 @@ class WorkFlow(unittest.TestCase):
             if item != "0.1.1.1":
                 self.assertTrue(self.check(item)["passed"])
             self.assertNotIn("error", work.work("gate", path=self.info, item=item))
-        self.assertIn("error", work.work("gate", path=self.info, item="0.1", signoff=True))
+        self.assertIn("approv", work.work("gate", path=self.info, item="0.1", signoff=True)["error"])
         r = work.work("gate", path=self.info, item="0.1", signoff=True, approved=True)
         self.assertEqual(r["step"], "4.1", r)
         self.assertIn("- [x] [Stage 3:", self.info.read_text(encoding="utf-8"))
@@ -108,6 +108,12 @@ class WorkFlow(unittest.TestCase):
                           check_id=c["check_id"], files=["check_ok.py"])
             self.assertNotIn("error", r, r)
             self.assertEqual(r["step"] if step else r["status"], step or "Complete")
+        self.assertIn("Version: 1.0.0.0", self.roadmap())
+        # A retry after a lost info.md write must not bump the release again.
+        self.cursor("5.1", "overlord/5_handoff_and_deployment/1_prepare_deliverable/skills.md")
+        r = work.work("checkpoint", path=self.info, phase="handoff", outcome="passed", markdown="Run python3 main.py.",
+                      check_id=c["check_id"], files=["check_ok.py"])
+        self.assertNotIn("error", r, r)
         self.assertIn("Version: 1.0.0.0", self.roadmap())
 
 
