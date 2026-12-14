@@ -125,14 +125,18 @@ def _last_pass(checks, item_id, after, test=None):
                  if _passed(checks[n], item_id, test)), None)
 
 
-def _evidence_index(checks, child, key):
-    cid = child.fields.get(key)
-    if key == "gate" and cid == "baseline":
-        return -1
-    n = next((n for n, c in enumerate(checks) if cid and c.get("id") == cid), None)
-    if n is None:
-        raise GateError(f"{child.id} {key}: evidence {cid or '(missing)'} is not in the check log")
-    return n
+def _log(checks):
+    """check id -> (list index, check)."""
+    return {c["id"]: (n, c) for n, c in enumerate(checks) if c.get("id")}
+
+
+def _evidence(it):
+    return it.fields.get("green" if it.kind == "task" else "gate")
+
+
+def _baseline(it):
+    # spec "Established projects": only pre-existing modules, signed off as baseline
+    return it.kind == "module" and it.fields.get("gate") == it.fields.get("signoff") == "baseline"
 
 
 def _vt(v):
@@ -147,6 +151,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     it = rm.items.get(item_id)
     if it is None:
         raise GateError(f"{item_id} is not in the roadmap")
+    desc = rm.descendants(item_id)
+    unticked = [d.id for d in desc if not d.done]
     if signoff or reopen:
         if it.kind != "module":
             raise GateError(f"{item_id} is not a module")
@@ -155,14 +161,18 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         if not it.done:
             raise GateError(f"module {item_id} is not gated yet")
         if signoff:
+            if unticked:
+                raise GateError(f"module {item_id} has unticked items: {', '.join(unticked)}")
             if not approved:
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
             it.fields["signoff"] = today
             return None
-        if all(d.done for d in rm.descendants(item_id)):
+        if not unticked:
             raise GateError(f"module {item_id} has no unticked items to reopen for")
-        it.done = False
-        it.fields.pop("gate", None)
+        # a feature with a new unticked task must be gated again after that task's green
+        for x in [it] + [f for f in rm.children(item_id) if any(not t.done for t in rm.children(f.id))]:
+            x.done = False
+            x.fields.pop("gate", None)
         return None
 
     if it.done:
@@ -190,18 +200,19 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     kids = rm.children(item_id)
     if not kids:
         raise GateError(f"{item_id} has no {'tasks' if it.kind == 'feature' else 'features'}")
-    unticked = [k.id for k in kids if not k.done]
     if unticked:
-        raise GateError(f"{item_id} has unticked children: {', '.join(unticked)}")
+        raise GateError(f"{item_id} has unticked items: {', '.join(unticked)}")
+    bad = verify(rm, checks, desc)
+    if bad:
+        raise GateError(f"{item_id} refused, {bad[0]}")
     if it.kind == "module":
         deps = [d.strip() for d in it.fields.get("depends", "none").split(",")]
         unsigned = [d for d in deps if d not in ("", "none")
-                    and (d not in rm.items or "signoff" not in rm.items[d].fields)]
+                    and not (d in rm.items and rm.items[d].done and "signoff" in rm.items[d].fields)]
         if unsigned:
             raise GateError(f"module {item_id} depends on modules not signed off: {', '.join(unsigned)}")
-    key = "green" if it.kind == "feature" else "gate"
-    after = max(_evidence_index(checks, k, key) for k in kids)
-    g = _last_pass(checks, item_id, after)
+    log = _log(checks)  # verify passed, so every child's evidence is in the log
+    g = _last_pass(checks, item_id, max(log[_evidence(k)][0] for k in kids))
     if g is None:
         raise GateError(f"no passing check for {item_id} after its children were gated")
     it.done = True
@@ -209,23 +220,32 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     return checks[g]
 
 
-def verify(rm, checks):
-    """One message per ticked item whose evidence is missing or doesn't match the check log."""
-    log = {c["id"]: (n, c) for n, c in enumerate(checks) if c.get("id")}
+def verify(rm, checks, items=None):
+    """One message per item (all, or `items`) whose tick or evidence doesn't hold up."""
+    log = _log(checks)
     msgs = []
-    for it in rm.items.values():
-        if not it.done:
-            continue
-        f = it.fields
-        if it.kind == "task":
+    for it in rm.items.values() if items is None else items:
+        f, problems = it.fields, []
+        if "signoff" in f and not it.done:
+            problems.append("signoff on an unticked item")
+        if it.done and it.kind == "task":
             test = f.get("test", "")
             r, g = log.get(f.get("red")), log.get(f.get("green"))
             if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, test)):
-                msgs.append(f"{it.id}: red/green evidence missing or does not match the check log")
-        elif f.get("gate") != "baseline":
+                problems.append("red/green evidence missing or does not match the check log")
+        elif it.done:
+            kids = rm.children(it.id)
+            if any(not k.done for k in kids):
+                problems.append("ticked with unticked children")
             c = log.get(f.get("gate"))
-            if not (c and _passed(c[1], it.id)):
-                msgs.append(f"{it.id}: gate evidence missing or does not match the check log")
+            if _baseline(it):
+                pass
+            elif not (c and _passed(c[1], it.id)):
+                problems.append("gate evidence missing or does not match the check log")
+            elif any(log.get(_evidence(k), (-1,))[0] >= c[0] for k in kids if k.done):
+                problems.append("gate check is not after every child's evidence")
+        if problems:
+            msgs.append(f"{it.id}: {'; '.join(problems)}")
     return msgs
 
 
