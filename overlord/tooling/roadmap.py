@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 ITEM = re.compile(r"^(?P<prefix>### |- |  - )\[(?P<mark>[ xX])\] (?P<id>\d+(?:\.\d+){1,3}) (?P<rest>.*)$")
 VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
+# Item- or Version-shaped lines that must match ITEM/VERSION; un-numbered backlog lines stay prose.
+SUSPECT = re.compile(r"^(### |- |  - )\[.\]\s*\d|^Version:")
 KINDS = {2: "module", 3: "feature", 4: "task"}
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
 
@@ -59,6 +61,8 @@ class Roadmap:
                 continue
             m = ITEM.match(raw)
             if not m:
+                if SUSPECT.match(raw):
+                    raise RoadmapError(f"line {n + 1}: malformed item or Version line: {raw}")
                 continue
             iid = m["id"]
             depth = iid.count(".") + 1
@@ -95,7 +99,9 @@ class Roadmap:
         for i in self.items.values():
             if i._snapshot() != self._orig[i.id]:
                 out[i.line] = i._render()
-        if self.version != self._orig_version and self._version_line is not None:
+        if self.version != self._orig_version:
+            if self._version_line is None:
+                raise RoadmapError("roadmap has no 'Version:' line to update")
             out[self._version_line] = f"Version: {self.version}"
         return "\n".join(out)
 

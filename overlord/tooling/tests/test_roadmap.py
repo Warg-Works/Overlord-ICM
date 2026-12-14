@@ -58,6 +58,22 @@ class RoadmapTests(unittest.TestCase):
         with self.assertRaisesRegex(RoadmapError, r"line \d+"):
             Roadmap.parse(bad)
 
+    def test_parse_rejects_malformed_item_line(self):
+        for bad in ("- [ ] 0.2.2\n", "### [ ]0.3 M3 x\n", "  - [ ] 0.2.1.1.1 T x\n", "- [?] 0.2.2 F x\n"):
+            with self.assertRaisesRegex(RoadmapError, r"line 13"):
+                Roadmap.parse(SAMPLE.replace("## Backlog\n", "## Backlog\n" + bad))
+
+    def test_parse_rejects_bad_version_line(self):
+        with self.assertRaisesRegex(RoadmapError, r"line 3"):
+            Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4", "Version: 0.2.3"))
+
+    def test_render_rejects_version_change_without_version_line(self):
+        rm = Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4\n", ""))
+        self.assertEqual(rm.render(), SAMPLE.replace("Version: 0.2.3.4\n", ""))
+        rm.version = "0.2.1.1"
+        with self.assertRaises(RoadmapError):
+            rm.render()
+
     def test_render_round_trip_preserves_unknown_lines(self):
         rm = Roadmap.parse(SAMPLE)
         self.assertEqual(rm.render(), SAMPLE)
