@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 import roadmap  # noqa: E402
 from roadmap import GateError, Roadmap, RoadmapError, gate, is_red, position, verify  # noqa: E402
 

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote
 
-OVERLORD = Path(__file__).resolve().parents[2]
+OVERLORD = Path(__file__).resolve().parents[1] / "overlord"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 

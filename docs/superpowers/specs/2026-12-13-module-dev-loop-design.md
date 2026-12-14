@@ -191,7 +191,7 @@ Intake routes stay. Discovery builds the roadmap from the existing code: existin
 | `.opencode/plugins/overlord-work`, `overlord-continue`, `overlord-intake` | Add `gate` action; drop `checkpoint`/phase; new step IDs |
 | `.claude/agents/overlord.md`, `.agents/skills/overlord/SKILL.md` | Only if wording references removed steps |
 | `README.md` | New process section and versioning |
-| `overlord/tooling/tests/` | New unit tests for gate |
+| `tests/` (repo root) | New unit tests for gate |
 
 ## Open questions (builder's calls unless the user overrides)
 

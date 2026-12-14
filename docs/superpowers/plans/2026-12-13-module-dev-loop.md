@@ -17,7 +17,7 @@
 - Roadmap line shapes: module `### [ ] 0.N ...`, feature `- [ ] 0.N.M ...`, task `  - [ ] 0.N.M.K ...`; fields appended as ` | key: value`. Keys: `depends`, `test`, `gate`, `red`, `green`, `signoff`.
 - Only `work.py gate` ticks a roadmap box. Signed-off modules are never reopened; a defect in one becomes a `Fix M<n>: <problem>` feature in the current module.
 - Every stage `skills.md` uses `## Inputs` (each input marked **ref** or **work**), `## Process`, `## Outputs`.
-- No new dependencies. Tests use stdlib `unittest`, run with `python3 -m unittest discover -s overlord/tooling/tests -t .`.
+- No new dependencies. Tests use stdlib `unittest`, run with `python3 -m unittest discover -s tests -v`.
 - Overlord version string becomes `v0.2.0`.
 - Migration of v0.1 in-flight projects is a non-goal: remove v0.1 legacy-cursor shims rather than port them.
 
@@ -36,12 +36,12 @@
 | File | Responsibility |
 |---|---|
 | `overlord/tooling/roadmap.py` (new) | Parse/render roadmap.md; gate rules; verify; Stage 3 position. Pure, no I/O. |
-| `overlord/tooling/tests/__init__.py` (new, empty) | test package |
-| `overlord/tooling/tests/test_links.py` (new) | every relative link in `overlord/**/*.md` resolves |
-| `overlord/tooling/tests/test_roadmap.py` (new) | roadmap.py unit tests |
-| `overlord/tooling/tests/test_intake.py` (new) | intake step IDs after renumber |
-| `overlord/tooling/tests/test_work.py` (new) | work.py integration in a temp workspace |
-| `overlord/tooling/tests/workspace.py` (new) | test helper: copy `overlord/` to a temp dir, set cursor, write files |
+| `tests/__init__.py` (new, empty) | test package |
+| `tests/test_links.py` (new) | every relative link in `overlord/**/*.md` resolves |
+| `tests/test_roadmap.py` (new) | roadmap.py unit tests |
+| `tests/test_intake.py` (new) | intake step IDs after renumber |
+| `tests/test_work.py` (new) | work.py integration in a temp workspace |
+| `tests/workspace.py` (new) | test helper: copy `overlord/` to a temp dir, set cursor, write files |
 | `overlord/tooling/work.py` | renumber; `check --id`; `gate`; Stage 3 cursor; master bump on handoff |
 | `overlord/tooling/intake.py` | renumber; drop legacy shims |
 | `overlord/tooling/focus_plan.py` | setup step `5.1` → `2.7` |
@@ -78,7 +78,7 @@ Removed: `1_intake/2_route_to_matching_intake`, `2_workflow/{2_name_project,3_id
 ### Task 1: Link-check test
 
 **Files:**
-- Create: `overlord/tooling/tests/__init__.py`, `overlord/tooling/tests/test_links.py`
+- Create: `tests/__init__.py`, `tests/test_links.py`
 
 **Interfaces:**
 - Produces: `python3 -m unittest overlord.tooling.tests.test_links` (run from repo root) as the guard for Tasks 4 and 9.
@@ -99,7 +99,7 @@ Expected: PASS on the current tree. If it fails, the listed links were already b
 ### Task 2: Roadmap parse, render, position
 
 **Files:**
-- Create: `overlord/tooling/roadmap.py`, `overlord/tooling/tests/test_roadmap.py`
+- Create: `overlord/tooling/roadmap.py`, `tests/test_roadmap.py`
 
 **Interfaces:**
 - Produces:
@@ -144,7 +144,7 @@ VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
 
 **Files:**
 - Modify: `overlord/tooling/roadmap.py`
-- Test: `overlord/tooling/tests/test_roadmap.py`
+- Test: `tests/test_roadmap.py`
 
 **Interfaces:**
 - Consumes: Task 2's `Roadmap`, `Item`, `RoadmapError`.
@@ -241,7 +241,7 @@ Load as **ref** in 3.2, 3.3, 3.4 and 3.6.
 
 **Files:**
 - Modify: `overlord/tooling/intake.py:18-98, 178-252`
-- Create: `overlord/tooling/tests/workspace.py`, `overlord/tooling/tests/test_intake.py`
+- Create: `tests/workspace.py`, `tests/test_intake.py`
 
 **Interfaces:**
 - Produces (test helper, used by Task 6): `make_workspace(tmp: Path) -> Path` copies the repo's `overlord/` into `tmp/overlord` and returns `tmp/overlord/tooling/info.md`; `set_cursor(info: Path, step: str, step_file: str, next_action: str, status="Active", session="New Project")` edits `## Resume Cursor` via `intake._edit_section`/`_field_changes`.
@@ -266,7 +266,7 @@ Load as **ref** in 3.2, 3.3, 3.4 and 3.6.
 
 **Files:**
 - Modify: `overlord/tooling/work.py`, `overlord/tooling/focus_plan.py:179-180,284`
-- Test: `overlord/tooling/tests/test_work.py`
+- Test: `tests/test_work.py`
 
 **Interfaces:**
 - Consumes: `roadmap.Roadmap`, `roadmap.gate`, `roadmap.verify`, `roadmap.position`, `roadmap.GateError`, `roadmap.RoadmapError`; `tests.workspace.make_workspace`, `set_cursor`.
@@ -323,7 +323,7 @@ Behavior changes (line refs are current file):
 
 - [ ] **Step 3: Implement** the behavior changes above.
 
-- [ ] **Step 4: Run** the full suite `python3 -m unittest discover -s overlord/tooling/tests -t . -v` → all PASS. Then `grep -nE '"[5-8]\.[0-9]"|4\\\.\[1-7\]' overlord/tooling/*.py` → only intended matches (`"5.1"`–`"5.3"` handoff).
+- [ ] **Step 4: Run** the full suite `python3 -m unittest discover -s tests -v` → all PASS. Then `grep -nE '"[5-8]\.[0-9]"|4\\\.\[1-7\]' overlord/tooling/*.py` → only intended matches (`"5.1"`–`"5.3"` handoff).
 
 - [ ] **Step 5: Commit** `feat: gate roadmap items on check evidence; renumber work steps`
 
@@ -365,7 +365,7 @@ Behavior changes (line refs are current file):
 
 Keep the shell fallback paragraph, updated to `work.py check --id ITEM ...` and `work.py gate --id ITEM [--signoff --approved | --reopen]`, `work.py gate --verify`.
 
-- [ ] **Step 2: README.** Replace the Process list with the five stages and a short Development Loop and Versioning subsection (copy the spec's versioning table). Update Project records to include `docs/roadmap.md`. Add a Tests line: `python3 -m unittest discover -s overlord/tooling/tests -t .`.
+- [ ] **Step 2: README.** Replace the Process list with the five stages and a short Development Loop and Versioning subsection (copy the spec's versioning table). Update Project records to include `docs/roadmap.md`. Add a Tests line: `python3 -m unittest discover -s tests -v`.
 
 - [ ] **Step 3: Entry points.** Update step references in `.agents/skills/overlord/SKILL.md` and `.claude/agents/overlord.md` if any.
 

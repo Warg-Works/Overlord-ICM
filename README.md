@@ -51,7 +51,7 @@ Every roadmap item's ID is its version, `MASTER.MAJOR.MINOR.TASK`:
 
 ### Tests
 
-`python3 -m unittest discover -s overlord/tooling/tests -v`
+`python3 -m unittest discover -s tests -v`
 
 ## Project records
 

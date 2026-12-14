@@ -3,14 +3,14 @@ from pathlib import Path
 import shutil
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 import intake  # noqa: E402
 
 
 def make_workspace(tmp):
     """Copy the repo's overlord/ into tmp/overlord; return tmp/overlord/tooling/info.md."""
-    src = Path(__file__).resolve().parents[2]
-    shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    src = Path(__file__).resolve().parents[1] / "overlord"
+    shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("__pycache__"))
     return Path(tmp) / "overlord" / "tooling" / "info.md"
 
 
