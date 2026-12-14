@@ -7,7 +7,7 @@
 
 ## Process
 
-List the module's features. Write them to `docs/modules/M<n>.md` and to the roadmap as `- [ ] 0.N.M F <title>`. Extend the Design Record and graph with this module's components and interfaces.
+List the module's features. Write them to `docs/modules/M<n>.md` and to the roadmap as `- [ ] <MASTER>.N.M F <title>`. Extend the Design Record and graph with this module's components and interfaces.
 
 ## Outputs
 

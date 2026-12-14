@@ -7,7 +7,7 @@
 
 ## Process
 
-Break each feature into tasks. One task is one observable behavior with its own acceptance test file. Add each to the roadmap as `  - [ ] 0.N.M.K T <title> | test: <path>` and to `M<n>.md`.
+Break each feature into tasks. One task is one observable behavior with its own acceptance test file. Add each to the roadmap as `  - [ ] <MASTER>.N.M.K T <title> | test: <path>` and to `M<n>.md`.
 
 ## Outputs
 

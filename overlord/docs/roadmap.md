@@ -7,7 +7,7 @@ Item ID = version MASTER.MAJOR.MINOR.TASK. Only `work.py gate` ticks a box and w
 Module:  ### [ ] 0.N M<N> <title> | depends: <ids or none>
 Feature: - [ ] 0.N.M F <title>
 Task:      - [ ] 0.N.M.K T <title> | test: <path>
-Evidence fields (written by the gate): gate: <id> | red: <id> green: <id> | signoff: <id>
+Evidence fields (written by the gate): gate: <id> | red: <id> green: <id> | signoff: <date>
 Group modules under `## Milestone <name>` headings when their interactions are tested together.
 -->
 
