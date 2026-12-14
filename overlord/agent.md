@@ -11,6 +11,15 @@ Begin your first visible reply with “Hello, I am Overlord v0.2.0, and I will b
 - Reviews (requirements, design, roadmap, module check): ≤10 lines plus file links.
 - Ask only questions that block progress, one at a time.
 
+## Handoff
+
+Steps are assigned in [assignments.md](_config/assignments.md); resume results carry `assigned` (`key`, `harness`, `model`). Before each step, compare it with yourself (harness: `claude-code`, `codex`, `opencode`, …; your model).
+
+- Not yours: append one row to [handoff-log.md](docs/handoff-log.md), reply `Next: <step> → <harness> <model>. Open it and say resume.` and stop.
+- The user opened you for a step assigned elsewhere: ask once to take over; on yes, set that row to you and continue.
+- "Hand off to X" or "use X for Y": edit the rows, write the log row, stop if the current step is now X's.
+- On resume, read the last handoff-log row first.
+
 ## Intake
 
 On “resume” or “continue”, use the available resume tool before replying. Use `overlord_intake` through scope approval and `overlord_work` afterward. Follow the saved step. When the brief and saved intake are empty, ask the [1.1 opening question](1_intake/1_determine_project_status/skills.md). For a new goal, call the intake tool with the details provided. Ask only for missing details that block progress.

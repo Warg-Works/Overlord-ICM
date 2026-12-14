@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 
+import assignments
 from requirements_draft import parse_draft, render_draft
 
 
@@ -398,7 +399,7 @@ def _approved_draft_updates(info_path):
 def resume(info_path=INFO_PATH):
     """Read the current intake question or the saved workflow handoff."""
     path = Path(info_path).resolve()
-    return _read_cursor(path.read_bytes().decode("utf-8"), path)
+    return assignments.attach(_read_cursor(path.read_bytes().decode("utf-8"), path), path)
 
 
 def advance(

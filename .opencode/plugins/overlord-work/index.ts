@@ -147,7 +147,9 @@ export default Plugin.define({
         }
         const evidence = canCheckpoint ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result."
           : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
-        request.system.push({ type: "text", text: `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}. Use the saved project. On resume, call overlord_work resume. ${evidence}\n${guidance}` })
+        const a = state.assigned
+        const who = a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : ""
+        request.system.push({ type: "text", text: `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}.${who} Use the saved project. On resume, call overlord_work resume. ${evidence}\n${guidance}` })
       }
     })
     await ctx.tool.transform((tools) => {

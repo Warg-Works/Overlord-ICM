@@ -134,6 +134,28 @@ class WorkFlow(unittest.TestCase):
         r = intake.resume(self.info)
         self.assertEqual((r["step"], r["step_file"]), ("3.4", LOOP.format("4_build_task")))
 
+    def test_assignment_follows_red(self):
+        cfg = self.root / "overlord" / "_config" / "assignments.md"
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace(
+            "| `3.4-code` | 3.4 Least code, green, refactor, gate | any | |",
+            "| `3.4-code` | 3.4 Least code, green, refactor, gate | codex | gpt-5 |"), encoding="utf-8")
+        self.cursor("3.1", LOOP.format("1_finalize_module_plan"))
+        self.assertEqual(intake.resume(self.info)["assigned"]["key"], "3-plan")
+        self.assertFalse(self.check("0.1.1.1")["passed"])
+        want = {"key": "3.4-code", "harness": "codex", "model": "gpt-5"}
+        self.assertEqual(intake.resume(self.info)["assigned"], want)
+        self.assertEqual(work.work("resume", path=self.info)["assigned"], want)
+
+    def test_signoff_recovers_after_changed_files(self):
+        self.gate_module()
+        (self.root / "main.py").write_text("print(3)\n", encoding="utf-8")
+        r = work.work("gate", path=self.info, item="0.1", reopen=True)
+        self.assertEqual((r.get("error"), r["step"]), (None, "3.6"), r)
+        self.assertTrue(self.check("0.1")["passed"])
+        self.assertNotIn("error", work.work("gate", path=self.info, item="0.1"))
+        r = work.work("gate", path=self.info, item="0.1", signoff=True, approved=True)
+        self.assertEqual((r.get("error"), r["step"]), (None, "4.1"), r)
+
     def test_signoff_refuses_changed_module_check_files(self):
         self.gate_module()
         (self.root / "main.py").write_text("print(3)\n", encoding="utf-8")

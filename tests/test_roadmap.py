@@ -269,8 +269,11 @@ class GateTests(unittest.TestCase):
     def test_reopen_clears_gate_keeps_children(self):
         rm = gated_children(Roadmap.parse(BASE))
         gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
-        with self.assertRaises(GateError):  # nothing unticked yet
-            gate(rm, "0.2", [], today=TODAY, reopen=True)
+        # nothing new: unticks only the module so its check can rerun (changed files at signoff)
+        self.assertIsNone(gate(rm, "0.2", [], today=TODAY, reopen=True))
+        self.assertFalse(rm.items["0.2"].done)
+        self.assertTrue(rm.items["0.2.1"].done)
+        gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
         text = rm.render().replace("## Backlog", "- [ ] 0.2.2 F Fix login copy\n## Backlog")
         rm = Roadmap.parse(text)
         self.assertIsNone(gate(rm, "0.2", [], today=TODAY, reopen=True))

@@ -18,6 +18,7 @@ from intake import (
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
     _section,
 )
+import assignments
 import roadmap
 from roadmap import Roadmap, RoadmapError
 from ui_plan import PLAN, REVIEW_LINK, REVIEW_STAMP, review_digest, visual_interface
@@ -286,7 +287,7 @@ def _pending(text, path, *, include_context=False):
                         "files": list(prior["files"]), "timeout_seconds": prior.get("timeout_seconds", CHECK_TIMEOUT),
                     }
     result.pop("question", None)
-    return result
+    return assignments.attach(result, path)
 
 
 def _files(path, values):

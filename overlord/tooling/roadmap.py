@@ -172,8 +172,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
             it.fields["signoff"] = today
             return None
-        if not unticked:
-            raise GateError(f"module {item_id} has no unticked items to reopen for")
+        # with nothing new unticked only the module reopens, so its check can rerun after files change
         # a feature with a new unticked task must be gated again after that task's green
         for x in [it] + [f for f in rm.children(item_id) if any(not t.done for t in rm.children(f.id))]:
             x.done = False

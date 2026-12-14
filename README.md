@@ -60,6 +60,7 @@ Every roadmap item's ID is its version, `MASTER.MAJOR.MINOR.TASK`:
 - [`overlord/tooling/info.md`](overlord/tooling/info.md) holds the project profile, resume cursor, and implementation log.
 - [`overlord/tooling/graph.md`](overlord/tooling/graph.md) maps the architecture with a Mermaid diagram and component index.
 - [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) holds the versioned plan and gate evidence.
+- [`overlord/_config/assignments.md`](overlord/_config/assignments.md) says which harness and model runs each step (default: any). Harnesses take turns: when the next step belongs to another, the agent logs a note in [`overlord/docs/handoff-log.md`](overlord/docs/handoff-log.md) and stops; open that harness and say resume.
 - [`overlord/docs/`](overlord/docs/) holds requirements, design notes, test and validation results, and handoff notes.
 
 Each stage lists its inputs and outputs so a new session can load the current work and resume from its recorded checks.

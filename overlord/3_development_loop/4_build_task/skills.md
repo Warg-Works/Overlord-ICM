@@ -13,8 +13,15 @@ Check (tool): `overlord_check` with `id:"<item>"`, `kind:"behavior"`, `command` 
 Check (shell): `python3 overlord/tooling/work.py check --kind=behavior --id=<item> --command=EXECUTABLE --command=ARG --file=PATH` (one option per argv item or file).
 Gate (tool): `overlord_work` with `action:"gate"`, `id:"<item>"`. Gate (shell): `python3 overlord/tooling/work.py gate --id=<item>`.
 
+Each half has its own row in [assignments.md](../../_config/assignments.md): `3.4-test` until the task's red is recorded, then `3.4-code`.
+
+### Test
+
 1. Write the task's test (its `test:` path).
 2. Check with `<item>` = the task ID. It must fail (red).
+
+### Code
+
 3. Write the least code to pass.
 4. Check again. It must pass (green).
 5. Refactor against `principles.md`, then check again.
