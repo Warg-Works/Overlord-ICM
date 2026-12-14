@@ -1,0 +1,26 @@
+import re
+import unittest
+from pathlib import Path
+from urllib.parse import unquote
+
+OVERLORD = Path(__file__).resolve().parents[2]
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+class LinkTests(unittest.TestCase):
+    def test_relative_links_resolve(self):
+        broken = []
+        for md in sorted(OVERLORD.rglob("*.md")):
+            if (OVERLORD / "docs") in md.parents:
+                continue
+            for raw in LINK.findall(md.read_text(encoding="utf-8")):
+                if raw.startswith(("http", "#", "mailto:")):
+                    continue
+                target = unquote(raw.split("#")[0].strip("<>"))
+                if target and not (md.parent / target).exists():
+                    broken.append(f"{md.relative_to(OVERLORD)} -> {raw}")
+        self.assertEqual([], broken)
+
+
+if __name__ == "__main__":
+    unittest.main()
