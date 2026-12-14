@@ -36,13 +36,13 @@ const functional = fileURLToPath(new URL("../../../overlord/docs/functional-requ
 const nonfunctional = fileURLToPath(new URL("../../../overlord/docs/nonfunctional-requirements.md", import.meta.url))
 const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-scope.md", import.meta.url))
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
-const architecture = fileURLToPath(new URL("../../../overlord/4_design/2_high_level_architecture/skills.md", import.meta.url))
+const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
 const stackDefaults = fileURLToPath(new URL("../../../overlord/tooling/stack-defaults.json", import.meta.url))
 const workflowSteps: Record<string, URL> = {
-  "3.1": new URL("../../../overlord/3_requirements_and_scope/1_functional_requirements/skills.md", import.meta.url),
-  "3.2": new URL("../../../overlord/3_requirements_and_scope/2_nonfunctional_requirements/skills.md", import.meta.url),
-  "3.3": new URL("../../../overlord/3_requirements_and_scope/3_confirm_scope/skills.md", import.meta.url),
-  "4.1": new URL("../../../overlord/4_design/1_user_flows/skills.md", import.meta.url),
+  "1.3": new URL("../../../overlord/1_intake/3_functional_requirements/skills.md", import.meta.url),
+  "1.4": new URL("../../../overlord/1_intake/4_nonfunctional_requirements/skills.md", import.meta.url),
+  "1.5": new URL("../../../overlord/1_intake/5_confirm_scope/skills.md", import.meta.url),
+  "2.1": new URL("../../../overlord/2_architecture_and_planning/1_user_flows/skills.md", import.meta.url),
 }
 
 const briefFields = {
@@ -109,10 +109,10 @@ export default Plugin.define({
         if (brief && state.step === "1.1") {
           action = "brief"
           text = "The original project brief above is still unsaved. Call overlord_intake using the user's stated project, requirements and constraints. Show the returned question or review link."
-        } else if (approved && state.step === "3.3" && state.draft_file) {
+        } else if (approved && state.step === "1.5" && state.draft_file) {
           action = "requirements"
-          text = "Explicit approval is unsaved at 3.3. Call overlord_intake with action advance, step 3.3, answer approve, approve:true, requirements:[] and constraints:[]. Follow the next action."
-        } else if (approved && state.step === "4.1") {
+          text = "Explicit approval is unsaved at 1.5. Call overlord_intake with action advance, step 1.5, answer approve, approve:true, requirements:[] and constraints:[]. Follow the next action."
+        } else if (approved && state.step === "2.1") {
           const answer = reply.content.flatMap(p => p.type === "text" ? [p.text] : []).join(" ")
           const question = answer.replace(/what are you trying to build today\?\s*$/i, "")
           if (/\?|\b(?:blocked|awaiting|cannot proceed|need your)\b/i.test(question)) return
@@ -120,13 +120,13 @@ export default Plugin.define({
           action = saved.stack_defaults ? "propose_stack" : "save_design"
           text = saved.stack_defaults
             ? "Call overlord_work propose_stack now. Select every relevant stack_needs category from the approved scope, including the user interface when applicable."
-            : "Finish the design for the accepted scope. For visual interfaces, write the 4.6 plan and mockup, capture it with overlord_ui_preview or the native browser, then call overlord_work save_design. Link the actual preview for review."
-        } else if (revision && state.step === "4.7" && !later.some(m => m.type === "assistant" && m.finish === "tool-calls")) {
+            : "Finish the design for the accepted scope. For visual interfaces, write the 2.5 plan and mockup, capture it with overlord_ui_preview or the native browser, then call overlord_work save_design. Link the actual preview for review."
+        } else if (revision && state.step === "2.6" && !later.some(m => m.type === "assistant" && m.finish === "tool-calls")) {
           const answer = reply.content.flatMap(p => p.type === "text" ? [p.text] : []).join(" ")
           if (/\?|\b(?:blocked|awaiting|cannot proceed|need your)\b/i.test(answer)) return
           action = "revise_design"
           text = "The user's design revisions are unsaved. Call overlord_work save_design with the corrected complete plan. Wait for a separate approval."
-        } else if (acceptDesign && state.step === "4.7" && (await design(sessionID, reply.agent)).design_file) {
+        } else if (acceptDesign && state.step === "2.6" && (await design(sessionID, reply.agent)).design_file) {
           action = "approve_design"
           text = "The user explicitly approved the saved design. Call overlord_work approve_design now, then follow its returned setup action."
         } else return
@@ -151,14 +151,14 @@ export default Plugin.define({
             part.text = part.text.replace(/^Begin your first visible reply with .+$/m, "Use the saved step. Omit the one-time greeting and startup question.")
           }
         }
-        if (state.status === "Active" && ["4.1", "4.7"].includes(state.step) && request.tools.overlord_work) {
+        if (state.status === "Active" && ["2.1", "2.6"].includes(state.step) && request.tools.overlord_work) {
           const history = await ctx.session.context({ sessionID: request.sessionID })
           const messages = Array.isArray(history) ? history : history.data
           const user = messages.findLast(m => m.type === "user")
           const body = user?.type === "user" ? user.text.trim() : ""
-          const accepted = state.step === "4.7" && designApproval.test(body)
-          const revision = state.step === "4.7" && latest?.role === "user" && wantsRevision(body)
-          if (accepted || revision || (state.step === "4.1" && reviewApproval.test(body))) {
+          const accepted = state.step === "2.6" && designApproval.test(body)
+          const revision = state.step === "2.6" && latest?.role === "user" && wantsRevision(body)
+          if (accepted || revision || (state.step === "2.1" && reviewApproval.test(body))) {
             const saved = await design(request.sessionID, request.agent)
             if (accepted && !saved.design_file) return
             const action = accepted ? "approve_design" : saved.stack_defaults ? "propose_stack" : "save_design"
@@ -173,7 +173,7 @@ export default Plugin.define({
               action: { type: "string", enum: [action] }, ...(parameter ? { [parameter]: fields[parameter] } : {}),
             }, required: parameter ? ["action", parameter] : ["action"] } } }
             if (action === "save_design") {
-              const guide = new URL("../../../overlord/4_design/skills.md", import.meta.url)
+              const guide = new URL("../../../overlord/2_architecture_and_planning/skills.md", import.meta.url)
               const index = await realpath(fileURLToPath(guide))
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [index] })
               const steps = await readFile(index, "utf8")
@@ -197,7 +197,7 @@ export default Plugin.define({
               }
               const context = { project: saved.project, proposed_stack: saved.proposed_stack, requirements,
                 prior_design: previous, reference_skills_and_graph: sources }
-              const instruction = "For a visual interface, write the 4.6 plan and mockup first. Call overlord_ui_preview with the local HTML path, or use a native browser capture. Do not call save_design until the plan and preview exist. Set Interface: visual and link the actual capture for review. " +
+              const instruction = "For a visual interface, write the 2.5 plan and mockup first. Call overlord_ui_preview with the local HTML path, or use a native browser capture. Do not call save_design until the plan and preview exist. Set Interface: visual and link the actual capture for review. " +
                 "Then call overlord_work save_design. " + designFormat +
                 " Run from the stated directory, without a second cd. For a single-server UI and API, name the server entry file and start it to serve the built UI. Honor explicit deployment choices. Include concrete interface paths."
               request.system.push({ type: "text", text: `${instruction}\nReference only: ${JSON.stringify(context)}\nUser request: ${body}` })
@@ -237,7 +237,7 @@ ${skill}` })
               const tool = request.tools.overlord_intake
               const properties = tool.input.properties as Record<string, object>
               request.tools = { overlord_intake: { ...tool, input: { ...tool.input, properties: {
-                action: { type: "string", enum: ["advance"] }, step: { type: "string", enum: ["3.3"] },
+                action: { type: "string", enum: ["advance"] }, step: { type: "string", enum: ["1.5"] },
                 answer: { type: "string", enum: [approved ? "approve" : "revise"] },
                 requirements: properties.requirements, constraints: properties.constraints,
                 ...(approved ? { approve: properties.approve } : {
@@ -246,8 +246,8 @@ ${skill}` })
                 }),
               } } } }
               const action = approved
-                ? "The user approved this draft. Call overlord_intake advance on 3.3 with approve:true."
-                : "The user requested draft edits. Call overlord_intake advance on 3.3 with answer revise and approve:false. For additions, send only new items. To replace or remove items, send the full revised list for that section and its replace flag. Keep every other requirement. Then show the review link."
+                ? "The user approved this draft. Call overlord_intake advance on 1.5 with approve:true."
+                : "The user requested draft edits. Call overlord_intake advance on 1.5 with answer revise and approve:false. For additions, send only new items. To replace or remove items, send the full revised list for that section and its replace flag. Keep every other requirement. Then show the review link."
               request.system.push({ type: "text", text: action + "\n" + savedDraft })
             }
           }
@@ -262,14 +262,14 @@ ${skill}` })
       if (typeof text !== "string") return
       let saved
       try { saved = JSON.parse(text) } catch { return }
-      if (saved?.error || saved?.status !== "Active" || saved?.step !== "3.3" || saved?.user_reply !== reviewReply) return
+      if (saved?.error || saved?.status !== "Active" || saved?.step !== "1.5" || saved?.user_reply !== reviewReply) return
       request.tools = {}
       request.system.push({ type: "text", text: `The draft is saved. Send this review request now and wait for the user: ${reviewReply}` })
     })
     await ctx.tool.transform((tools) => {
       tools.add({
         name: "overlord_intake",
-        description: "Steps 1–3. Call this on a project brief or when the user approves requirements. This tool finalizes the editable draft before Design.",
+        description: "Stage 1. Call this on a project brief or when the user approves requirements. This tool finalizes the editable draft before Design.",
         options: { codemode: false },
         input: {
           type: "object",
@@ -280,19 +280,19 @@ ${skill}` })
             requirements: {
               type: "array",
               items: { type: "string" },
-              description: "Concrete features or actions the user stated. Exclude project type, name, domain, and stack. At 3.2, include any new features here. Use [] when none.",
+              description: "Concrete features or actions the user stated. Exclude project type, name, domain, and stack. At 1.4, include any new features here. Use [] when none.",
             },
             constraints: {
               type: "array",
               items: { type: "string" },
               description: "Relevant quality requirements for the draft, such as compatibility or accessibility. Use [] when none apply.",
             },
-            skip_constraints: { type: "boolean", description: "At step 3.2 set true only if the user says there are no specific constraints." },
+            skip_constraints: { type: "boolean", description: "At step 1.4 set true only if the user says there are no specific constraints." },
             approve: { type: "boolean", description: "True only when the user explicitly approves the current draft." },
             replace_requirements: { type: "boolean", description: "Replace the draft’s entire functional list, including with an empty list if requested." },
             replace_constraints: { type: "boolean", description: "Replace the draft’s entire quality list, including with an empty list if requested." },
-            scope_all: { type: "boolean", description: "At 3.3, true when the user says all requirements belong in the first version." },
-            in_scope: { type: "array", items: { type: "string" }, description: "At 3.3, the IDs the user selected for the first version when they chose a subset." },
+            scope_all: { type: "boolean", description: "At 1.5, true when the user says all requirements belong in the first version." },
+            in_scope: { type: "array", items: { type: "string" }, description: "At 1.5, the IDs the user selected for the first version when they chose a subset." },
             ...briefFields,
           },
           required: ["action", "step", "answer", "requirements", "constraints"],
@@ -307,20 +307,20 @@ ${skill}` })
           const approval = /^(approve|approved|approve (the |this )?(draft|requirements)|looks good)$/i
           const isApproval = (text: string) => {
             const normalized = text.replace(/\s+/g, " ").replace(/^[ ,.?!;:]+|[ ,.?!;:]+$/g, "")
-            return approval.test(normalized) || (proposed.step === "3.3" && /^yes$/i.test(normalized))
+            return approval.test(normalized) || (proposed.step === "1.5" && /^yes$/i.test(normalized))
           }
           const userApproved = reviewApproval.test(userText) || /^(?:approve|approved)[.!]?$/i.test(userText)
           const data: IntakeInput = userApproved
-            ? { action: "advance", step: "3.3", answer: userText, approve: true }
+            ? { action: "advance", step: "1.5", answer: userText, approve: true }
             : { ...proposed }
           if (!userApproved && /\b(?:add|change|edit|fix|include|remove|replace|revise|update|should|must)\b/i.test(userText) &&
-              data.step === "3.3" && (data.approve || isApproval(data.answer || "")) &&
+              data.step === "1.5" && (data.approve || isApproval(data.answer || "")) &&
               (data.requirements?.length || data.constraints?.length || data.replace_requirements ||
                data.replace_constraints || data.in_scope?.length || data.scope_all)) {
             data.answer = "revise"
             data.approve = false
           }
-          if (data.step === "3.3" && !scopeIntent.test(userText)) {
+          if (data.step === "1.5" && !scopeIntent.test(userText)) {
             delete data.in_scope
             delete data.scope_all
           }
@@ -333,15 +333,15 @@ ${skill}` })
             }
           }
           const { action, step, answer, requirements = [], constraints = [], skip_constraints, scope_all, in_scope = [], approve, replace_requirements, replace_constraints } = data
-          if (!userApproved && (approve || (step === "3.3" && isApproval(answer || "")))) {
+          if (!userApproved && (approve || (step === "1.5" && isApproval(answer || "")))) {
             return { content: '{"error":"Wait for the user to explicitly approve the editable draft."}' }
           }
           if (action === "resume" && (answer || data.purpose)) {
             return { content: '{"error":"Use advance for a new answer. At 1.1 set answer to new or established and send the brief as purpose."}' }
           }
-          const scopeAnswer = step === "3.3" || (step === "4.1" && (scope_all || in_scope.length > 0))
-          const qualityAnswer = step === "3.2" || (step === "3.3" && (constraints.length > 0 || skip_constraints))
-          const requirementsStep = step === "3.1" || qualityAnswer || scopeAnswer
+          const scopeAnswer = step === "1.5" || (step === "2.1" && (scope_all || in_scope.length > 0))
+          const qualityAnswer = step === "1.4" || (step === "1.5" && (constraints.length > 0 || skip_constraints))
+          const requirementsStep = step === "1.3" || qualityAnswer || scopeAnswer
           if (action === "advance" && (!step || (!requirementsStep && typeof answer !== "string"))) {
             return { content: '{"error":"Advance requires the current step ID and, for intake, the user’s answer."}' }
           }
@@ -365,7 +365,7 @@ ${skill}` })
           const args = [script, action]
           if (action === "advance") {
             args.push("--step", step!)
-            if (step === "1.1" || step === "2.1") {
+            if (step === "1.1" || step === "1.2") {
               for (const field of Object.keys(briefFields) as (keyof typeof briefFields)[]) {
                 if (data[field]) args.push(`--${field}=${data[field]}`)
               }
@@ -399,7 +399,7 @@ ${skill}` })
             args.push("--", answer ?? "")
           }
 
-          const sourceBrief = action === "advance" && ((step === "1.1" && answer?.trim().toLowerCase() === "new") || step === "2.1")
+          const sourceBrief = action === "advance" && ((step === "1.1" && answer?.trim().toLowerCase() === "new") || step === "1.2")
             && (requirements.length || constraints.length) ? userText : ""
           if (sourceBrief) args.splice(2, 0, "--source-brief-stdin")
           let output: string
@@ -414,7 +414,7 @@ ${skill}` })
           }
 
           const result = JSON.parse(output)
-          if (result.draft_file && step === "3.3" && action === "advance" && !result.error && !userApproved) {
+          if (result.draft_file && step === "1.5" && action === "advance" && !result.error && !userApproved) {
             result.saved_draft = await readContext(draft)
           }
           if (result.draft_file) {
@@ -422,11 +422,11 @@ ${skill}` })
             output = JSON.stringify(result)
           }
           const stepFile = workflowSteps[result.step]
-          if (!result.draft_file && stepFile && (result.handoff_prompt || (result.step === "4.1" && result.status === "Active"))) {
+          if (!result.draft_file && stepFile && (result.handoff_prompt || (result.step === "2.1" && result.status === "Active"))) {
             result.step_instructions = await readContext(fileURLToPath(stepFile))
-            if (result.step === "3.3") {
+            if (result.step === "1.5") {
               result.saved_requirements = [await readContext(functional), await readContext(nonfunctional)]
-            } else if (result.step === "4.1") {
+            } else if (result.step === "2.1") {
               result.confirmed_scope = await readContext(scope)
               result.architecture_guidance = await readContext(architecture)
               delete result.next_action

@@ -1,0 +1,13 @@
+# 2.6 Build the roadmap
+
+## Inputs
+
+- **work**: [accepted scope](../../docs/scope-and-acceptance.md), draft design, [roadmap](../../docs/roadmap.md).
+
+## Process
+
+Plan setup first. Split the design into modules in dependency order. Write each module as `### [ ] 0.N M<N> <title> | depends: <ids or none>`. Group modules whose interactions are tested together under a `## Milestone <name>` heading. Features and tasks are added later in the loop ([3.2](../../3_development_loop/2_features/skills.md), [3.3](../../3_development_loop/3_tasks/skills.md)). Record the launch command and working directory. Load `architecture-planning` if needed.
+
+## Outputs
+
+Use `save_design` to save the full [Design Record](../../docs/design-record.md). Link it, the [roadmap](../../docs/roadmap.md) and the visual review files when applicable. Wait for `approve design`. After `approve_design`, mark approved module and component changes Planned in the [architecture graph](../../tooling/graph.md). Next: [2.7](../7_set_up_project/skills.md).

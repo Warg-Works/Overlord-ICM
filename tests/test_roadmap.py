@@ -1,0 +1,434 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+import roadmap  # noqa: E402
+from roadmap import GateError, Roadmap, RoadmapError, gate, is_red, position, verify  # noqa: E402
+
+SAMPLE = """# Roadmap
+
+Version: 0.2.3.4
+
+## Milestone A: Accounts
+### [x] 0.1 M1 Auth core | depends: none | gate: 4f2a9c1e0b7d
+- [x] 0.1.1 F Register user | gate: 9a8b
+  - [x] 0.1.1.1 T User entity + repository | test: tests/test_user.py | red: 1c2d green: 3e4f
+### [ ] 0.2 M2 Sessions | depends: 0.1
+- [ ] 0.2.1 F Sign in
+  - [ ] 0.2.1.1 T Password verify service | test: tests/test_pw.py
+## Backlog
+- [ ] F Password reset (target: M2) | added 2026-12-20 from feedback
+"""
+
+
+# SAMPLE with module 0.1 signed off, so position() lands in 0.2
+BASE = SAMPLE.replace("gate: 4f2a9c1e0b7d\n", "gate: 4f2a9c1e0b7d | signoff: ab\n")
+
+
+def signed(text):
+    return text.replace("### [ ] 0.2 M2 Sessions | depends: 0.1",
+                        "### [x] 0.2 M2 Sessions | depends: 0.1 | signoff: ab")
+
+
+class RoadmapTests(unittest.TestCase):
+    def test_parse_items_and_version(self):
+        rm = Roadmap.parse(SAMPLE)
+        self.assertEqual(rm.version, "0.2.3.4")
+        t = rm.items["0.1.1.1"]
+        self.assertEqual(t.kind, "task")
+        self.assertEqual(t.parent, "0.1.1")
+        self.assertEqual(t.fields["test"], "tests/test_user.py")
+        self.assertTrue(t.done)
+        self.assertEqual(rm.items["0.2"].fields["depends"], "0.1")
+        self.assertEqual([m.id for m in rm.modules()], ["0.1", "0.2"])
+        self.assertEqual([i.id for i in rm.descendants("0.2")], ["0.2.1", "0.2.1.1"])
+        self.assertEqual([i.id for i in rm.children("0.2")], ["0.2.1"])
+
+    def test_parse_rejects_duplicate_id(self):
+        with self.assertRaisesRegex(RoadmapError, r"line \d+"):
+            Roadmap.parse(SAMPLE + "### [ ] 0.2 again\n")
+
+    def test_parse_rejects_wrong_indent(self):
+        with self.assertRaisesRegex(RoadmapError, r"line \d+"):
+            Roadmap.parse(SAMPLE.replace("- [ ] 0.2.1 F", "### [ ] 0.2.1 F"))
+
+    def test_parse_rejects_orphan_task(self):
+        bad = SAMPLE.replace("- [ ] 0.2.1 F Sign in\n", "")
+        with self.assertRaisesRegex(RoadmapError, r"line \d+"):
+            Roadmap.parse(bad)
+
+    def test_parse_rejects_malformed_item_line(self):
+        for bad in ("- [ ] 0.2.2\n", "### [ ]0.3 M3 x\n", "  - [ ] 0.2.1.1.1 T x\n", "- [?] 0.2.2 F x\n"):
+            with self.assertRaisesRegex(RoadmapError, r"line 13"):
+                Roadmap.parse(SAMPLE.replace("## Backlog\n", "## Backlog\n" + bad))
+
+    def test_parse_rejects_misindented_and_star_items(self):
+        for bad in ("    - [ ] 0.2.2 F x\n", "* [ ] 0.2.2 F x\n", "  * [ ] 0.2.1.2 T x\n", "#### [ ] 0.3 M3 x\n"):
+            with self.assertRaisesRegex(RoadmapError, r"line 13"):
+                Roadmap.parse(SAMPLE.replace("## Backlog\n", "## Backlog\n" + bad))
+        Roadmap.parse(SAMPLE + "* [ ] F Idea without an id\n    - [ ] Note without an id\n")
+
+    def test_parse_rejects_bad_version_line(self):
+        with self.assertRaisesRegex(RoadmapError, r"line 3"):
+            Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4", "Version: 0.2.3"))
+
+    def test_render_rejects_version_change_without_version_line(self):
+        rm = Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4\n", ""))
+        self.assertEqual(rm.render(), SAMPLE.replace("Version: 0.2.3.4\n", ""))
+        rm.version = "0.2.1.1"
+        with self.assertRaises(RoadmapError):
+            rm.render()
+
+    def test_render_round_trip_preserves_unknown_lines(self):
+        rm = Roadmap.parse(SAMPLE)
+        self.assertEqual(rm.render(), SAMPLE)
+        rm.items["0.2.1.1"].fields["test"] = "t.py"
+        a, b = SAMPLE.split("\n"), rm.render().split("\n")
+        diff = [(x, y) for x, y in zip(a, b) if x != y]
+        self.assertEqual(len(a), len(b))
+        self.assertEqual(diff, [("  - [ ] 0.2.1.1 T Password verify service | test: tests/test_pw.py",
+                                 "  - [ ] 0.2.1.1 T Password verify service | test: t.py")])
+
+    def test_render_new_key_and_tick(self):
+        rm = Roadmap.parse(SAMPLE)
+        rm.items["0.2.1.1"].fields["red"] = "abc"
+        rm.items["0.2.1.1"].done = True
+        self.assertIn("  - [x] 0.2.1.1 T Password verify service | test: tests/test_pw.py | red: abc",
+                      rm.render())
+
+    def test_position_plans_module_without_tasks(self):
+        text = BASE.replace("  - [ ] 0.2.1.1 T Password verify service | test: tests/test_pw.py\n", "")
+        step, item, action = position(Roadmap.parse(text), [])
+        self.assertEqual((step, item), ("3.1", "0.2"))
+        self.assertIn("0.2", action)
+
+    def test_position_feature_without_tasks(self):
+        text = BASE.replace("  - [ ] 0.2.1.1 T Password verify service | test: tests/test_pw.py\n", "")
+        text = text.replace("## Backlog", "- [ ] 0.2.2 F Other\n  - [ ] 0.2.2.1 T x | test: a.py\n## Backlog")
+        rm = Roadmap.parse(text)
+        # 0.2.1 has no tasks but 0.2.2 does
+        step, item, _ = position(rm, [])
+        self.assertEqual((step, item), ("3.3", "0.2.1"))
+
+    def test_position_red_then_green(self):
+        rm = Roadmap.parse(BASE)
+        step, item, action = position(rm, [])
+        self.assertEqual((step, item), ("3.4", "0.2.1.1"))
+        self.assertIn("failing test", action)
+        red = {"id": "c1", "item": "0.2.1.1", "passed": False, "exit_code": 1,
+               "error": None, "files": {"tests/test_pw.py": "h"}}
+        step, item, action = position(rm, [red])
+        self.assertEqual(step, "3.4")
+        self.assertIn("pass", action)
+
+    def test_position_feature_then_module_then_user_check(self):
+        rm = Roadmap.parse(BASE)
+        rm.items["0.2.1.1"].done = True
+        self.assertEqual(position(rm, [])[:2], ("3.5", "0.2.1"))
+        rm.items["0.2.1"].done = True
+        self.assertEqual(position(rm, [])[:2], ("3.6", "0.2"))
+        rm.items["0.2"].done = True
+        rm.items["0.2"].fields["gate"] = "ff"
+        self.assertEqual(position(rm, [])[:2], ("3.7", "0.2"))
+
+    def test_position_all_signed_off(self):
+        self.assertEqual(position(Roadmap.parse(signed(BASE)), [])[:2], ("4.1", None))
+
+    def test_position_no_modules(self):
+        with self.assertRaises(RoadmapError):
+            position(Roadmap.parse("# Roadmap\n\nVersion: 0.0.0.0\n"), [])
+
+    def test_is_red(self):
+        c = {"item": "i", "passed": False, "exit_code": 1, "error": None, "files": {"t.py": "h"}}
+        self.assertTrue(is_red(c, "i", "t.py"))
+        self.assertFalse(is_red({**c, "error": "timeout"}, "i", "t.py"))
+        self.assertFalse(is_red({**c, "exit_code": None}, "i", "t.py"))
+        self.assertFalse(is_red(c, "i", "other.py"))
+        self.assertFalse(is_red({"passed": False, "exit_code": 1, "files": {"t.py": "h"}}, "i", "t.py"))
+
+
+TODAY = "2026-12-13"
+RED = {"id": "r1", "item": "0.2.1.1", "passed": False, "exit_code": 1, "error": None,
+       "files": {"tests/test_pw.py": "h"}}
+GREEN = {"id": "g1", "item": "0.2.1.1", "passed": True, "exit_code": 0, "error": None,
+         "files": {"tests/test_pw.py": "h2"}}
+FEAT = {"id": "f1", "item": "0.2.1", "passed": True, "exit_code": 0, "error": None,
+        "files": {"tests/test_pw.py": "h2"}}
+MOD = {"id": "m1", "item": "0.2", "passed": True, "exit_code": 0, "error": None,
+       "files": {"tests/test_pw.py": "h2"}}
+
+
+def gated_children(rm):
+    """Mark 0.2.1.1 and 0.2.1 as gated by RED/GREEN/FEAT."""
+    t, f = rm.items["0.2.1.1"], rm.items["0.2.1"]
+    t.done, f.done = True, True
+    t.fields.update(red="r1", green="g1")
+    f.fields["gate"] = "f1"
+    return rm
+
+
+class GateTests(unittest.TestCase):
+    def test_gate_task_red_then_green(self):
+        rm = Roadmap.parse(BASE.replace("Version: 0.2.3.4", "Version: 0.1.1.1"))
+        self.assertIs(gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY), GREEN)
+        t = rm.items["0.2.1.1"]
+        self.assertTrue(t.done)
+        self.assertEqual((t.fields["red"], t.fields["green"]), ("r1", "g1"))
+        self.assertEqual(rm.version, "0.2.1.1")
+
+    def test_gate_task_never_moves_version_back(self):
+        rm = Roadmap.parse(BASE)
+        gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+        self.assertEqual(rm.version, "0.2.3.4")
+
+    def test_gate_task_requires_red_before_green(self):
+        rm = Roadmap.parse(BASE)
+        with self.assertRaisesRegex(GateError, "failing"):
+            gate(rm, "0.2.1.1", [GREEN, RED], today=TODAY)
+        self.assertEqual(rm.render(), BASE)
+        self.assertFalse(rm.items["0.2.1.1"].done)
+
+    def test_gate_task_ignores_timeout_red(self):
+        rm = Roadmap.parse(BASE)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2.1.1", [{**RED, "error": "timeout", "exit_code": None}, GREEN], today=TODAY)
+
+    def test_gate_task_green_must_run_test_file(self):
+        rm = Roadmap.parse(BASE)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2.1.1", [RED, {**GREEN, "files": {"other.py": "h"}}], today=TODAY)
+
+    def test_gate_task_requires_test_field(self):
+        rm = Roadmap.parse(BASE.replace(" | test: tests/test_pw.py", ""))
+        with self.assertRaisesRegex(GateError, "test:"):
+            gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+
+    def test_gate_unknown_and_done_items(self):
+        rm = Roadmap.parse(BASE)
+        with self.assertRaises(GateError):
+            gate(rm, "0.9", [], today=TODAY)
+        with self.assertRaises(GateError):
+            gate(rm, "0.1.1.1", [], today=TODAY)
+
+    def test_gate_feature_requires_children(self):
+        rm = Roadmap.parse(BASE)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2.1", [RED, GREEN, FEAT], today=TODAY)
+
+    def test_gate_feature_after_child_green(self):
+        rm = Roadmap.parse(BASE)
+        gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2.1", [RED, FEAT, GREEN], today=TODAY)
+        self.assertIs(gate(rm, "0.2.1", [RED, GREEN, FEAT], today=TODAY), FEAT)
+        self.assertTrue(rm.items["0.2.1"].done)
+        self.assertEqual(rm.items["0.2.1"].fields["gate"], "f1")
+
+    def test_feature_and_module_gates_need_every_task_test(self):
+        rm = Roadmap.parse(BASE)
+        gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+        with self.assertRaisesRegex(GateError, "tests/test_pw.py"):
+            gate(rm, "0.2.1", [RED, GREEN, {**FEAT, "files": {"main.py": "h"}}], today=TODAY)
+        rm = gated_children(Roadmap.parse(BASE))
+        with self.assertRaisesRegex(GateError, "tests/test_pw.py"):
+            gate(rm, "0.2", [RED, GREEN, FEAT, {**MOD, "files": {}}], today=TODAY)
+        self.assertFalse(rm.items["0.2"].done)
+        self.assertEqual(len(verify(rm, [RED, GREEN, {**FEAT, "files": {}}], [rm.items["0.2.1"]])), 1)
+
+    def test_gate_module_requires_signed_off_dependency(self):
+        checks = [RED, GREEN, FEAT, MOD]
+        rm = gated_children(Roadmap.parse(SAMPLE))
+        with self.assertRaisesRegex(GateError, "0.1"):
+            gate(rm, "0.2", checks, today=TODAY)
+        rm = gated_children(Roadmap.parse(BASE))
+        self.assertIs(gate(rm, "0.2", checks, today=TODAY), MOD)
+        self.assertEqual(rm.items["0.2"].fields["gate"], "m1")
+
+    def test_gate_module_check_must_follow_feature_gate(self):
+        rm = gated_children(Roadmap.parse(BASE))
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [RED, GREEN, MOD, FEAT], today=TODAY)
+
+    def test_gate_refuses_signed_off_module_task(self):
+        rm = Roadmap.parse(signed(BASE))
+        with self.assertRaisesRegex(GateError, "Fix M"):
+            gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+
+    def test_signoff_requires_approval(self):
+        rm = gated_children(Roadmap.parse(BASE))
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [], today=TODAY, signoff=True, approved=True)  # not gated yet
+        gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
+        with self.assertRaisesRegex(GateError, "approve module"):
+            gate(rm, "0.2", [], today=TODAY, signoff=True)
+        self.assertNotIn("signoff", rm.items["0.2"].fields)
+        self.assertIsNone(gate(rm, "0.2", [], today=TODAY, signoff=True, approved=True))
+        self.assertEqual(rm.items["0.2"].fields["signoff"], TODAY)
+
+    def test_reopen_clears_gate_keeps_children(self):
+        rm = gated_children(Roadmap.parse(BASE))
+        gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
+        # nothing new: unticks only the module so its check can rerun (changed files at signoff)
+        self.assertIsNone(gate(rm, "0.2", [], today=TODAY, reopen=True))
+        self.assertFalse(rm.items["0.2"].done)
+        self.assertTrue(rm.items["0.2.1"].done)
+        gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
+        text = rm.render().replace("## Backlog", "- [ ] 0.2.2 F Fix login copy\n## Backlog")
+        rm = Roadmap.parse(text)
+        self.assertIsNone(gate(rm, "0.2", [], today=TODAY, reopen=True))
+        m = rm.items["0.2"]
+        self.assertFalse(m.done)
+        self.assertNotIn("gate", m.fields)
+        self.assertEqual(m.fields["depends"], "0.1")
+        self.assertTrue(rm.items["0.2.1"].done)
+        self.assertEqual(rm.items["0.2.1"].fields["gate"], "f1")
+        self.assertTrue(rm.items["0.2.1.1"].done)
+
+    def test_reopen_refuses_signed_off_module(self):
+        rm = Roadmap.parse(signed(BASE))
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [], today=TODAY, reopen=True)
+
+    def test_verify_catches_hand_tick(self):
+        text = ("Version: 0.0.0.0\n### [ ] 0.2 M2 A | depends: none\n- [ ] 0.2.1 F f\n"
+                "  - [x] 0.2.1.1 T t | test: tests/test_pw.py | red: aaaaaaaaaaaa | green: g1\n")
+        msgs = verify(Roadmap.parse(text), [RED, GREEN])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("0.2.1.1", msgs[0])
+        self.assertEqual(verify(Roadmap.parse(text.replace("aaaaaaaaaaaa", "r1")), [RED, GREEN]), [])
+        self.assertEqual(len(verify(Roadmap.parse(text.replace("aaaaaaaaaaaa", "r1")), [GREEN, RED])), 1)
+
+    def test_verify_catches_missing_gate(self):
+        msgs = verify(Roadmap.parse("### [x] 0.1 M1 A | depends: none\n"), [])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("0.1", msgs[0])
+
+    def test_verify_accepts_baseline(self):
+        text = ("Version: 0.0.0.0\n### [x] 0.1 M1 Existing | gate: baseline | signoff: baseline\n"
+                "### [ ] 0.2 M2 New | depends: 0.1\n- [x] 0.2.1 F f | gate: f1\n"
+                "  - [x] 0.2.1.1 T t | test: tests/test_pw.py | red: r1 | green: g1\n")
+        rm = Roadmap.parse(text)
+        self.assertEqual(verify(rm, [RED, GREEN, FEAT]), [])
+        self.assertIs(gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY), MOD)
+
+
+TASK2 = "  - [ ] 0.2.1.2 T Lockout | test: tests/test_lock.py\n"
+RED2 = {"id": "r2", "item": "0.2.1.2", "passed": False, "exit_code": 1, "error": None,
+        "files": {"tests/test_lock.py": "h"}}
+GREEN2 = {"id": "g2", "item": "0.2.1.2", "passed": True, "exit_code": 0, "error": None,
+          "files": {"tests/test_lock.py": "h"}}
+BOTH = {"tests/test_pw.py": "h2", "tests/test_lock.py": "h"}
+FEAT2 = {**FEAT, "id": "f2", "files": BOTH}
+MOD2 = {**MOD, "id": "m2", "files": BOTH}
+# hand-written module 0.2 with one feature and one task, used by the verify probes
+PROBE = ("Version: 0.0.0.0\n### [x] 0.1 M1 Old | gate: baseline | signoff: baseline\n"
+         "### [ ] 0.2 M2 New | depends: 0.1\n- [x] 0.2.1 F f | gate: {fgate}\n"
+         "  - [{tmark}] 0.2.1.1 T t | test: tests/test_pw.py{tfields}\n")
+TICKED = " | red: r1 | green: g1"
+
+
+class GateHoleTests(unittest.TestCase):
+    def test_reopen_first_then_new_task_reopens_feature(self):
+        rm = Roadmap.parse(BASE)
+        log = [RED, GREEN, FEAT, MOD]
+        for item in ("0.2.1.1", "0.2.1", "0.2"):
+            gate(rm, item, log, today=TODAY)
+        gate(rm, "0.2", [], today=TODAY, reopen=True)  # reopened before the fix task was added
+        rm = Roadmap.parse(rm.render().replace("## Backlog\n", TASK2 + "## Backlog\n"))
+        gate(rm, "0.2", [], today=TODAY, reopen=True)
+        self.assertFalse(rm.items["0.2.1"].done)
+        with self.assertRaisesRegex(GateError, "not gated"):  # all ticked but module ungated: nothing to reopen
+            gate(gated_children(Roadmap.parse(BASE)), "0.2", [], today=TODAY, reopen=True)
+
+    def test_reopen_unticks_feature_with_new_task(self):
+        rm = Roadmap.parse(BASE)
+        log = [RED, GREEN, FEAT, MOD]
+        gate(rm, "0.2.1.1", log, today=TODAY)
+        gate(rm, "0.2.1", log, today=TODAY)
+        gate(rm, "0.2", log, today=TODAY)
+        rm = Roadmap.parse(rm.render().replace("## Backlog\n", TASK2 + "## Backlog\n"))
+        gate(rm, "0.2", [], today=TODAY, reopen=True)
+        f = rm.items["0.2.1"]
+        self.assertFalse(f.done)
+        self.assertNotIn("gate", f.fields)
+        self.assertTrue(rm.items["0.2.1.1"].done)
+        log += [MOD2]
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", log, today=TODAY)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2.1", log + [FEAT2], today=TODAY)
+        log += [RED2, GREEN2]
+        gate(rm, "0.2.1.2", log, today=TODAY)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", log + [MOD2], today=TODAY)
+        log += [FEAT2]
+        self.assertIs(gate(rm, "0.2.1", log, today=TODAY), FEAT2)
+        log += [MOD2]
+        self.assertIs(gate(rm, "0.2", log, today=TODAY), MOD2)
+
+    def test_module_gate_and_signoff_need_every_descendant_done(self):
+        # hand state: module and feature ticked, a task under them is not
+        text = BASE.replace("- [ ] 0.2.1 F Sign in", "- [x] 0.2.1 F Sign in | gate: f1")
+        text = text.replace("  - [ ] 0.2.1.1 T Password verify service | test: tests/test_pw.py",
+                            "  - [x] 0.2.1.1 T Password verify service | test: tests/test_pw.py | red: r1 | green: g1\n"
+                            + TASK2.rstrip("\n"))
+        with self.assertRaisesRegex(GateError, "0.2.1.2"):
+            gate(Roadmap.parse(text), "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
+        done = Roadmap.parse(text.replace("### [ ] 0.2 M2 Sessions | depends: 0.1",
+                                          "### [x] 0.2 M2 Sessions | depends: 0.1 | gate: m1"))
+        with self.assertRaisesRegex(GateError, "0.2.1.2"):
+            gate(done, "0.2", [], today=TODAY, signoff=True, approved=True)
+        self.assertNotIn("signoff", done.items["0.2"].fields)
+
+    def test_baseline_only_on_signed_off_module(self):
+        text = PROBE.format(fgate="baseline", tmark=" ", tfields="")
+        rm = Roadmap.parse(text)
+        msgs = verify(rm, [])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("0.2.1", msgs[0])
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [MOD], today=TODAY)
+        # feature baseline with its task properly gated is still missing evidence
+        rm = Roadmap.parse(PROBE.format(fgate="baseline", tmark="x", tfields=TICKED))
+        self.assertEqual(len(verify(rm, [RED, GREEN])), 1)
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [RED, GREEN, MOD], today=TODAY)
+        # module baseline without signoff: baseline is not accepted
+        msgs = verify(Roadmap.parse("### [x] 0.1 M1 Old | gate: baseline\n"), [])
+        self.assertEqual(len(msgs), 1)
+
+    def test_verify_done_parent_needs_done_children(self):
+        rm = Roadmap.parse(PROBE.format(fgate="f1", tmark=" ", tfields=""))
+        msgs = verify(rm, [FEAT])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("0.2.1", msgs[0])
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [FEAT, MOD], today=TODAY)
+
+    def test_verify_parent_gate_after_child_evidence(self):
+        rm = Roadmap.parse(PROBE.format(fgate="f1", tmark="x", tfields=TICKED))
+        self.assertEqual(verify(rm, [RED, GREEN, FEAT]), [])
+        msgs = verify(rm, [FEAT, RED, GREEN])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("0.2.1", msgs[0])
+        with self.assertRaises(GateError):
+            gate(rm, "0.2", [FEAT, RED, GREEN, MOD], today=TODAY)
+        self.assertIs(gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY), MOD)
+
+    def test_verify_signoff_needs_done(self):
+        msgs = verify(Roadmap.parse("### [ ] 0.1 M1 Old | signoff: x\n"), [])
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("0.1", msgs[0])
+
+    def test_depends_needs_done_module(self):
+        text = PROBE.format(fgate="f1", tmark="x", tfields=TICKED).replace(
+            "### [x] 0.1 M1 Old | gate: baseline | signoff: baseline", "### [ ] 0.1 M1 Old | signoff: x")
+        rm = Roadmap.parse(text)
+        with self.assertRaisesRegex(GateError, "0.1"):
+            gate(rm, "0.2", [RED, GREEN, FEAT, MOD], today=TODAY)
+        self.assertFalse(rm.items["0.2"].done)
+
+
+if __name__ == "__main__":
+    unittest.main()

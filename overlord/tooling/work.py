@@ -16,12 +16,16 @@ from uuid import uuid4
 from intake import (
     BRIEF_FIELDS, INFO_PATH, _atomic_write, _complete_step, _complete_substeps,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
-    _section, _single_line,
+    _section,
 )
+import assignments
+import roadmap
+from roadmap import Roadmap, RoadmapError
 from ui_plan import PLAN, REVIEW_LINK, REVIEW_STAMP, review_digest, visual_interface
 
 
-DESIGN_REVIEW_STEP = "4.7"
+DESIGN_REVIEW_STEP = "2.6"
+SETUP_STEP = "2.7"
 CHECK_GATE = "<!-- overlord:require-checks -->"
 CHECK_EVIDENCE = r"^<!-- overlord-check (.+) -->$"
 CHECK_TIMEOUT = 25
@@ -30,57 +34,92 @@ STACK_PREFIX = "**Proposed stack:** "
 DESIGN_REVIEW = "Review overlord/docs/design-record.md. Request changes or reply 'approve design'."
 DESIGN_READ = (
     "Use the chosen or proposed stack. Write the user flows, architecture, and build plan "
-    "from confirmed scope. For a visual interface, finish the 4.6 plan and preview first. "
+    "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
     "propose_stack and stack_needs, then continue Design."
 )
+LOOP_FOLDERS = (
+    "1_finalize_module_plan", "2_features", "3_tasks", "4_build_task",
+    "5_validate_feature", "6_validate_module", "7_user_check",
+)
 STEPS = {
-    "4.7": ("4_design/7_implementation_plan", DESIGN_REVIEW),
-    "5.1": (
-        "5_implementation/1_set_up_project",
-        "Build the launch entry point. Pass a bounded startup check with overlord_check, kind startup, to start 5.2.",
+    "2.6": ("2_architecture_and_planning/6_roadmap", DESIGN_REVIEW),
+    "2.7": (
+        "2_architecture_and_planning/7_set_up_project",
+        "Build the launch entry point. Pass a bounded startup check with overlord_check, kind startup, to start Stage 3.",
     ),
-    "5.2": (
-        "5_implementation/2_build_in_pieces",
-        "Build the next complete flow. Run its behavior test with overlord_check, then checkpoint the slice with check_id.",
+    **{f"3.{n}": (f"3_development_loop/{name}", "") for n, name in enumerate(LOOP_FOLDERS, 1)},
+    "4.1": (
+        "4_finalization/1_full_test_suite",
+        "Read Stage 4. Run the full behavioral suite with overlord_check, then checkpoint testing with check_id.",
     ),
-    "6.1": (
-        "6_testing/1_run_checks",
-        "Read Step 6. Run the full behavioral suite with overlord_check, then checkpoint testing with check_id.",
-    ),
-    "6.2": (
-        "6_testing/2_fix_and_retest",
+    "4.2": (
+        "4_finalization/2_fix_and_retest",
         "Fix the failure, rerun the same command with overlord_check, then checkpoint testing.",
     ),
-    "7.1": (
-        "7_validation/1_walk_through_scenarios",
+    "4.3": (
+        "4_finalization/3_validate_against_scope",
         "Exercise the accepted user scenarios with overlord_check. Record each criterion and checkpoint validation with the current check_id.",
     ),
-    "8.1": (
-        "8_release_and_handoff/1_prepare_deliverable",
+    "5.1": (
+        "5_handoff_and_deployment/1_prepare_deliverable",
         "Verify the documented local run with overlord_check. Checkpoint handoff with its check_id, run instructions, and limits.",
     ),
 }
+# phase: (stage, next step on pass, doc, substeps completed on pass, completes stage)
 PHASES = {
-    "implementation": ("5", "6.1", None),
-    "testing": ("6", "7.1", "test-results.md"),
-    "validation": ("7", "8.1", "validation-results.md"),
-    "handoff": ("8", None, "handoff.md"),
+    "testing": ("4", "4.3", "test-results.md", ("4.1", "4.2"), False),
+    "validation": ("4", "5.1", "validation-results.md", ("4.3",), True),
+    "handoff": ("5", None, "handoff.md", ("5.1", "5.2", "5.3"), True),
 }
+FAILED_STEP = {"testing": "4.2", "validation": "4.3", "handoff": "5.1"}
 
 
-def _move(text, step, decision):
-    location, action = STEPS[step] if step else (None, "Workflow complete.")
+def _move(text, step, decision, action=None):
+    location, default = STEPS[step] if step else (None, "Workflow complete.")
     return _edit_section(text, "## Resume Cursor", _field_changes({
-        "Current step and substep": step or "8.3",
+        "Current step and substep": step or "5.3",
         "Step file": f"overlord/{location}/skills.md" if location else "",
         "Status": "Active" if step else "Complete",
         "Last confirmed decision": decision,
-        "Next action": action,
+        "Next action": action or default,
     }))
+
+
+def _roadmap(path):
+    doc = _project_doc(path, "roadmap.md")
+    return doc, Roadmap.parse(doc.read_text(encoding="utf-8"))
+
+
+def _current_module(rm, checks):
+    """ID of the module the loop is on, or "" once every module is signed off."""
+    return ".".join((roadmap.position(rm, checks)[1] or "").split(".")[:2])
+
+
+def _in_module(item, module):
+    return bool(module) and (item == module or item.startswith(module + "."))
+
+
+def _checks(path):
+    """Every check record in test-results.md that has an id, oldest first."""
+    text = _project_doc(path, "test-results.md").read_text(encoding="utf-8")
+    checks = []
+    for raw in re.findall(CHECK_EVIDENCE, text, re.M):
+        try:
+            entry = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict) and entry.get("id"):
+            checks.append(entry)
+    return checks
+
+
+def _phase(step):
+    # Testing (4.1/4.2) and validation (4.3) each need their own check evidence.
+    return step if step == "4.3" else step.split(".")[0]
 
 
 def _scope(path):
@@ -191,7 +230,7 @@ def _pending(text, path, *, include_context=False):
                 result["ui_plan_file"] = f"overlord/docs/{PLAN}"
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
-    elif step and step.startswith("4.") and result["status"] == "Active":
+    elif step and re.fullmatch(r"2\.[1-6]", step) and result["status"] == "Active":
         result["next_action"] = DESIGN_READ
         if include_context:
             result["project"] = _project_fields(text)
@@ -203,7 +242,7 @@ def _pending(text, path, *, include_context=False):
                     result["stack_defaults"] = _stack_defaults(path)
                     result["next_action"] = PROPOSE_STACK
             result["confirmed_scope"] = _scope(path)
-    elif step and step.startswith("5.") and result["status"] == "Active":
+    elif step == SETUP_STEP and result["status"] == "Active":
         stack = _project_fields(text)["stack"]
         if stack:
             result["confirmed_stack"] = stack
@@ -213,13 +252,17 @@ def _pending(text, path, *, include_context=False):
             scope_text = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
             accepted = scope_text.partition("## In Scope")[2].partition("## Deferred")[0]
             result["accepted_criteria"] = re.findall(r"^- ([A-Z]+-\d+: [^\n]+)", accepted, re.M)
-            log = text.partition("\n## Log\n")[2]
-            result["completed_slices"] = re.findall(r"^\*\*[^\n]+? · Step 5 Implementation · (.+?)\*\*$", log, re.M)
-    if step and step.split(".")[0] in {"5", "6", "7", "8"} and result["status"] == "Active":
+    if step and step.startswith("3.") and result["status"] == "Active":
+        # Inside Stage 3 the roadmap, not the saved cursor, says which loop step applies.
+        rm = _roadmap(path)[1]
+        step, item, action = roadmap.position(rm, _checks(path))
+        result.update(step=step, step_file=f"overlord/{STEPS[step][0]}/skills.md",
+                      next_action=action, item=item, version=rm.version)
+    if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
         if include_context:
-            if step.startswith("7.") and _requires_checks(text):
+            if step == "4.3" and _requires_checks(text):
                 try:
                     result["accepted_scope"] = _scope(path)
                 except (FileNotFoundError, ValueError):
@@ -234,16 +277,17 @@ def _pending(text, path, *, include_context=False):
                 }
                 if not latest["passed"]:
                     result["latest_check"]["output"] = latest.get("output_tail", "")
-                    result["next_action"] = "Fix the latest failure, then rerun latest_check with overlord_check."
-            elif step[0] in "678":
-                prior = _latest_check(path, str(int(step[0]) - 1))
+                    if step[0] != "3":  # a red check is expected in the loop; position() already says what's next
+                        result["next_action"] = "Fix the latest failure, then rerun latest_check with overlord_check."
+            elif step[0] in "45":
+                prior = _latest_check(path, {"4": "3", "4.3": "4.1", "5": "4.3"}[_phase(step)])
                 if prior and prior["passed"] and prior["kind"] == "behavior":
                     result["suggested_check"] = {
                         "command": prior["command"], "cwd": prior["cwd"], "kind": prior["kind"],
                         "files": list(prior["files"]), "timeout_seconds": prior.get("timeout_seconds", CHECK_TIMEOUT),
                     }
     result.pop("question", None)
-    return result
+    return assignments.attach(result, path)
 
 
 def _files(path, values):
@@ -365,12 +409,21 @@ def _check_target(command, root, directory, files):
     raise ValueError("Run an existing workspace check script and include its path in files.")
 
 
-def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHECK_TIMEOUT):
+def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHECK_TIMEOUT, item=None):
     step = saved["step"]
-    if not step or step.split(".")[0] not in {"5", "6", "7", "8"}:
-        raise ValueError("Run checks during Implementation, Testing, Validation, or Handoff.")
+    if not step or not (step == SETUP_STEP or step[0] in "345"):
+        raise ValueError("Run checks during project setup (2.7) or Stages 3 to 5.")
     if kind not in {"startup", "behavior"} or not command or not all(command):
         raise ValueError("Give command as argv and kind as startup or behavior.")
+    if item and step[0] != "3":
+        raise ValueError("Pass --id only during the development loop (Stage 3).")
+    if step[0] == "3":
+        rm = _roadmap(path)[1]
+        module = _current_module(rm, _checks(path))
+        if not item or item not in rm.items or not _in_module(item, module):
+            raise ValueError(f"Pass --id with a roadmap item of module {module}.")
+        if kind != "behavior":
+            raise ValueError("Use kind behavior for development loop checks.")
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 300:
         raise ValueError("Choose a check timeout between 1 and 300 seconds.")
     if not files:
@@ -380,7 +433,7 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
     _check_target(command, root, directory, files)
     before = _hash_files(root, files)
     exit_code = None
-    detail = ""
+    detail = error = ""
     with tempfile.TemporaryFile() as output:
         try:
             process = subprocess.run(
@@ -389,9 +442,9 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
             )
             exit_code = process.returncode
         except subprocess.TimeoutExpired:
-            detail = f"Check timed out after {timeout_seconds} seconds."
-        except OSError as error:
-            detail = str(error)
+            detail, error = f"Check timed out after {timeout_seconds} seconds.", "timeout"
+        except OSError as failure:
+            detail, error = str(failure), "oserror"
         size = output.tell()
         output.seek(0)
         if size <= 3500:
@@ -402,7 +455,7 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
             captured = head + b"\n... output omitted ...\n" + output.read()
         tail = captured.decode("utf-8", errors="replace").strip()
     if before != _hash_files(root, files):
-        detail = "Checked files changed during execution. Rerun with stable source and test files."
+        detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
     passed = exit_code == 0 and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in output_text if char in "\n\t" or char.isprintable())
@@ -413,6 +466,7 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
         "id": uuid4().hex[:12], "step": step, "kind": kind, "exit_code": exit_code,
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
         "files": before, "output_tail": excerpt, "timeout_seconds": timeout_seconds,
+        "item": item, "error": error or None,
     }
     test_doc = _project_doc(path, "test-results.md")
     formatted = shlex.join(command)
@@ -427,22 +481,30 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
         # Indentation keeps tool output literal and outside the evidence marker format.
         note += "\n\n" + "\n".join(f"    {line}" for line in excerpt.splitlines())
     _atomic_write(test_doc, _record(test_doc.read_text(encoding="utf-8"), note))
-    if passed and kind == "startup" and step == "5.1" and _requires_checks(text):
-        # This check already holds the setup paths, exit status, and hashes.
-        note = f"Startup passed from `{evidence['cwd']}` with `{formatted}`.\n\nCheck: {evidence['id']}"
-        updated, _ = _checkpoint(text, path, "implementation", note, files, None, slice_name="Setup", final=False)
+    if passed and kind == "startup" and step == SETUP_STEP:
+        # The project is set up: version 0.0.0.0, and the roadmap picks the first loop step.
+        doc, rm = _roadmap(path)
+        rm.version = "0.0.0.0"
+        loop_step, _, action = roadmap.position(rm, _checks(path))
+        _atomic_write(doc, rm.render())
+        text = _complete_substeps(_complete_step(text, 2), *(f"2.{i}" for i in range(1, 8)))
+        updated = _move(text, loop_step, f"Startup check {evidence['id']} passed; project set up.", action)
         _atomic_write(path, updated)
         return {**_pending(updated, path, include_context=True), "check_id": evidence["id"], "passed": True,
                 "exit_code": exit_code, "cwd": evidence["cwd"], "command": command, "output": output_text}
-    if passed and kind == "startup" and step.startswith("5."):
-        next_action = "Run a behavior check next, or checkpoint this setup slice with final:false."
-    elif passed and kind == "startup" and step.split(".")[0] in {"6", "7"}:
-        next_action = "Run a behavior check before completing this phase."
-    elif passed:
-        next_action = f"Use check_id {evidence['id']} in the checkpoint for the current work."
+    if step[0] == "3":
+        # Move the whole cursor so resume and step guidance follow the roadmap, not just Next action.
+        loop_step, _, next_action = roadmap.position(_roadmap(path)[1], _checks(path))
+        updated = _move(text, loop_step, f"Check {evidence['id']} {status.lower()} for {item}.", next_action)
+        saved = _pending(updated, path)
     else:
-        next_action = "Read the first failure and its enclosing block. Repair the complete block, then rerun this check."
-    updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
+        if passed and kind == "startup" and step[0] == "4":
+            next_action = "Run a behavior check before completing this phase."
+        elif passed:
+            next_action = f"Use check_id {evidence['id']} in the checkpoint for the current work."
+        else:
+            next_action = "Read the first failure and its enclosing block. Repair the complete block, then rerun this check."
+        updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
     _atomic_write(path, updated)
     return {
         **saved, "check_id": evidence["id"], "passed": passed, "exit_code": exit_code,
@@ -452,20 +514,12 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
 
 
 def _latest_check(path, step, *, exact=False):
-    text = _project_doc(path, "test-results.md").read_text(encoding="utf-8")
-    phase = step.split(".")[0]
-    for raw in reversed(re.findall(CHECK_EVIDENCE, text, re.M)):
-        try:
-            entry = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(entry, dict):
-            continue
+    for entry in reversed(_checks(path)):
         check_step = entry.get("step")
         if exact and check_step != step:
             continue
         fields = {"id", "command", "cwd", "exit_code", "kind", "passed", "files"}
-        if isinstance(check_step, str) and check_step.split(".")[0] == phase and fields <= entry.keys():
+        if isinstance(check_step, str) and _phase(check_step) == _phase(step) and fields <= entry.keys():
             return entry
     return None
 
@@ -493,7 +547,7 @@ def _verified_check(path, check_id, step, covered_files, *, behavior, passed=Tru
 def _handoff_details(path, note, evidence):
     command = shlex.join(evidence["command"])
     note += f"\n\nVerified from `{evidence['cwd']}` with `{command}`."
-    setup = _latest_check(path, "5.1", exact=True)
+    setup = _latest_check(path, SETUP_STEP, exact=True)
     if not (setup and setup["kind"] == "startup" and setup["passed"] is True
             and setup["exit_code"] == 0 and isinstance(setup["files"], dict)):
         return note
@@ -529,47 +583,35 @@ def _reviewed_criteria(path, markdown, check_id):
         raise ValueError("Give the observed result for each accepted criterion. Still missing:\n" + "\n".join(missing))
 
 
-def _checkpoint(text, path, phase, markdown, files, outcome, *, slice_name="", final=True):
-    number, next_step, filename = PHASES[phase]
-    if phase == "implementation" and not files:
-        raise ValueError("List the project files built during implementation.")
-    if phase == "implementation" and not final:
-        if not slice_name.strip():
-            raise ValueError("Give the implementation slice a short name.")
-        text = _complete_substeps(text, "5.1")
-        next_step = "5.2"
-        message = "Implementation slice recorded."
-    elif phase in {"testing", "validation"} and outcome not in {"passed", "failed"}:
+def _checkpoint(text, path, phase, markdown, files, outcome):
+    number, next_step, filename, substeps, completes = PHASES[phase]
+    records = []
+    if phase != "handoff" and outcome not in {"passed", "failed"}:
         raise ValueError("Give the real check outcome as passed or failed.")
-    elif phase in {"testing", "validation", "handoff"} and outcome == "failed":
-        next_step = {"testing": "6.2", "validation": "7.1", "handoff": "8.1"}[phase]
+    if outcome == "failed":
+        next_step = FAILED_STEP[phase]
         message = f"{phase.capitalize()} needs fixes; details recorded."
     else:
-        completed = tuple(f"{number}.{index}" for index in range(1, 4))
-        text = _complete_substeps(_complete_step(text, number), *completed)
+        text = _complete_substeps(_complete_step(text, number) if completes else text, *substeps)
         message = f"{phase.capitalize()} recorded."
+        if phase == "handoff":
+            doc, rm = _roadmap(path)
+            # From module IDs (first part = MASTER), not Version:, so a retried handoff can't bump twice.
+            rm.version = f"{max((int(m.id.partition('.')[0]) for m in rm.modules()), default=0) + 1}.0.0.0"
+            records.append((doc, rm.render()))
 
     if files:
         markdown += "\n\nFiles: " + ", ".join(files)
-    if filename:
-        doc = _project_doc(path, filename)
-        heading = f"## {date.today()}" + (f" — {outcome.capitalize()}" if outcome else "")
-        record = (doc, _record(doc.read_text(encoding="utf-8"), heading + "\n\n" + markdown))
-    else:
-        # Quote model-authored notes so they cannot alter the cursor's headings.
-        quoted = "\n".join(f"> {line}".rstrip() for line in markdown.splitlines())
-        heading = "Step 5 Implementation"
-        if slice_name.strip():
-            heading += " · " + _single_line(slice_name)
-        text = _record(text, f"**{date.today()} · {heading}**\n\n{quoted}")
-        record = None
-    return _move(text, next_step, message), record
+    doc = _project_doc(path, filename)
+    heading = f"## {date.today()}" + (f" — {outcome.capitalize()}" if outcome else "")
+    records.insert(0, (doc, _record(doc.read_text(encoding="utf-8"), heading + "\n\n" + markdown)))
+    return _move(text, next_step, message), records
 
 
 def work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
-    slice_name="", final=True, timeout_seconds=CHECK_TIMEOUT, pin_evidence=False,
+    timeout_seconds=CHECK_TIMEOUT, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -590,12 +632,12 @@ def work(
             return refused("An active workflow is required.")
         if action == "check":
             try:
-                return _run_check(text, path, saved, command, cwd, _files(path, files), kind, timeout_seconds)
+                return _run_check(text, path, saved, command, cwd, _files(path, files), kind, timeout_seconds, item)
             except (OSError, ValueError) as error:
                 return refused(str(error))
 
         if action == "propose_stack":
-            if not step or not re.fullmatch(r"4\.[1-7]", step) or saved.get("design_file"):
+            if not step or not re.fullmatch(r"2\.[1-6]", step) or saved.get("design_file"):
                 return refused("Propose a stack during Design before saving it for review.")
             _scope(path)
             confirmed = _project_fields(text)["stack"]
@@ -613,7 +655,7 @@ def work(
             return {**saved, "proposed_stack": proposed}
 
         if action == "save_design":
-            if not step or not re.fullmatch(r"4\.[1-7]", step):
+            if not step or not re.fullmatch(r"2\.[1-6]", step):
                 return refused("Save design only during the design step.")
             _scope(path)
             doc = _design(path)
@@ -646,7 +688,7 @@ def work(
                 body += f"\n\n<!-- overlord:ui-review {stamp} -->"
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
-            record = doc, _design_text(body, proposed)
+            records = [(doc, _design_text(body, proposed))]
         elif action == "approve_design":
             if step != DESIGN_REVIEW_STEP or saved["next_action"] != DESIGN_REVIEW:
                 return refused("Save the design before seeking approval.")
@@ -669,19 +711,23 @@ def work(
                 if not stamp or stamp[1] != current or REVIEW_LINK not in body:
                     return refused("The UI/UX review files changed. Save the design again and ask for fresh approval.")
             _scope(path)
+            try:
+                if not _roadmap(path)[1].modules():
+                    raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
+            except (OSError, ValueError) as error:
+                return refused(str(error))
             if proposed and not _project_fields(text)["stack"]:
                 text = _edit_section(text, "### Project Info", _field_changes({
                     "Tech Stack": proposed,
                 }))
-            text = _complete_substeps(_complete_step(text, 4), *(f"4.{i}" for i in range(1, 8)))
             start, end = _section(text, "## Resume Cursor")
             if _read_field(text[start:end], "Session type") == "New Project":
                 text = _record(text, CHECK_GATE)
-            updated, record = _move(text, "5.1", "User approved the design and plan."), None
+            updated, records = _move(text, SETUP_STEP, "User approved the design and plan."), []
         elif action == "checkpoint":
             if phase not in PHASES:
-                return refused("Choose implementation, testing, validation, or handoff.")
-            if not step or step.split(".")[0] != PHASES[phase][0]:
+                return refused("Choose testing, validation, or handoff.")
+            if not step or step[0] != PHASES[phase][0] or (phase == "validation") != (step == "4.3"):
                 return refused("Checkpoint the current phase before moving on.")
             if not markdown.strip():
                 return refused("Pass the phase evidence as markdown.")
@@ -691,12 +737,10 @@ def work(
                 if pin_evidence or _requires_checks(text):
                     if phase == "handoff" and outcome not in {"passed", "failed"}:
                         raise ValueError("Give the handoff outcome as passed or failed.")
-                    passed = phase == "implementation" or outcome == "passed"
+                    passed = outcome == "passed"
                     if passed or pin_evidence:
-                        needs_behavior = phase in {"testing", "validation"} or (phase == "implementation" and final)
-                        evidence = _verified_check(path, check_id, step, covered, behavior=passed and needs_behavior, passed=passed)
-                        if phase == "implementation" and not final and f"> Check: {check_id}" in text.splitlines():
-                            return {**saved, "already_recorded": True}
+                        evidence = _verified_check(path, check_id, step, covered,
+                                                   behavior=passed and phase != "handoff", passed=passed)
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)
                 note = markdown.strip().replace("<!-- overlord-check ", "&lt;!-- overlord-check ")
@@ -704,24 +748,57 @@ def work(
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
-                updated, record = _checkpoint(
-                    text, path, phase, note, covered, outcome, slice_name=slice_name, final=final,
-                )
+                updated, records = _checkpoint(text, path, phase, note, covered, outcome)
             except (OSError, ValueError) as error:
                 return refused(str(error))
+        elif action == "gate":
+            try:
+                doc, rm = _roadmap(path)
+                checks = _checks(path)
+                if verify:
+                    return {**saved, "problems": roadmap.verify(rm, checks)}
+                if not step.startswith("3."):
+                    return refused("Gate roadmap items during the development loop (Stage 3).")
+                if not item:
+                    return refused("Pass --id with a roadmap item.")
+                module = _current_module(rm, checks)
+                if item in rm.items and not _in_module(item, module):
+                    return refused(f"{item} is outside the current module {module or '(all signed off)'}.")
+                if signoff and item in rm.items:
+                    bad = roadmap.verify(rm, checks, [rm.items[item]] + rm.descendants(item))
+                    if bad:
+                        return refused(f"{item} refused, {bad[0]}")
+                    module_check = next((c for c in checks if c["id"] == rm.items[item].fields.get("gate")), None)
+                    hashes = (module_check or {}).get("files") or {}
+                    if _hash_files(path.parent.parent.parent, _files(path, hashes)) != hashes:
+                        return refused("Checked files changed. Rerun the module check before signoff.")
+                green = roadmap.gate(rm, item, checks, today=str(date.today()),
+                                     signoff=signoff, approved=approved, reopen=reopen)
+                hashes = (green or {}).get("files") or {}
+                if green and _hash_files(path.parent.parent.parent, _files(path, hashes)) != hashes:
+                    return refused("Checked files changed. Rerun the check before gating.")
+                next_step, _, next_action = roadmap.position(rm, checks)
+                if next_step == "4.1":  # the last module was signed off
+                    text, next_action = _complete_step(text, 3), None
+                verb = "Signed off" if signoff else "Reopened" if reopen else "Gated"
+                updated, records = _move(text, next_step, f"{verb} {item}.", next_action), [(doc, rm.render())]
+            except (OSError, ValueError) as error:  # GateError and RoadmapError are ValueErrors
+                return refused(str(error))
         else:
-            return refused("Choose resume, propose_stack, save_design, approve_design, check, or checkpoint.")
+            return refused("Choose resume, propose_stack, save_design, approve_design, check, checkpoint, or gate.")
 
         # Record evidence before moving the cursor. Each update can be safely retried.
-        if record:
+        for record in records:
             _atomic_write(*record)
         _atomic_write(path, updated)
-        return _pending(updated, path, include_context=action in {"save_design", "approve_design"})
+        result = _pending(updated, path, include_context=action in {"save_design", "approve_design"})
+        return {**result, "version": rm.version} if action == "gate" else result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("resume", "propose_stack", "save_design", "approve_design", "check", "checkpoint"))
+    parser.add_argument("action", choices=(
+        "resume", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate"))
     parser.add_argument("--markdown", default="")
     parser.add_argument(
         "--stack-need", action="append", default=[],
@@ -737,15 +814,18 @@ def main():
     parser.add_argument("--timeout", type=int, default=CHECK_TIMEOUT, help="Check runtime in seconds, up to 300.")
     parser.add_argument("--check-id")
     parser.add_argument("--pin-evidence", action="store_true", help="Require current check evidence matching the checkpoint outcome.")
-    parser.add_argument("--slice", default="")
-    parser.add_argument("--partial", action="store_true", help="Checkpoint a slice and stay in Implementation.")
+    parser.add_argument("--id", help="Roadmap item ID for check and gate.")
+    parser.add_argument("--signoff", action="store_true", help="With gate: sign off a gated module (needs --approved).")
+    parser.add_argument("--reopen", action="store_true", help="With gate: reopen a gated module after feedback.")
+    parser.add_argument("--verify", action="store_true", help="With gate: report ticked items whose evidence fails.")
     args = parser.parse_args()
     try:
         result = work(
             args.action, markdown=args.markdown, stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,
-            slice_name=args.slice, final=not args.partial, timeout_seconds=args.timeout, pin_evidence=args.pin_evidence,
+            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence,
+            item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
         )
     except (OSError, ValueError) as error:
         result = {"status": "Blocked", "error": str(error)}

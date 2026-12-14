@@ -13,29 +13,26 @@ const info = resolve(dirname(script), "info.md")
 const defaults = resolve(dirname(script), "stack-defaults.json")
 const design = "design-record.md"
 const scope = "scope-and-acceptance.md"
-const architecture = "overlord/4_design/2_high_level_architecture/skills.md"
+const architecture = "overlord/2_architecture_and_planning/2_high_level_architecture/skills.md"
 const phaseDocs = {
   testing: "test-results.md",
   validation: "validation-results.md",
   handoff: "handoff.md",
 } as const
 
-const phases: Record<string, "implementation" | keyof typeof phaseDocs> = {
-  "5": "implementation", "6": "testing", "7": "validation", "8": "handoff",
+// Checkpoint phases: 4.1/4.2 test, 4.3 validates, Stage 5 hands off. Stages 2 and 3 have none.
+function phaseOf(step: unknown): keyof typeof phaseDocs | undefined {
+  const text = String(step)
+  return text === "4.3" ? "validation" : text.startsWith("4.") ? "testing" : text.startsWith("5.") ? "handoff" : undefined
 }
 
-const afterCheck: Record<string, string[]> = {
-  "5": ["5_implementation/3_record_work"],
-  "6": ["6_testing/3_record_results"],
-  "7": ["7_validation/2_review_against_scope", "7_validation/3_decide_readiness"],
-  "8": ["8_release_and_handoff/2_verify_target_environment", "8_release_and_handoff/3_hand_over"],
-}
+const afterHandoffCheck = ["overlord/5_handoff_and_deployment/2_verify_target_environment/skills.md", "overlord/5_handoff_and_deployment/3_hand_over/skills.md"]
 
 interface WorkInput {
-  action: "resume" | "propose_stack" | "save_design" | "approve_design" | "check" | "checkpoint"
+  action: "resume" | "propose_stack" | "save_design" | "approve_design" | "check" | "checkpoint" | "gate"
   markdown?: string
   stack_needs?: string[]
-  phase?: "implementation" | keyof typeof phaseDocs
+  phase?: keyof typeof phaseDocs
   files?: string[]
   outcome?: "passed" | "failed"
   command?: string[]
@@ -43,12 +40,16 @@ interface WorkInput {
   timeout_seconds?: number
   kind?: "startup" | "behavior"
   check_id?: string
-  slice?: string
-  final?: boolean
   pin_evidence?: boolean
+  id?: string
+  signoff?: boolean
+  reopen?: boolean
+  verify?: boolean
+  approved?: boolean
 }
 
 const designApproval = /^approve (?:the )?design[.!]?$/i
+const moduleApproval = /^approve module(?: \d+(?:\.\d+)*)?[.!]?$/i
 
 function commandResource(command: string[]) {
   return command.map((arg) => /^[a-zA-Z0-9_./:=@+,%\-]+$/.test(arg)
@@ -104,26 +105,27 @@ export default Plugin.define({
         delete request.tools.overlord_ui_preview
         return
       }
-      if (!/^4\./.test(String(state.step)) || state.status !== "Active") delete request.tools.overlord_ui_preview
-      const phase = phases[String(state.step).split(".")[0]]
-      if (!phase || state.status !== "Active") {
+      if (!/^2\.[1-6]$/.test(String(state.step)) || state.status !== "Active") delete request.tools.overlord_ui_preview
+      const phase = phaseOf(state.step)
+      const loop = String(state.step).startsWith("3.")
+      const setup = state.step === "2.7"
+      if (!(phase || loop || setup) || state.status !== "Active") {
         delete request.tools.overlord_file
         delete request.tools.overlord_checkpoint
         return
       }
-      const setup = state.step === "5.1"
-      const needsBehavior = state.step === "5.2" && !/\bcheck_id [0-9a-f]{12}\b/.test(state.next_action || "") &&
-        /^<!-- overlord:require-checks -->$/m.test(await readFile(info, "utf8"))
-      const canCheckpoint = !setup && !needsBehavior
+      // Stage 3 gates roadmap items instead of checkpointing.
+      const canCheckpoint = !!phase
       if (!canCheckpoint) delete request.tools.overlord_checkpoint
       if (!tool) return
 
-      const { stack_needs, ...properties } = tool.input.properties as Record<string, object>
+      // Some providers reject an empty enum, so phase exists only while a phase is active.
+      const { stack_needs, phase: _phase, ...properties } = tool.input.properties as Record<string, object>
       request.tools = { ...request.tools, overlord_work: {
-        description: canCheckpoint ? "Read the saved step or checkpoint verified work." : "Resume the active implementation step.",
+        description: canCheckpoint ? "Read the saved step or checkpoint verified work." : loop ? "Read the saved step or gate roadmap items." : "Resume the active step.",
         input: { ...tool.input, properties: { ...properties,
-          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint"] : ["resume"] },
-          phase: { type: "string", enum: [phase], description: "Use on checkpoint." },
+          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint"] : loop ? ["resume", "gate"] : ["resume"] },
+          ...(phase ? { phase: { type: "string", enum: [phase], description: "Use on checkpoint." } } : {}),
           markdown: { type: "string", description: "Completed work and evidence. For handoff, include run instructions." },
         } },
       } }
@@ -143,15 +145,21 @@ export default Plugin.define({
           const criteria = inScope.split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
           if (criteria.length) guidance += "\nAccepted criteria\n" + criteria.join("\n")
         }
-        const evidence = canCheckpoint ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result." : "Checkpointing requires a passing check."
-        request.system.push({ type: "text", text: `Saved Overlord step ${state.step} (${phase}). Use the saved project. On resume, call overlord_work resume. ${evidence}\n${guidance}` })
+        const evidence = canCheckpoint ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result."
+          : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
+        const a = state.assigned
+        // In Stage 3 the saved cursor can lag the roadmap; there only overlord_work resume says who owns the step.
+        const who = " You are opencode." + (a?.error ? ` assignments.md: ${a.error}` : "") + (loop ? " Check assigned in overlord_work resume."
+          : a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : "")
+        request.system.push({ type: "text", text: `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}.${who} Use the saved project. On resume, call overlord_work resume. ${evidence}\n${guidance}` })
       }
     })
     await ctx.tool.transform((tools) => {
       const execute: NonNullable<Parameters<typeof tools.add>[0]["execute"]> = async (input, context) => {
         const {
           action, markdown, stack_needs = [], phase, files = [], outcome,
-          command = [], cwd = ".", kind = "behavior", timeout_seconds = 25, check_id, slice, final, pin_evidence,
+          command = [], cwd = ".", kind = "behavior", timeout_seconds = 25, check_id, pin_evidence,
+          id, signoff, reopen, verify, approved: gateApproved,
         } = input as WorkInput
         if (action === "check" && (!command.length || !files.length)) {
           return fail("A new check requires command and files.",
@@ -167,6 +175,14 @@ export default Plugin.define({
           }
           if (action === "save_design" && approved) {
             return fail("Call approve_design to accept the saved design. Changing it needs another review.")
+          }
+        }
+        if (action === "gate" && signoff) {
+          const history = await ctx.session.context({ sessionID: context.sessionID })
+          const messages = Array.isArray(history) ? history : history.data
+          const user = messages?.findLast((message) => message.type === "user")
+          if (!(user?.type === "user" && moduleApproval.test(user.text.trim())) || gateApproved !== true) {
+            return fail("Module signoff needs the user's explicit 'approve module' reply.", "Ask the user to review the module and reply `approve module`.")
           }
         }
 
@@ -186,7 +202,7 @@ export default Plugin.define({
         await assert("read", info)
         if (action !== "resume" && action !== "propose_stack") await assert("edit", info)
         const args = [script, action]
-        if (action !== "checkpoint" && action !== "check") {
+        if (action !== "checkpoint" && action !== "check" && action !== "gate") {
           await assertDoc(scope)
           await assertDoc(design, action === "save_design" || action === "propose_stack")
         }
@@ -200,6 +216,14 @@ export default Plugin.define({
             if (stat?.isFile() && !stat.isSymbolicLink()) await assertDoc(artifact)
           }
         }
+        if (action === "gate") {
+          await assertDoc("roadmap.md", !verify)
+          if (id) args.push("--id=" + id)
+          if (signoff) args.push("--signoff", "--approved")
+          if (reopen) args.push("--reopen")
+          if (verify) args.push("--verify")
+        }
+        if (action === "check" && id) args.push("--id=" + id)
         if (action === "approve_design") args.push("--approved")
         if (markdown) args.push("--markdown=" + markdown)
         if (action === "resume" || action === "save_design" || action === "propose_stack") {
@@ -210,13 +234,11 @@ export default Plugin.define({
         }
         if (action === "checkpoint" && phase) {
           args.push("--phase=" + phase)
-          if (phase !== "implementation") await assertDoc(phaseDocs[phase], true)
+          await assertDoc(phaseDocs[phase], true)
           if (phase !== "testing") await assertDoc(phaseDocs.testing)
           if (outcome) args.push("--outcome=" + outcome)
           if (check_id) args.push("--check-id=" + check_id)
           if (pin_evidence) args.push("--pin-evidence")
-          if (slice) args.push("--slice=" + slice)
-          if (final === false) args.push("--partial")
         }
         if (action === "check" || action === "checkpoint") {
           const workspace = await realpath(root)
@@ -270,7 +292,7 @@ export default Plugin.define({
         }
         if (result.error && (action === "save_design" || action === "approve_design")) {
           if (result.error.includes("ui-ux-plan.md")) {
-            return fail(result.error, "Save the 4.6 UI plan with its required sections and preview link, then retry save_design.")
+            return fail(result.error, "Save the 2.5 UI plan with its required sections and preview link, then retry save_design.")
           }
           if (/ui-ux-preview(?:-narrow)?\.png/.test(result.error)) {
             return fail(result.error, "Render the local mockup with overlord_ui_preview using its HTML path, or capture the native prototype. Inspect the PNG before retrying save_design.")
@@ -284,14 +306,14 @@ export default Plugin.define({
         }
         if (result.status === "Active" && !result.draft_file && !result.design_file && result.next_action) {
           result.agent_instruction = "Act before replying. " + result.next_action
-          if (result.confirmed_stack && result.step?.startsWith("5.")) result.agent_instruction += " Use confirmed_stack for implementation."
+          if (result.confirmed_stack && /^(?:2\.7|3\.)/.test(result.step)) result.agent_instruction += " Use confirmed_stack for implementation."
           delete result.next_action
-          if (/^[4-8]\./.test(result.step) && result.step_file) {
+          if (/^[2-5]\./.test(result.step) && result.step_file) {
             let skills = [result.step_file]
-            if (action === "check" && result.passed && (kind === "behavior" || result.step.startsWith("8."))) {
-              skills = afterCheck[result.step[0]].map(folder => "overlord/" + folder + "/skills.md")
-            } else if (action === "check" && result.passed === false && result.step.startsWith("6.")) {
-              skills = ["overlord/6_testing/2_fix_and_retest/skills.md"]
+            if (action === "check" && result.passed && result.step.startsWith("5.")) {
+              skills = afterHandoffCheck
+            } else if (action === "check" && result.passed === false && /^4\.[12]$/.test(result.step)) {
+              skills = ["overlord/4_finalization/2_fix_and_retest/skills.md"]
             }
             const workflow = await realpath(resolve(root, "overlord"))
             const guidance = []
@@ -304,10 +326,10 @@ export default Plugin.define({
             result.step_instructions = guidance.join("\n")
           }
         }
-        if (result.step === "3.3" && result.draft_file) {
+        if (result.step === "1.5" && result.draft_file) {
           result.next_tool = {
             name: "overlord_intake",
-            input: { action: "advance", step: "3.3", answer: "approve", requirements: [], constraints: [], approve: true },
+            input: { action: "advance", step: "1.5", answer: "approve", requirements: [], constraints: [], approve: true },
           }
           result.next_action = "If the user just approved requirements, call this tool. Otherwise wait for their draft review."
         }
@@ -316,7 +338,7 @@ export default Plugin.define({
 
       tools.add({
         name: "overlord_ui_preview",
-        description: "Render a local HTML mockup to an actual Chromium screenshot for Step 4.6. Pass its project-relative path. The reviewer should inspect the resulting image.",
+        description: "Render a local HTML mockup to an actual Chromium screenshot for Step 2.5. Pass its project-relative path. The reviewer should inspect the resulting image.",
         options: { codemode: false },
         input: {
           type: "object",
@@ -347,8 +369,8 @@ export default Plugin.define({
           })
           await permit("read", [info, source])
           const cursor = await readFile(info, "utf8")
-          if (!/^- Current step and substep: 4\./m.test(cursor) || !/^- Status: Active$/m.test(cursor)) {
-            return fail("Capture a design preview while Step 4 is active.")
+          if (!/^- Current step and substep: 2\.[1-6]$/m.test(cursor) || !/^- Status: Active$/m.test(cursor)) {
+            return fail("Capture a design preview while Step 2 design is active.")
           }
           const args = ["-B", previewScript, `--width=${width ?? (narrow ? 400 : 1280)}`, `--height=${height}`, ...(narrow ? ["--narrow"] : []), "--", path]
           await permit("edit", [output])
@@ -365,17 +387,17 @@ export default Plugin.define({
 
       tools.add({
         name: "overlord_work",
-        description: "Steps 4–8 only, after overlord_intake confirms requirements. Save or approve design, or checkpoint completed work.",
+        description: "Steps 2.1 onward, after overlord_intake confirms requirements. Save or approve design, gate roadmap items in the development loop, or checkpoint finalization work.",
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             action: {
               type: "string",
-              enum: ["resume", "propose_stack", "save_design", "approve_design", "checkpoint"],
-              description: "Resume reads the cursor. Propose_stack saves defaults without moving Design. Save_design records design for review. Approve_design requires the user's actual 'approve design' reply. Checkpoint records checked work.",
+              enum: ["resume", "propose_stack", "save_design", "approve_design", "checkpoint", "gate"],
+              description: "Resume reads the cursor. Propose_stack saves defaults without moving Design. Save_design records design for review. Approve_design requires the user's actual 'approve design' reply. Checkpoint records checked work in Stages 4 and 5. Gate ticks or signs off a roadmap item in Stage 3 (id required).",
             },
-            phase: { type: "string", enum: ["implementation", "testing", "validation", "handoff"], description: "Required for checkpoint. Use the current phase." },
+            phase: { type: "string", enum: ["testing", "validation", "handoff"], description: "Required for checkpoint. Use the current phase." },
             markdown: { type: "string", description: "For save_design, full design and plan. For checkpoint, concrete completed work and evidence. For handoff, include how to run and use the deliverable." },
             stack_needs: {
               type: "array",
@@ -385,12 +407,15 @@ export default Plugin.define({
             files: {
               type: "array",
               items: { type: "string" },
-              description: "Workspace-relative project files changed during implementation.",
+              description: "Workspace-relative project files changed during the work.",
             },
             outcome: { type: "string", enum: ["passed", "failed"], description: "Actual result for testing, validation, and handoff checkpoints." },
             check_id: { type: "string", description: "Passing ID returned by overlord_check." },
-            slice: { type: "string", description: "Short name of the implementation slice delivered." },
-            final: { type: "boolean", description: "Set false for an implementation slice to stay in Step 5. Omit or set true only after all implementation is ready." },
+            id: { type: "string", description: "Roadmap item ID for gate." },
+            signoff: { type: "boolean", description: "Gate only: sign off a gated module. Needs approved:true and the user's 'approve module' reply." },
+            reopen: { type: "boolean", description: "Gate only: reopen a gated module after user feedback." },
+            verify: { type: "boolean", description: "Gate only: report ticked items whose evidence fails." },
+            approved: { type: "boolean", description: "Gate signoff only: true after the user replied 'approve module'." },
           },
           required: ["action"],
           additionalProperties: false,
@@ -400,38 +425,31 @@ export default Plugin.define({
 
       tools.add({
         name: "overlord_checkpoint",
-        description: "Record a checked result at the saved step. Use after overlord_check. A summary is enough for a partial implementation slice.",
+        description: "Record a checked result at the saved step. Use after overlord_check in Stages 4 and 5.",
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             summary: { type: "string", minLength: 1, description: "What the check verified or why it failed." },
-            slice: { type: "string", description: "Optional implementation slice name." },
-            finish_implementation: { type: "boolean", default: false, description: "True only after the full suite verifies all implementation." },
             check_id: { type: "string", description: "Omit normally. Supply an ID only when explicitly comparing it to a particular receipt." },
           },
           required: ["summary"], additionalProperties: false,
         },
         execute: async (input, context) => {
-          const { summary, slice, finish_implementation, check_id } = input as {
-            summary: string; slice?: string; finish_implementation?: boolean; check_id?: string
-          }
+          const { summary, check_id } = input as { summary: string; check_id?: string }
           const error = (message: string) => ({ content: JSON.stringify({ error: message }) })
           if (context.agent !== "overlord" || !summary?.trim()) return error("Overlord needs a checkpoint summary.")
           const saved = await execute({ action: "resume" }, context)
           if (typeof saved.content !== "string") return error("Could not read the current step.")
           const state = JSON.parse(saved.content)
-          const phase = phases[String(state.step).split(".")[0]]
-          if (!phase || state.status !== "Active") return error("Checkpoint an active step from Implementation through Handoff.")
+          const phase = phaseOf(state.step)
+          if (!phase || state.status !== "Active") return error("Checkpoint an active step from Testing through Handoff.")
           const check = state.latest_check
           if (!check) return error("Run overlord_check in this phase first.")
           if (check_id !== undefined && check_id !== check.check_id) return error("The checkpoint was not saved. Read the latest receipt and retry overlord_checkpoint with just its summary.")
-          if (phase === "implementation" && !check.passed) return error("Fix the failed implementation check, then rerun it.")
           return execute({
             action: "checkpoint", phase, markdown: summary, files: check.files, check_id: check.check_id,
             outcome: check.passed ? "passed" : "failed", pin_evidence: true,
-            slice: phase === "implementation" ? slice?.trim() || summary.trim().split(/\r?\n/)[0].slice(0, 80) : undefined,
-            final: phase === "implementation" ? finish_implementation === true : undefined,
           }, context)
         },
       })
@@ -459,6 +477,7 @@ export default Plugin.define({
             cwd: { type: "string", description: "Workspace-relative working directory. Defaults to the root." },
             timeout_seconds: { type: "integer", minimum: 1, maximum: 300, description: "Allow more time for a full suite or browser check. Defaults to 25." },
             kind: { type: "string", enum: ["startup", "behavior"], description: "Use startup for launch/import checks. Defaults to behavior." },
+            id: { type: "string", description: "Roadmap item ID. Required for checks in the development loop (Stage 3)." },
           },
           additionalProperties: false,
         },
@@ -468,7 +487,7 @@ export default Plugin.define({
           const saved = await execute({ action: "resume" }, context)
           const state = typeof saved.content === "string" ? JSON.parse(saved.content) : {}
           const candidate = input.repeat === true ? state.latest_check ?? state.suggested_check
-            : state.step === "5.1" && state.verification_required ? await startupCheck(context.sessionID) : undefined
+            : state.step === "2.7" && state.verification_required ? await startupCheck(context.sessionID) : undefined
           if (state.status !== "Active" || !candidate) {
             return { content: JSON.stringify({ error: "No saved check to repeat. Supply command and files." }) }
           }
@@ -482,7 +501,7 @@ export default Plugin.define({
               return { content: JSON.stringify({ error: "Saved check differs in " + key + ". Use repeat:true alone or omit repeat to run changed settings." }) }
             }
           }
-          return execute({ action: "check", ...settings }, context)
+          return execute({ action: "check", ...settings, id: input.id ?? (String(state.step).startsWith("3.") ? state.item : undefined) }, context)
         },
       })
     })

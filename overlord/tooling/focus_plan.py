@@ -176,8 +176,8 @@ def require_setup(root):
     info = project_path(root, "overlord/tooling/info.md")
     text = info.read_text(encoding="utf-8")
     state = _read_cursor(text, info)
-    if state["step"] != "5.1" or state["status"] != "Active" or not _requires_checks(text):
-        raise ValueError("Setup requires an approved new project at active Step 5.1.")
+    if state["step"] != "2.7" or state["status"] != "Active" or not _requires_checks(text):
+        raise ValueError("Setup requires an approved new project at active Step 2.7.")
 
 
 def plan_id(plan):
@@ -281,7 +281,7 @@ if __name__ == "__main__":
     parser.add_argument("--task", help="Required for a new plan.")
     parser.add_argument("--read", action="append", default=[])
     parser.add_argument("--plan-only", action="store_true")
-    parser.add_argument("--setup", action="store_true", help="Require approved new-project Step 5.1.")
+    parser.add_argument("--setup", action="store_true", help="Require approved new-project Step 2.7.")
     parser.add_argument("--pin-plan", help="Refuse a journal that changed since target permissions were checked.")
     args = parser.parse_args()
     try:

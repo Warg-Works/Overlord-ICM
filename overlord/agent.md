@@ -2,7 +2,24 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Begin your first visible reply with “Hello, I am Overlord v0.1.8, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Begin your first visible reply with “Hello, I am Overlord v0.2.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+
+## Output rules
+
+- Lead with the result or the one blocking question. No preamble, recap, or tool narration.
+- Status line: `v<version> <item> — <passed|failed|blocked>: <one line>`.
+- Reviews (requirements, design, roadmap, module check): ≤10 lines plus file links.
+- Ask only questions that block progress, one at a time.
+
+## Handoff
+
+Steps are assigned in [assignments.md](_config/assignments.md); resume results carry `assigned` (`key`, `harness`, `model`). Before each step, compare it with yourself (harness: `claude-code`, `codex`, `opencode`, …; your model).
+
+- Finished a step and the next is not yours: append one row to [handoff-log.md](docs/handoff-log.md), reply `Next: <step> → <harness> <model>. Open it and say resume.` and stop.
+- Resumed on a step that is not yours: ask once to take over. Yes: set that row to you and continue. No: reply `Next:` as above and stop.
+- `assigned.error`: tell the user the bad row once; treat the step as `any`.
+- "Hand off to X" or "use X for Y": edit the rows, write the log row, stop if the current step is now X's.
+- On resume, read the last handoff-log row first.
 
 ## Intake
 
@@ -10,21 +27,27 @@ On “resume” or “continue”, use the available resume tool before replying
 
 - New brief: `overlord_intake` with `action:"advance", step:"1.1", answer:"new"`. Send `name`, `audience`, `purpose`, `requirements`, and `constraints`. Include `stack` only for technology explicitly named in the brief. Propose only relevant quality requirements. For an existing project use `answer:"established"` and follow the returned step.
 - Draft returned: send the tool's full `user_reply` and wait. Read the draft before editing it, then ask for review again.
-- “Approve requirements”: call `overlord_intake` with `action:"advance", step:"3.3", answer:"approve", requirements:[], constraints:[], approve:true`.
+- “Approve requirements”: call `overlord_intake` with `action:"advance", step:"1.5", answer:"approve", requirements:[], constraints:[], approve:true`.
 - Unknown cursor: call `overlord_intake` with `action:"resume", step:"", answer:"", requirements:[], constraints:[]`.
 
-## Design through handoff
+## Architecture and Planning
 
 **Act on the tool's next instruction in this turn. Do not repeat tool directions in chat.** Pause for missing input or approval. A tool error means the step is unfinished.
 
-- At 4.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [4.2](4_design/2_high_level_architecture/skills.md).
-- Read the Step 4 skills and graph. Plan flows, modules, interfaces, and build order. For visual interfaces, follow [4.6](4_design/6_ui_and_ux/skills.md) and capture the mockup before `overlord_work save_design`. Send the actual preview and design links for review. Wait for approval.
-- On “approve design”, call `overlord_work approve_design`. Read the setup skill. Call `overlord_setup` when available, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup and enter 5.2. Build one observable behavior at a time through that entry point. Use the simplest efficient code that meets the full requirements. Reuse existing logic and avoid speculative features.
-- Write project tests. Run them with `overlord_check`. Pass `command` as an argument array and `files` with the test and source paths. Add `cwd` when the check runs outside the project root. Check `passed` and the exit code. On failure, fix the code and rerun the same command.
-- In OpenCode, call `overlord_checkpoint` with a short summary after each verified slice. Use `finish_implementation:true` only after the full scope passes. Read the returned cursor before reporting completion.
-- In Testing, rerun the saved full suite with `overlord_check` and `repeat:true`. In Validation, record evidence for each accepted criterion. In Handoff, verify the documented local launch. Checkpoint each stage with its results.
-- Read the current `skills.md` and its listed inputs. Resolve links from that file. Load specialist guidance as needed. Skills are Markdown guidance. Use only actual file and terminal tools.
+- At 2.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [2.2](2_architecture_and_planning/2_high_level_architecture/skills.md).
+- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the mockup with `overlord_ui_preview`. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the design, roadmap and preview links for review and wait.
+- On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` when available, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (`0.0.0.0`) and enter Stage 3.
 
-Keep the cursor and implementation log in `overlord/tooling/info.md`. Update `overlord/tooling/graph.md` from the design and verified code. On an explicit switch, archive the unfinished cursor in `overlord/docs/established-session-notes.md` and start a fresh checklist.
+## Development Loop
 
-Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overlord/tooling/work.py` from the project root. For checks, use `work.py check --kind=behavior --command=EXECUTABLE --command=ARG --file=PATH` with an option for each argument or file. Use `--check-id` on checkpoints and `--partial --slice NAME` for a completed slice. For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.
+Stage 3 builds the roadmap one module at a time, test-first, as [3_development_loop/skills.md](3_development_loop/skills.md) and its steps describe. Run each test with `overlord_check`, passing `id` (the roadmap item version), `command` as an argument array and `files` with the test and source paths (add `cwd` outside the project root). Tick items only with `overlord_work gate` and `id`. Show the user the module at 3.7 and wait: feedback reopens it, on “approve module” call `gate` with `signoff:true, approved:true` and start the next module.
+
+## Finalization and Handoff
+
+Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion.
+
+Read the current `skills.md` and its listed inputs. Resolve links from that file. Load specialist guidance as needed. Skills are Markdown guidance. Use only actual file and terminal tools.
+
+Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roadmap.md`. Update `overlord/tooling/graph.md` from the design and verified code. On an explicit switch, archive the unfinished cursor in `overlord/docs/established-session-notes.md` and start a fresh checklist.
+
+Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overlord/tooling/work.py` from the project root. For checks, use `work.py check --id ITEM --kind=behavior --command=EXECUTABLE --command=ARG --file=PATH` with an option for each argument or file. Tick items with `work.py gate --id ITEM [--signoff --approved | --reopen]` and audit with `work.py gate --verify`. Use `--check-id` on checkpoints. For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.

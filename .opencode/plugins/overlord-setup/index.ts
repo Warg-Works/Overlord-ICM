@@ -33,7 +33,7 @@ async function local(name: string) {
 
 function active(profile: string) {
   const cursor = profile.split(/^## Resume Cursor\s*$/m)[1]?.split(/^#{1,6} /m)[0] || ""
-  return /^- Current step and substep: 5\.1\s*$/m.test(cursor) && /^- Status: Active\s*$/m.test(cursor) &&
+  return /^- Current step and substep: 2\.7\s*$/m.test(cursor) && /^- Status: Active\s*$/m.test(cursor) &&
     /^- Session type: New Project\s*$/m.test(cursor) && /^<!-- overlord:require-checks -->\s*$/m.test(profile)
 }
 
@@ -56,7 +56,7 @@ export default Plugin.define({
           const actions = messages.slice(index + 1).flatMap(m =>
             m.type === "assistant" && m.agent === "overlord" ? m.content.filter(p => p.type === "tool") : [])
           if (actions.every(p => p.name === "overlord_work" && ["approve_design", "resume"].includes(String(p.state.input?.action)))) {
-            const skill = await local("overlord/5_implementation/1_set_up_project/skills.md")
+            const skill = await local("overlord/2_architecture_and_planning/7_set_up_project/skills.md")
             await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [skill] })
             request.tools = { overlord_setup: request.tools.overlord_setup }
             request.system.push({ type: "text", text: (await readFile(skill, "utf8")) +
@@ -69,19 +69,19 @@ export default Plugin.define({
     })
     await ctx.tool.transform(tools => tools.add({
       name: "overlord_setup",
-      description: "Build the approved Step 5.1 entry point, manifest, launch notes and startup test with your local model. Then run the returned startup check.",
+      description: "Build the approved Step 2.7 entry point, manifest, launch notes and startup test with your local model. Then run the returned startup check.",
       options: { codemode: false },
       input: { type: "object", properties: {}, additionalProperties: false },
       execute: async (_input, context) => {
         const model = selected.get(context.sessionID)
-        if (context.agent !== "overlord" || !model) return { content: "Setup requires Overlord using the active Ollama model at approved new-project Step 5.1." }
+        if (context.agent !== "overlord" || !model) return { content: "Setup requires Overlord using the active Ollama model at approved new-project Step 2.7." }
         const permit = (action: "read" | "edit", path: string) => ctx.permission.assert({
           sessionID: context.sessionID, agent: context.agent, source: { type: "tool", messageID: context.messageID, id: context.id },
           action, resources: [path], save: [path],
         })
         const profile = await local(info)
         await permit("read", profile)
-        if (!active(await readFile(profile, "utf8"))) return { content: "Setup requires an approved new project at active Step 5.1." }
+        if (!active(await readFile(profile, "utf8"))) return { content: "Setup requires an approved new project at active Step 2.7." }
         for (const name of references) await permit("read", await local(name))
         const record = await local(journal)
         await permit("read", record)

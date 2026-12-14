@@ -1,0 +1,14 @@
+# 3.6 Validate module
+
+## Inputs
+
+- **ref**: [principles.md](../../_config/principles.md), [accepted scope](../../docs/scope-and-acceptance.md).
+- **work**: the module's ticked features, [roadmap](../../docs/roadmap.md).
+
+## Process
+
+Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. Update the [architecture graph](../../tooling/graph.md) if boundaries or interfaces changed. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
+
+## Outputs
+
+Ticked module and results in [Test Results](../../docs/test-results.md). Next: [3.7](../7_user_check/skills.md).
