@@ -12,7 +12,7 @@ PREVIEW = "ui-ux-preview.png"
 NARROW_PREVIEW = "ui-ux-preview-narrow.png"
 REVIEW_LINK = f"[UI/UX plan]({PLAN})"
 SECTIONS = ("User journeys", "Screens and states", "Visual system", "Accessibility", "Acceptance")
-UI_STACK = re.compile(r"\b(?:React|Vue|Svelte|Angular|Electron|Tauri|Flutter|SwiftUI|WinUI|WPF|GTK|Qt|Tkinter|Jetpack Compose|Three\.js|3JS)\b", re.I)
+UI_STACK = re.compile(r"\b(?:React|Vue|Svelte|Angular|Electron|Tauri|Flutter|SwiftUI|WinUI|WPF|GTK|Qt|Tkinter|Jetpack Compose|Three\.js|3JS|egui|RmlUi|iced|Slint|Dear ImGui)\b", re.I)
 REVIEW_STAMP = re.compile(r"^<!-- overlord:ui-review ([0-9a-f]{64}) -->$", re.M)
 
 

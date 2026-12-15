@@ -24,6 +24,7 @@ Project profile, resume cursor, and implementation log.
 - Audience:
 - Project Purpose:
 - Tech Stack:
+- Reference documents:
 
 ## Resume Cursor
 
@@ -74,6 +75,8 @@ Use Active, Blocked, or Complete. Record one next action and the workspace-relat
 - [Handoff](../docs/handoff.md)
 - [Roadmap](../docs/roadmap.md)
 - [Feedback](../docs/feedback.md)
+- Check logs, one per module: `overlord/docs/checks/<module id>.md`
+- Scope and results of earlier releases: `overlord/docs/releases/v<MASTER>/`
 
 ## Log Format
 Date | Step | Files or modules | Change and reason | Checks | References

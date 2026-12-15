@@ -430,5 +430,137 @@ class GateHoleTests(unittest.TestCase):
         self.assertFalse(rm.items["0.2"].done)
 
 
+EVAL = BASE.replace("T Password verify service | test: tests/test_pw.py",
+                    "E Compare hashers | report: docs/decisions/hash.md")
+RAN = {"id": "e1", "item": "0.2.1.1", "passed": True, "exit_code": 0, "error": None,
+       "files": {"docs/decisions/hash.md": "h", "bench.py": "h"}}
+
+
+class EvaluationTests(unittest.TestCase):
+    def test_parse_rejects_test_and_report_together(self):
+        with self.assertRaisesRegex(RoadmapError, r"line 11.*report"):
+            Roadmap.parse(BASE.replace("test: tests/test_pw.py", "test: tests/test_pw.py | report: d.md"))
+
+    def test_gate_needs_passing_check_that_tracked_the_report(self):
+        for checks in ([], [{**RAN, "passed": False, "exit_code": 1}], [{**RAN, "files": {"bench.py": "h"}}]):
+            rm = Roadmap.parse(EVAL)
+            with self.assertRaisesRegex(GateError, "docs/decisions/hash.md"):
+                gate(rm, "0.2.1.1", checks, today=TODAY, approved=True)
+            self.assertEqual(rm.render(), EVAL)
+
+    def test_gate_needs_approval(self):
+        rm = Roadmap.parse(EVAL)
+        with self.assertRaisesRegex(GateError, "approv"):
+            gate(rm, "0.2.1.1", [RAN], today=TODAY)
+        self.assertEqual(rm.render(), EVAL)
+
+    def test_gate_ticks_without_red(self):
+        rm = Roadmap.parse(EVAL.replace("Version: 0.2.3.4", "Version: 0.1.1.1"))
+        self.assertIs(gate(rm, "0.2.1.1", [RAN], today=TODAY, approved=True), RAN)
+        t = rm.items["0.2.1.1"]
+        self.assertEqual((t.done, t.fields["green"], t.fields["decided"]), (True, "e1", TODAY))
+        self.assertNotIn("red", t.fields)
+        self.assertEqual(rm.version, "0.2.1.1")
+        self.assertEqual(verify(rm, [RAN], [t]), [])
+        self.assertIn("| green: e1 | decided: 2026-12-13", rm.render())
+
+    def test_verify_catches_hand_ticked_evaluation(self):
+        rm = Roadmap.parse(EVAL.replace("- [ ] 0.2.1.1 E", "- [x] 0.2.1.1 E"))
+        self.assertTrue(any(m.startswith("0.2.1.1: decision evidence") for m in verify(rm, [RAN])))
+
+    def test_feature_gate_does_not_ask_for_the_report(self):
+        rm = Roadmap.parse(EVAL)
+        gate(rm, "0.2.1.1", [RAN], today=TODAY, approved=True)
+        feat = {**FEAT, "files": {"bench.py": "h"}}
+        self.assertIs(gate(rm, "0.2.1", [RAN, feat], today=TODAY), feat)
+
+    def test_position_runs_then_asks_for_approval(self):
+        rm = Roadmap.parse(EVAL)
+        step, item, action = position(rm, [])
+        self.assertEqual((step, item), ("3.4", "0.2.1.1"))
+        self.assertIn("Run the comparison", action)
+        self.assertIn("approve decision 0.2.1.1", position(rm, [RAN])[2])
+
+
+PLAT = BASE.replace("M2 Sessions | depends: 0.1", "M2 Sessions | depends: 0.1 | platforms: win32, linux")
+WIN, LINUX = {**MOD, "id": "mw", "platform": "win32"}, {**MOD, "id": "ml", "platform": "linux"}
+
+
+class PlatformTests(unittest.TestCase):
+    def test_module_gate_needs_every_platform(self):
+        rm = gated_children(Roadmap.parse(PLAT))
+        with self.assertRaisesRegex(GateError, "on linux"):
+            gate(rm, "0.2", [RED, GREEN, FEAT, WIN], today=TODAY)
+        self.assertFalse(rm.items["0.2"].done)
+        self.assertIn("on linux", position(rm, [RED, GREEN, FEAT, WIN])[2])
+        self.assertEqual(position(rm, [RED, GREEN, FEAT, WIN, LINUX])[2], "Gate module 0.2.")
+
+    def test_module_gate_records_each_platform(self):
+        rm = gated_children(Roadmap.parse(PLAT))
+        checks = [RED, GREEN, FEAT, LINUX, WIN]
+        self.assertIs(gate(rm, "0.2", checks, today=TODAY), WIN)
+        f = rm.items["0.2"].fields
+        self.assertEqual((f["gate"], f["gate-linux"]), ("mw", "ml"))
+        self.assertEqual(verify(rm, checks, [rm.items["0.2"]]), [])
+        self.assertIn("| gate: mw | gate-linux: ml", rm.render())
+
+    def test_platform_check_must_follow_feature_gate(self):
+        rm = gated_children(Roadmap.parse(PLAT))
+        with self.assertRaisesRegex(GateError, "on linux"):
+            gate(rm, "0.2", [RED, GREEN, LINUX, FEAT, WIN], today=TODAY)
+
+    def test_verify_catches_missing_platform_evidence(self):
+        rm = gated_children(Roadmap.parse(PLAT))
+        gate(rm, "0.2", [RED, GREEN, FEAT, LINUX, WIN], today=TODAY)
+        del rm.items["0.2"].fields["gate-linux"]
+        self.assertEqual(verify(rm, [RED, GREEN, FEAT, LINUX, WIN], [rm.items["0.2"]]),
+                         ["0.2: gate evidence for linux missing or does not match the check log"])
+
+    def test_reopen_clears_every_platform_gate(self):
+        text = PLAT.replace("## Backlog", "  - [ ] 0.2.1.2 T More | test: t2.py\n## Backlog")
+        rm = Roadmap.parse(text)
+        for item, fields in (("0.2.1.1", {"red": "r1", "green": "g1"}), ("0.2.1", {"gate": "f1"}),
+                             ("0.2", {"gate": "mw", "gate-linux": "ml"})):
+            rm.items[item].done = True
+            rm.items[item].fields.update(fields)
+        gate(rm, "0.2", [], today=TODAY, reopen=True)
+        self.assertEqual(rm.items["0.2"].fields, {"depends": "0.1", "platforms": "win32, linux"})
+        self.assertNotIn("gate", rm.items["0.2.1"].fields)
+
+    def test_module_without_platforms_accepts_any_platform(self):
+        rm = gated_children(Roadmap.parse(BASE))
+        self.assertIs(gate(rm, "0.2", [RED, GREEN, FEAT, LINUX], today=TODAY), LINUX)
+
+
+class SliceTests(unittest.TestCase):
+    def test_slice_keeps_modules_and_only_the_current_items(self):
+        text = rm_text = Roadmap.parse(BASE).slice("0.2")
+        self.assertIn("### [x] 0.1 M1 Auth core", text)
+        self.assertNotIn("0.1.1 F Register user", text)
+        self.assertIn("  - [ ] 0.2.1.1 T Password verify service", text)
+        self.assertIn("## Milestone A: Accounts", text)
+        self.assertIn("- [ ] F Password reset", text)
+        self.assertTrue(rm_text.startswith("Version: 0.2.3.4"))
+
+    def test_slice_of_a_large_roadmap_stays_small(self):
+        lines = ["# Roadmap", "", "Version: 0.0.0.0", ""]
+        for m in range(1, 41):
+            lines.append(f"### [ ] 0.{m} M{m} Module | depends: none")
+            for f in range(1, 6):
+                lines.append(f"- [ ] 0.{m}.{f} F Feature")
+                lines += [f"  - [ ] 0.{m}.{f}.{t} T Task | test: tests/t{m}_{f}.rs" for t in range(1, 6)]
+        rm = Roadmap.parse("\n".join(lines + ["## Backlog", ""]))
+        self.assertEqual(len([i for i in rm.items.values() if i.kind == "task"]), 1000)
+        self.assertLess(len(rm.slice("0.7").split("\n")), 100)
+
+    def test_tasks_in_one_feature_may_share_a_test_file(self):
+        text = BASE.replace("## Backlog", "  - [ ] 0.2.1.2 T Second | test: tests/test_pw.py\n## Backlog")
+        rm = Roadmap.parse(text)
+        second = [{**RED, "id": "r2", "item": "0.2.1.2"}, {**GREEN, "id": "g2", "item": "0.2.1.2"}]
+        gate(rm, "0.2.1.1", [RED, GREEN], today=TODAY)
+        gate(rm, "0.2.1.2", [RED, GREEN] + second, today=TODAY)
+        self.assertIs(gate(rm, "0.2.1", [RED, GREEN] + second + [FEAT], today=TODAY), FEAT)
+
+
 if __name__ == "__main__":
     unittest.main()

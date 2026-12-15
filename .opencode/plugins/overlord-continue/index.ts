@@ -8,6 +8,25 @@ import { promisify } from "node:util"
 import { Plugin } from "@opencode/plugin"
 
 const run = promisify(execFile)
+// On Windows `python3` can be the Store stub (exit 9009), so use the first name that reports Python 3.
+let interpreter: Promise<string[]> | undefined
+const python = (args: string[], options: Record<string, unknown> & { input?: string } = {}) => {
+  const { input, ...rest } = options
+  interpreter ??= (async () => {
+    for (const names of [["python3"], ["python"], ["py", "-3"]]) {
+      try {
+        const version = await run(names[0], [...names.slice(1), "--version"], { timeout: 5000 })
+        if (/Python 3\./.test(String(version.stdout) + String(version.stderr))) return names
+      } catch { /* try the next name */ }
+    }
+    return ["python3"]
+  })()
+  return interpreter.then((names) => {
+    const job = run(names[0], [...names.slice(1), ...args], rest)
+    if (input !== undefined) job.child.stdin?.end(input)
+    return job
+  })
+}
 const file = (path: string) => fileURLToPath(new URL("../../../overlord/" + path, import.meta.url))
 const info = file("tooling/info.md")
 const finish = /^(?:please )?(?:finish the approved plan|continue until complete)[.!]?$/i
@@ -67,7 +86,7 @@ export default Plugin.define({
         const profile = await readFile(info, "utf8")
         const cursor = profile.split(/^## Resume Cursor\s*$/m)[1]?.split(/^## /m)[0] || ""
         const step = cursor.match(/^- Current step and substep: (2\.7|[3-5]\.\d+)\s*$/m)?.[1]
-        if (!step || !/^- Status: Active\s*$/m.test(cursor) || !/^- Session type: New Project\s*$/m.test(cursor)) return
+        if (!step || !/^- Status: Active\s*$/m.test(cursor) || !/^- Session type: (?:New Project|Next Release)\s*$/m.test(cursor)) return
         const hasBrief = /^- (?:Project Name|Project Purpose): \S/m.test(profile)
         const question = finishPlan && hasBrief ? text.replace(/what are you trying to build today\?\s*$/i, "") : text
         if (waiting.test(question)) return
@@ -76,7 +95,7 @@ export default Plugin.define({
         if (step === "2.7" || step.startsWith("3.")) reads.push(file("docs/design-record.md"))
         if (step === "2.7" || step.startsWith("3.") || step === "4.3") reads.push(file("docs/scope-and-acceptance.md"))
         await permit(reads)
-        const { stdout } = await run("python3", ["-B", file("tooling/work.py"), "resume"], { timeout: 5000 })
+        const { stdout } = await python(["-B", file("tooling/work.py"), "resume"], { timeout: 5000 })
         const saved = JSON.parse(stdout)
         if (saved.step !== step || saved.status !== "Active") return
         // A step assigned to another harness is handed off, not continued here.
@@ -112,8 +131,8 @@ export default Plugin.define({
               await permit(locations.slice(0, 2), "edit")
               if (!current()) return
               const args = ["-B", file("tooling/work.py"), "checkpoint", "--phase=validation", "--outcome=passed",
-                "--pin-evidence", "--check-id=" + check.check_id, "--markdown=" + text, ...check.files.map((name: string) => "--file=" + name)]
-              const result = JSON.parse((await run("python3", args, { timeout: 5000 })).stdout)
+                "--pin-evidence", "--check-id=" + check.check_id, "--markdown-stdin", ...check.files.map((name: string) => "--file=" + name)]
+              const result = JSON.parse((await python(args, { timeout: 5000, input: text })).stdout)
               if (result.step === "5.1" && result.status === "Active" && !result.error) {
                 if (current()) await ctx.session.synthetic({ sessionID, delivery: "queue",
                   description: "Continue the approved work", text: "Saved step 5.1. Call overlord_check with repeat:true to verify the documented local launch." })

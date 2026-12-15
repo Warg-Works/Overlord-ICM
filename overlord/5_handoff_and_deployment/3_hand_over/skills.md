@@ -12,4 +12,4 @@ Checkpoint `handoff` with `outcome:"passed"` and the passing `check_id` to close
 
 ## Outputs
 
-Completed handoff and closed cursor.
+Completed handoff and closed cursor. For the next release or milestone: [Start the Next Release](../../1_intake/established/next_release/skills.md).

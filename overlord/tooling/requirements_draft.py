@@ -45,7 +45,7 @@ def _body(text, sections, name):
     return text[slice(*span)] if span else ""
 
 
-def _items(values, prefix, previous=None):
+def _items(values, prefix, previous=None, floor=0):
     editing = previous is not None
     previous = previous or {}
     by_value = {value.casefold(): identifier for identifier, value in previous.items()}
@@ -72,7 +72,7 @@ def _items(values, prefix, previous=None):
                 raise ValueError(f"Keep only one entry for {identifier}.")
             used.add(identifier)
         specifications.append((identifier, line))
-    next_id = max((int(identifier.split("-")[1]) for identifier in used | previous.keys()), default=0) + 1
+    next_id = max(max((int(identifier.split("-")[1]) for identifier in used | previous.keys()), default=0), floor) + 1
     items = {}
     for identifier, line in specifications:
         if identifier is None:
@@ -138,11 +138,18 @@ def _replace_section(text, name, rows, empty):
 
 
 def render_draft(text, *, requirements=None, constraints=None, in_scope=None,
-                 append_requirements=False, append_constraints=False, include_all=False, source_brief=None):
-    """Render supplied groups and preserve sections the user did not ask to change."""
+                 append_requirements=False, append_constraints=False, include_all=False, source_brief=None,
+                 floors=None):
+    """Render supplied groups and preserve sections the user did not ask to change.
+
+    `floors` gives the highest FR and NFR numbers of earlier releases; new IDs start above them.
+    """
+    floors = floors or {}
     before = _draft_parts(text)
-    functional = before.functional if requirements is None else _items(requirements, "FR", before.functional)
-    nonfunctional = before.nonfunctional if constraints is None else _items(constraints, "NFR", before.nonfunctional)
+    functional = before.functional if requirements is None else _items(
+        requirements, "FR", before.functional, floors.get("FR", 0))
+    nonfunctional = before.nonfunctional if constraints is None else _items(
+        constraints, "NFR", before.nonfunctional, floors.get("NFR", 0))
     if append_requirements:
         functional = {**before.functional, **functional}
     if append_constraints:

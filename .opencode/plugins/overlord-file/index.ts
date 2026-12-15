@@ -6,6 +6,25 @@ import { promisify } from "node:util"
 import { Plugin } from "@opencode/plugin"
 
 const run = promisify(execFile)
+// On Windows `python3` can be the Store stub (exit 9009), so use the first name that reports Python 3.
+let interpreter: Promise<string[]> | undefined
+const python = (args: string[], options: Record<string, unknown> & { input?: string } = {}) => {
+  const { input, ...rest } = options
+  interpreter ??= (async () => {
+    for (const names of [["python3"], ["python"], ["py", "-3"]]) {
+      try {
+        const version = await run(names[0], [...names.slice(1), "--version"], { timeout: 5000 })
+        if (/Python 3\./.test(String(version.stdout) + String(version.stderr))) return names
+      } catch { /* try the next name */ }
+    }
+    return ["python3"]
+  })()
+  return interpreter.then((names) => {
+    const job = run(names[0], [...names.slice(1), ...args], rest)
+    if (input !== undefined) job.child.stdin?.end(input)
+    return job
+  })
+}
 const root = fileURLToPath(new URL("../../../", import.meta.url))
 const writer = resolve(root, "overlord/tooling/focus.py")
 const info = resolve(root, "overlord/tooling/info.md")
@@ -60,7 +79,7 @@ export default Plugin.define({
           }
           const reads = new Set(references)
           const approvedBuild = /^- Current step and substep: 5\.2$/m.test(cursor) &&
-            /^- Session type: New Project$/m.test(cursor) && /^<!-- overlord:require-checks -->$/m.test(cursor)
+            /^- Session type: (?:New Project|Next Release)$/m.test(cursor) && /^<!-- overlord:require-checks -->$/m.test(cursor)
           if (approvedBuild) reads.add("overlord/docs/design-record.md")
           for (const name of new Set([path, ...reads])) await permit("read", resolve(root, name))
           await permit("edit", resolve(root, path))
@@ -68,7 +87,7 @@ export default Plugin.define({
             const args = [writer, path, task, ...[...reads].flatMap(ref => ["--read", ref])]
             if (function_name) args.push("--function", function_name)
             if (lines) args.push("--lines", lines)
-            const result = await run("python3", args, { cwd: root, env: { ...process.env, OVERLORD_OLLAMA_MODEL: model },
+            const result = await python(args, { cwd: root, env: { ...process.env, OVERLORD_OLLAMA_MODEL: model },
               signal: context.signal, timeout: 1450000 })
             return { content: result.stdout.trim() }
           } catch (err) {

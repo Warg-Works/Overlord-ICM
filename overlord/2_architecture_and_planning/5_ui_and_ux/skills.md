@@ -6,7 +6,7 @@
 
 ## Process
 
-Use the accepted scope. When it contains no visual screens or changes, set `Interface: nonvisual` in the design record.
+Use the accepted scope. When it contains no visual screens or changes, set `Interface: nonvisual` in the design record. The line describes this release, not the stack: a release without screens is nonvisual even when the stack names a UI library. For a native interface, also read [native](./native/skills.md).
 
 For a visual interface, load `ui-ux` when available. Save `overlord/docs/ui-ux-plan.md` with these exact `##` headings:
 

@@ -7,6 +7,7 @@ VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
 # Item- or Version-shaped lines that must match ITEM/VERSION; un-numbered backlog lines stay prose.
 SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*\d|^#+ \[.\]\s*\d|^Version:")
 KINDS = {2: "module", 3: "feature", 4: "task"}
+GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
 
 
@@ -33,6 +34,15 @@ class Item:
     @property
     def parent(self):
         return self.id.rpartition(".")[0] or None
+
+    @property
+    def evaluation(self):
+        """A task that ends in an approved decision (report:) instead of a red/green test."""
+        return self.kind == "task" and "report" in self.fields
+
+    @property
+    def platforms(self):
+        return [p.strip() for p in self.fields.get("platforms", "").split(",") if p.strip()]
 
     def _snapshot(self):
         return (self.done, self.title, dict(self.fields))
@@ -82,6 +92,8 @@ class Roadmap:
                 if not sep:
                     raise RoadmapError(f"line {n + 1}: field '{p}' is not 'key: value'")
                 fields[k] = v
+            if depth == 4 and "test" in fields and "report" in fields:
+                raise RoadmapError(f"line {n + 1}: {iid} has both test: and report:; an evaluation task has only report:")
             items[iid] = Item(iid, m["mark"] != " ", title, fields, n)
         return cls(lines, items, version, version_line)
 
@@ -93,6 +105,19 @@ class Roadmap:
 
     def modules(self):
         return [i for i in self.items.values() if i.kind == "module"]
+
+    def slice(self, module_id):
+        """Headings, every module line, the Backlog, and the full item list of module_id only."""
+        by_line = {i.line: i for i in self.items.values()}
+        out, backlog = [], False
+        for n, raw in enumerate(self._lines):
+            it = by_line.get(n)
+            if raw.startswith("## "):
+                backlog = raw.strip() == "## Backlog"
+            if (raw.startswith(("## ", "Version:")) or (backlog and raw.strip())
+                    or (it and (it.kind == "module" or (module_id and it.id.startswith(module_id + "."))))):
+                out.append(raw)
+        return "\n".join(out)
 
     def render(self):
         out = list(self._lines)
@@ -114,20 +139,32 @@ def is_red(check, item_id, test_path):
             and test_path in (check.get("files") or {}))
 
 
-def _passed(check, item_id, tests=()):
+def _passed(check, item_id, tests=(), platform=None):
     return (check.get("item") == item_id and check.get("passed") is True
-            and all(t in (check.get("files") or {}) for t in tests))
+            and all(t in (check.get("files") or {}) for t in tests)
+            and (platform is None or check.get("platform") == platform))
 
 
-def _last_pass(checks, item_id, after, tests=()):
+def _last_pass(checks, item_id, after, tests=(), platform=None):
     """Index of the last passing check for item_id with index > after that ran every test in tests."""
     return next((n for n in range(len(checks) - 1, after, -1)
-                 if _passed(checks[n], item_id, tests)), None)
+                 if _passed(checks[n], item_id, tests, platform)), None)
 
 
 def _task_tests(rm, item_id):
     """Every test: path under a feature or module; its gating check must run them all."""
-    return sorted({d.fields.get("test", "") for d in rm.descendants(item_id) if d.kind == "task"})
+    return sorted({d.fields.get("test", "") for d in rm.descendants(item_id)
+                   if d.kind == "task" and not d.evaluation})
+
+
+def _gate_fields(it):
+    """Evidence field per required platform: gate for the first (or only), gate-<platform> for the rest."""
+    first, *rest = it.platforms or [None]
+    return {first: "gate", **{p: f"gate-{p}" for p in rest}}
+
+
+def _missing_platforms(it, checks, after, tests):
+    return [p for p in it.platforms if _last_pass(checks, it.id, after, tests, p) is None]
 
 
 def _log(checks):
@@ -177,7 +214,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         # a feature with a new unticked task must be gated again after that task's green
         for x in [it] + [f for f in rm.children(item_id) if any(not t.done for t in rm.children(f.id))]:
             x.done = False
-            x.fields.pop("gate", None)
+            for key in [k for k in x.fields if GATE_FIELD.match(k)]:
+                del x.fields[key]
         return None
 
     if it.done:
@@ -187,10 +225,23 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         raise GateError(f"module {mod.id} is signed off: add a 'Fix M<n>: <problem>' feature "
                         "to the current module instead")
 
+    if it.evaluation:
+        report = it.fields["report"]
+        g = _last_pass(checks, item_id, -1, (report,))
+        if g is None:
+            raise GateError(f"no passing check for {item_id} that tracked {report}")
+        if not approved:
+            raise GateError(f"evaluation {item_id} needs the user's approval of the decision in {report}: "
+                            f"approve decision {item_id}")
+        it.done = True
+        it.fields.update(green=checks[g].get("id"), decided=today)
+        rm.version = max(rm.version, item_id, key=_vt)
+        return checks[g]
+
     if it.kind == "task":
         test = it.fields.get("test")
         if not test:
-            raise GateError(f"task {item_id} has no test: field")
+            raise GateError(f"task {item_id} has no test: or report: field")
         g = _last_pass(checks, item_id, -1, (test,))
         if g is None:
             raise GateError(f"no passing check for {item_id} that ran {test}")
@@ -218,10 +269,21 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"module {item_id} depends on modules not signed off: {', '.join(unsigned)}")
     log = _log(checks)  # verify passed, so every child's evidence is in the log
     tests = _task_tests(rm, item_id)
-    g = _last_pass(checks, item_id, max(log[_evidence(k)][0] for k in kids), tests)
+    after = max(log[_evidence(k)][0] for k in kids)
+    ran = f"that ran all its task tests: {', '.join(tests)}" if tests else "(its tasks are all evaluations)"
+    if it.kind == "module" and it.platforms:
+        missing = _missing_platforms(it, checks, after, tests)
+        if missing:
+            raise GateError(f"no passing check for {item_id} on {', '.join(missing)} after its children "
+                            f"were gated {ran}")
+        found = {p: _last_pass(checks, item_id, after, tests, p) for p in it.platforms}
+        it.done = True
+        for platform, key in _gate_fields(it).items():
+            it.fields[key] = checks[found[platform]].get("id")
+        return checks[max(found.values())]
+    g = _last_pass(checks, item_id, after, tests)
     if g is None:
-        raise GateError(f"no passing check for {item_id} after its children were gated "
-                        f"that ran all its task tests: {', '.join(tests)}")
+        raise GateError(f"no passing check for {item_id} after its children were gated {ran}")
     it.done = True
     it.fields["gate"] = checks[g].get("id")
     return checks[g]
@@ -235,7 +297,11 @@ def verify(rm, checks, items=None):
         f, problems = it.fields, []
         if "signoff" in f and not it.done:
             problems.append("signoff on an unticked item")
-        if it.done and it.kind == "task":
+        if it.done and it.evaluation:
+            g = log.get(f.get("green"))
+            if not (g and _passed(g[1], it.id, (f["report"],)) and f.get("decided")):
+                problems.append("decision evidence missing or does not match the check log")
+        elif it.done and it.kind == "task":
             test = f.get("test", "")
             r, g = log.get(f.get("red")), log.get(f.get("green"))
             if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, (test,))):
@@ -244,13 +310,16 @@ def verify(rm, checks, items=None):
             kids = rm.children(it.id)
             if any(not k.done for k in kids):
                 problems.append("ticked with unticked children")
-            c = log.get(f.get("gate"))
-            if _baseline(it):
-                pass
-            elif not (c and _passed(c[1], it.id, _task_tests(rm, it.id))):
-                problems.append("gate evidence missing or does not match the check log")
-            elif any(log.get(_evidence(k), (-1,))[0] >= c[0] for k in kids if k.done):
-                problems.append("gate check is not after every child's evidence")
+            tests = _task_tests(rm, it.id)
+            for platform, key in ({None: "gate"} if it.kind != "module" or _baseline(it) else _gate_fields(it)).items():
+                c = log.get(f.get(key))
+                where = f" for {platform}" if platform else ""
+                if _baseline(it):
+                    pass
+                elif not (c and _passed(c[1], it.id, tests, platform)):
+                    problems.append(f"gate evidence{where} missing or does not match the check log")
+                elif any(log.get(_evidence(k), (-1,))[0] >= c[0] for k in kids if k.done):
+                    problems.append(f"gate check{where} is not after every child's evidence")
         if problems:
             msgs.append(f"{it.id}: {'; '.join(problems)}")
     return msgs
@@ -277,12 +346,27 @@ def position(rm, checks):
             for t in tasks:
                 if t.done:
                     continue
+                if t.evaluation:
+                    report = t.fields["report"]
+                    if any(_passed(c, t.id, (report,)) for c in checks):
+                        return "3.4", t.id, (f"Ask the user to approve the decision in {report}. "
+                                             f"After 'approve decision {t.id}', gate {t.id} with approval.")
+                    return "3.4", t.id, (f"Run the comparison for {t.id}, write {report}, "
+                                         f"then run check with {report} in files.")
                 path = t.fields.get("test", "")
                 if any(is_red(c, t.id, path) for c in checks):
                     return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
                 return "3.4", t.id, f"Write a failing test for {t.id} at {path or 'a test: path'} and run check."
             return "3.5", f.id, f"Run feature {f.id} tests, then gate it."
         if not mod.done:
+            log = _log(checks)
+            after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
+            missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
+            if mod.platforms and not missing:
+                return "3.6", mid, f"Gate module {mid}."
+            if mod.platforms:
+                return "3.6", mid, (f"Run the full suite on {', '.join(missing)} (commit the roadmap and check "
+                                    f"logs before switching machines), then gate module {mid}.")
             return "3.6", mid, f"Run the full suite, then gate module {mid}."
         return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
     return "4.1", None, "All modules signed off: start stage 4."

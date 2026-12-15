@@ -6,6 +6,25 @@ import { promisify } from "node:util"
 import { Plugin } from "@opencode/plugin"
 
 const run = promisify(execFile)
+// On Windows `python3` can be the Store stub (exit 9009), so use the first name that reports Python 3.
+let interpreter: Promise<string[]> | undefined
+const python = (args: string[], options: Record<string, unknown> & { input?: string } = {}) => {
+  const { input, ...rest } = options
+  interpreter ??= (async () => {
+    for (const names of [["python3"], ["python"], ["py", "-3"]]) {
+      try {
+        const version = await run(names[0], [...names.slice(1), "--version"], { timeout: 5000 })
+        if (/Python 3\./.test(String(version.stdout) + String(version.stderr))) return names
+      } catch { /* try the next name */ }
+    }
+    return ["python3"]
+  })()
+  return interpreter.then((names) => {
+    const job = run(names[0], [...names.slice(1), ...args], rest)
+    if (input !== undefined) job.child.stdin?.end(input)
+    return job
+  })
+}
 const root = await realpath(fileURLToPath(new URL("../../../", import.meta.url)))
 const info = "overlord/tooling/info.md"
 const references = ["overlord/docs/design-record.md"]
@@ -34,7 +53,7 @@ async function local(name: string) {
 function active(profile: string) {
   const cursor = profile.split(/^## Resume Cursor\s*$/m)[1]?.split(/^#{1,6} /m)[0] || ""
   return /^- Current step and substep: 2\.7\s*$/m.test(cursor) && /^- Status: Active\s*$/m.test(cursor) &&
-    /^- Session type: New Project\s*$/m.test(cursor) && /^<!-- overlord:require-checks -->\s*$/m.test(profile)
+    /^- Session type: (?:New Project|Next Release)\s*$/m.test(cursor) && /^<!-- overlord:require-checks -->\s*$/m.test(profile)
 }
 
 export default Plugin.define({
@@ -89,7 +108,7 @@ export default Plugin.define({
         const args = ["-B", resolve(root, "overlord/tooling/focus_plan.py"), "--setup", "--name=setup", "--task=" + task, ...references.map(ref => "--read=" + ref)]
         const options = { cwd: root, env: { ...process.env, OVERLORD_OLLAMA_MODEL: model }, signal: context.signal, timeout: 3600000 }
         const invoke = async (flag: string) => {
-          try { return { stdout: (await run("python3", [...args, flag], options)).stdout } }
+          try { return { stdout: (await python([...args, flag], options)).stdout } }
           catch (err) { return { error: (err as { stderr?: string }).stderr?.trim() || "Setup interrupted. Retry to resume the saved plan." } }
         }
         const preview = await invoke("--plan-only")

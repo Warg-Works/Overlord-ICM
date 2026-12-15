@@ -7,7 +7,7 @@
 
 ## Process
 
-Prepare the agreed source or package using its documented commands. Record setup, configuration names, and where to find the deliverable in [Handoff](../../docs/handoff.md).
+Prepare the agreed source or package using its documented commands. Record setup, configuration names, and where to find the deliverable in [Handoff](../../docs/handoff.md). For a native project also read [native](./native/skills.md).
 
 ## Outputs
 

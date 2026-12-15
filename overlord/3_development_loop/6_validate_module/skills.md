@@ -7,8 +7,10 @@
 
 ## Process
 
-Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. Update the [architecture graph](../../tooling/graph.md) if boundaries or interfaces changed. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
+Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. List tests that were skipped for a missing device as unverified.
+
+For a module with `platforms:`, run this check on each listed system. Commit `overlord/docs/` and the code before switching machines. Gate once at the end: the gate names any platform still missing. Update the [architecture graph](../../tooling/graph.md) if boundaries or interfaces changed. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
 
 ## Outputs
 
-Ticked module and results in [Test Results](../../docs/test-results.md). Next: [3.7](../7_user_check/skills.md).
+Ticked module and results in `docs/checks/<module id>.md`. Next: [3.7](../7_user_check/skills.md).

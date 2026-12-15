@@ -10,4 +10,6 @@ Turn the confirmed scope into an approved design and roadmap, then set up a runn
 6. [2.6 Build the roadmap](./6_roadmap/skills.md)
 7. [2.7 Set up the project](./7_set_up_project/skills.md)
 
+In a later release (session type `Next Release`), extend the Design Record, graph and roadmap with this release's flows and modules. Keep what earlier releases built.
+
 Exit: `approve design`, then a passing 2.7 startup check. Then start [Stage 3](../3_development_loop/skills.md).

@@ -4,20 +4,23 @@ import argparse
 import hashlib
 from datetime import date
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from intake import (
-    BRIEF_FIELDS, INFO_PATH, _atomic_write, _complete_step, _complete_substeps,
+    BRIEF_FIELDS, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, _atomic_write, _complete_step, _complete_substeps,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
     _section,
 )
+from intake import STEPS as INTAKE_STEPS
 import assignments
 import roadmap
 from roadmap import Roadmap, RoadmapError
@@ -29,6 +32,22 @@ SETUP_STEP = "2.7"
 CHECK_GATE = "<!-- overlord:require-checks -->"
 CHECK_EVIDENCE = r"^<!-- overlord-check (.+) -->$"
 CHECK_TIMEOUT = 25
+CHECK_TIMEOUT_MAX = 300
+CHECK_TIMEOUT_CEILING = 86400
+CHECK_CONFIG = "overlord/_config/checks.json"
+RELEASE_MARK = r"^<!-- overlord-release (\d+) -->$"
+CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
+# Reset to these when a new release starts; the previous copies move to docs/releases/v<MASTER>/.
+RELEASE_DOCS = {
+    "requirements-and-scope.md": (
+        "# Requirements and Scope\n\n- [Functional Requirements](functional-requirements.md)\n"
+        "- [Nonfunctional Requirements](nonfunctional-requirements.md)\n"
+        "- [Scope and Acceptance](scope-and-acceptance.md)\n"
+    ),
+    "scope-and-acceptance.md": "# Scope and Acceptance\n",
+    "validation-results.md": "# Validation Results\n",
+    "handoff.md": "# Handoff\n",
+}
 CHECK_EXCERPT_LENGTH = 1800
 STACK_PREFIX = "**Proposed stack:** "
 DESIGN_REVIEW = "Review overlord/docs/design-record.md. Request changes or reply 'approve design'."
@@ -103,18 +122,72 @@ def _in_module(item, module):
     return bool(module) and (item == module or item.startswith(module + "."))
 
 
-def _checks(path):
-    """Every check record in test-results.md that has an id, oldest first."""
+def _module_logs(path):
+    """Per-module Stage 3 check logs (docs/checks/<module id>.md) in module order."""
+    folder = path.parent.parent / "docs" / "checks"
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    logs = [f for f in folder.glob("*.md")
+            if re.fullmatch(r"\d+\.\d+", f.stem) and f.is_file() and not f.is_symlink()]
+    return sorted(logs, key=lambda f: tuple(map(int, f.stem.split("."))))
+
+
+def _module_log(path, module):
+    """The check log of one module, created on first use."""
+    workflow = path.parent.parent
+    folder = workflow / "docs" / "checks"
+    if folder.is_symlink() or workflow not in folder.resolve().parents:
+        raise ValueError("overlord/docs/checks must be a regular folder inside the project.")
+    folder.mkdir(exist_ok=True)
+    log = folder / f"{module}.md"
+    if log.is_symlink():
+        raise ValueError(f"checks/{module}.md must be a regular file.")
+    if not log.exists():
+        log.write_text(f"# Checks for module {module}\n", encoding="utf-8")
+    return log
+
+
+def _checks(path, *, recent=False):
+    """Every check record that has an id, oldest first within each module.
+
+    test-results.md comes first (setup, Stages 4 and 5, and v0.2 Stage 3 records), then each
+    per-module log. `recent` drops test-results.md records from before the current release.
+    """
     text = _project_doc(path, "test-results.md").read_text(encoding="utf-8")
+    if recent:
+        text = re.split(RELEASE_MARK, text, flags=re.M)[-1]
     checks = []
-    for raw in re.findall(CHECK_EVIDENCE, text, re.M):
-        try:
-            entry = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(entry, dict) and entry.get("id"):
-            checks.append(entry)
+    for source in [text] + [log.read_text(encoding="utf-8") for log in _module_logs(path)]:
+        for raw in re.findall(CHECK_EVIDENCE, source, re.M):
+            try:
+                entry = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(entry, dict) and entry.get("id"):
+                checks.append(entry)
     return checks
+
+
+def _check_limits(path):
+    """(default, maximum) check timeout in seconds, from overlord/_config/checks.json when present."""
+    config = path.parent.parent / "_config" / "checks.json"
+    default, maximum = CHECK_TIMEOUT, CHECK_TIMEOUT_MAX
+    if config.is_file():
+        try:
+            data = json.loads(config.read_text(encoding="utf-8"))
+            default = data.get("default_timeout_seconds", default)
+            maximum = data.get("max_timeout_seconds", maximum)
+        except (AttributeError, json.JSONDecodeError):
+            raise ValueError(f"{CHECK_CONFIG} must be a JSON object.") from None
+        if not (type(default) is int and type(maximum) is int and 1 <= default <= maximum <= CHECK_TIMEOUT_CEILING):
+            raise ValueError(f"In {CHECK_CONFIG} use whole seconds with 1 <= default_timeout_seconds "
+                             f"<= max_timeout_seconds <= {CHECK_TIMEOUT_CEILING}.")
+    return default, maximum
+
+
+def _session(text):
+    start, end = _section(text, "## Resume Cursor")
+    return _read_field(text[start:end], "Session type")
 
 
 def _phase(step):
@@ -211,10 +284,7 @@ def _project_fields(text):
 
 
 def _requires_checks(text):
-    if CHECK_GATE not in text.splitlines():
-        return False
-    start, end = _section(text, "## Resume Cursor")
-    return _read_field(text[start:end], "Session type") == "New Project"
+    return CHECK_GATE in text.splitlines() and _session(text) in CHECKED_SESSIONS
 
 
 def _pending(text, path, *, include_context=False):
@@ -258,6 +328,9 @@ def _pending(text, path, *, include_context=False):
         step, item, action = roadmap.position(rm, _checks(path))
         result.update(step=step, step_file=f"overlord/{STEPS[step][0]}/skills.md",
                       next_action=action, item=item, version=rm.version)
+        if include_context:
+            # The current module in full and one line per other module: enough to work from.
+            result["roadmap_slice"] = rm.slice(".".join((item or "").split(".")[:2]))
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
@@ -313,15 +386,46 @@ def _record(text, note):
     return text if trimmed.endswith("\n\n" + note) else trimmed + "\n\n" + note + "\n"
 
 
-def _hash_files(root, files):
+def _hash_files(root, files, normalize=True):
+    """SHA-256 per file. Text hashes with CRLF read as LF, so one commit hashes alike on every platform."""
     hashes = {}
     for relative in files:
-        with (root / relative).open("rb") as handle:
-            digest = hashlib.sha256()
-            for chunk in iter(lambda: handle.read(65536), b""):
-                digest.update(chunk)
-            hashes[relative] = digest.hexdigest()
+        data = (root / relative).read_bytes()
+        if normalize and b"\0" not in data[:8192]:
+            data = data.replace(b"\r\n", b"\n")
+        hashes[relative] = hashlib.sha256(data).hexdigest()
     return hashes
+
+
+def _unchanged(path, check):
+    """Whether the files a check recorded still hash the same (v0.2 records hashed raw bytes)."""
+    hashes = (check or {}).get("files") or {}
+    root = path.parent.parent.parent
+    return _hash_files(root, _files(path, hashes), normalize=check.get("hash") == "lf") == hashes if hashes else True
+
+
+def _platform():
+    """The system a check ran on, as roadmap `platforms:` names it."""
+    return sys.platform
+
+
+def _executable(command, *, windows=os.name == "nt", which=shutil.which):
+    """On Windows a bare python3 can resolve to the Store stub: run this interpreter instead."""
+    if windows and re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", command[0], re.I):
+        found = which(command[0])
+        if not found or "windowsapps" in str(found).lower():
+            return [sys.executable, *command[1:]]
+    return command
+
+
+def _manifest(name, root, directory, tracked):
+    """Whether a tracked manifest sits in the check directory or a parent inside the workspace."""
+    for folder in (directory, *directory.parents):
+        if (folder / name).resolve() in tracked:
+            return True
+        if folder == root:
+            break
+    return False
 
 
 def _check_directory(root, cwd):
@@ -384,8 +488,13 @@ def _check_target(command, root, directory, files):
         script = args[1] if len(args) > 1 and args[0] == "run" else "test" if args[:1] == ["test"] else ""
         if script in manifest.get("scripts", {}):
             return
-    if runner == "cargo" and args[:1] == ["test"] and (directory / "Cargo.toml").resolve() in tracked:
-        return
+    if runner in {"cargo", "cargo.exe"}:
+        cargo = args[1:] if args[:1] and args[0].startswith("+") else args
+        if ((cargo[:1] in (["test"], ["bench"], ["run"]) or cargo[:2] == ["nextest", "run"])
+                and _manifest("Cargo.toml", root, directory, tracked)):
+            return
+        raise ValueError("Run cargo test, bench, run or nextest run and include the crate's or "
+                         "workspace's Cargo.toml in files.")
     if runner == "go" and args[:1] == ["test"] and (directory / "go.mod").resolve() in tracked:
         return
     python = re.fullmatch(r"python(?:3(?:\.\d+)?)?", runner)
@@ -409,8 +518,9 @@ def _check_target(command, root, directory, files):
     raise ValueError("Run an existing workspace check script and include its path in files.")
 
 
-def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHECK_TIMEOUT, item=None):
+def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=None, item=None):
     step = saved["step"]
+    module = None
     if not step or not (step == SETUP_STEP or step[0] in "345"):
         raise ValueError("Run checks during project setup (2.7) or Stages 3 to 5.")
     if kind not in {"startup", "behavior"} or not command or not all(command):
@@ -424,8 +534,12 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
             raise ValueError(f"Pass --id with a roadmap item of module {module}.")
         if kind != "behavior":
             raise ValueError("Use kind behavior for development loop checks.")
-    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 300:
-        raise ValueError("Choose a check timeout between 1 and 300 seconds.")
+    default, maximum = _check_limits(path)
+    if timeout_seconds is None:
+        timeout_seconds = default
+    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= maximum:
+        raise ValueError(f"Choose a check timeout between 1 and {maximum} seconds. For a longer check, "
+                         f"raise max_timeout_seconds in {CHECK_CONFIG}.")
     if not files:
         raise ValueError("List the check script and checked source files.")
     root = path.parent.parent.parent
@@ -437,7 +551,7 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
     with tempfile.TemporaryFile() as output:
         try:
             process = subprocess.run(
-                command, cwd=directory, timeout=timeout_seconds,
+                _executable(command), cwd=directory, timeout=timeout_seconds,
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             )
             exit_code = process.returncode
@@ -466,9 +580,10 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
         "id": uuid4().hex[:12], "step": step, "kind": kind, "exit_code": exit_code,
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
         "files": before, "output_tail": excerpt, "timeout_seconds": timeout_seconds,
-        "item": item, "error": error or None,
+        "item": item, "error": error or None, "platform": _platform(), "hash": "lf",
     }
-    test_doc = _project_doc(path, "test-results.md")
+    # Stage 3 evidence lives with its module so no single log grows with the whole project.
+    test_doc = _module_log(path, module) if module else _project_doc(path, "test-results.md")
     formatted = shlex.join(command)
     status = "Passed" if passed else "Failed"
     metadata = json.dumps(evidence, separators=(",", ":")).replace("--", r"\u002d\u002d")
@@ -484,7 +599,8 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
     if passed and kind == "startup" and step == SETUP_STEP:
         # The project is set up: version 0.0.0.0, and the roadmap picks the first loop step.
         doc, rm = _roadmap(path)
-        rm.version = "0.0.0.0"
+        if (roadmap._vt(rm.version) or (0,))[0] == 0:  # a later release keeps its version
+            rm.version = "0.0.0.0"
         loop_step, _, action = roadmap.position(rm, _checks(path))
         _atomic_write(doc, rm.render())
         text = _complete_substeps(_complete_step(text, 2), *(f"2.{i}" for i in range(1, 8)))
@@ -514,7 +630,7 @@ def _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds=CHE
 
 
 def _latest_check(path, step, *, exact=False):
-    for entry in reversed(_checks(path)):
+    for entry in reversed(_checks(path, recent=True)):
         check_step = entry.get("step")
         if exact and check_step != step:
             continue
@@ -538,8 +654,7 @@ def _verified_check(path, check_id, step, covered_files, *, behavior, passed=Tru
     hashes = evidence["files"]
     if any(relative not in hashes for relative in covered_files):
         raise ValueError("Include the checkpoint's changed files in the check's files.")
-    root = path.parent.parent.parent
-    if _hash_files(root, _files(path, hashes)) != hashes:
+    if not _unchanged(path, evidence):
         raise ValueError("Checked files changed. Rerun the check before checkpointing.")
     return evidence
 
@@ -608,10 +723,44 @@ def _checkpoint(text, path, phase, markdown, files, outcome):
     return _move(text, next_step, message), records
 
 
+def _next_release(text, path):
+    """Archive the finished release's scope and results, then reopen intake at requirements."""
+    rm = _roadmap(path)[1]
+    master = (roadmap._vt(rm.version) or (0,))[0]
+    if master < 1:
+        raise ValueError("Start the next release after the first handoff has passed.")
+    archive = path.parent.parent / "docs" / "releases" / f"v{master}"
+    if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
+        raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
+    archive.mkdir(parents=True, exist_ok=True)
+    records = []
+    for name, template in RELEASE_DOCS.items():
+        doc = _project_doc(path, name)
+        saved = archive / name
+        if not saved.exists():  # a retry keeps the first archive
+            saved.write_bytes(doc.read_bytes())
+        records.append((doc, template))
+    results = _project_doc(path, "test-results.md")
+    # Checks before this mark belong to the finished release and cannot back a new checkpoint.
+    records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {master} -->")))
+    start, end = _section(text, "### Step Checklist")
+    text = text[:start] + re.sub(r"^([ \t]*- )\[[xX]\]", r"\1[ ]", text[start:end], flags=re.M) + text[end:]
+    text = _complete_substeps(text, "1.1", "1.2")
+    text = _edit_section(text, "## Resume Cursor", _field_changes({
+        "Session type": NEXT_RELEASE,
+        "Current step and substep": FIRST_REQUIREMENTS_STEP,
+        "Step file": INTAKE_STEPS[FIRST_REQUIREMENTS_STEP][0],
+        "Status": "Active",
+        "Last confirmed decision": f"Release v{master} handed off; its scope is in overlord/docs/releases/v{master}/.",
+        "Next action": HANDOFFS[FIRST_REQUIREMENTS_STEP],
+    }))
+    return text, records
+
+
 def work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
-    timeout_seconds=CHECK_TIMEOUT, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
+    timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -628,6 +777,29 @@ def work(
             # The next action still points to the real cursor after a stale call.
             return {**saved, "error": message}
 
+        if action == "roadmap":
+            try:
+                rm = _roadmap(path)[1]
+                module = _current_module(rm, _checks(path)) if rm.modules() else ""
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            return {**saved, "version": rm.version, "module": module, "roadmap_slice": rm.slice(module)}
+        if action == "gate" and verify:  # read-only, so it also audits a finished project
+            try:
+                return {**saved, "problems": roadmap.verify(_roadmap(path)[1], _checks(path))}
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        if action == "next_release":
+            if saved["status"] != "Complete":
+                return refused("Start the next release after handoff. This workflow is not complete.")
+            try:
+                updated, records = _next_release(text, path)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            for record in records:
+                _atomic_write(*record)
+            _atomic_write(path, updated)
+            return _pending(updated, path)
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
         if action == "check":
@@ -712,16 +884,25 @@ def work(
                     return refused("The UI/UX review files changed. Save the design again and ask for fresh approval.")
             _scope(path)
             try:
-                if not _roadmap(path)[1].modules():
+                rm = _roadmap(path)[1]
+                if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
+                if _session(text) == NEXT_RELEASE:
+                    master = (roadmap._vt(rm.version) or (0,))[0]
+                    planned = [m.id for m in rm.modules() if "signoff" not in m.fields]
+                    if not planned:
+                        raise RoadmapError("Add this release's modules to the roadmap before approval.")
+                    wrong = [m for m in planned if int(m.partition(".")[0]) != master]
+                    if wrong:
+                        raise RoadmapError(f"Modules of this release start with {master}. Renumber "
+                                           f"{', '.join(wrong)} as {master}.N before approval.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if proposed and not _project_fields(text)["stack"]:
                 text = _edit_section(text, "### Project Info", _field_changes({
                     "Tech Stack": proposed,
                 }))
-            start, end = _section(text, "## Resume Cursor")
-            if _read_field(text[start:end], "Session type") == "New Project":
+            if _session(text) in CHECKED_SESSIONS and CHECK_GATE not in text.splitlines():
                 text = _record(text, CHECK_GATE)
             updated, records = _move(text, SETUP_STEP, "User approved the design and plan."), []
         elif action == "checkpoint":
@@ -755,8 +936,6 @@ def work(
             try:
                 doc, rm = _roadmap(path)
                 checks = _checks(path)
-                if verify:
-                    return {**saved, "problems": roadmap.verify(rm, checks)}
                 if not step.startswith("3."):
                     return refused("Gate roadmap items during the development loop (Stage 3).")
                 if not item:
@@ -768,14 +947,12 @@ def work(
                     bad = roadmap.verify(rm, checks, [rm.items[item]] + rm.descendants(item))
                     if bad:
                         return refused(f"{item} refused, {bad[0]}")
-                    module_check = next((c for c in checks if c["id"] == rm.items[item].fields.get("gate")), None)
-                    hashes = (module_check or {}).get("files") or {}
-                    if _hash_files(path.parent.parent.parent, _files(path, hashes)) != hashes:
+                    gates = [v for k, v in rm.items[item].fields.items() if roadmap.GATE_FIELD.match(k)]
+                    if not all(_unchanged(path, c) for c in checks if c["id"] in gates):
                         return refused("Checked files changed. Rerun the module check before signoff.")
                 green = roadmap.gate(rm, item, checks, today=str(date.today()),
                                      signoff=signoff, approved=approved, reopen=reopen)
-                hashes = (green or {}).get("files") or {}
-                if green and _hash_files(path.parent.parent.parent, _files(path, hashes)) != hashes:
+                if green and not _unchanged(path, green):
                     return refused("Checked files changed. Rerun the check before gating.")
                 next_step, _, next_action = roadmap.position(rm, checks)
                 if next_step == "4.1":  # the last module was signed off
@@ -785,7 +962,8 @@ def work(
             except (OSError, ValueError) as error:  # GateError and RoadmapError are ValueErrors
                 return refused(str(error))
         else:
-            return refused("Choose resume, propose_stack, save_design, approve_design, check, checkpoint, or gate.")
+            return refused("Choose resume, roadmap, propose_stack, save_design, approve_design, check, "
+                           "checkpoint, gate, or next_release.")
 
         # Record evidence before moving the cursor. Each update can be safely retried.
         for record in records:
@@ -795,11 +973,31 @@ def work(
         return {**result, "version": rm.version} if action == "gate" else result
 
 
+def _markdown(args):
+    """The design or checkpoint text from exactly one of --markdown, --markdown-file, --markdown-stdin."""
+    if sum((bool(args.markdown), bool(args.markdown_file), args.markdown_stdin)) > 1:
+        raise ValueError("Give the text once: --markdown, --markdown-file or --markdown-stdin.")
+    if args.markdown_stdin:
+        return sys.stdin.buffer.read().decode("utf-8")
+    if args.markdown_file:
+        source = INFO_PATH.resolve().parent.parent.parent / args.markdown_file
+        if not source.is_file():
+            raise ValueError(f"--markdown-file is not a file: {args.markdown_file}")
+        return source.read_bytes().decode("utf-8")
+    return args.markdown
+
+
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")  # Windows consoles and pipes default to a legacy code page
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=(
-        "resume", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate"))
+        "resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate",
+        "next_release"))
     parser.add_argument("--markdown", default="")
+    parser.add_argument("--markdown-file", help="Read the text from this file (workspace-relative or absolute). "
+                        "Use it for anything longer than a few lines.")
+    parser.add_argument("--markdown-stdin", action="store_true", help="Read the text from stdin as UTF-8.")
     parser.add_argument(
         "--stack-need", action="append", default=[],
         help="An applicable key from stack-defaults.json. Repeat for each need.",
@@ -807,11 +1005,13 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[])
     parser.add_argument("--outcome", choices=("passed", "failed"))
-    parser.add_argument("--approved", action="store_true")
+    parser.add_argument("--approved", action="store_true",
+                        help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
-    parser.add_argument("--timeout", type=int, default=CHECK_TIMEOUT, help="Check runtime in seconds, up to 300.")
+    parser.add_argument("--timeout", type=int, help="Check runtime in seconds. Default and maximum come from "
+                        f"{CHECK_CONFIG} (25 and 300 when absent).")
     parser.add_argument("--check-id")
     parser.add_argument("--pin-evidence", action="store_true", help="Require current check evidence matching the checkpoint outcome.")
     parser.add_argument("--id", help="Roadmap item ID for check and gate.")
@@ -821,7 +1021,7 @@ def main():
     args = parser.parse_args()
     try:
         result = work(
-            args.action, markdown=args.markdown, stack_needs=args.stack_need, phase=args.phase,
+            args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,
             timeout_seconds=args.timeout, pin_evidence=args.pin_evidence,

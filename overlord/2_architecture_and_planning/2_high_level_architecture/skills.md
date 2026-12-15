@@ -6,7 +6,7 @@
 
 ## Process
 
-Design the smallest set of modules and data flows that satisfies scope. Load `architecture-planning` as needed.
+Design the smallest set of modules and data flows that satisfies scope. Load `architecture-planning` as needed. For an engine, simulation, library or command-line tool in a compiled language, also read [native](./native/skills.md).
 
 Honor a user-selected or existing stack. If none is selected, pass applicable `stack_needs` to `overlord_work propose_stack`:
 

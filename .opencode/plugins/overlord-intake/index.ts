@@ -6,6 +6,25 @@ import { Plugin } from "@opencode/plugin"
 
 const reviewReply = "Review the [requirements and scope](overlord/docs/requirements-and-scope.md). Request edits or reply `approve requirements`."
 const run = promisify(execFile)
+// On Windows `python3` can be the Store stub (exit 9009), so use the first name that reports Python 3.
+let interpreter: Promise<string[]> | undefined
+const python = (args: string[], options: Record<string, unknown> & { input?: string } = {}) => {
+  const { input, ...rest } = options
+  interpreter ??= (async () => {
+    for (const names of [["python3"], ["python"], ["py", "-3"]]) {
+      try {
+        const version = await run(names[0], [...names.slice(1), "--version"], { timeout: 5000 })
+        if (/Python 3\./.test(String(version.stdout) + String(version.stderr))) return names
+      } catch { /* try the next name */ }
+    }
+    return ["python3"]
+  })()
+  return interpreter.then((names) => {
+    const job = run(names[0], [...names.slice(1), ...args], rest)
+    if (input !== undefined) job.child.stdin?.end(input)
+    return job
+  })
+}
 const script = fileURLToPath(new URL("../../../overlord/tooling/intake.py", import.meta.url))
 const info = fileURLToPath(new URL("../../../overlord/tooling/info.md", import.meta.url))
 
@@ -75,12 +94,12 @@ export default Plugin.define({
   async setup(ctx) {
     const cursor = async (sessionID: string, agent: string) => {
       await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info] })
-      const { stdout } = await run("python3", [script, "resume"], { timeout: 5000 })
+      const { stdout } = await python([script, "resume"], { timeout: 5000 })
       return JSON.parse(stdout)
     }
     const design = async (sessionID: string, agent: string) => {
       await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info, scope, designFile, stackDefaults] })
-      const { stdout } = await run("python3", [work, "resume"], { timeout: 5000 })
+      const { stdout } = await python([work, "resume"], { timeout: 5000 })
       return JSON.parse(stdout)
     }
     const pending = new Set<string>()
@@ -404,9 +423,7 @@ ${skill}` })
           if (sourceBrief) args.splice(2, 0, "--source-brief-stdin")
           let output: string
           try {
-            const job = run("python3", args, { signal: context.signal, timeout: 5000 })
-            if (sourceBrief) job.child.stdin?.end(sourceBrief)
-            const { stdout } = await job
+            const { stdout } = await python(args, { signal: context.signal, timeout: 5000, input: sourceBrief || undefined })
             output = stdout.trim()
           } catch (error) {
             const stdout = (error as { stdout?: string }).stdout?.trim()

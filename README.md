@@ -8,7 +8,7 @@ Overlord is my take on a drop-in ICM (Interpretable Context Methodology) for sof
 
 ## Getting Started
 
-Copy `overlord/` into your project root and have `python3` available. Copy the matching entry point alongside it:
+Copy `overlord/` into your project root and have Python 3 available (`python3`, or `python` on Windows). Copy the matching entry point alongside it:
 
 | Harness | Also copy | Start |
 | --- | --- | --- |
@@ -18,9 +18,11 @@ Copy `overlord/` into your project root and have `python3` available. Copy the m
 
 All three entry points use the [shared agent prompt](overlord/agent.md). OpenCode uses `overlord_intake` for requirements, `overlord_work` for design, roadmap gates and resume, and `overlord_checkpoint` to save testing, validation and handoff results. Claude Code and Codex call the Python helpers from the shell. Also copy [`.opencode/skills/`](.opencode/skills/) if you want their adapters to read the six specialist skill files on demand.
 
-**Upgrading from v0.1:** v0.1 projects mid-run are not migrated to the v0.2 stages and roadmap. For a new project, replace `overlord/` entirely with the v0.2 copy instead of merging the two.
+**Upgrading from v0.2:** v0.3 is a drop-in replacement. Copy the new `overlord/` stage folders, `_config/` and `tooling/*.py` over the old ones and keep your `overlord/docs/`, `tooling/info.md`, `_config/assignments.md` and any principles you edited. Existing evidence stays valid. New Stage 3 checks are written to `overlord/docs/checks/`.
 
-Review the saved requirements draft and say `approve requirements`. When no stack is specified, review the applicable defaults in the saved design. Say `approve design` to confirm the design and stack before implementation. Say `approve module` after checking each module Overlord builds. Say `Resume` to pick up saved work and continue an approved project from its saved step. Overlord retries a stalled step once per change in work or check status. At setup, `overlord_setup` lets local Ollama create the launch files and suggest a startup check. Use `overlord_check` (or `work.py check` from a terminal) to run project checks from their documented directory and record evidence for checkpoints.
+**Upgrading from v0.1:** v0.1 projects mid-run are not migrated to the v0.2 stages and roadmap. For a new project, replace `overlord/` entirely with the current copy instead of merging the two.
+
+Review the saved requirements draft and say `approve requirements`. When no stack is specified, review the applicable defaults in the saved design. Say `approve design` to confirm the design and stack before implementation. Say `approve module` after checking each module Overlord builds. Say `approve decision <id>` to accept the choice an evaluation task recommends. Say `Resume` to pick up saved work and continue an approved project from its saved step. Overlord retries a stalled step once per change in work or check status. At setup, `overlord_setup` lets local Ollama create the launch files and suggest a startup check. Use `overlord_check` (or `work.py check` from a terminal) to run project checks from their documented directory and record evidence for checkpoints.
 
 OpenCode exposes `overlord_file` for its active Ollama model. From a shell, set `OVERLORD_OLLAMA_MODEL` to its exact active model tag to enable focused file generation. The optional [file writer](overlord/tooling/focus.py) sends the named references to Ollama on loopback. The [slice planner](overlord/tooling/focus_plan.py) saves resumable work under `overlord/docs/focus-plans/`. Run the project checks separately to verify its output.
 
@@ -38,13 +40,33 @@ For visual projects, Step 2.5 saves a UI/UX plan and rendered preview in `overlo
 
 For each module in the roadmap: finalize its plan (3.1), write its features (3.2) and tasks (3.3), then build each task test-first (3.4): a failing check, then a passing one. Validate each feature (3.5) and the module with the full suite (3.6). At 3.7 you try the module. Feedback adds items and reopens it. `approve module` signs it off and starts the next. Only `work.py gate` ticks a roadmap box, and only with matching check evidence. `gate --verify` catches a hand-ticked box.
 
+### Evaluation tasks
+
+Some work ends in a choice, not a passing test: which library, which storage format, which rendering path. Write it as a task with `report: <path>` instead of `test: <path>`. Overlord runs the comparison, writes the report (Candidates, Workload, Measurements, Decision, Revisit when) and records a passing check that includes the report. The gate ticks it only after you reply `approve decision <id>`.
+
+### Platforms
+
+Add `| platforms: win32, linux` to a module that must pass on more than one system. Its gate then needs a passing module check recorded on each. Commit `overlord/docs/` before switching machines. File hashes ignore CRLF and LF differences, so the same commit verifies on both.
+
+### Long checks
+
+A check runs for 25 seconds by default and at most 300. For compiled projects and benchmarks, raise `default_timeout_seconds` and `max_timeout_seconds` in [`overlord/_config/checks.json`](overlord/_config/checks.json), up to 24 hours. A check that times out never counts as passing or as a failing first test.
+
+### Releases
+
+A large project ships one milestone at a time. After a handoff, ask for the next release. `work.py next_release` moves the finished scope, validation results and handoff notes to `overlord/docs/releases/v<MASTER>/` and reopens intake at requirements. The design record, roadmap and check logs carry over. Requirement IDs continue, new modules are numbered with the released MASTER, and checks from the earlier release cannot back the new one.
+
+### Native projects
+
+Steps that differ for an engine, simulation, library or command-line tool have a `native/skills.md` next to them (brief, architecture, UI, setup, build task, full suite, deliverable). Checks accept `cargo test`, `cargo bench`, `cargo run` and `cargo nextest run` when the crate's or workspace's `Cargo.toml` is in the checked files. What only a person can judge goes in a `Look and listen` list that Overlord shows you at the module check and never reports as verified.
+
 ### Versioning
 
 Every roadmap item's ID is its version, `MASTER.MAJOR.MINOR.TASK`:
 
 | Part | Meaning | Rule |
 |---|---|---|
-| MASTER | project release | `0` during development; `1` at first handoff; +1 per later release |
+| MASTER | project release | `0` during development; `1` at first handoff; +1 per later release. Modules planned after a handoff start with the released MASTER |
 | MAJOR | module | module number in roadmap order, starting at 1 |
 | MINOR | feature | feature number within its module, starting at 1 |
 | TASK | task | task number within its feature, starting at 1 |
@@ -53,13 +75,15 @@ Every roadmap item's ID is its version, `MASTER.MAJOR.MINOR.TASK`:
 
 ### Tests
 
-`python3 -m unittest discover -s tests -v`
+`python3 -m unittest discover -s tests -v` (`python` on Windows)
 
 ## Project records
 
 - [`overlord/tooling/info.md`](overlord/tooling/info.md) holds the project profile, resume cursor, and implementation log.
 - [`overlord/tooling/graph.md`](overlord/tooling/graph.md) maps the architecture with a Mermaid diagram and component index.
-- [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) holds the versioned plan and gate evidence.
+- [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) holds the versioned plan and gate evidence. `work.py roadmap` prints the current module in full and one line per other module.
+- `overlord/docs/checks/<module id>.md` holds each module's check evidence. Setup, finalization and handoff checks stay in `overlord/docs/test-results.md`.
+- [`overlord/_config/principles.md`](overlord/_config/principles.md) holds the coding principles and the extension points the approved design allows.
 - [`overlord/_config/assignments.md`](overlord/_config/assignments.md) says which harness and model runs each step (default: any). Harnesses take turns: when the next step belongs to another, the agent logs a note in [`overlord/docs/handoff-log.md`](overlord/docs/handoff-log.md) and stops; open that harness and say resume.
 - [`overlord/docs/`](overlord/docs/) holds requirements, design notes, test and validation results, and handoff notes.
 

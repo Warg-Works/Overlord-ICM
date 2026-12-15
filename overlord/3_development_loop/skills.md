@@ -4,6 +4,8 @@ Build the project one module at a time, gated by the [roadmap](../docs/roadmap.m
 
 For the next unticked module: finalize its plan (3.1), write its features (3.2) and tasks (3.3), then build each task test-first (3.4). When a feature's tasks are ticked, validate the feature (3.5). When all features are ticked, validate the module with the full suite (3.6). Show the user the module and wait (3.7). Feedback adds items and reopens the module at 3.1; approval signs it off and starts the next module at 3.1. Only `work.py gate` ticks a roadmap box. Item IDs are versions (`MASTER.MAJOR.MINOR.TASK`).
 
+A task with `report:` is an evaluation: a comparison that ends in a decision the user approves ([3.3](./3_tasks/skills.md), [3.4](./4_build_task/skills.md)). Work from the `roadmap_slice` that resume returns. Each module's checks are recorded in `docs/checks/<module id>.md`.
+
 1. [3.1 Finalize module plan](./1_finalize_module_plan/skills.md)
 2. [3.2 Features](./2_features/skills.md)
 3. [3.3 Tasks](./3_tasks/skills.md)

@@ -27,11 +27,20 @@ Each half has its own row in [assignments.md](../../_config/assignments.md): `3.
 5. Refactor against `principles.md`, then check again.
 6. Gate the task. If the project is a git repo, commit `v<id>: <title>`.
 
-Build one behavior through the real app. Match approved routes, request bodies and responses. Write a finite test that reads the change back with independent data. Give `overlord_check` the test command as an argument array and both test and source paths in `files`.
+### Evaluation task (`report:`)
+
+1. Run every candidate on the same workload with a script or benchmark kept in the project.
+2. Write the report at the task's `report:` path with these headings: Candidates, Workload, Measurements, Decision, Revisit when.
+3. Check with `<item>` = the task ID, the comparison command, and `files` = the report + the comparison sources. It must pass.
+4. Give the user the decision in one line with a link to the report and wait. Only after "approve decision <id>", gate with approval: `overlord_work` with `action:"gate"`, `id:"<item>"`, `approved:true`, or `python3 overlord/tooling/work.py gate --id=<item> --approved`.
+
+### All tasks
+
+For a web app also read [web app](./web_app/skills.md). For an engine, simulation, library or command-line tool in a compiled language also read [native](./native/skills.md).
+
+Build one behavior through the real app. Write a finite test that reads the change back with independent data. Give `overlord_check` the test command as an argument array and both test and source paths in `files`.
 
 For visual work, follow the approved UI/UX plan and preview linked in the design record. Keep the planned states and keyboard paths with each screen.
-
-For auth, store password hashes. Prove that a registered user can sign in and access a private resource. Set cookies on the response you return. Check invalid credentials, guest denial and session revocation after sign-out.
 
 On failure, read the first relevant error and the full enclosing function or block. Edit that block in one change. Rerun the failing test, then earlier checks for the flow before gating.
 
@@ -41,4 +50,4 @@ From the project root, use `python3 overlord/tooling/focus.py FILE TASK --read P
 
 ## Outputs
 
-Source and tests, a ticked task, [Test Results](../../docs/test-results.md), and a verified slice in the [implementation log](../../tooling/info.md#log). Next unticked task: stay in 3.4. Feature tasks all ticked: [3.5](../5_validate_feature/skills.md).
+Source and tests, a ticked task, its checks in `docs/checks/<module id>.md`, and a verified slice in the [implementation log](../../tooling/info.md#log). Next unticked task: stay in 3.4. Feature tasks all ticked: [3.5](../5_validate_feature/skills.md).

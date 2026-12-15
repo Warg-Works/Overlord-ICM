@@ -6,11 +6,31 @@ import { promisify } from "node:util"
 import { Plugin } from "@opencode/plugin"
 
 const run = promisify(execFile)
+// On Windows `python3` can be the Store stub (exit 9009), so use the first name that reports Python 3.
+let interpreter: Promise<string[]> | undefined
+const python = (args: string[], options: Record<string, unknown> & { input?: string } = {}) => {
+  const { input, ...rest } = options
+  interpreter ??= (async () => {
+    for (const names of [["python3"], ["python"], ["py", "-3"]]) {
+      try {
+        const version = await run(names[0], [...names.slice(1), "--version"], { timeout: 5000 })
+        if (/Python 3\./.test(String(version.stdout) + String(version.stderr))) return names
+      } catch { /* try the next name */ }
+    }
+    return ["python3"]
+  })()
+  return interpreter.then((names) => {
+    const job = run(names[0], [...names.slice(1), ...args], rest)
+    if (input !== undefined) job.child.stdin?.end(input)
+    return job
+  })
+}
 const root = fileURLToPath(new URL("../../../", import.meta.url))
 const script = resolve(root, "overlord/tooling/work.py")
 const previewScript = resolve(dirname(script), "ui_preview.py")
 const info = resolve(dirname(script), "info.md")
 const defaults = resolve(dirname(script), "stack-defaults.json")
+const checkConfig = resolve(root, "overlord/_config/checks.json")
 const design = "design-record.md"
 const scope = "scope-and-acceptance.md"
 const architecture = "overlord/2_architecture_and_planning/2_high_level_architecture/skills.md"
@@ -29,7 +49,7 @@ function phaseOf(step: unknown): keyof typeof phaseDocs | undefined {
 const afterHandoffCheck = ["overlord/5_handoff_and_deployment/2_verify_target_environment/skills.md", "overlord/5_handoff_and_deployment/3_hand_over/skills.md"]
 
 interface WorkInput {
-  action: "resume" | "propose_stack" | "save_design" | "approve_design" | "check" | "checkpoint" | "gate"
+  action: "resume" | "roadmap" | "propose_stack" | "save_design" | "approve_design" | "check" | "checkpoint" | "gate" | "next_release"
   markdown?: string
   stack_needs?: string[]
   phase?: keyof typeof phaseDocs
@@ -50,6 +70,16 @@ interface WorkInput {
 
 const designApproval = /^approve (?:the )?design[.!]?$/i
 const moduleApproval = /^approve module(?: \d+(?:\.\d+)*)?[.!]?$/i
+const decisionApproval = /^approve decision(?: \d+(?:\.\d+)*)?[.!]?$/i
+const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md"]
+
+// The default check timeout; work.py owns the maximum and refuses anything above it.
+async function defaultTimeout() {
+  try {
+    const seconds = JSON.parse(await readFile(checkConfig, "utf8")).default_timeout_seconds
+    return Number.isInteger(seconds) && seconds > 0 ? seconds as number : 25
+  } catch { return 25 }
+}
 
 function commandResource(command: string[]) {
   return command.map((arg) => /^[a-zA-Z0-9_./:=@+,%\-]+$/.test(arg)
@@ -97,7 +127,7 @@ export default Plugin.define({
       await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [info] })
       let state
       try {
-        const { stdout } = await run("python3", [resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 })
+        const { stdout } = await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 })
         state = JSON.parse(stdout)
       } catch {
         delete request.tools.overlord_file
@@ -124,7 +154,7 @@ export default Plugin.define({
       request.tools = { ...request.tools, overlord_work: {
         description: canCheckpoint ? "Read the saved step or checkpoint verified work." : loop ? "Read the saved step or gate roadmap items." : "Resume the active step.",
         input: { ...tool.input, properties: { ...properties,
-          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint"] : loop ? ["resume", "gate"] : ["resume"] },
+          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint"] : loop ? ["resume", "roadmap", "gate"] : ["resume"] },
           ...(phase ? { phase: { type: "string", enum: [phase], description: "Use on checkpoint." } } : {}),
           markdown: { type: "string", description: "Completed work and evidence. For handoff, include run instructions." },
         } },
@@ -158,7 +188,7 @@ export default Plugin.define({
       const execute: NonNullable<Parameters<typeof tools.add>[0]["execute"]> = async (input, context) => {
         const {
           action, markdown, stack_needs = [], phase, files = [], outcome,
-          command = [], cwd = ".", kind = "behavior", timeout_seconds = 25, check_id, pin_evidence,
+          command = [], cwd = ".", kind = "behavior", timeout_seconds, check_id, pin_evidence,
           id, signoff, reopen, verify, approved: gateApproved,
         } = input as WorkInput
         if (action === "check" && (!command.length || !files.length)) {
@@ -185,6 +215,14 @@ export default Plugin.define({
             return fail("Module signoff needs the user's explicit 'approve module' reply.", "Ask the user to review the module and reply `approve module`.")
           }
         }
+        if (action === "gate" && gateApproved && !signoff) {
+          const history = await ctx.session.context({ sessionID: context.sessionID })
+          const messages = Array.isArray(history) ? history : history.data
+          const user = messages?.findLast((message) => message.type === "user")
+          if (!(user?.type === "user" && decisionApproval.test(user.text.trim()))) {
+            return fail("An evaluation decision needs the user's explicit 'approve decision' reply.", "Link the report, state the decision in one line and ask the user to reply `approve decision <id>`.")
+          }
+        }
 
         const assert = (action: "read" | "edit" | "shell", path: string) => ctx.permission.assert({
           sessionID: context.sessionID,
@@ -200,7 +238,7 @@ export default Plugin.define({
           if (edit) await assert("edit", path)
         }
         await assert("read", info)
-        if (action !== "resume" && action !== "propose_stack") await assert("edit", info)
+        if (action !== "resume" && action !== "propose_stack" && action !== "roadmap") await assert("edit", info)
         const args = [script, action]
         if (action !== "checkpoint" && action !== "check" && action !== "gate") {
           await assertDoc(scope)
@@ -220,12 +258,24 @@ export default Plugin.define({
           await assertDoc("roadmap.md", !verify)
           if (id) args.push("--id=" + id)
           if (signoff) args.push("--signoff", "--approved")
+          else if (gateApproved) args.push("--approved")
           if (reopen) args.push("--reopen")
           if (verify) args.push("--verify")
         }
-        if (action === "check" && id) args.push("--id=" + id)
+        if (action === "roadmap") await assertDoc("roadmap.md")
+        if (action === "next_release") {
+          await assertDoc("roadmap.md")
+          for (const doc of [scope, phaseDocs.testing, ...releaseDocs]) await assertDoc(doc, true)
+          await assert("edit", resolve(root, "overlord/docs/releases"))
+        }
+        if (action === "check" && id) {
+          if (!/^\d+(?:\.\d+){1,3}$/.test(id)) return fail("Pass a roadmap item ID such as 0.2.1.3.")
+          args.push("--id=" + id)
+          // Stage 3 evidence is written to the item's module log.
+          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".").slice(0, 2).join(".") + ".md"))
+        }
         if (action === "approve_design") args.push("--approved")
-        if (markdown) args.push("--markdown=" + markdown)
+        if (markdown) args.push("--markdown-stdin")  // a design can exceed the command-line limit
         if (action === "resume" || action === "save_design" || action === "propose_stack") {
           await assert("read", await realpath(defaults))
         }
@@ -265,6 +315,7 @@ export default Plugin.define({
           }
         }
 
+        const seconds = timeout_seconds ?? await defaultTimeout()
         if (action === "check") {
           await assertDoc(phaseDocs.testing, true)
           if (kind === "startup") {
@@ -272,14 +323,15 @@ export default Plugin.define({
             await assertDoc(scope)
           }
           await assert("shell", commandResource(command))
-          if (!Number.isInteger(timeout_seconds) || timeout_seconds < 1 || timeout_seconds > 300) return fail("Choose a timeout between 1 and 300 seconds.")
-          args.push("--cwd=" + cwd, "--kind=" + kind, "--timeout=" + timeout_seconds)
+          if (!Number.isInteger(seconds) || seconds < 1) return fail("Choose a whole number of seconds for the timeout.")
+          args.push("--cwd=" + cwd, "--kind=" + kind)
+          if (timeout_seconds !== undefined) args.push("--timeout=" + timeout_seconds)
           for (const arg of command) args.push("--command=" + arg)
         }
 
         let result
         try {
-          const { stdout } = await run("python3", args, { signal: context.signal, timeout: action === "check" ? (timeout_seconds + 6) * 1000 : 5000 })
+          const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 6) * 1000 : 5000, input: markdown || undefined })
           result = JSON.parse(stdout)
         } catch {
           return fail("Could not run the Overlord work helper.")
@@ -376,7 +428,7 @@ export default Plugin.define({
           await permit("edit", [output])
           await permit("shell", [commandResource(["python3", ...args])])
           try {
-            const { stdout } = await run("python3", args, { signal: context.signal, timeout: 30000 })
+            const { stdout } = await python(args, { signal: context.signal, timeout: 30000 })
             return { content: stdout.trim() }
           } catch (error) {
             const stdout = (error as { stdout?: string }).stdout?.trim()
@@ -387,15 +439,15 @@ export default Plugin.define({
 
       tools.add({
         name: "overlord_work",
-        description: "Steps 2.1 onward, after overlord_intake confirms requirements. Save or approve design, gate roadmap items in the development loop, or checkpoint finalization work.",
+        description: "Steps 2.1 onward, after overlord_intake confirms requirements. Save or approve design, gate roadmap items in the development loop, checkpoint finalization work, or start the next release after handoff.",
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             action: {
               type: "string",
-              enum: ["resume", "propose_stack", "save_design", "approve_design", "checkpoint", "gate"],
-              description: "Resume reads the cursor. Propose_stack saves defaults without moving Design. Save_design records design for review. Approve_design requires the user's actual 'approve design' reply. Checkpoint records checked work in Stages 4 and 5. Gate ticks or signs off a roadmap item in Stage 3 (id required).",
+              enum: ["resume", "roadmap", "propose_stack", "save_design", "approve_design", "checkpoint", "gate", "next_release"],
+              description: "Resume reads the cursor. Propose_stack saves defaults without moving Design. Save_design records design for review. Approve_design requires the user's actual 'approve design' reply. Checkpoint records checked work in Stages 4 and 5. Gate ticks or signs off a roadmap item in Stage 3 (id required). Roadmap returns the current module's items and one line per other module. Next_release, only when the user asks after handoff, archives the finished scope and reopens intake at requirements.",
             },
             phase: { type: "string", enum: ["testing", "validation", "handoff"], description: "Required for checkpoint. Use the current phase." },
             markdown: { type: "string", description: "For save_design, full design and plan. For checkpoint, concrete completed work and evidence. For handoff, include how to run and use the deliverable." },
@@ -415,7 +467,7 @@ export default Plugin.define({
             signoff: { type: "boolean", description: "Gate only: sign off a gated module. Needs approved:true and the user's 'approve module' reply." },
             reopen: { type: "boolean", description: "Gate only: reopen a gated module after user feedback." },
             verify: { type: "boolean", description: "Gate only: report ticked items whose evidence fails." },
-            approved: { type: "boolean", description: "Gate signoff only: true after the user replied 'approve module'." },
+            approved: { type: "boolean", description: "Gate only: true after the user replied 'approve module' (with signoff) or 'approve decision <id>' (an evaluation task with report:)." },
           },
           required: ["action"],
           additionalProperties: false,
@@ -475,7 +527,7 @@ export default Plugin.define({
               description: "Workspace-relative paths to the test script and the source it checks.",
             },
             cwd: { type: "string", description: "Workspace-relative working directory. Defaults to the root." },
-            timeout_seconds: { type: "integer", minimum: 1, maximum: 300, description: "Allow more time for a full suite or browser check. Defaults to 25." },
+            timeout_seconds: { type: "integer", minimum: 1, description: "Allow more time for a full suite, a cold build or a benchmark. The default and the maximum come from overlord/_config/checks.json (25 and 300 unless changed)." },
             kind: { type: "string", enum: ["startup", "behavior"], description: "Use startup for launch/import checks. Defaults to behavior." },
             id: { type: "string", description: "Roadmap item ID. Required for checks in the development loop (Stage 3)." },
           },

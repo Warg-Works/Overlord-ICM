@@ -21,6 +21,7 @@ FIRST_REQUIREMENTS_STEP = "1.3"
 NEXT_REQUIREMENTS_STEP = "1.4"
 SCOPE_STEP = "1.5"
 DESIGN_ENTRY_STEP = "2.1"
+NEXT_RELEASE = "Next Release"  # session type set by `work.py next_release`
 DRAFT_FILE = "overlord/docs/requirements-and-scope.md"
 DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
@@ -358,13 +359,23 @@ def _scope_update(info_path, include_everything, selected_ids, requirements=None
     return (doc, updated) if updated != text else None
 
 
+def _id_floors(info_path):
+    """Highest FR and NFR numbers already recorded, so a later release never reuses an ID."""
+    floors = {}
+    for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
+        text = _project_doc(info_path, f"{category}-requirements.md").read_text(encoding="utf-8")
+        floors[prefix] = max(map(int, re.findall(rf"\b{prefix}-(\d+)\b", text, re.I)), default=0)
+    return floors
+
+
 def _draft_update(info_path, *, requirements=None, constraints=None, in_scope=None,
-                  append_requirements=False, append_constraints=False, include_all=False, source_brief=None):
+                  append_requirements=False, append_constraints=False, include_all=False, source_brief=None,
+                  floors=None):
     doc = _project_doc(info_path, "requirements-and-scope.md")
     current = doc.read_bytes().decode("utf-8")
     updated = render_draft(current, requirements=requirements, constraints=constraints, in_scope=in_scope,
                            append_requirements=append_requirements, append_constraints=append_constraints,
-                           include_all=include_all, source_brief=source_brief)
+                           include_all=include_all, source_brief=source_brief, floors=floors)
     return (doc, updated) if updated != current else None
 
 
@@ -421,6 +432,9 @@ def advance(
         collecting_quality = step == NEXT_REQUIREMENTS_STEP and "handoff_prompt" in pending
         collecting_scope = step == SCOPE_STEP and "handoff_prompt" in pending
         reviewing_draft = "draft_file" in pending
+        start, end = _section(text, "## Resume Cursor")
+        later_release = _read_field(text[start:end], "Session type") == NEXT_RELEASE
+        floors = _id_floors(path) if later_release else None
         answer = " ".join(answer.split())
         normalized_answer = answer.casefold().strip(" ,.?!;:")
         include_everything = scope_all or normalized_answer in ALL_SCOPE_ANSWERS
@@ -489,6 +503,7 @@ def advance(
                         in_scope=in_scope or None,
                         append_requirements=not replace_requirements,
                         append_constraints=not replace_constraints, include_all=include_everything,
+                        floors=floors,
                     ))
                     label = "Revised the requirements draft."
                     next_step, next_action = SCOPE_STEP, DRAFT_REVIEW_PROMPT
@@ -530,7 +545,8 @@ def advance(
                     "next_action": REQUIREMENTS_CLARIFICATION,
                     "handoff_prompt": REQUIREMENTS_CLARIFICATION,
                 }
-            updates.append(_draft_update(path, requirements=confirmed, constraints=quality, source_brief=source_brief))
+            updates.append(_draft_update(path, requirements=confirmed, constraints=quality, source_brief=source_brief,
+                                         floors=floors))
             text = _complete_substeps(text, FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP)
             label = "Drafted requirements and scope for review."
             next_step, next_action = SCOPE_STEP, DRAFT_REVIEW_PROMPT
@@ -585,6 +601,8 @@ def advance(
 
 
 def main():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")  # Windows consoles and pipes default to a legacy code page
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("resume")
