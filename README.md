@@ -21,7 +21,7 @@ Or copy `overlord/` into the root of your project yourself, with the entry point
 
 | Tool | Also copy | Start |
 | --- | --- | --- |
-| Claude Code | [`.claude/`](.claude/) | Run `claude --agent overlord` in the project root and describe your project. |
+| Claude Code | [`.claude/`](.claude/) | Run `claude --agent overlord --effort high` in the project root and describe your project. It uses Opus; `--model` chooses another one. |
 | OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
 | Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
