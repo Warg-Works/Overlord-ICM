@@ -18,6 +18,8 @@ Copy `overlord/` into your project root and have Python 3 available (`python3`, 
 
 All three entry points use the [shared agent prompt](overlord/agent.md). OpenCode uses `overlord_intake` for requirements, `overlord_work` for design, roadmap gates and resume, and `overlord_checkpoint` to save testing, validation and handoff results. Claude Code and Codex call the Python helpers from the shell. Also copy [`.opencode/skills/`](.opencode/skills/) if you want their adapters to read the six specialist skill files on demand.
 
+**Upgrading from v0.3:** copy the new stage folders, `agent.md` and `tooling/*.py` plus `tooling/map_view.html` over the old ones. Keep `overlord/docs/`, `_config/`, `tooling/info.md` and `tooling/graph.md`. Then run `work.py map` in a Rust project, add a `## Layers` list to `graph.md` (see the [template](overlord/tooling/graph.md)), and run `work.py compact` once to shorten the old check logs. Do this between modules, and commit it by itself.
+
 **Upgrading from v0.2:** v0.3 is a drop-in replacement. Copy the new `overlord/` stage folders, `_config/` and `tooling/*.py` over the old ones and keep your `overlord/docs/`, `tooling/info.md`, `_config/assignments.md` and any principles you edited. Existing evidence stays valid. New Stage 3 checks are written to `overlord/docs/checks/`.
 
 **Upgrading from v0.1:** v0.1 projects mid-run are not migrated to the v0.2 stages and roadmap. For a new project, replace `overlord/` entirely with the current copy instead of merging the two.
@@ -54,7 +56,25 @@ A check runs for 25 seconds by default and at most 300. For compiled projects an
 
 ### Releases
 
-A large project ships one milestone at a time. After a handoff, ask for the next release. `work.py next_release` moves the finished scope, validation results and handoff notes to `overlord/docs/releases/v<MASTER>/` and reopens intake at requirements. The design record, roadmap and check logs carry over. Requirement IDs continue, new modules are numbered with the released MASTER, and checks from the earlier release cannot back the new one.
+A large project ships one milestone at a time. After a handoff, ask for the next release. `work.py next_release` moves the finished scope, design record, validation results and handoff notes to `overlord/docs/releases/v<MASTER>/` and reopens intake at requirements. The architecture graph, roadmap and check logs carry over. Requirement IDs continue, new modules are numbered with the released MASTER, and checks from the earlier release cannot back the new one.
+
+### Component maps
+
+In a project with a `Cargo.toml` in its root, `work.py map` reads the code and writes:
+
+- `overlord/docs/map/<component>.md`, one page per crate: what it does, what it uses and what uses it, each file with its purpose and items, and its tests. An agent reads one page instead of searching the source.
+- An overview in [`graph.md`](overlord/tooling/graph.md): the crates grouped by the layers you name there, without arrows that others already imply.
+- `overlord/docs/map/index.html`, which opens in any browser without a server. Choose a component to see its neighbours, or search for a file, type or function.
+
+Setup and every gate rebuild them, so they cannot fall behind. Descriptions come from the first `//!` lines of each file. The data flow, layers and planned parts in `graph.md` stay handwritten. Needs Python 3.11. Other projects keep a handwritten graph.
+
+### Files in a check
+
+`--file` takes a file, a folder or a quoted pattern such as `'src/**/*.py'`. A folder stands for every file that git tracks or would track. Gates read it again: a file that was added, removed or changed since the check makes the check stale. Records store only what changed since an earlier one, and `work.py compact` shortens logs from older versions the same way. While a check runs, `resume` still works and says what is running.
+
+### While you are away
+
+Tell Overlord to go on without you and it signs modules off with `review: pending`. `resume` lists them until you reply `approve module <id>`.
 
 ### Native projects
 
@@ -80,7 +100,7 @@ Every roadmap item's ID is its version, `MASTER.MAJOR.MINOR.TASK`:
 ## Project records
 
 - [`overlord/tooling/info.md`](overlord/tooling/info.md) holds the project profile, resume cursor, and implementation log.
-- [`overlord/tooling/graph.md`](overlord/tooling/graph.md) maps the architecture with a Mermaid diagram and component index.
+- [`overlord/tooling/graph.md`](overlord/tooling/graph.md) maps the architecture: data flow, layers and an index of the component pages in `overlord/docs/map/`.
 - [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) holds the versioned plan and gate evidence. `work.py roadmap` prints the current module in full and one line per other module.
 - `overlord/docs/checks/<module id>.md` holds each module's check evidence. Setup, finalization and handoff checks stay in `overlord/docs/test-results.md`.
 - [`overlord/_config/principles.md`](overlord/_config/principles.md) holds the coding principles and the extension points the approved design allows.

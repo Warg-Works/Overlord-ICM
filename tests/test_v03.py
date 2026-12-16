@@ -222,10 +222,10 @@ class Hashing(Base):
     def test_v02_records_compare_raw_bytes(self):
         (self.root / "main.py").write_bytes(b"print(1 + 1)\r\n")
         old = {"files": work._hash_files(self.root, ["main.py"], normalize=False)}
-        self.assertTrue(work._unchanged(self.info, old))
-        self.assertFalse(work._unchanged(self.info, {**old, "hash": "lf"}))
+        self.assertEqual(work._changed(self.info, old), [])
+        self.assertEqual(work._changed(self.info, {**old, "hash": "lf"}), ["main.py"])
         (self.root / "main.py").write_bytes(b"print(1 + 1)\n")
-        self.assertFalse(work._unchanged(self.info, old))
+        self.assertEqual(work._changed(self.info, old), ["main.py"])
 
 
 class Platforms(Base):

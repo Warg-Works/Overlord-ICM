@@ -57,6 +57,9 @@ function observedReport(text: string, accepted: Map<string, string>, checkId: st
   return seen.size === accepted.size
 }
 
+// A checked file can be a folder or a pattern; permissions and paths use the part before the first wildcard.
+const fixedPart = (name: string) => name.split("/").slice(0, (name.split("/").findIndex(part => /[*?]/.test(part)) + 1 || Infinity) - 1).join("/") || "."
+
 export default Plugin.define({
   id: "overlord-continue",
   async setup(ctx) {
@@ -119,7 +122,7 @@ export default Plugin.define({
           if (ranHere) {
             const validation = file("docs/validation-results.md")
             const root = await realpath(file(".."))
-            const paths = [info, validation, ...reads, ...check.files.map((name: string) => resolve(root, name))]
+            const paths = [info, validation, ...reads, ...check.files.map((name: string) => resolve(root, fixedPart(name)))]
             const locations = await Promise.all(paths.map(path => realpath(path).catch(() => "")))
             if (locations.some(path => {
               const rel = relative(root, path)

@@ -28,6 +28,7 @@ class ReleaseCycle(unittest.TestCase):
             (self.root / name).write_text(body, encoding="utf-8")
         self.write("roadmap.md", "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 Core | depends: none\n"
                    "- [ ] 0.1.1 F Add numbers\n  - [ ] 0.1.1.1 T Adds | test: check_x.py\n## Backlog\n")
+        self.write("design-record.md", "# Design Record\n\nThe first design.\n")
         workspace.set_cursor(self.info, "3.4", LOOP, "Continue.")
         self.info.write_text(self.info.read_text(encoding="utf-8") + "\n" + work.CHECK_GATE + "\n", encoding="utf-8")
 
@@ -81,6 +82,9 @@ class ReleaseCycle(unittest.TestCase):
         self.assertEqual((r.get("error"), r["step"], r["status"]), (None, "1.3", "Active"), r)
         self.assertIn("FR-1: Add numbers", self.read("releases/v1/scope-and-acceptance.md"))
         self.assertIn("Run python3 main.py.", self.read("releases/v1/handoff.md"))
+        # Each release has its own design record; the finished one is kept with its release.
+        self.assertIn("The first design.", self.read("releases/v1/design-record.md"))
+        self.assertEqual(self.read("design-record.md"), "# Design Record\n")
         self.assertEqual(self.read("scope-and-acceptance.md"), "# Scope and Acceptance\n")
         self.assertEqual(self.read("validation-results.md"), "# Validation Results\n")
         info = self.info.read_text(encoding="utf-8")

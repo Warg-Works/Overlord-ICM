@@ -351,7 +351,7 @@ def write_file(root, name, task, references, model, function=None, rebuild=False
                       f"Validation failed: {error}. Correct the requested deliverable.")
         candidate = generate(model, correction, limit, patch)
         content = checked(candidate)
-    with _lock(target):
+    with _lock(target, wait=600):
         if before_write:
             before_write()
         # Recheck after inference. A slower writer must not replace a newer edit.

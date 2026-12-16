@@ -10,6 +10,7 @@ import re
 import stat
 import sys
 import tempfile
+import time
 
 import assignments
 from requirements_draft import parse_draft, render_draft
@@ -234,20 +235,75 @@ def _single_line(answer):
     return re.sub(r"([\\\[\]<>`])", r"\\\1", line)
 
 
-@contextmanager
-def _lock(info_path):
+def _lock_path(info_path):
     # A separate lock stays valid when info.md is atomically replaced.
     key = hashlib.sha256(os.fsencode(info_path)).hexdigest()
-    lock_path = Path(tempfile.gettempdir()) / f"overlord-intake-{key}.lock"
-    with lock_path.open("a+b") as handle:
+    return Path(tempfile.gettempdir()) / f"overlord-intake-{key}.lock"
+
+
+def _running_path(info_path):
+    """Says which check holds the lock. Only meaningful while the lock is taken."""
+    return _lock_path(info_path).with_suffix(".running.json")
+
+
+def _try_lock(handle):
+    try:
         if os.name == "nt":
             import msvcrt
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextmanager
+def _lock(info_path, *, wait=3, read=False):
+    """Hold the project lock. With `read`, go on without it when someone else keeps it.
+
+    Yields None while holding it, otherwise what the holder is running ({} when that is unknown).
+    Files are replaced atomically, so reading without the lock sees whole files.
+    """
+    with _lock_path(info_path).open("a+b") as handle:
+        deadline = time.monotonic() + (min(wait, 0.5) if read else wait)
+        while not _try_lock(handle):
+            if time.monotonic() < deadline:
+                time.sleep(0.05)
+                continue
+            try:
+                running = json.loads(_running_path(info_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                running = {}
+            if not read:
+                raise BlockingIOError(running_note(running) or "Another Overlord command is running in this project. "
+                                                               "Retry in a moment.")
+            yield running
+            return
+        _running_path(info_path).unlink(missing_ok=True)  # left behind by a check that was killed
+        yield None
+
+
+def running_note(running):
+    if not running.get("command"):
+        return ""
+    item = f" for {running['item']}" if running.get("item") else ""
+    return (f"A check is running{item} since {running.get('started', 'a moment ago')}: `{running['command']}`. "
+            "Wait for it to finish, then retry.")
+
+
+@contextmanager
+def _announce(info_path, command, item):
+    """Let other commands say what they are waiting for while a check runs."""
+    note = _running_path(info_path)
+    note.write_text(json.dumps({"command": command, "item": item, "started": time.strftime("%H:%M:%S")}),
+                    encoding="utf-8")
+    try:
         yield
+    finally:
+        note.unlink(missing_ok=True)
 
 
 def _atomic_write(path, text):
@@ -260,7 +316,14 @@ def _atomic_write(path, text):
             os.fsync(handle.fileno())
             handle.close()
             temporary.chmod(mode)
-            temporary.replace(path)
+            for attempt in range(60):
+                try:
+                    temporary.replace(path)
+                    break
+                except PermissionError:  # Windows refuses while another process reads the file
+                    if os.name != "nt" or attempt == 59:
+                        raise
+                    time.sleep(0.05)
         finally:
             temporary.unlink(missing_ok=True)
 
