@@ -1076,7 +1076,7 @@ PLAIN_FILES = re.compile(r"(?:^|/)\.env[^/]*$|\.(?:env|ya?ml|ini|cfg|conf|toml|p
 IN_URL = re.compile(r"\b\w+://[^/\s:@\"']+:(?P<value>[^/\s@\"'{}<>$]{12,})@")
 ABOUT_IT = re.compile(r"(?:url|uri|path|file|dir|name|kind|type|endpoint|hasher)s?$", re.I)  # token_url, secret_name
 WORD = re.compile(r"[a-z]+\d{0,3}|[A-Z]+\d{0,3}|[A-Z][a-z]+|\d{1,4}|")  # config/credentials-v2.json is made of words
-NO_SECRET = "overlord: no secret"  # in a comment on the same line, for made-up values in tests
+HARMLESS = "overlord: no secret"  # in a comment on the same line, for made-up values in tests
 
 
 def _gives_access(line, plain=False):
@@ -1109,7 +1109,7 @@ def _secrets(root, names):
         if b"\0" in data[:8000]:
             continue
         found += [f"{name}:{n}" for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1)
-                  if NO_SECRET not in line and _gives_access(line, bool(PLAIN_FILES.search(name)))]
+                  if HARMLESS not in line and _gives_access(line, bool(PLAIN_FILES.search(name)))]
     return found
 
 
@@ -1128,7 +1128,7 @@ def _commit(path, message, inputs, trailers=()):
         return {"commit_error": "Nothing to commit."}
     if secret := _secrets(root, ours):
         return {"commit_error": f"This looks like a key or a password: {', '.join(secret[:8])}. Nothing was committed. Move it into a file that git ignores, "
-                                f"or into an environment variable. If it is made up, write “{NO_SECRET}” in a comment on that line, or "
+                                f"or into an environment variable. If it is made up, write “{HARMLESS}” in a comment on that line, or "
                                 f"name a file without comments under \"no_secrets\": [...] in {CHECK_CONFIG}."}
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as handle:
         handle.write("\0".join(ours))  # a list of many files would be too long for a command line on Windows

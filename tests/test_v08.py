@@ -359,7 +359,7 @@ class Secrets(test_v07.Loop):
         self.assertNotIn("a1b2", self.asked("log", "-p"))
 
     def test_a_made_up_one_is(self):
-        self.assertIn("committed", self.commit(f"API_TOKEN = '{'a1b2' * 6}'  # {work.NO_SECRET}\n"))
+        self.assertIn("committed", self.commit(f"API_TOKEN = '{'a1b2' * 6}'  # {work.HARMLESS}\n"))
 
     def test_what_counts_as_one(self):
         long = "x9" * 12
