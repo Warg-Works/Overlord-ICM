@@ -72,11 +72,11 @@ In a git repository, `main` is always stable and `dev` collects finished work. T
 
 - **Feature** (Z): commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
 - **Module** (Y): when it is signed off, its branch goes into `dev` with one pull request. The next module starts from `dev` after that merge.
-- **Milestone** (X): when its last module is in `dev` and the whole suite passes there, `dev` goes into `main` with one pull request. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
+- **Milestone** (X): when its last module is in `dev` and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
 
-Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Without a `dev`, make it from `main`. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
+Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 
-A gate with signoff returns `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way. When the user works differently, write that into the session notes and follow it.
+A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way. When the user works differently, write that into the session notes and follow it.
 
 ## Finalization and Handoff
 

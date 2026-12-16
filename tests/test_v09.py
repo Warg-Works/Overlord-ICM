@@ -274,27 +274,64 @@ class BeforePushing(Fixing):
 class Branches(Fixing):
     def on(self, name):
         self.git("switch", "-q", "-C", name)
+        return self.advice()
+
+    def advice(self):
         return work.work("resume", path=self.info).get("branch", "")
+
+    def follow(self, advice):
+        for command in advice.split("`")[1::2]:
+            self.git(*command.split()[1:])
 
     def test_each_module_has_its_own(self):
         self.repository()
+        self.git("branch", "-M", "main")
+        advice = self.advice()
+        self.assertIn("git branch dev main", advice)
+        self.follow(advice)
+        self.assertEqual((self.asked("branch", "--show-current").strip(), self.advice()), ("m1-core", ""))
         for wrong in ("main", "dev", "m27-old", "m10-x"):
             with self.subTest(wrong):
-                self.assertIn("git switch -c m1-core", self.on(wrong))
-        for right in ("m1-core", "M1", "m1-anything", "my-branch", "milestone-work"):
+                self.assertIn("`git switch m1-core`", self.on(wrong))
+        for right in ("M1", "m1-anything", "my-branch", "milestone-work"):
             with self.subTest(right):
                 self.assertEqual(self.on(right), "")
+        self.git("switch", "-q", "--detach")
+        self.assertIn("You are on no branch", self.advice())
+
+    def test_other_names_and_no_commit(self):
+        self.git("init", "-q", "-b", "master")
+        self.assertEqual(self.advice(), "")
+        self.repository()
+        self.git("branch", "develop")
+        self.assertIn("git switch --no-track -c m1-core develop`", self.advice())
+        self.assertIn("develop", self.on("develop"))
 
     def test_finished_work_goes_into_dev_and_milestones_into_main(self):
         self.write("overlord/docs/roadmap.md", self.roadmap().replace("### [ ] M1", "## Milestone A Start\n\n### [ ] M1")
-                   .replace("## Backlog", "### [ ] M2 More | depends: M1\n- [ ] M2.1 F Sum\n  - [ ] M2.1.1 T Sum | test: check_x.py\n## Backlog"))
+                   .replace("## Backlog", "## Milestone B More\n\n### [ ] M2 More | depends: M1\n- [ ] M2.1 F Sum\n  - [ ] M2.1.1 T Sum | test: check_x.py\n## Backlog"))
         self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
         self.on("m1-core")
         self.gated()
         self.review("passed")
         r = self.gate("M1", signoff=True, approved=True)
-        self.assertEqual((r["version"], r["merge"]), ("0.0.1.0", "Ask the user, then open a pull request for m1-core into dev."))
-        self.assertIn("into dev, and after that merge for dev into main", work._merges(self.root, "0.1.0.0")["merge"])
+        self.assertEqual((r["version"], r["merge"]), ("0.1.0.0", "Commit the signoff first. Then ask the user, and open a pull request for m1-core into dev, "
+                                                     "and after that merge for dev into main, as the milestone is complete."))
+        self.assertIn("-c m2-more dev`", self.advice())
+        self.add("")
+        board = self.docs / "roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("\n## Milestone B", "\n- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n## Milestone B"), encoding="utf-8")
+        self.assertIn("-c m1-fix dev`", self.on("dev"))
+
+    def test_the_last_module_waits_for_the_handoff(self):
+        self.repository()
+        self.on("m1-core")
+        self.gated()
+        self.review("passed")
+        self.assertNotIn("milestone", self.gate("M1", signoff=True, approved=True)["merge"])
+        self.assertIn("as the milestone is complete", work._merges(self.root, None, handoff=True)["merge"])
 
     def test_without_git_nothing_is_said(self):
         self.gated()

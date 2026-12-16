@@ -1062,28 +1062,54 @@ def _show_status(path, text, running=None):
         return None
 
 
+def _lines(root):
+    """(current branch, the stable branch, the one that collects, what exists). None without git or before the first commit."""
+    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        return None
+    local = set((_git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").split())
+    there = {n.partition("/")[2] for n in (_git(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin") or "").split()}
+    default = (_git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD") or "").strip().partition("/")[2]
+    known = local | there
+    dev = next((n for n in ("dev", "develop", "development") if n in known), "dev")
+    main = default if default and default != dev else next((n for n in ("main", "master", "trunk") if n in known), "main")
+    return (_git(root, "branch", "--show-current") or "").strip(), main, dev, local, known
+
+
 def _branch(root, rm, item):
     """What to do when the current branch is not the one for this module, or ""."""
-    now = (_git(root, "branch", "--show-current") or "").strip()
-    module = rm.module_of(item) if item in rm.items else ""
-    if not now or not module or "signoff" in rm.items[module].fields:
+    lines, module = _lines(root), rm.module_of(item) if item in rm.items else ""
+    if not lines or not module:
         return ""
+    now, main, dev, local, known = lines
+    fix = "signoff" in rm.items[module].fields
     other = re.match(r"m(\d+)(?!\d)", now, re.I)
-    if now not in ("main", "master", "dev") and (not other or f"M{other[1]}" == module):
+    if now and now not in (main, dev) and (fix or not other or f"M{other[1]}" == module):
         return ""
-    words = re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
-    return f"{module} gets its own branch, made from an up-to-date dev: git switch -c {'-'.join([module.lower(), *words])}. You are on {now}. See Branches in overlord/agent.md."
+    start = module.lower() + ("-fix" if fix else "")
+    made = next((n for n in sorted(local) if re.match(rf"{start}(?!\d)", n, re.I)), "")
+    if made:
+        go = f"git switch {made}"
+    else:
+        words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
+        source = dev if dev in local or dev not in known else f"origin/{dev}"
+        go = f"git switch --no-track -c {'-'.join([start, *words])} {source}"
+        if dev not in known:
+            go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
+    return f"{'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
 
 
-def _merges(root, version):
+def _merges(root, rm, handoff=False):
     """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
-    now = (_git(root, "branch", "--show-current") or "").strip()
-    if not now:
+    lines = _lines(root)
+    if not lines:
         return {}
-    steps = [] if now in ("main", "master", "dev") else [f"{now} into dev"]
-    if version.endswith(".0.0"):
-        steps.append("dev into main, as the milestone is complete")
-    return {"merge": "Ask the user, then open a pull request for " + ", and after that merge for ".join(steps) + "."} if steps else {}
+    now, main, dev, *_ = lines
+    steps = [] if now in (main, dev) or handoff and not now else [f"{now or 'the commits of this module'} into {dev}"]
+    if handoff or rm.version.endswith(".0.0") and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
+        steps.append(f"{dev} into {main}, as the milestone is complete")
+    if not steps:
+        return {}
+    return {"merge": f"Commit the {'handoff' if handoff else 'signoff'} first. Then ask the user, and open a pull request for " + ", and after that merge for ".join(steps) + "."}
 
 
 def _news(path, text, saved, rm, item, *, signoff=False):
@@ -1828,7 +1854,7 @@ def _work(
             notes = _commit_notes(path, rm, item)
             if rm.items[item].kind == "module" and not (signoff or reopen) and _shows_something(path, text) and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
-            result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm.version)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
+            result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 covered = green.get("inputs") or list(green["files"])
@@ -1843,6 +1869,7 @@ def _work(
             result.update(_tell(path, updated, "The design is ready for you to read."))
         elif action == "checkpoint" and result["status"] == "Complete":
             result.update(_tell(path, updated, "The release is finished and handed over."))
+            result.update(_merges(path.parent.parent.parent, None, handoff=True))
         _show_status(path, updated)
         return result
 
