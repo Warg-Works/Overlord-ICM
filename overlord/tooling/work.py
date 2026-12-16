@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
@@ -629,6 +630,26 @@ def _build_target(runner, args, root, directory, tracked):
     return None
 
 
+def _ran_no_test(command, directory, started, output):
+    """Why a passing Java, C or C++ run proves nothing: these tools succeed when there is no test at all."""
+    tool = re.sub(r"\.(?:cmd|bat|exe)$", "", Path(command[0]).name, flags=re.I)
+    if tool in {"cmake", "ctest"}:
+        return "No tests were found. Add them with add_test and enable_testing." if "No tests were found" in output else ""
+    reports = {"mvn": ("surefire-reports", "failsafe-reports"), "gradle": ("test-results",)}.get(tool.replace("mvnw", "mvn").replace("gradlew", "gradle"))
+    if not reports:
+        return ""
+    for folder, folders, names in os.walk(directory):
+        folders[:] = [f for f in folders if not f.startswith(".") and f != "node_modules"]
+        if not set(reports) & set(Path(folder).relative_to(directory).parts):
+            continue
+        for name in names:
+            report = Path(folder) / name
+            # Maven leaves old reports behind. Gradle removes them, and keeps those of a run that is up to date.
+            if name.endswith(".xml") and (tool.startswith("gradle") or report.stat().st_mtime >= started - 1) and b"<testcase" in report.read_bytes():
+                return ""
+    return f"{tool} succeeded without running a test."
+
+
 def _check_target(command, root, directory, files):
     executable, *args = command
     runner = Path(executable).name
@@ -707,6 +728,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     exit_code = None
     detail = error = ""
     with _announce(path, shlex.join(command), item), tempfile.TemporaryFile() as output:
+        started = time.time()
         try:
             process = subprocess.run(
                 _executable(command, directory), cwd=directory, timeout=timeout_seconds,
@@ -728,6 +750,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         tail = captured.decode("utf-8", errors="replace").strip()
     if before != _hash_files(root, files):
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
+    if exit_code == 0 and not detail and (detail := _ran_no_test(command, directory, started, tail)):
+        error = "no-tests"
     passed = exit_code == 0 and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in output_text if char in "\n\t" or char.isprintable())

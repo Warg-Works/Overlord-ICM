@@ -231,6 +231,12 @@ class Go(Reader):
         self.assertEqual(self.uses("store")["store.go"], ["order.go"])
         self.assertEqual(self.uses("store")["view.go"], [])  # names of fields and methods are no links
 
+    def test_build_tags_define_a_name_twice(self):
+        self.write({f"internal/store/os_{name}.go": f"//go:build {name}\n\npackage store\n\nfunc Open() {{}}\n" for name in ("linux", "windows")})
+        files = {f.name: f for f in self.scan()["store"].files}
+        self.assertEqual((files["os_linux.go"].items, files["os_windows.go"].items), (["Open"], ["Open"]))
+        self.assertEqual(files["os_windows.go"].uses, [])
+
     def test_two_folders_with_one_name(self):
         self.write({f"pkg/{name}/f{n}.go": "package x\n" for name in ("store", "log") for n in range(9)})
         self.assertEqual(sorted(self.scan()), ["goods", "internal/store", "log", "pkg/store", "shop"])
@@ -351,7 +357,8 @@ class Java(Reader):
         self.assertEqual((store.extends, store.implements), (["Base"], ["Keeper"]))
         self.assertEqual(store.fields, [("goods", "String to Good[]"), ("best", "Good?"), ("worst", "Good?"), ("sizes", "int[]")])
         self.assertEqual((store.functions, store.outside), (["keep", "find"], ["holds Good (goods)"]))
-        self.assertEqual(self.types("store")["Keeper"].functions, ["keep", "count"])
+        keeper = self.types("store")["Keeper"]
+        self.assertEqual((keeper.functions, keeper.fields), (["keep", "count"], []))
         goods = self.types("goods")
         self.assertEqual((goods["Good"].kind, goods["Good"].fields), ("record", [("name", "String"), ("grade", "Grade"), ("parts", "Good[]")]))
         self.assertEqual((goods["Good"].holds, goods["Good"].functions), ({"Grade": ""}, ["price"]))

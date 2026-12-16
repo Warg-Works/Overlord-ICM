@@ -100,7 +100,7 @@ A check runs a real command and records its result with a hash of every file it 
 - **Files:** name files, folders or quoted patterns such as `'src/**/*.py'`. A folder stands for every file that git tracks or would track.
 - **Time limit:** 25 seconds unless told otherwise, at most 300. Raise both in [`checks.json`](overlord/_config/checks.json), up to 24 hours, for compiled projects and benchmarks.
 - **Platforms:** a module with `| platforms: win32, linux` in the roadmap needs a passing check from each. Commit `overlord/docs/` before you switch machines.
-- **What it can run:** test scripts in the files you name, and these runners when their manifest is among the files: `pytest`, `unittest`, `npm`, `pnpm`, `yarn` and `bun` scripts, `node --test`, `go test`, `cargo test`, `bench`, `run` and `nextest run`, `mvn test`, `gradle test`, `make test`, and `cmake --workflow` with a preset that builds and tests. `ctest` alone is refused: it would pass on an old build.
+- **What it can run:** test scripts in the files you name, and these runners when their manifest is among the files: `pytest`, `unittest`, `npm`, `pnpm`, `yarn` and `bun` scripts, `node --test`, `go test`, `cargo test`, `bench`, `run` and `nextest run`, `mvn test`, `gradle test`, `make test`, and `cmake --workflow` with a preset that builds and tests. `ctest` alone is refused: it would pass on an old build. Java, C and C++ runs that find no test at all count as failed.
 - **Native projects:** what only a person can judge goes on a "Look and listen" list that you get with the finished module.
 
 ## Settings

@@ -114,7 +114,7 @@ def _types(path, text, code):
                 shown = "private" not in before if kind in {"interface", "@interface"} else re.search(r"\bpublic\b", before)
                 if called[1] != name and shown and called[1] not in made.functions:
                     made.functions.append(called[1])
-            elif not re.search(r"\bstatic\b", before):
+            elif not re.search(r"\bstatic\b", before) and kind not in {"interface", "@interface"}:  # those only hold constants
                 _field(made, links, part)
         # getName() and setName() say no more than the field.
         stored = {name.lower() for name, _ in made.fields}

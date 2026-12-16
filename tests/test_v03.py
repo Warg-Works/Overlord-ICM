@@ -1,9 +1,11 @@
 """v0.3: Windows launcher, timeouts, text sources, cargo targets, evaluations, platforms, check logs."""
+import os
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
@@ -186,6 +188,24 @@ class BuildTargets(Base):
                                (["make", "check"], ["Makefile"]), (["make", "-n", "test"], ["Makefile"]), (["make", "test"], ["main.c"])):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 self.target(command, files)
+
+    def test_success_without_a_test_is_no_evidence(self):
+        def none(command, output=""):
+            return bool(work._ran_no_test(command, self.root, time.time(), output))
+
+        self.assertTrue(none(["cmake", "--workflow"], "No tests were found!!!"))
+        self.assertFalse(none(["cmake", "--workflow"], "100% tests passed"))
+        self.assertFalse(none(["make", "test"]))
+        for command, report in ((["mvn", "test"], "core/target/surefire-reports/TEST-A.xml"), (["./gradlew", "test"], "app/build/test-results/test/TEST-A.xml")):
+            file = self.root / report
+            file.parent.mkdir(parents=True)
+            self.assertTrue(none(command))
+            file.write_text("<testsuite tests='0'/>", encoding="utf-8")
+            self.assertTrue(none(command))
+            file.write_text("<testsuite><testcase name='a'/></testsuite>", encoding="utf-8")
+            self.assertFalse(none(command))
+            os.utime(file, (1, 1))  # from an earlier run
+            self.assertEqual(none(command), command[0] == "mvn")
 
     def test_windows_starts_command_files_by_their_full_name(self):
         npm = r"C:\\node\\npm.CMD"

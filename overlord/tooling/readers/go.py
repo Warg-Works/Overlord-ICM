@@ -74,20 +74,23 @@ def read(project, paths, units):
     closes = {p: pairs(code[p]) for p in paths}
     folder = {p: p.rpartition("/")[0] for p in paths}
     modules = {_module(project, path): home for home, path in units.items()}
+    named = {}  # path -> what it defines. Two files with build tags can define the same name.
     homes, methods, packages = {}, {}, {}  # homes: (folder, name) -> file; packages: folder -> its files
     for path in paths:
         if not path.endswith("_test.go"):
             packages.setdefault(folder[path], []).append(path)
+        names = []
         for receiver, name in FUNC.findall(code[path]):
             if receiver:
                 methods.setdefault((folder[path], receiver), []).append(name)
             elif name != "init":
-                homes.setdefault((folder[path], name), path)
-        names = re.findall(r"^(?:type|var|const)[ \t]+(\w+)", code[path], re.M)
+                names.append(name)
+        names += re.findall(r"^(?:type|var|const)[ \t]+(\w+)", code[path], re.M)
         for word in ("type", "var", "const"):
             for start, end in _groups(code[path], closes[path], word):
                 names += re.findall(r"^\t(\w+)", code[path][start:end], re.M)
-        for name in {*names} - {"_"}:
+        named[path] = [n for n in dict.fromkeys(names) if n != "_"]
+        for name in named[path]:
             homes.setdefault((folder[path], name), path)
 
     imports = {path: _imports(project, path, code[path], files[path], modules, packages) for path in paths}
@@ -96,8 +99,7 @@ def read(project, paths, units):
         here, body = folder[path], code[path]
         about = comment_on_top(project.text(path), body)
         file.about = re.sub(r"^(?:Package|Command) \w+ (\w)", lambda m: m[1].upper(), about)
-        names = [n for (f, n), p in homes.items() if p == path]
-        file.items = [n for n in names if n[:1].isupper()] or names
+        file.items = [n for n in named[path] if n[:1].isupper()] or named[path]
         for alias, target in imports[path].items():
             used = {homes.get((target, name)) for name in re.findall(r"(?<![.\w])" + re.escape(alias) + r"\.(\w+)", body)} - {None}
             file.uses |= used or set(sorted(packages.get(target, []))[:1])
@@ -105,7 +107,7 @@ def read(project, paths, units):
         plain = re.sub(r"^func\s*\([^)]*\)\s*\w+|^\s+\w+(?:\s*,\s*\w+)*(?=[ \t]+[\w*\[])|\b\w+(?=\s*:(?!=))", lambda m: (
             re.sub(r"\w+$", "", m[0]) if m[0].startswith("func") else m[0] if re.match(r"\s+(?:return|case|go|defer|range|else|var)\b", m[0]) else ""),
             _without_methods(body, closes[path]), flags=re.M)
-        for name in set(re.findall(r"(?<![.\w])(\w+)", plain)):  # files of one package need no import
+        for name in set(re.findall(r"(?<![.\w])(\w+)", plain)) - {*named[path]}:  # files of one package need no import
             if homes.get((here, name), path) != path:
                 file.uses.add(homes[here, name])
         for made, links in _types(path, project.text(path), body, closes[path]):
