@@ -355,6 +355,8 @@ class Branches(Fixing):
         self.git("switch", "-q", "dev")
         self.git("branch", "-D", "m1-core")
         self.assertIn("`git switch m1-core`", self.advice())
+        self.git("branch", "m1-core", "dev")  # older here than on the server
+        self.assertIn("`git switch m1-core` and then `git pull`", self.advice())
 
     def test_dev_goes_into_main_only_between_milestones_or_at_the_end(self):
         self.repository()

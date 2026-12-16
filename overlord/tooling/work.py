@@ -1095,11 +1095,12 @@ def _branch(root, rm, item):
     if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
         fresh = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 100))) if n not in known)
         return f"You are on no branch, and no branch holds the last commits. Keep them first: `git switch -c {fresh}`. See Branches in overlord/agent.md."
-    there = made if made in local else f"origin/{made}"  # perhaps only on the server so far
-    if made and dev in known and _git(root, "merge-base", "--is-ancestor", there, source) is not None:
+    # Both copies of the branch count: the server may have newer commits than this computer.
+    copies = [f"refs/heads/{made}"] * (made in local) + [f"refs/remotes/origin/{made}"] * (_git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{made}") is not None)
+    if made and dev in known and all(_git(root, "merge-base", "--is-ancestor", copy, source) is not None for copy in copies):
         go = f"git switch --no-track -C {made} {source}"  # its work is in dev already: begin again from there
     elif made:
-        go = f"git switch {made}"
+        go = f"git switch {made}" + ("` and then `git pull" if len(copies) > 1 else "")
     else:
         go = f"git switch --no-track -c {name} {source}"
         if dev not in known:
@@ -1137,7 +1138,7 @@ def _open_merge(root, rm, finished=False):
     if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not inside("HEAD", dev):
         return f"{now} into {dev}"
     signed = [m for m in rm.modules() if "signoff" in m.fields]
-    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and signed[-1].fields.get("version", "").endswith(".0.0") and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
+    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or signed[-1].fields.get("version", "").endswith(".0.0")) and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
         return f"{dev} into {main}, as the milestone is complete"
     return ""
 
