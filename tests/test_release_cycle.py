@@ -127,7 +127,7 @@ class ReleaseCycle(unittest.TestCase):
         # Design: the release needs its own modules, numbered with the current MASTER.
         design = dict(markdown="Interface: nonvisual\n\nAdd a subtract module.", stack_needs=["script"])
         self.assertEqual(self.do("save_design", **design)["step"], "2.6")
-        self.assertIn("this release's modules", self.do("approve_design", approved=True)["error"])
+        self.assertIn("this milestone's modules", self.do("approve_design", approved=True)["error"])
         roadmap = self.read("roadmap.md")
         self.write("roadmap.md", roadmap.replace("## Backlog", "### [ ] 0.2 M2 Subtract | depends: 0.1\n## Backlog"))
         self.assertIn("0.2 as 1.N", self.do("approve_design", approved=True)["error"])

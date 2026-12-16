@@ -116,6 +116,41 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not from the project"):
             update.update(self.new, self.new)
 
+    def test_a_copy_without_history_knows_the_old_files(self):
+        ids = {line.split()[0] for line in self.git(self.new, "cat-file", "--batch-all-objects", "--batch-check").splitlines() if " blob " in line}
+        copy = self.new.parent / "copy"
+        shutil.copytree(self.new, copy, ignore=shutil.ignore_patterns(".git"))
+        (copy / "originals.txt").write_text("\n".join(sorted(ids)), encoding="utf-8")
+        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
+        (copy / "originals.txt").write_text("", encoding="utf-8")
+        self.assertEqual(update.update(copy, self.project, dry=True)["status"], "Blocked")
+
+    def test_install_into_a_folder(self):
+        folder = self.new.parent / "fresh project"
+        folder.mkdir()
+        (folder / "main.py").write_text("mine", encoding="utf-8")
+        preview = update.install(REPO, folder, tools=["codex"], dry=True)
+        self.assertEqual([f.name for f in folder.iterdir()], ["main.py"])
+        done = update.install(REPO, folder, tools=["codex"])
+        self.assertEqual((done["added"], done["status"]), (preview["added"], "Installed"))
+        self.assertTrue((folder / ".agents/skills/overlord/SKILL.md").is_file())
+        self.assertFalse((folder / ".claude").exists() or (folder / ".opencode").exists())
+        self.assertEqual((folder / "main.py").read_text(encoding="utf-8"), "mine")
+        said = subprocess.run([sys.executable, "overlord/tooling/work.py", "resume"], cwd=folder, capture_output=True, text=True, encoding="utf-8")
+        self.assertIn('"step":"1.1"', said.stdout)
+        with self.assertRaisesRegex(ValueError, "already"):
+            update.install(REPO, folder)
+
+    def test_install_replaces_nothing(self):
+        folder = self.new.parent / "other"
+        (folder / ".claude/agents").mkdir(parents=True)
+        (folder / ".claude/agents/overlord.md").write_text("mine", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "not replaced: .claude/agents/overlord.md"):
+            update.install(REPO, folder)
+        self.assertFalse((folder / "overlord").exists())
+        with self.assertRaisesRegex(ValueError, "Unknown tool"):
+            update.install(REPO, folder, tools=["vim"])
+
     def test_fetch_from_a_git_address(self):
         info = self.project / "overlord/tooling/info.md"
         r = update.fetch(info, self.new.as_uri(), dry=True)

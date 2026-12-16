@@ -1,4 +1,4 @@
-"""Puts this version of Overlord into a project that has an older one, and keeps everything that belongs to the project.
+"""Puts this version of Overlord into a folder, or into a project that has an older one. Keeps everything that belongs to the project.
 
 The new version does the work: run `python <new Overlord>/overlord/tooling/update.py <project>`, or `work.py update` in the
 project, which fetches the new version and runs it. Nothing is committed.
@@ -25,6 +25,10 @@ ENTRIES = (".claude/agents/overlord.md", ".agents/skills/overlord/", ".opencode/
 # Settings and records: added when they are missing, and never changed.
 PROJECT = re.compile(r"overlord/(?:_config|docs)/.+|overlord/tooling/(?:info|graph)\.md")
 PRINCIPLES, EXCEPTIONS = "overlord/_config/principles.md", "## Project exceptions"
+TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skills/overlord/",),
+         "opencode": (".opencode/opencode.jsonc", ".opencode/plugins/", ".opencode/skills/")}
+# A copy of Overlord without its git history names all earlier files here, one blob ID per line.
+ORIGINALS = "originals.txt"
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 
 
@@ -58,6 +62,8 @@ def _originals(source, contents):
            for data in contents for kind in (data, data.replace(b"\n", b"\r\n"))}
     if not ids:
         return set()
+    if (source / ORIGINALS).is_file():
+        return {ids[line] for line in (source / ORIGINALS).read_text(encoding="utf-8").split() if line in ids}
     done = subprocess.run(["git", "cat-file", "--batch-check"], cwd=source, input="\n".join(ids).encode(), capture_output=True)
     return {ids[line.split()[0]] for line in done.stdout.decode().splitlines() if " blob " in line}
 
@@ -97,6 +103,30 @@ def plan(source, project):
     write.update({name: new for name, (_, new) in differing.items() if name not in changed})
     return {"write": write, "added": added, "changed_here": changed, "replacements": {n: differing[n][1] for n in changed},
             "remove": sorted(n for n, data in gone.items() if data in known), "own_files": sorted(n for n, data in gone.items() if data not in known)}
+
+
+def install(source, folder, *, tools=(), dry=False):
+    """Add Overlord to a folder that has none, with the entry files of these tools (default: all). Never replaces a file."""
+    if (folder / "overlord").exists():
+        raise ValueError(f"{folder} has a folder named overlord already. Update it instead.")
+    unknown = sorted(set(tools) - set(TOOLS))
+    if unknown:
+        raise ValueError(f"Unknown tool {unknown[0]}. Choose from {', '.join(TOOLS)}.")
+    if folder.exists() and not folder.is_dir() or source == folder or source in folder.parents:
+        raise ValueError(f"{folder} cannot hold a project.")
+    names = [n for n in _listed(source, "overlord", *(e for t in tools or TOOLS for e in TOOLS[t])) if n not in BROWSER and "node_modules" not in n]
+    taken = [n for n in names if (folder / n).exists() and (folder / n).read_bytes() != (source / n).read_bytes()]
+    if taken:
+        raise ValueError("These files exist already and are not replaced: " + ", ".join(taken))
+    outside = [n for n in names if not (folder / n).resolve().is_relative_to(folder.resolve())]
+    if outside:
+        raise ValueError(f"{outside[0]} leads out of the project.")
+    if not dry:
+        for name in names:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes((source / name).read_bytes())
+    return {"version": _name(version(source)), "added": names, "status": "Preview" if dry else "Installed",
+            "next_action": "Start an agent in this folder and describe the project."}
 
 
 def _run_work(project, *args):
@@ -179,11 +209,15 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("project", help="The folder of the project to update.")
+    parser.add_argument("--install", action="store_true", help="The folder has no Overlord yet: add it. Nothing is replaced.")
+    parser.add_argument("--tool", action="append", default=[], help=f"With --install: {', '.join(TOOLS)}. Repeat for each. Default: all.")
     parser.add_argument("--dry-run", action="store_true", help="Only say what would change.")
     parser.add_argument("--replace", action="store_true", help="Also replace workflow files that were changed in the project.")
     args = parser.parse_args()
     try:
-        result = update(Path(__file__).resolve().parents[2], Path(args.project).resolve(), dry=args.dry_run, replace=args.replace)
+        source, project = Path(__file__).resolve().parents[2], Path(args.project).resolve()
+        result = install(source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
+            source, project, dry=args.dry_run, replace=args.replace)
     except (OSError, ValueError) as error:
         result = {"status": "Blocked", "error": str(error)}
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

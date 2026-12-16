@@ -15,8 +15,9 @@ What you get:
 
 You need Python 3.10 or newer (`python3`, or `python` on Windows). Component maps of Rust code need 3.11.
 
-1. Copy `overlord/` into the root of your project.
-2. Copy the entry point of the tool you use:
+Run `python3 path/to/overlord-ICM/overlord/tooling/update.py --install path/to/project`. It adds Overlord to a new or existing project and replaces nothing. `--tool codex` adds only the entry point of that tool.
+
+Or copy `overlord/` into the root of your project yourself, with the entry point of the tool you use:
 
 | Tool | Also copy | Start |
 | --- | --- | --- |
@@ -69,20 +70,22 @@ Some work ends in a choice, not in a passing test: which library, which file for
 
 ### Version numbers
 
-The ID of every roadmap item is also its version, `MASTER.MAJOR.MINOR.TASK`. `0.2.3.4` is module 2, feature 3, task 4.
+Versions read `RELEASE.MILESTONE.MODULE.FEATURE`. `0.5.27.8` is feature 8 of module 27, with five milestones finished.
 
 | Part | Counts |
 | --- | --- |
-| MASTER | Releases. `0` until the first handoff, then one more with each. New modules start with the released number. |
-| MAJOR | Modules, in roadmap order |
-| MINOR | Features of the module |
-| TASK | Tasks of the feature |
+| RELEASE | Full releases. It stays `0` until you say that everything in your outline is done. |
+| MILESTONE | Finished milestones |
+| MODULE | Modules, in roadmap order. The count goes on over milestones. |
+| FEATURE | Features of the module |
 
-`0.0.0.0` means the project is set up. The current version is the last item that passed its gate.
+Roadmap items use the same numbers, and a task adds one: `0.5.27.8.1`. A finished module is tagged `v0.5.27.0`. `0.0.0.0` means the project is set up.
 
-### Releases
+Projects from before v0.7 counted every milestone as a release. They go on as they are. `work.py renumber` converts one between two modules, and `--dry-run` shows what would change.
 
-Large projects ship one milestone at a time. After a handoff, `next release` moves the finished scope, design, results and handoff notes to `overlord/docs/releases/v<MASTER>/` and starts again at the requirements. The roadmap, architecture graph and check logs carry over. Checks of the old release cannot prove the new one.
+### Milestones
+
+Large projects ship one milestone at a time. After a handoff, `next release` moves the finished scope, design, results and handoff notes to `overlord/docs/releases/v<RELEASE>.<MILESTONE>/` and starts again at the requirements. The roadmap, architecture graph and check logs carry over. Checks of the old milestone cannot prove the new one.
 
 ## Component maps
 
@@ -154,6 +157,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
 | `assign --owner 3.4-code=codex` | Changes who does which steps |
+| `renumber` | Converts the numbers of a project from before v0.7 |
 | `map` | Rebuilds the component maps |
 | `compact` | Shortens check logs without losing a record |
 
