@@ -1,31 +1,38 @@
 """Which harness and model owns each section, and who approves it, kept in overlord/_config/assignments.md."""
 import re
 
-# key: (its name, the row that had it before v0.8, who approves it by default). None: its tests decide, so there is nothing to approve.
+# key: (its name, the rows that had it before v0.9 and v0.8, newest first, who approves it by default). None: there is nothing to approve in it.
 SECTIONS = {
-    "1": ("1 Requirements", "1", "user"),
-    "2": ("2.1–2.6 Design and roadmap", "2", "user"),
-    "2.7": ("2.7 Set up the project", "2", None),
-    "3-plan": ("3.1–3.3 Plan the module", "3-plan", "auto"),
-    "3.4-test": ("3.4 Write the test", "3.4-test", None),
-    "3.4-code": ("3.4 Write the code", "3.4-code", None),
-    "3.4-decide": ("3.4 Compare and decide", "3.4-test", "user"),
-    "3.5": ("3.5 Test the feature", "3-validate", None),
-    "3.6-test": ("3.6 Test the module", "3-validate", None),
-    "3.6-review": ("3.6 Review with fresh eyes", "3-validate", None),
-    "3.7": ("3.7 Finished module", "3.7", "user"),
-    "4-test": ("4.1–4.2 Test the whole project", "4", None),
-    "4-validate": ("4.3 Check the requirements", "4", "auto"),
-    "5": ("5 Release and handoff", "5", "user"),
+    "1": ("1 Requirements", (), "user"),
+    "2-arch": ("2.1–2.4 Architecture and interfaces", ("2",), None),
+    "2.5": ("2.5 Style guide: colors, type, shared parts", ("2",), None),
+    "2.6": ("2.6 Roadmap, and the whole design", ("2",), "user"),
+    "2.7": ("2.7 Set up the project", ("2",), None),
+    "3-plan": ("3.1–3.3 Plan the module", (), "auto"),
+    "3-ui": ("3.2 UX and UI of the module", ("3-plan",), None),
+    "3.4-test": ("3.4 Write the test", (), None),
+    "3.4-code": ("3.4 Write the code", (), None),
+    "3.4-decide": ("3.4 Compare and decide", ("3.4-test",), "user"),
+    "3.5": ("3.5 Test the feature", ("3-validate",), None),
+    "3.6-hunt": ("3.6 Hunt for bugs", ("3.6-review", "3-validate"), None),
+    "3.6-docs": ("3.6 Write the documentation", ("3.4-code",), None),
+    "3.6-test": ("3.6 Test the module", ("3-validate",), None),
+    "3.6-review": ("3.6 Review with fresh eyes", ("3-validate",), None),
+    "3.7": ("3.7 Finished module", (), "user"),
+    "4.1": ("4.1 Test the whole project", ("4-test", "4"), None),
+    "4.2": ("4.2 Repair what fails", ("4-test", "4"), None),
+    "4.3": ("4.3 Check the requirements", ("4-validate", "4"), "auto"),
+    "5": ("5 Release and handoff", (), "user"),
 }
 KEYS = tuple(SECTIONS)
-OLD_KEYS = {old for _, old, _ in SECTIONS.values()} - SECTIONS.keys()
+# Rows of older tables that are gone, with who approved them. What the user chose there stays.
+OLD_KEYS = {"2": "user", "3-validate": None, "4": None, "4-test": None, "4-validate": "auto"}
 CODE_ACTION = "Write least code"  # roadmap.position's 3.4 action once the task's red is recorded
 ANY = {"harness": "any", "model": "", "effort": ""}
 DECIDE = re.compile(r"Run the comparison|Ask the user to approve the decision|Approve the decision")
 AUTO = {
     "1": "The user lets you approve the requirements. Read the draft once more, correct it, approve it as at “approve requirements”, and say what is in it.",
-    "2": "The user lets you approve the design. Read it once more against the accepted scope, correct it, run approve_design without the approval flag, and say what was decided.",
+    "2.6": "The user lets you approve the design. Read it once more against the accepted scope, correct it, run approve_design without the approval flag, and say what was decided.",
 }
 HEAD = "| Key | Section | Harness | Model | Approval |"
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")  # the last word of a model cell
@@ -59,13 +66,20 @@ def parse(text):
         if key in rows:  # such as both sides of a merge conflict
             raise ValueError(f"assignments.md: two rows for {key}")
         rows[key] = {"harness": harness, **dict(zip(("model", "effort"), _model(model.split()))), "approval": _approval(key, approval)}
-    return {key: rows[key] if key in rows else {**rows[old], "approval": default or "auto"}
-            for key, (_, old, default) in SECTIONS.items() if key in rows or old in rows}
+    found = {}
+    for key, (_, olds, default) in SECTIONS.items():
+        old = next((old for old in olds if old in rows), None)
+        if key in rows:
+            found[key] = rows[key]
+        elif old:
+            # Who approves it goes along only from a row that decided the same: 2 for the whole design, 4-validate for the requirements.
+            found[key] = {**rows[old], "approval": rows[old]["approval"] if default and OLD_KEYS.get(old) else default or "auto"}
+    return found
 
 
 def _approval(key, word):
     """"user" or "auto". Only a section with something to approve can wait for the user."""
-    default, word = SECTIONS.get(key, ("", "", None))[2], word.lower()
+    default, word = SECTIONS[key][2] if key in SECTIONS else OLD_KEYS[key], word.lower()
     if word not in ("", "user", "auto") or (word == "user" and not default):
         raise ValueError(f"assignments.md: approval is user or auto, and {key} " + ("has" if default else "is decided by its tests, so it has") + f" not: {word}")
     return word or default or "auto"
@@ -148,11 +162,12 @@ def key_for(step, next_action):
     if step == "3.4":
         return "3.4-decide" if DECIDE.match(action) else "3.4-code" if action.startswith(CODE_ACTION) else "3.4-test"
     if step in ("3.1", "3.2", "3.3"):
-        return "3-plan"
+        return "3-ui" if action.startswith("Design the UX and UI") else "3-plan"
     if step == "3.6":
-        return "3.6-review" if action.startswith("Review module") else "3.6-test"
-    if step in ("4.1", "4.2", "4.3"):
-        return "4-validate" if step == "4.3" else "4-test"
+        starts = {"Review module": "3.6-review", "Hunt for bugs": "3.6-hunt", "Document module": "3.6-docs"}
+        return next((key for start, key in starts.items() if action.startswith(start)), "3.6-test")
+    if re.fullmatch(r"2\.[1-4]", step):
+        return "2-arch"
     return step if step in SECTIONS else step.split(".")[0]
 
 
@@ -164,6 +179,11 @@ def read(info_path):
     """The rows of a project. Raises ValueError on a bad row. No file: everything as by default."""
     path = info_path.parent.parent / "_config" / "assignments.md"
     return parse(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def same_owner(rows, *keys):
+    """Whether one session can do all of these sections."""
+    return len({tuple(lookup(rows, key)[field] for field in ("harness", "model", "effort")) for key in keys}) == 1
 
 
 def approvals(info_path):
@@ -184,6 +204,6 @@ def attach(result, info_path):
         row = lookup(read(info_path), key)
     except ValueError as e:  # a config typo must not halt the workflow; show it instead
         return {**result, "assigned": {**lookup({}, key), "approval": approvals(info_path)[key], "error": str(e)}}
-    if row["approval"] == "auto" and result.get("draft_file" if key == "1" else "design_file") and key in ("1", "2"):
+    if row["approval"] == "auto" and result.get("draft_file" if key == "1" else "design_file") and key in ("1", "2.6"):
         result = {**result, "next_action": AUTO[key]}
     return {**result, "assigned": row}

@@ -71,6 +71,9 @@ class Roadmap:
         self.version, self._version_line = version, version_line
         self._orig = {i.id: i._snapshot() for i in items.values()}
         self._orig_version = version
+        self.apart = False  # somebody else writes the tests than the code
+        self.visual = False  # this release has an interface that people see
+        self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.approvals = {}  # {section: "user" or "auto"} from assignments.md; what is missing needs the user
 
     @classmethod
@@ -309,8 +312,12 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"module {item_id} has unticked items: {', '.join(unticked)}")
             if not approved:
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
+            if not hunted(rm, it):
+                raise GateError(f"module {item_id} needs a bug hunt before signoff: {_hunt(item_id)}")
             if "inspected" not in it.fields and not _baseline(it):
                 raise GateError(f"module {item_id} needs a review by fresh eyes before signoff: {_inspect(item_id)}")
+            if rm.unhunted(it):
+                raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
             it.fields["signoff"] = today
             rm.count_module(it)
             if delegated:
@@ -322,7 +329,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             if x.done and x.kind == "feature":
                 x.fields["counted"] = "before"  # the version has it already
             x.done = False
-            for key in [k for k in x.fields if GATE_FIELD.match(k) or k == "inspected"]:
+            for key in [k for k in x.fields if GATE_FIELD.match(k) or k in ("inspected", "docs")]:
                 del x.fields[key]
         return None
 
@@ -397,6 +404,61 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     return checks[g]
 
 
+def hunted(rm, mod):
+    """Whether somebody looked for hidden bugs in a module. Nothing to hunt in one without tests, nor in one reviewed before v0.9."""
+    return bool({"hunted", "inspected"} & mod.fields.keys()) or _baseline(mod) or not any(_task_tests(rm, mod.id))
+
+
+def _hunt(module):
+    return f"run work.py hunt --id {module} and give what it returns to the agent that hunts."
+
+
+def _docs(module):
+    return f"follow 6_validate_module/document, then run work.py document --id {module} with each --file."
+
+
+def _open_module(rm, item_id):
+    it = rm.items.get(item_id)
+    if it is None or it.kind != "module":
+        raise GateError(f"{item_id} is not a module of the roadmap")
+    if "signoff" in it.fields:
+        raise GateError(f"module {item_id} is already signed off")
+    return it
+
+
+def _built_module(rm, item_id):
+    it = _open_module(rm, item_id)
+    if unticked := [f.id for f in rm.children(item_id) if not f.done]:
+        raise GateError(f"first finish the features of {item_id}. Open: {', '.join(unticked)}")
+    return it
+
+
+def design_ui(rm, item_id, needed=True):
+    """Record that the UX and UI of a module are planned, or that it has nothing a user sees."""
+    if not rm.children(item_id):
+        raise GateError(f"write the features of {item_id} first")
+    _open_module(rm, item_id).fields["ui"] = "planned" if needed else "none"
+
+
+def documented(rm, mod):
+    return bool({"docs", "inspected"} & mod.fields.keys()) or _baseline(mod) or not any(_task_tests(rm, mod.id))
+
+
+def document(rm, item_id, *, today, needed=True):
+    """Record that the documentation of a module is written, or that nothing has to be said about it."""
+    _built_module(rm, item_id).fields["docs"] = today if needed else "none"
+
+
+def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
+    """Record a bug hunt in a module whose features are done, or that the user does without. `seen` is the code it saw."""
+    it = _built_module(rm, item_id)
+    if outcome == "skipped" and not approved:
+        raise GateError("only the user can skip the bug hunt")
+    it.fields.pop("hunted", None)
+    if outcome != "failed":
+        it.fields["hunted"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
+
+
 def _inspect(module):
     return f"run work.py review --id {module} and give what it returns to an agent that did not build the module."
 
@@ -408,6 +470,10 @@ def inspect(rm, item_id, outcome, *, today, approved=False):
         raise GateError(f"{item_id} is not a module of the roadmap")
     if not it.done or "signoff" in it.fields:
         raise GateError(f"module {item_id} is {'already signed off' if it.done else 'not gated yet'}")
+    if not hunted(rm, it):
+        raise GateError(f"hunt for bugs in module {item_id} before the review: {_hunt(item_id)}")
+    if not documented(rm, it):
+        raise GateError(f"write the documentation of module {item_id} before the review: {_docs(item_id)}")
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the review")
     it.fields.pop("inspected", None)  # a failed review also takes back an earlier one
@@ -495,6 +561,10 @@ def approve_plan(rm, item_id, *, today, approved=False):
     it.fields["planned"] = today
 
 
+def _write_test(task):
+    return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check."
+
+
 def _build(rm, checks, features):
     """The step for the first of these features that is not done, or None."""
     for f in features:
@@ -503,6 +573,12 @@ def _build(rm, checks, features):
         tasks = rm.children(f.id)
         if not tasks:
             return "3.3", f.id, f"Add tasks with test paths for feature {f.id}."
+        if rm.apart:  # all tests of the feature first, so that the work passes once for each feature and not twice for each task
+            for t in tasks:
+                if t.evaluation and not t.done:
+                    break  # its decision comes before the tests that depend on it
+                if not t.done and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks):
+                    return _write_test(t)
         for t in tasks:
             if t.done:
                 continue
@@ -518,7 +594,7 @@ def _build(rm, checks, features):
             path = t.fields.get("test", "")
             if any(is_red(c, t.id, path) for c in checks):
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
-            return "3.4", t.id, f"Write a failing test for {t.id} at {path or 'a test: path'} and run check."
+            return _write_test(t)
         return "3.5", f.id, f"Run feature {f.id} tests, then gate it."
     return None
 
@@ -539,8 +615,12 @@ def position(rm, checks):
         wrong = _depends(rm, mod)
         if wrong:
             return "3.1", mid, f"Correct the roadmap first: {wrong}."
+        own = [f for f in feats if not FIX.match(f.title)]
+        if rm.visual and own and not mod.done and "ui" not in mod.fields and not any(rm.children(f.id) for f in own):
+            return "3.2", mid, (f"Design the UX and UI of module {mid}: follow 2_features/ux_and_ui, then run work.py module_ui --id {mid}. "
+                                "Nothing in it that a user sees: the same with --outcome skipped and the reason.")
         if not feats or not any(rm.children(f.id) for f in feats):
-            return "3.1", mid, f"Plan module {mid}: add features and tasks."
+            return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.")
         if unplanned(rm, mod):
             bare = next((f for f in feats if not rm.children(f.id)), None)
             if bare:
@@ -551,6 +631,10 @@ def position(rm, checks):
         found = _build(rm, checks, feats)
         if found:
             return found
+        if not hunted(rm, mod):
+            return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
+        if not documented(rm, mod):
+            return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
         if not mod.done:
             after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
             missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
@@ -564,6 +648,8 @@ def position(rm, checks):
             return "3.6", mid, f"Run the full suite, then gate module {mid}."
         if "inspected" not in mod.fields:
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
+        if rm.unhunted(mod):
+            return "3.6", mid, f"Hunt for bugs in module {mid} again, only in what changed since the last hunt: {_hunt(mid)}"
         if rm.approvals.get("3.7") == "auto":
             return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
         return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."

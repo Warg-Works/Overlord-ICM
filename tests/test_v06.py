@@ -29,10 +29,19 @@ class Loop(V04):
     def gated(self):
         self.green()
         for item in ("M1.1.1", "M1.1", "M1"):
+            if item == "M1":
+                self.assertNotIn("error", self.hunt("passed"))
+                self.assertNotIn("error", self.document())
             self.check(item)
             result = self.gate(item)
             self.assertNotIn("error", result)
         return result
+
+    def document(self):
+        return work.work("document", path=self.info, item="M1", outcome="skipped", markdown="A library for tests.")
+
+    def hunt(self, outcome=None, text="Nothing.", **more):
+        return work.work("hunt", path=self.info, item="M1", outcome=outcome, markdown=text if outcome else "", **more)
 
     def review(self, outcome=None, text="Nothing.", **more):
         return work.work("review", path=self.info, item="M1", outcome=outcome, markdown=text if outcome else "", **more)
@@ -78,7 +87,7 @@ class Review(Loop):
         self.review("passed")
         self.gate("M1", reopen=True)
         self.assertNotIn("inspected", self.roadmap())
-        self.assertEqual(self.log("reviews/M1.md").count("## "), 2)
+        self.assertEqual(self.log("reviews/M1.md").count("## "), 4)  # with the hunt and the documentation
 
     def test_a_failed_review_takes_back_an_earlier_one(self):
         self.gated()

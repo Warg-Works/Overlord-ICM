@@ -30,7 +30,7 @@ import assignments
 import codemap
 import notify
 import planted
-from project_files import WORKFLOW_ROOTS, git as _git, project_files as _project_files, run as _run
+from project_files import WORKFLOW_ROOTS, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
@@ -77,7 +77,11 @@ LOOP_FOLDERS = (
     "1_finalize_module_plan", "2_features", "3_tasks", "4_build_task",
     "5_validate_feature", "6_validate_module", "7_user_check",
 )
+DESIGN_FOLDERS = ("1_user_flows", "2_high_level_architecture", "3_modules_and_interfaces", "4_api_and_schemas", "5_ui_and_ux", "6_roadmap")
+DESIGN_STEPS = tuple(f"2.{n}" for n in range(1, 7))
+DESIGN_GOES_ON = "Go on with the design here. What is decided so far is in overlord/docs/design-record.md."
 STEPS = {
+    **{step: (f"2_architecture_and_planning/{name}", DESIGN_GOES_ON) for step, name in zip(DESIGN_STEPS, DESIGN_FOLDERS)},
     "2.6": ("2_architecture_and_planning/6_roadmap", DESIGN_REVIEW),
     "2.7": (
         "2_architecture_and_planning/7_set_up_project",
@@ -125,6 +129,17 @@ def _roadmap(path):
     doc = _project_doc(path, "roadmap.md")
     rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
     rm.approvals = assignments.approvals(path)
+    try:
+        rm.apart = not assignments.same_owner(assignments.read(path), "3.4-test", "3.4-code")
+    except ValueError:
+        pass  # a broken table is shown with the step
+    root = path.parent.parent.parent
+    rm.unhunted = lambda module: _unhunted(root, module)
+    try:
+        design = _design(path).read_text(encoding="utf-8")
+        rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
+    except (OSError, ValueError, KeyError):
+        pass  # without a design nobody can tell
     return doc, rm
 
 
@@ -384,8 +399,12 @@ def _pending(text, path, *, include_context=False):
                 result["ui_plan_file"] = f"overlord/docs/{PLAN}"
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
-    elif step and re.fullmatch(r"2\.[1-6]", step) and result["status"] == "Active":
-        result["next_action"] = DESIGN_READ
+    elif step in DESIGN_STEPS and result["status"] == "Active":
+        result["next_action"] = DESIGN_READ if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
+        if following := _next_owner(path, step):
+            result["next_action"] = (DESIGN_READ.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
+                f" Step {following} belongs to another model: finish what comes before it, save it with "
+                f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.")
         if include_context:
             result["project"] = _project_fields(text)
             if not result["project"]["stack"]:
@@ -453,6 +472,19 @@ def _pending(text, path, *, include_context=False):
                     }
     result.pop("question", None)
     return assignments.attach(result, path)
+
+
+def _next_owner(path, step, nonvisual=False):
+    """The first later step of the design that another harness, model or effort does, or "" when one session does the rest."""
+    try:
+        rows = assignments.read(path)
+    except ValueError:
+        return ""
+    own = assignments.key_for(step, "")
+    for later in DESIGN_STEPS[DESIGN_STEPS.index(step) + 1:]:
+        if not (nonvisual and later == "2.5") and not assignments.same_owner(rows, own, assignments.key_for(later, "")):
+            return later
+    return ""
 
 
 def _pattern(value):
@@ -1150,36 +1182,92 @@ def _base(root, module, was=""):
     return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else ""
 
 
-def _review(text, path, item, outcome, markdown, approved):
-    """Without an outcome: what a reviewer needs to begin. With one: record the review."""
+def _unhunted(root, module):
+    """Whether code changed after the bug hunt. Only known in a git repository."""
+    _, _, seen = module.fields.get("hunted", "").partition(" ")
+    now = _source_tree(root) if seen else ""
+    return bool(now) and not now.startswith(seen)
+
+
+def _review_log(path, item, heading, markdown):
+    """Add an entry to the reviews of a module."""
+    folder = path.parent.parent / "docs" / "reviews"
+    if folder.is_symlink():
+        raise ValueError("overlord/docs/reviews must be a regular folder inside the project.")
+    folder.mkdir(exist_ok=True)
+    log = folder / f"{item}.md"
+    if log.is_symlink():
+        raise ValueError(f"reviews/{item}.md must be a regular file.")
+    old = log.read_text(encoding="utf-8") if log.exists() else f"# Reviews of module {item}\n"
+    log.touch()
+    _atomic_write(log, _record(old, f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
+
+
+def _planned_or_documented(text, path, action, item, outcome, markdown, files):
+    """Record the UX and UI plan of a module, or its documentation. `skipped` with a reason: it needs none."""
+    doc, rm = _roadmap(path)
+    needed = outcome != "skipped"
+    if not needed and not markdown.strip():
+        raise ValueError("Pass the reason with --markdown.")
+    if action == "module_ui":
+        roadmap.design_ui(rm, item, needed)
+        brief = path.parent.parent / "docs" / "modules" / f"{item}.md"
+        plan = brief.read_text(encoding="utf-8") if brief.is_file() else ""
+        missing = [name for name in ("User experience", "User interface")
+                   if not re.search(rf"^## {name}[ \t]*\n+(?!#)\S", plan, re.M)]
+        if needed and missing:
+            raise ValueError(f"Fill the sections {' and '.join(missing)} (##) in overlord/docs/modules/{item}.md first.")
+        heading = "UX and UI" + ("" if needed else ", none needed")
+    else:
+        roadmap.document(rm, item, today=str(date.today()), needed=needed)
+        root = path.parent.parent.parent.resolve()
+        if needed and not files:
+            raise ValueError("Pass each page that you wrote or checked with --file.")
+        for name in files:
+            page = (root / name).resolve()
+            if not page.is_relative_to(root) or page.is_relative_to(root / "overlord") or not page.is_file() or not page.stat().st_size:
+                raise ValueError(f"{name} is not a page of the project's own documentation.")
+        heading = "documentation" + ("" if needed else ", none needed")
+        markdown = markdown if not needed else "\n".join([*(f"- {name}" for name in files), "", markdown]).strip()
+    if markdown.strip():
+        _review_log(path, item, heading, markdown)
+    _atomic_write(doc, rm.render())
+    step, _, next_action = roadmap.position(rm, _checks(path))
+    return _move(text, step, f"{item}: {heading}.", next_action), rm
+
+
+def _review(text, path, item, outcome, markdown, approved, hunting=False):
+    """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
     if not outcome:
         if item not in rm.items or rm.items[item].kind != "module":
             raise ValueError("Pass --id with a module.")
         root = path.parent.parent.parent
         base = _base(root, item, rm.items[item].fields.get("was", ""))
+        seen, now = rm.items[item].fields.get("hunted", "").partition(" ")[2], _source_tree(root) if hunting else ""
+        # Only what changed since the last hunt, when git still has the code of then.
+        again = hunting and seen and now and not now.startswith(seen) and _git(root, "cat-file", "-e", seen) is not None
+        changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} -- . :!overlord" if base else ""
         return text, None, {"reviewer": {
-            "read": "overlord/3_development_loop/6_validate_module/review/skills.md",
+            "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
-            **({"changes": f"git diff {base} -- . :!overlord"} if base else {}),
+            **({"changes": changes} if changes else {}),
+            **({"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
         }}
     if outcome != "skipped" and not markdown.strip():
         raise ValueError("Pass what the reviewer found with --markdown-file.")
-    roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
+    if hunting:
+        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(path.parent.parent.parent)[:12])
+    else:
+        roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
     if markdown.strip():
-        folder = path.parent.parent / "docs" / "reviews"
-        if folder.is_symlink():
-            raise ValueError("overlord/docs/reviews must be a regular folder inside the project.")
-        folder.mkdir(exist_ok=True)
-        log = folder / f"{item}.md"
-        if log.is_symlink():
-            raise ValueError(f"reviews/{item}.md must be a regular file.")
-        old = log.read_text(encoding="utf-8") if log.exists() else f"# Reviews of module {item}\n"
-        log.touch()
-        _atomic_write(log, _record(old, f"## {date.today()}: {outcome}\n\n{markdown.strip()}"))
+        _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", markdown)
     _atomic_write(doc, rm.render())
     step, _, action = roadmap.position(rm, _checks(path))
-    updated = _move(text, step, f"Review of {item}: {outcome}.", action)
+    updated = _move(text, step, f"{'Bug hunt in' if hunting else 'Review of'} {item}: {outcome}.", action)
+    if outcome == "failed" and hunting:
+        return updated, rm, {"next_action": f"Check each finding. Add a task for each real one to {item}, build them, and let the hunter look at the fixes."
+                             + (f" Reopen {item} first: gate --id {item} --reopen." if rm.items[item].done else "")}
     if outcome == "failed":
         return updated, rm, {"next_action": f"Check each finding. Reopen {item} (gate --id {item} --reopen), add a task for each real one, "
                              "build them, gate the module again, and let the reviewer look at the fixes."}
@@ -1314,7 +1402,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "look", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "look", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1331,7 +1419,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False,
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="",
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1450,7 +1538,7 @@ def _work(
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
         waits = assignments.approvals(path)
-        if action in {"check", "gate", "review", "checkpoint", "approve_design", "approve_plan"}:
+        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "checkpoint", "approve_design", "approve_plan"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -1471,15 +1559,24 @@ def _work(
                     return None, result  # gated by the caller, once this lock is free
             return result
 
-        if action == "review":
+        if action in ("review", "hunt"):
             try:
-                updated, rm, extra = _review(text, path, item, outcome, markdown, approved)
+                updated, rm, extra = _review(text, path, item, outcome, markdown, approved, hunting=action == "hunt")
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if rm:
                 _atomic_write(path, updated)
                 _show_status(path, updated)
             return {**_pending(updated, path), **extra}
+
+        if action in ("document", "module_ui"):
+            try:
+                updated, _ = _planned_or_documented(text, path, action, item, outcome, markdown, files)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            _atomic_write(path, updated)
+            _show_status(path, updated)
+            return _pending(updated, path)
 
         if action == "propose_stack":
             if not step or not re.fullmatch(r"2\.[1-6]", step) or saved.get("design_file"):
@@ -1509,6 +1606,9 @@ def _work(
                 return refused("Pass the full design Markdown as markdown.")
             if conflict := _launch_conflict(body):
                 return refused(conflict)
+            nonvisual = bool(re.search(r"^Interface:[ \t]*nonvisual[ \t]*$", body, re.M | re.I))
+            if not saved.get("design_file") and (following := _next_owner(path, step, nonvisual)):
+                return refused(f"Step {following} belongs to another model. Save what you have with design_step --step {following} and hand over.")
             proposed = ""
             if not _project_fields(text)["stack"]:
                 if stack_needs:
@@ -1534,10 +1634,27 @@ def _work(
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
+        elif action == "design_step":
+            if step not in DESIGN_STEPS or saved.get("design_file"):
+                return refused("Move between the steps 2.1 to 2.6 while the design is written, before it is saved for review.")
+            if to_step not in DESIGN_STEPS:
+                return refused("Pass --step with the step that comes next, 2.1 to 2.6.")
+            _scope(path)
+            doc = _design(path)
+            before, proposed = _design_parts(doc.read_text(encoding="utf-8"))
+            body, _ = _design_parts(markdown)
+            if stack_needs and not _project_fields(text)["stack"]:
+                try:
+                    proposed = _propose_stack(path, stack_needs)
+                except ValueError as error:
+                    return refused(str(error))
+            if not (body or before):
+                return refused("Pass the design so far with --markdown-file.")
+            updated, records = _move(text, to_step, f"The design goes on at {to_step}.", DESIGN_GOES_ON), [(doc, _design_text(body or before, proposed))]
         elif action == "approve_design":
-            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2"]):
+            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2.6"]):
                 return refused("Save the design before seeking approval.")
-            if not approved and waits["2"] == "user":
+            if not approved and waits["2.6"] == "user":
                 return refused("Wait for the user's explicit 'approve design' reply.")
             doc = _design(path)
             body, proposed = _design_parts(doc.read_text(encoding="utf-8"))
@@ -1599,7 +1716,7 @@ def _work(
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
-                section, words = {"validation": ("4-validate", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
+                section, words = {"validation": ("4.3", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
                 if section and outcome == "passed" and not approved and waits[section] == "user":
                     ask = f"Ask the user for “approve {words}”: show what was done and what is known not to work. After it, run the same checkpoint with --approved."
                     waiting = _move(text, step, _read_field(text[slice(*_section(text, "## Resume Cursor"))], "Last confirmed decision") or "", ask)
@@ -1725,7 +1842,7 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[], help="A file, a folder (every project file below it) "
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
-    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review, with --approved.")
+    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review or hunt, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
@@ -1757,6 +1874,7 @@ def main():
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
+    parser.add_argument("--step", default="", help="With design_step: the step of the design that comes next, such as 2.5.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
@@ -1776,7 +1894,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
-            dry=args.dry_run,
+            dry=args.dry_run, to_step=args.step,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

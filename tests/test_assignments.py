@@ -27,7 +27,7 @@ TABLE = """# Assignments
 class Assignments(unittest.TestCase):
     def test_parse_reads_rows_and_lowercases_harness(self):
         rows = assignments.parse(TABLE)
-        self.assertEqual(rows["2"], {"harness": "claude-code", "model": "opus", "effort": "", "approval": "user"})
+        self.assertEqual(rows["2.6"], {"harness": "claude-code", "model": "opus", "effort": "", "approval": "user"})
         self.assertEqual(rows["3.4-test"], {"harness": "claude-code", "model": "", "effort": "", "approval": "auto"})
         self.assertNotIn("Key", rows)
 
@@ -45,16 +45,26 @@ class Assignments(unittest.TestCase):
     def test_an_old_table_keeps_its_owners_and_grows(self):
         old = TABLE + "| `3-validate` | Validate | codex | gpt-5 high |\n"
         rows = assignments.parse(old)
-        self.assertEqual([rows[k]["harness"] for k in ("2.7", "3.5", "3.6-test", "3.6-review", "4-test", "3.4-decide")],
-                         ["claude-code", "codex", "codex", "codex", "any", "claude-code"])
+        self.assertEqual([rows[k]["harness"] for k in ("2-arch", "2.5", "2.7", "3.5", "3.6-hunt", "3.6-test", "3.6-review", "4.1", "4.2", "3.4-decide")],
+                         ["claude-code"] * 3 + ["codex"] * 4 + ["any", "any", "claude-code"])
         self.assertEqual(assignments.assign(old, {}), old)  # looking changes nothing
         new = assignments.assign(old + "\nMy own note.\n", {"3.6-review": "opencode"}, {"3.7": "auto"})
         self.assertIn(assignments.HEAD, new)
         self.assertTrue(new.startswith("# Assignments\n") and new.endswith("\nMy own note.\n"))
         self.assertNotIn("3-validate", new)
         rows = assignments.parse(new)
-        self.assertEqual((rows["3.6-review"]["harness"], rows["3.6-test"]["effort"], rows["3.7"]["approval"], rows["2"]["model"]),
+        self.assertEqual((rows["3.6-review"]["harness"], rows["3.6-test"]["effort"], rows["3.7"]["approval"], rows["2.5"]["model"]),
                          ("opencode", "high", "auto", "opus"))
+
+    def test_a_table_of_v08_keeps_who_approves(self):
+        for who in ("user", "auto"):
+            with self.subTest(who):
+                rows = assignments.parse(f"| `2` | x | codex | a high | {who} |\n| `3.6-review` | x | opencode | b | auto |\n"
+                                         f"| `4-test` | x | codex | c | auto |\n| `4-validate` | x | codex | d | {who} |\n")
+                self.assertEqual({k: r["approval"] for k, r in rows.items()},
+                                 {"2-arch": "auto", "2.5": "auto", "2.6": who, "2.7": "auto", "3.6-hunt": "auto", "3.6-review": "auto",
+                                  "4.1": "auto", "4.2": "auto", "4.3": who})
+                self.assertEqual([rows[k]["model"] for k in ("2.5", "3.6-hunt", "4.2", "4.3")], ["a", "b", "c", "d"])
 
     def test_only_what_can_wait_can_need_the_user(self):
         for bad in ({"3.4-code": "user"}, {"3.7": "maybe"}, {"9": "auto"}, {"2.7": "user"}):
@@ -73,16 +83,16 @@ class Assignments(unittest.TestCase):
             cfg = Path(d) / "_config"; cfg.mkdir()
             (cfg / "assignments.md").write_text("| `4` | x | codex gpt | |\n", encoding="utf-8")
             r = assignments.attach({"step": "4.1"}, Path(d) / "tooling" / "info.md")["assigned"]
-        self.assertEqual((r["key"], r["harness"]), ("4-test", "any"))
+        self.assertEqual((r["key"], r["harness"]), ("4.1", "any"))
         self.assertIn("one word", r["error"])
 
     def test_key_for_steps(self):
-        cases = {("1.3", ""): "1", ("2.4", ""): "2", ("2.7", ""): "2.7", ("3.1", ""): "3-plan", ("3.3", ""): "3-plan",
+        cases = {("1.3", ""): "1", ("2.1", ""): "2-arch", ("2.4", ""): "2-arch", ("2.5", ""): "2.5", ("2.6", ""): "2.6", ("2.7", ""): "2.7", ("3.1", ""): "3-plan", ("3.2", "Design the UX and UI of module M1"): "3-ui", ("3.6", "Document module M1"): "3.6-docs", ("3.3", ""): "3-plan",
                  ("3.4", "Write a failing test for M1.1.1"): "3.4-test",
                  ("3.4", "Write least code to make M1.1.1 pass"): "3.4-code",
                  ("3.4", "Run the comparison for M1.1.1"): "3.4-decide",
-                 ("3.5", ""): "3.5", ("3.6", "Run the full suite"): "3.6-test", ("3.6", "Review module M1 with"): "3.6-review", ("3.7", ""): "3.7",
-                 ("4.2", ""): "4-test", ("4.3", ""): "4-validate", ("5.1", ""): "5"}
+                 ("3.5", ""): "3.5", ("3.6", "Run the full suite"): "3.6-test", ("3.6", "Hunt for bugs in module M1"): "3.6-hunt", ("3.6", "Review module M1 with"): "3.6-review", ("3.7", ""): "3.7",
+                 ("4.1", ""): "4.1", ("4.2", ""): "4.2", ("4.3", ""): "4.3", ("5.1", ""): "5"}
         for (step, action), key in cases.items():
             self.assertEqual(assignments.key_for(step, action), key, step)
         self.assertIsNone(assignments.key_for(None, ""))
@@ -97,7 +107,7 @@ class Assignments(unittest.TestCase):
         rows = assignments.parse(text)
         self.assertEqual(set(rows), set(assignments.KEYS))
         self.assertTrue(all(r["harness"] == "any" and not r["model"] + r["effort"] for r in rows.values()))
-        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2", "3.4-decide", "3.7", "5"])
+        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "3.7", "5"])
         self.assertEqual(assignments._table(text, rows), text)
 
 
@@ -125,23 +135,23 @@ class PassingOn(unittest.TestCase):
     def test_assign_changes_only_the_named_rows(self):
         before = self.table.read_text(encoding="utf-8")
         result = self.run_("assign", owners=["3-plan=Claude-Code", "3.4-code=codex"])
-        self.assertEqual(tuple(result["assignments"][k]["harness"] for k in ("3-plan", "3.4-code", "4-test")), ("claude-code", "codex", "any"))
+        self.assertEqual(tuple(result["assignments"][k]["harness"] for k in ("3-plan", "3.4-code", "4.1")), ("claude-code", "codex", "any"))
         changed = [a for a, b in zip(before.splitlines(), self.table.read_text(encoding="utf-8").splitlines()) if a != b]
         self.assertEqual(len(changed), 2)
         self.assertEqual(self.run_("assign")["assignments"], result["assignments"])
 
     def test_assign_refuses_and_changes_nothing(self):
         before = self.table.read_bytes()
-        for bad in (["9=codex"], ["2=any gpt-5 high"], ["2=codex gp*t"], ["2"], ["2="], ["2=co|dex"], ["2=codex", "x=codex"]):
+        for bad in (["9=codex"], ["2.5=any gpt-5 high"], ["2.5=codex gp*t"], ["2.5"], ["2.5="], ["2.5=co|dex"], ["2.5=codex", "x=codex"]):
             with self.subTest(bad):
                 self.assertIn("error", self.run_("assign", owners=bad))
                 self.assertEqual(self.table.read_bytes(), before)
 
     def test_a_model_goes_with_its_harness(self):
         self.assertIn("| codex | gpt-5 |", assignments.assign(TABLE, {"3.4-code": "codex"}))
-        self.assertNotIn("gpt-5", assignments.assign(TABLE, {"3.4-code": "opencode"}))
+        self.assertEqual(assignments.parse(assignments.assign(TABLE, {"3.4-code": "opencode"}))["3.4-code"]["model"], "")
         windows = TABLE.replace("\n", "\r\n")
-        changed = assignments.assign(windows, {"2": "codex"})
+        changed = assignments.assign(windows, {"2.5": "codex"})
         self.assertEqual(changed.count("\r\n"), changed.count("\n"))
 
     def test_model_and_effort_come_with_the_harness(self):

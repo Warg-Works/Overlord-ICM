@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Begin your first visible reply with “Hello, I am Overlord v0.8.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Begin your first visible reply with “Hello, I am Overlord v0.9.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -83,6 +83,9 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run first.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
+- `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
+- `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
+- `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `next_release`: starts the next release.

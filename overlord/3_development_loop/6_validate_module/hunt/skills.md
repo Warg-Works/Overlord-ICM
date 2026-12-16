@@ -1,0 +1,32 @@
+# 3.6 Hunt for bugs
+
+For the agent that hunts. Its only question: where does this code do something wrong that no test noticed? Whether the module does what was promised is the next reviewer's question.
+
+You may add tests and plant bugs. Repair nothing yourself.
+
+## Inputs
+
+- **ref**: [principles.md](../../../_config/principles.md), the kinds under `## Missed so far` in [session-notes.md](../../../docs/session-notes.md).
+- **work**: the module brief and the changes you were given. Find other code through the [architecture graph](../../../tooling/graph.md) and the component pages it links.
+
+## Process
+
+### Test the tests
+
+For logic where a wrong result would go unnoticed (calculations, limits, rules, saving), list 3 to 8 bugs of the kind that really happen, in the module's most important new code: first the kinds that were missed so far, then for example a dropped condition, a comparison that is off by one, an error path that cleans up nothing, a retry that does its work twice. Write them as JSON outside the project's source: `[{"file": "...", "old": "...", "new": "...", "name": "..."}]`. Commit first. Then `python3 overlord/tooling/work.py plant --bugs FILE --command=EXECUTABLE --command=ARG` with a test command that is quick. Each one that survives is a missing test. One that ends in a build error proves nothing. Avoid bugs that could fill the memory or disk, such as a removed limit.
+
+### Look for real ones
+
+Read the changes line by line, and try:
+
+1. Empty, huge, repeated, wrongly ordered and half-finished input. The largest and smallest number. Text in another script.
+2. An error half way: what is left open, written or locked. The program stopped between two steps.
+3. Two things at once, the same thing twice, the second run with the files of the first.
+4. The caller's side: what comes back for nothing found, for zero, for an error that nobody looks at.
+5. Other systems: paths, line ends, time zones, a slow disk.
+
+Show each suspicion with a failing test or a small script in a temporary folder before you report it. Leave out style and "could be".
+
+## Outputs
+
+Worst first, one entry for each bug: `file:line`, what goes wrong, and the input that shows it. Then the planted bugs that survived. Say what you could not check. "No bugs found" is a good result; do not invent any.

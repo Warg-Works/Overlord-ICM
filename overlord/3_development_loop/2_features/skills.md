@@ -11,4 +11,4 @@ List the module's features. Write them to `docs/modules/M<n>.md` and to the road
 
 ## Outputs
 
-`docs/modules/M<n>.md`, roadmap features, updated graph. Next: [3.3](../3_tasks/skills.md).
+`docs/modules/M<n>.md`, roadmap features, updated graph. Next: the [UX and UI of the module](./ux_and_ui/skills.md) when the project has an interface, then [3.3](../3_tasks/skills.md).
