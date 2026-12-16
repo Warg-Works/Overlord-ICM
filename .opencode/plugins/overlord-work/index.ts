@@ -70,8 +70,8 @@ interface WorkInput {
 }
 
 const designApproval = /^approve (?:the )?design[.!]?$/i
-const moduleApproval = /^approve module(?: \d+(?:\.\d+)*)?[.!]?$/i
-const decisionApproval = /^approve decision(?: \d+(?:\.\d+)*)?[.!]?$/i
+const moduleApproval = /^approve module(?: M\d+)?[.!]?$/i
+const decisionApproval = /^approve decision(?: M\d+(?:\.\d+)*)?[.!]?$/i
 // What the user says when Overlord should go on and sign modules off for them.
 const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
 const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
@@ -283,12 +283,10 @@ export default Plugin.define({
           await assert("edit", resolve(root, "overlord/docs/releases"))
         }
         if (action === "check" && id) {
-          if (!/^\d+(?:\.\d+){1,4}$/.test(id)) return fail("Pass a roadmap item ID such as 0.0.2.1.3.")
+          if (!/^M\d+(?:\.\d+){0,2}$/.test(id)) return fail("Pass the name of a roadmap item, such as M2.1.3.")
           args.push("--id=" + id)
           // Stage 3 evidence is written to the item's module log.
-          // Module IDs have two numbers in a project from before v0.7, and three since.
-          const size = /^### \[.\] \d+\.\d+ /m.test(await readFile(resolve(root, "overlord/docs/roadmap.md"), "utf8")) ? 2 : 3
-          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".").slice(0, size).join(".") + ".md"))
+          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".")[0] + ".md"))
         }
         if (action === "approve_design") args.push("--approved")
         if (markdown) args.push("--markdown-stdin")  // a design can exceed the command-line limit

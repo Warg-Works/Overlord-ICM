@@ -53,8 +53,8 @@ class Assignments(unittest.TestCase):
 
     def test_key_for_steps(self):
         cases = {("1.3", ""): "1", ("2.7", ""): "2", ("3.1", ""): "3-plan", ("3.3", ""): "3-plan",
-                 ("3.4", "Write a failing test for 0.1.1.1"): "3.4-test",
-                 ("3.4", "Write least code to make 0.1.1.1 pass"): "3.4-code",
+                 ("3.4", "Write a failing test for M1.1.1"): "3.4-test",
+                 ("3.4", "Write least code to make M1.1.1 pass"): "3.4-code",
                  ("3.5", ""): "3-validate", ("3.6", ""): "3-validate", ("3.7", ""): "3.7",
                  ("4.2", ""): "4", ("5.1", ""): "5"}
         for (step, action), key in cases.items():
@@ -81,8 +81,8 @@ class PassingOn(unittest.TestCase):
         self.info = workspace.make_workspace(Path(tmp.name))
         self.table = self.info.parent.parent / "_config" / "assignments.md"
         self.log = self.info.parent.parent / "docs" / "handoff-log.md"
-        (self.log.parent / "roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 A | depends: none\n- [ ] 0.1.1 F B\n"
-                                                    "  - [ ] 0.1.1.1 T C | test: tests/test_c.py\n", encoding="utf-8")
+        (self.log.parent / "roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 A | depends: none\n- [ ] M1.1 F B\n"
+                                                    "  - [ ] M1.1.1 T C | test: tests/test_c.py\n", encoding="utf-8")
         self.cursor("3.4", "Go.")
 
     def cursor(self, step, action, **more):
@@ -141,7 +141,7 @@ class PassingOn(unittest.TestCase):
             return json.loads(done.stdout)
         first = command("status")
         self.assertNotIn("last_command", first)
-        self.assertEqual(first["dashboard"]["milestones"][0]["modules"][0]["id"], "0.1")
+        self.assertEqual(first["dashboard"]["milestones"][0]["modules"][0]["id"], "M1")
         command("resume", OVERLORD_SESSION="app-1")
         command("assign", OVERLORD_SESSION="only looks")
         last = command("status", OVERLORD_SESSION="only looks")["last_command"]
@@ -152,11 +152,11 @@ class PassingOn(unittest.TestCase):
 
     def test_handoff_goes_to_the_owner_and_writes_one_row(self):
         self.run_("assign", owners=["3.4-test=codex"])
-        result = self.run_("handoff", sender="claude-code", notes=("Planned | 0.1\nin one go", "", "Mind x"))
+        result = self.run_("handoff", sender="claude-code", notes=("Planned | M1\nin one go", "", "Mind x"))
         self.assertEqual(result["handed_to"], "codex")
         self.assertIn("3.4 → codex", result["user_reply"])
         self.assertEqual([c.strip() for c in self.rows()[-1].split("|")[2:8]],
-                         ["claude-code", "codex", "3.4", "Planned / 0.1 in one go", "Write a failing test for 0.1.1.1 at tests/test_c.py and run check.", "Mind x"])
+                         ["claude-code", "codex", "3.4", "Planned / M1 in one go", "Write a failing test for M1.1.1 at tests/test_c.py and run check.", "Mind x"])
 
     def test_handing_to_someone_else_gives_them_the_step(self):
         self.run_("assign", owners=["3.4-test=codex", "3.4-code=codex"])

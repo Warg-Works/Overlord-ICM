@@ -47,7 +47,7 @@ CHECK_TIMEOUT = 25
 CHECK_TIMEOUT_MAX = 300
 CHECK_TIMEOUT_CEILING = 86400
 CHECK_CONFIG = "overlord/_config/checks.json"
-LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release (\d+)) -->$"
+LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release ([\d.]+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
 # Reset to these when a new milestone starts; the previous copies move to docs/releases/v<RELEASE>.<MILESTONE>/.
 RELEASE_DOCS = {
@@ -141,8 +141,8 @@ def _module_logs(path):
     if folder.is_symlink() or not folder.is_dir():
         return []
     logs = [f for f in folder.glob("*.md")
-            if re.fullmatch(r"\d+(?:\.\d+){1,2}", f.stem) and f.is_file() and not f.is_symlink()]
-    return sorted(logs, key=lambda f: tuple(map(int, f.stem.split("."))))
+            if re.fullmatch(r"M\d+|\d+(?:\.\d+){1,2}", f.stem) and f.is_file() and not f.is_symlink()]
+    return sorted(logs, key=lambda f: tuple(map(int, f.stem.lstrip("M").split("."))))
 
 
 def _module_log(path, module):
@@ -409,7 +409,7 @@ def _pending(text, path, *, include_context=False):
         rm = _roadmap(path)[1]
         step, item, action = roadmap.position(rm, _checks(path))
         result.update(step=step, step_file=f"overlord/{STEPS[step][0]}/skills.md",
-                      next_action=action, item=item, version=rm.version)
+                      next_action=action if rm.named else roadmap.OLD_NUMBERS, item=item, version=rm.version)
         if include_context:
             # The current module in full and one line per other module: enough to work from.
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
@@ -787,10 +787,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         note += "\n\n" + "\n".join(f"    {line}" for line in excerpt.splitlines())
     _atomic_write(test_doc, _record(log_text, note))
     if passed and kind == "startup" and step == SETUP_STEP:
-        # The project is set up: version 0.0.0.0, and the roadmap picks the first loop step.
+        # The project is set up, and the roadmap picks the first loop step.
         doc, rm = _roadmap(path)
-        if not any(map(int, rm.milestone().split("."))):  # a later milestone keeps its version
-            rm.version = "0.0.0.0"
+        rm.version = rm.version or "0.0.0.0"  # a later milestone keeps its version
         loop_step, _, action = roadmap.position(rm, _checks(path))
         _atomic_write(doc, rm.render())
         text = _complete_substeps(_complete_step(text, 2), *(f"2.{i}" for i in range(1, 8)))
@@ -888,7 +887,7 @@ def _reviewed_criteria(path, markdown, check_id):
         raise ValueError("Give the observed result for each accepted criterion. Still missing:\n" + "\n".join(missing))
 
 
-def _checkpoint(text, path, phase, markdown, files, outcome, full=False):
+def _checkpoint(text, path, phase, markdown, files, outcome):
     number, next_step, filename, substeps, completes = PHASES[phase]
     records = []
     if phase != "handoff" and outcome not in {"passed", "failed"}:
@@ -901,7 +900,7 @@ def _checkpoint(text, path, phase, markdown, files, outcome, full=False):
         message = f"{phase.capitalize()} recorded."
         if phase == "handoff":
             doc, rm = _roadmap(path)
-            rm.finish(full)
+            rm.finish()
             records.append((doc, rm.render()))
 
     if files:
@@ -987,7 +986,7 @@ def _commit(path, message, inputs, trailers=()):
 
 def _base(root, module):
     """The commit before the first one of a module, which the gate's messages name."""
-    made = (_git(root, "log", "--format=%H", "--extended-regexp", f"--grep=^v{re.escape(module)}\\.") or "").split()
+    made = (_git(root, "log", "--format=%H", "--extended-regexp", f"--grep=^{re.escape(module)}[.:]") or "").split()
     return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else ""
 
 
@@ -998,11 +997,10 @@ def _review(text, path, item, outcome, markdown, approved):
         if item not in rm.items or rm.items[item].kind != "module":
             raise ValueError("Pass --id with a module.")
         root = path.parent.parent.parent
-        number = re.match(r"M(\d+)\b", rm.items[item].title)
         base = _base(root, item)
         return text, None, {"reviewer": {
             "read": "overlord/3_development_loop/6_validate_module/review/skills.md",
-            "module": f"overlord/docs/modules/M{number[1] if number else item.rpartition('.')[2]}.md",
+            "module": f"overlord/docs/modules/{item}.md",
             **({"changes": f"git diff {base} -- . :!overlord"} if base else {}),
         }}
     if outcome != "skipped" and not markdown.strip():
@@ -1035,7 +1033,7 @@ def _commit_notes(path, rm, item):
         return {}
     notes = {}
     if rm.items[item].done and "signoff" not in rm.items[item].fields:
-        notes["commit"] = f"v{item}: " + re.sub(r"^(?:M\d+|[FTE]) ", "", rm.items[item].title)
+        notes["commit"] = f"{item}: " + re.sub(r"^(?:M\d+|[FTE]) ", "", rm.items[item].title)
     committed = _git(root, "show", "HEAD:./overlord/docs/roadmap.md")
     if committed is not None:
         try:
@@ -1161,7 +1159,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), full_release=False, dry=False,
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), dry=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1262,7 +1260,7 @@ def _work(
             problems = roadmap.verify(_roadmap(path)[1], _checks(path))
             return {**_pending(text, path), **_refresh_map(path, text), "renumber": done, "problems": problems,
                     **({"error": "The evidence no longer fits. Undo this with git restore and git clean in overlord/docs."} if len(problems) > len(before) else {}),
-                    "commit": "Number versions as release.milestone.module.feature",
+                    "commit": "Give work its own names and count versions by finished work",
                     "next_action": "Commit. Show the user the list of tags. Rename tags only when they say so, also on the server."}
         if action == "next_release":
             if saved["status"] != "Complete":
@@ -1278,6 +1276,12 @@ def _work(
             return _pending(updated, path)
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
+        if action in {"check", "gate", "review", "checkpoint", "approve_design"}:
+            try:
+                if not _roadmap(path)[1].named:
+                    return refused(roadmap.OLD_NUMBERS)
+            except (OSError, ValueError):
+                pass  # no roadmap yet, or a broken one that the action itself reports
         if action == "check":
             try:
                 result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item)
@@ -1384,15 +1388,8 @@ def _work(
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
                 rm.check_milestones()
                 if _session(text) == NEXT_RELEASE:
-                    start = rm.milestone()
-                    planned = [m.id for m in rm.modules() if "signoff" not in m.fields]
-                    if not planned:
+                    if all("signoff" in m.fields for m in rm.modules()):
                         raise RoadmapError("Add this milestone's modules to the roadmap before approval.")
-                    least = roadmap._vt(start)  # of one release, and not of a milestone that is finished
-                    wrong = [m for m in planned if roadmap._vt(m)[0] != least[0] or roadmap._vt(m)[:-1] < least]
-                    if wrong:
-                        raise RoadmapError(f"Modules of this milestone start with {start}. Renumber "
-                                           f"{', '.join(wrong)} as {start}.N before approval.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if proposed and not _project_fields(text)["stack"]:
@@ -1423,14 +1420,12 @@ def _work(
                                                    behavior=passed and phase != "handoff", passed=passed)
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)
-                if full_release and not (approved and phase == "handoff" and outcome == "passed"):
-                    raise ValueError("A full release needs the user's word that everything in the outline is done: a passed handoff with approval.")
                 note = markdown.strip().replace("<!-- overlord-check ", "&lt;!-- overlord-check ")
                 if phase == "handoff" and outcome == "passed" and evidence:
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
-                updated, records = _checkpoint(text, path, phase, note, files, outcome, full_release)
+                updated, records = _checkpoint(text, path, phase, note, files, outcome)
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "gate":
@@ -1473,7 +1468,7 @@ def _work(
         result = _pending(updated, path, include_context=action in {"save_design", "approve_design"})
         if action == "gate":
             notes = _commit_notes(path, rm, item)
-            result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(rm), **_tell(
+            result.update(version=rm.version, **({"tag": f"v{rm.version}"} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 covered = green.get("inputs") or list(green["files"])
@@ -1551,8 +1546,6 @@ def main():
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
-    parser.add_argument("--full-release", action="store_true", help="With the handoff checkpoint and --approved: the user said that "
-                        "everything in the outline is done. The version becomes the next full release, such as 1.0.0.0.")
     parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
@@ -1570,7 +1563,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner,
-            full_release=args.full_release, dry=args.dry_run,
+            dry=args.dry_run,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

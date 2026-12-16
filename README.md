@@ -70,18 +70,22 @@ Some work ends in a choice, not in a passing test: which library, which file for
 
 ### Version numbers
 
-Versions read `RELEASE.MILESTONE.MODULE.FEATURE`. `0.5.27.8` is feature 8 of module 27, with five milestones finished.
+Work and versions are two different things.
 
-| Part | Counts |
-| --- | --- |
-| RELEASE | Full releases. It stays `0` until you say that everything in your outline is done. |
-| MILESTONE | Finished milestones |
-| MODULE | Modules, in roadmap order. The count goes on over milestones. |
-| FEATURE | Features of the module |
+**Work has names that never change.** Milestones are A to Z, then AA, AB and so on. Modules are `M1`, `M2`, a feature is `M27.9` and a task `M27.9.1`. Module numbers go on over milestones. The last milestone before a full release is always **Omega**: it does the final checking of everything.
 
-Roadmap items use the same numbers, and a task adds one: `0.5.27.8.1`. A finished module is tagged `v0.5.27.0`. `0.0.0.0` means the project is set up.
+**A version counts what is finished, by its size.** It reads `vR.X.Y.Z`, and when one number goes up, the ones after it go back to 0, as in [Semantic Versioning](https://semver.org/).
 
-Projects from before v0.7 counted every milestone as a release. They go on as they are. `work.py renumber` converts one between two modules, and `--dry-run` shows what would change.
+| Part | Goes up when | Example |
+| --- | --- | --- |
+| R, release | Milestone Omega is done | `v0.9.3.4` → `v1.0.0.0` |
+| X, milestone | The last module of a milestone is signed off | `v0.5.9.6` → `v0.6.0.0` |
+| Y, module | A module is signed off | `v0.5.6.9` → `v0.5.7.0` |
+| Z, feature | A feature is finished, or a defect is fixed | `v0.5.7.0` → `v0.5.7.1` |
+
+A signed-off module gets its version as a tag. `0.0.0.0` means that nothing is finished yet. A defect that shows up later is fixed in the module that has it, as a new feature of that module.
+
+Projects from before v0.7.1 used one number for both. `work.py renumber` converts them, and `--dry-run` shows what would change.
 
 ### Milestones
 
@@ -157,7 +161,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does which steps, with model and effort if you like |
-| `renumber` | Converts the numbers of a project from before v0.7 |
+| `renumber` | Gives the work of a project from before v0.7.1 its names, and counts its version anew |
 | `map` | Rebuilds the component maps |
 | `compact` | Shortens check logs without losing a record |
 

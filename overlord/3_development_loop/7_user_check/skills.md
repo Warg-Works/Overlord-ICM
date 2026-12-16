@@ -10,9 +10,9 @@ Post a summary of at most 10 lines: version, what was built, how to try it, what
 
 - Feedback on this module: log it in [feedback.md](../../docs/feedback.md), add features or fix tasks to the roadmap (new IDs), run `python3 overlord/tooling/work.py gate --id=<module> --reopen` (tool: `overlord_work` with `action:"gate"`, `id:"<module>"`, `reopen:true`), and go to [3.1](../1_finalize_module_plan/skills.md) for this module.
 - Signoff refused because checked files changed: `gate --id=<module> --reopen`, rerun the module check ([3.6](../6_validate_module/skills.md)), gate it, then ask again.
-- Defect in an earlier signed-off module: add a `Fix M<n>: <problem>` feature to the current module, naming the earlier files it touches. Never reopen a signed-off module.
+- Defect in a module that is signed off already: add a feature `F Fix: <problem>` with its tasks to that module, also while a later module is in progress. `resume` takes it first, and the module stays signed off. Anything new belongs to the current module.
 - The user told you earlier to go on without them: sign off with `--signoff --approved --delegated` (tool: add `delegated:true`). The module stays in `review_pending` until the user approves it, also in a later step.
-- `approve module`: only after the user says "approve module", run `python3 overlord/tooling/work.py gate --id=<module> --signoff --approved` (tool: `overlord_work` with `action:"gate"`, `id:"<module>"`, `signoff:true`, `approved:true`). In a git repo, tag `v<module id>.0`, such as `v0.5.27.0`. Bring [session-notes.md](../../docs/session-notes.md) up to date.
+- `approve module`: only after the user says "approve module", run `python3 overlord/tooling/work.py gate --id=<module> --signoff --approved` (tool: `overlord_work` with `action:"gate"`, `id:"<module>"`, `signoff:true`, `approved:true`). In a git repo, use the returned `tag`, such as `v0.5.7.0`. Bring [session-notes.md](../../docs/session-notes.md) up to date.
 
 ## Outputs
 

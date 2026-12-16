@@ -28,14 +28,14 @@ REPO = Path(__file__).resolve().parents[1]
 class Loop(V04):
     def gated(self):
         self.green()
-        for item in ("0.1.1.1", "0.1.1", "0.1"):
+        for item in ("M1.1.1", "M1.1", "M1"):
             self.check(item)
             result = self.gate(item)
             self.assertNotIn("error", result)
         return result
 
     def review(self, outcome=None, text="Nothing.", **more):
-        return work.work("review", path=self.info, item="0.1", outcome=outcome, markdown=text if outcome else "", **more)
+        return work.work("review", path=self.info, item="M1", outcome=outcome, markdown=text if outcome else "", **more)
 
     def data(self):
         page = (self.docs / "status.html").read_text(encoding="utf-8")
@@ -59,26 +59,26 @@ class Review(Loop):
         r = self.gated()
         self.assertEqual(r["step"], "3.6")
         self.assertNotIn("notify", r)
-        self.assertIn("fresh eyes", self.gate("0.1", signoff=True, approved=True)["error"])
+        self.assertIn("fresh eyes", self.gate("M1", signoff=True, approved=True)["error"])
         given = self.review()["reviewer"]
         self.assertTrue((self.root / given["read"]).is_file())
         self.assertIn("--markdown-file", self.review("passed", " ")["error"])
         r = self.review("passed")
         self.assertEqual((r["step"], r["notify"]), ("3.7", "Module Core is ready for you to try."))
-        self.assertIn("Nothing.", self.log("reviews/0.1.md"))
+        self.assertIn("Nothing.", self.log("reviews/M1.md"))
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
-        self.assertNotIn("error", self.gate("0.1", signoff=True, approved=True))
+        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
 
     def test_defects_reopen_and_need_another_review(self):
         self.gated()
         r = self.review("failed", "main.py:1 is wrong")
         self.assertEqual(r["step"], "3.6")
         self.assertIn("--reopen", r["next_action"])
-        self.assertIn("error", self.gate("0.1", signoff=True, approved=True))
+        self.assertIn("error", self.gate("M1", signoff=True, approved=True))
         self.review("passed")
-        self.gate("0.1", reopen=True)
+        self.gate("M1", reopen=True)
         self.assertNotIn("inspected", self.roadmap())
-        self.assertEqual(self.log("reviews/0.1.md").count("## "), 2)
+        self.assertEqual(self.log("reviews/M1.md").count("## "), 2)
 
     def test_a_failed_review_takes_back_an_earlier_one(self):
         self.gated()
@@ -87,7 +87,7 @@ class Review(Loop):
                 self.assertEqual(self.review(earlier, approved=approved)["step"], "3.7")
                 self.assertEqual(self.review("failed", "main.py:1 is wrong")["step"], "3.6")
                 self.assertNotIn("inspected", self.roadmap())
-                self.assertIn("fresh eyes", self.gate("0.1", signoff=True, approved=True)["error"])
+                self.assertIn("fresh eyes", self.gate("M1", signoff=True, approved=True)["error"])
 
     def test_only_the_user_skips_it(self):
         self.gated()
@@ -99,7 +99,7 @@ class Review(Loop):
         self.repository()
         base = self.asked("rev-parse", "HEAD").strip()
         self.green()
-        self.assertIn("committed", self.gate("0.1.1.1", commit=True))
+        self.assertIn("committed", self.gate("M1.1.1", commit=True))
         self.assertEqual(self.review()["reviewer"]["changes"], f"git diff {base[:12]} -- . :!overlord")
 
     def test_skipped_is_no_outcome_of_a_phase(self):
@@ -111,41 +111,41 @@ class Review(Loop):
 class Position(unittest.TestCase):
     def plan(self, title, extra=""):
         rm = roadmap.Roadmap.parse(
-            f"# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.2 {title} | depends: none\n- [x] 0.2.1 F Fix M1: wrong sum | gate: x\n"
-            f"  - [x] 0.2.1.1 T Sum | test: t.py | red: a | green: b\n{extra}")
+            f"# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M2 {title} | depends: none\n- [x] M2.1 F Fix M1: wrong sum | gate: x\n"
+            f"  - [x] M2.1.1 T Sum | test: t.py | red: a | green: b\n{extra}")
         return roadmap.position(rm, [])
 
     def test_a_fix_alone_does_not_finish_the_next_module(self):
         self.assertEqual(self.plan("M2 Playtest")[0], "3.1")
         self.assertIn("own features", self.plan("M2 Playtest")[2])
-        own = "- [x] 0.2.2 F Own work | gate: x\n  - [x] 0.2.2.1 T Own | test: t.py | red: a | green: b\n"
+        own = "- [x] M2.2 F Own work | gate: x\n  - [x] M2.2.1 T Own | test: t.py | red: a | green: b\n"
         self.assertEqual(self.plan("M2 Playtest", own)[0], "3.6")
         self.assertEqual(self.plan("M2 Fix what testers found")[0], "3.6")
 
     def test_milestones(self):
-        rm = roadmap.Roadmap.parse("# R\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 A\n## Milestone 2 Two\n### [ ] 0.2 M2 B\n"
-                                   "### [ ] 0.3 M3 C\n## Backlog\n- idea\n")
-        self.assertEqual([(h, [m.id for m in ms]) for h, ms in rm.milestones()], [("", ["0.1"]), ("Milestone 2 Two", ["0.2", "0.3"])])
+        rm = roadmap.Roadmap.parse("# R\n\nVersion: 0.0.0.0\n\n### [ ] M1 A\n## Milestone 2 Two\n### [ ] M2 B\n"
+                                   "### [ ] M3 C\n## Backlog\n- idea\n")
+        self.assertEqual([(h, [m.id for m in ms]) for h, ms in rm.milestones()], [("", ["M1"]), ("Milestone 2 Two", ["M2", "M3"])])
 
 
 class Commits(Loop):
     def one_step(self, **more):
         return work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"],
-                         kind="behavior", item="0.1.1.1", gate=True, **more)
+                         kind="behavior", item="M1.1.1", gate=True, **more)
 
     def test_check_gate_and_commit_in_one_step(self):
         self.write("other.py", "x = 1\n")
         self.repository()
-        self.assertFalse(self.run_check("0.1.1.1", ["check_x.py", "main.py"])["passed"])
+        self.assertFalse(self.run_check("M1.1.1", ["check_x.py", "main.py"])["passed"])
         self.write("check_x.py", PASS)
         self.write("other.py", "x = 2\n")
         self.write("häßlich.txt", "new and not ours")
         self.git("add", "other.py")  # the user prepared this for a commit of their own
         r = self.one_step(commit=True, trailers=["Co-Authored-By: A <a@example.com>"])
-        self.assertEqual((r.get("error"), r.get("gated"), r["passed"], r["step"]), (None, "0.1.1.1", True, "3.5"), r)
+        self.assertEqual((r.get("error"), r.get("gated"), r["passed"], r["step"]), (None, "M1.1.1", True, "3.5"), r)
         self.assertEqual(r.get("not_committed"), ["häßlich.txt", "other.py"], r)
         self.assertNotIn("commit", r)
-        self.assertEqual(self.asked("log", "-1", "--format=%B").strip(), "v0.1.1.1: Adds two numbers\n\nCo-Authored-By: A <a@example.com>")
+        self.assertEqual(self.asked("log", "-1", "--format=%B").strip(), "M1.1.1: Adds two numbers\n\nCo-Authored-By: A <a@example.com>")
         names = self.asked("show", "--name-only", "--format=", "HEAD").split()
         self.assertIn("check_x.py", names)
         self.assertIn("overlord/docs/roadmap.md", names)
@@ -156,9 +156,9 @@ class Commits(Loop):
     def test_failing_check_is_not_gated(self):
         self.repository()
         r = self.one_step(commit=True)
-        self.assertEqual((r["passed"], r["item"]), (False, "0.1.1.1"))
+        self.assertEqual((r["passed"], r["item"]), (False, "M1.1.1"))
         self.assertNotIn("committed", r)
-        self.assertIn("- [ ] 0.1.1.1", self.roadmap())
+        self.assertIn("- [ ] M1.1.1", self.roadmap())
 
     def test_check_that_passes_without_a_red_one_is_reported(self):
         self.write("check_x.py", PASS)
@@ -182,7 +182,7 @@ class Commits(Loop):
 
     def test_without_git(self):
         self.green()
-        r = self.gate("0.1.1.1", commit=True)
+        r = self.gate("M1.1.1", commit=True)
         self.assertNotIn("committed", r)
         self.assertNotIn("error", r)
 
@@ -317,17 +317,17 @@ class StatusPage(Loop):
         self.assertEqual((self.data()["waiting"], self.data()["doing"]), ([], status.DOING["3.6"]))
         self.review("passed")
         waiting, = self.data()["waiting"]
-        self.assertEqual((waiting["say"], waiting["list"]), ("approve module 0.1", ["Run it. It prints <b>2</b>.", "Close it."]))
+        self.assertEqual((waiting["say"], waiting["list"]), ("approve module M1", ["Run it. It prints <b>2</b>.", "Close it."]))
         self.assertNotIn("<b>2", (self.docs / "status.html").read_text(encoding="utf-8"))
-        self.gate("0.1", signoff=True, approved=True, delegated=True)
+        self.gate("M1", signoff=True, approved=True, delegated=True)
         self.assertEqual([w["title"] for w in self.data()["waiting"]], ["Look at module Core"])
-        self.gate("0.1", signoff=True, approved=True)
+        self.gate("M1", signoff=True, approved=True)
         self.assertEqual(self.data()["waiting"], [])
         self.assertTrue(self.data()["milestones"][0]["modules"][0]["signed"])
 
     def test_a_running_check_is_shown(self):
         self.write("check_x.py", "import pathlib\npathlib.Path('seen.html').write_bytes(pathlib.Path('overlord/docs/status.html').read_bytes())\n")
-        self.run_check("0.1.1.1", ["check_x.py"])
+        self.run_check("M1.1.1", ["check_x.py"])
         self.assertIn('"running":{"command":"python3 check_x.py"', (self.root / "seen.html").read_text(encoding="utf-8"))
         self.assertEqual(self.data()["running"], {})
 
@@ -336,14 +336,14 @@ class StatusPage(Loop):
             "T Adds two numbers | test: check_x.py", "E Pick a library | report: docs/pick.md"), encoding="utf-8")
         self.write("docs/pick.md", "# Pick\n")
         r = work.work("check", path=self.info, command=["python3", "check_ok.py"], files=["check_ok.py", "docs/pick.md"],
-                      kind="behavior", item="0.1.1.1", gate=True)
+                      kind="behavior", item="M1.1.1", gate=True)
         self.assertEqual((r.get("error"), r["notify"]), (None, "A decision waits for you: Pick a library."))
         waiting, = self.data()["waiting"]
-        self.assertEqual((waiting["say"], waiting["link"]), ("approve decision 0.1.1.1", "../../docs/pick.md"))
+        self.assertEqual((waiting["say"], waiting["link"]), ("approve decision M1.1.1", "../../docs/pick.md"))
 
     def test_a_broken_page_stops_nothing(self):
         with mock.patch.object(status, "write", side_effect=OSError("full")):
-            self.assertIn("passed", self.run_check("0.1.1.1", ["check_x.py"]))
+            self.assertIn("passed", self.run_check("M1.1.1", ["check_x.py"]))
 
     def test_the_page_needs_nothing_from_elsewhere(self):
         page = (REPO / "overlord/tooling/status_view.html").read_text(encoding="utf-8")
@@ -354,12 +354,12 @@ class Notifications(Loop):
     ON = {"OVERLORD_NOTIFICATIONS": "", "CI": ""}
 
     def test_said_once_when_it_becomes_true(self):
-        self.write("overlord/docs/roadmap.md", self.roadmap().replace("### [ ] 0.1", "## Milestone 1 Start\n\n### [ ] 0.1"))
+        self.write("overlord/docs/roadmap.md", self.roadmap().replace("### [ ] M1", "## Milestone 1 Start\n\n### [ ] M1"))
         with mock.patch.object(notify, "send") as send:
             self.gated()
             send.assert_not_called()
             self.review("passed")
-            r = self.gate("0.1", signoff=True, approved=True)
+            r = self.gate("M1", signoff=True, approved=True)
         self.assertEqual(r["notify"], "Milestone 1 Start is complete.")
         self.assertEqual([c.args[2] for c in send.call_args_list], ["Module Core is ready for you to try.", "Milestone 1 Start is complete."])
 

@@ -29,8 +29,7 @@ def _plain(title):
 
 def _try_it(docs, module):
     """What only a person can judge, from the brief of the module."""
-    number = re.match(r"M(\d+)\b", module.title)
-    brief = docs / "modules" / f"M{number[1] if number else module.id.rpartition('.')[2]}.md"
+    brief = docs / "modules" / f"{module.id}.md"
     return _section(brief.read_text(encoding="utf-8"), "Look and listen") if brief.is_file() else []
 
 
@@ -70,7 +69,7 @@ def collect(info_path, saved, rm, project, running=None):
         "doing": "Finished" if done else DOING.get(step) or DOING.get(step[:1], "Not started"), "where": chain,
         "running": running or {}, "waiting": _waiting(docs, saved, rm), "map": (docs / "map" / "index.html").is_file(),
         "milestones": [{"name": heading, "modules": [{
-            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "gated": m.done,
+            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "version": m.fields.get("version", ""), "gated": m.done,
             "features": [{"id": f.id, "title": _plain(f.title), "done": f.done,
                           "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
         } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],

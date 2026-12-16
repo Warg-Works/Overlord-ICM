@@ -1,20 +1,23 @@
-"""Give a project from before v0.7 the numbers RELEASE.MILESTONE.MODULE.FEATURE.TASK: 5.27 becomes 0.5.27."""
+"""Give the work of a project from before v0.7.1 its own names, 5.27.9 becomes M27.9, and count its version from what is finished."""
 from pathlib import Path
 import re
 
 from project_files import git
+from roadmap import Roadmap, letters
 
 EXPLAINED = """<!--
-Item ID = RELEASE.MILESTONE.MODULE.FEATURE.TASK. Only `work.py gate` ticks a box and writes evidence fields.
-RELEASE is 0 until the user says that everything in the outline is done. MILESTONE counts the finished milestones.
-Module:  ### [ ] 0.0.N M<N> <title> | depends: <ids or none>
-Feature: - [ ] 0.0.N.F F <title>
-Task:      - [ ] 0.0.N.F.K T <title> | test: <path>
-Evaluation:  - [ ] 0.0.N.F.K E <title> | report: <path>   (a comparison ending in a decision the user approves; no test:)
+Work has names: milestones A to Z, then AA, AB; modules M1, M2; features M1.1; tasks M1.1.1. A name never changes and says nothing about the version.
+Module:  ### [ ] M<N> <title> | depends: <names or none>
+Feature: - [ ] M<N>.F F <title>
+Task:      - [ ] M<N>.F.K T <title> | test: <path>
+Evaluation:  - [ ] M<N>.F.K E <title> | report: <path>   (a comparison ending in a decision the user approves; no test:)
 Optional module field: platforms: win32, linux   (sys.platform names; the module needs a passing check from each)
-Evidence fields (written by the gate): gate: <id> | gate-<platform>: <id> | red: <id> green: <id> | decided: <date> | signoff: <date>
-After a handoff, new modules start with the first two numbers of Version, for example 0.1.N after Version: 0.1.0.0.
-Modules under one `## Milestone <name>` heading are tested together and share its number.
+Modules tested together stand under one heading `## Milestone <letters> <title>`. The last milestone before a full release is `## Milestone Omega <title>`.
+N goes on over milestones. A defect in a module that is signed off becomes a feature of that module, titled `F Fix: <problem>`.
+
+Only `work.py gate` ticks a box, writes evidence fields and changes Version, which is RELEASE.MILESTONE.MODULE.FEATURE and counts finished work.
+A finished feature raises the last number, a signed-off module the third, the last module of a milestone the second, and Omega the first. The numbers after it go back to 0.
+Evidence fields: gate: <id> | gate-<platform>: <id> | red: <id> green: <id> | decided: <date> | signoff: <date> | version: <version of the finished module>
 -->"""
 # Records that speak about features by their number. Elsewhere three numbers are more often the version of a library.
 RECORDS = re.compile(r"docs/(?:modules|reviews)/.+|docs/(?:roadmap|handoff-log|handoff|feedback|session-notes|established-session-notes)\.md|tooling/info\.md")
@@ -24,63 +27,137 @@ def _known(ids):
     return "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True)) or "(?!)"
 
 
-def _rewrite(name, text, rm, releases):
-    """The text of one document with the new numbers. Plain numbers that only look like a module stay as they are."""
-    of = {kind: [i.id for i in rm.items.values() if i.kind == kind] for kind in ("module", "feature", "task")}
+def _names(rm):
+    """{old ID: new name}. A module that only holds fixes of finished modules gives them back, so it counts as not begun."""
+    names, modules = {}, {}
+    for module in rm.modules():
+        name = "M" + module.id.rpartition(".")[2]
+        if name in modules:
+            raise ValueError(f"{module.id} and {modules[name].id} would both become {name}. Give one of them another number first.")
+        modules[name] = module
+        names.update({i.id: name + i.id[len(module.id):] for i in [module, *rm.descendants(module.id)]})
+    for module in modules.values():
+        features = rm.children(module.id)
+        targets = [modules.get(m[1]) if (m := re.match(r"(?:F )?Fix (M\d+)\b", f.title)) else None for f in features]
+        if module.done or not all(t and "signoff" in t.fields for t in targets):
+            continue
+        for feature, target in zip(features, targets):
+            taken = [int(n.split(".")[1]) for n in names.values() if re.match(rf"{names[target.id]}\.\d+$", n)]
+            name = f"{names[target.id]}.{max(taken, default=0) + 1}"
+            names.update({i.id: name + i.id[len(feature.id):] for i in [feature, *rm.descendants(feature.id)]})
+    return names
+
+
+def _roadmap_text(text, rm, names):
+    """The roadmap with names, lettered milestones, and moved fixes below the module that they repair."""
+    lines, home, at, number = text.replace("\r\n", "\n").split("\n"), {}, {i.line: i for i in rm.items.values()}, 0
+    out = []
+    for n, line in enumerate(lines):
+        item = at.get(n)
+        if item:
+            name = names[item.id]
+            title = item.title.removeprefix(f"{name} ") if item.kind == "module" else item.title
+            line = line.replace(f"{item.id} {item.title}", f"{name} {title}", 1)
+            line = re.sub(r"(?<= \| depends: )[^|]+", lambda m: re.sub(r"[\d.]+", lambda d: names.get(d[0], d[0]), m[0]), line)
+            if item.kind != "module" and name.split(".")[0] != names[rm.module_of(item.id)]:
+                home.setdefault(name.split(".")[0], []).append(line)
+                continue
+        elif re.match(r"## Milestone \d+\b", line):
+            number += 1
+            line = re.sub(r"(?<=## Milestone )\d+", letters(number), line)
+        out.append(line)
+    for module, moved in home.items():
+        start = next(n for n, line in enumerate(out) if re.match(rf"### \[.\] {module} ", line))
+        end = next((n for n in range(start + 1, len(out)) if re.match(r"##", out[n])), len(out))
+        while not out[end - 1].strip():
+            end -= 1
+        out[end:end] = moved
+    text = re.sub(r"<!--\nItem ID = .*?-->", lambda _: EXPLAINED, "\n".join(out), count=1, flags=re.S)
+    return re.sub(r"^Version: .*$", "Version: 0.0.0.0", text, count=1, flags=re.M)
+
+
+def _count(rm, release, features):
+    """Set the version of every finished module and of the project, as if all had been counted from the beginning."""
+    rm.version = f"{release}.0.0.0"
+    signed = [m for m in rm.modules() if "signoff" in m.fields]
+    dates = {m.id: m.fields.pop("signoff") for m in signed}
+    for module in signed:
+        module.fields["signoff"] = dates[module.id]
+        rm.count_module(module)
+    for _ in range(features):
+        rm.count("feature")
+
+
+def _rewrite(name, text, names, kinds, versions, releases):
+    """The text of one document with the names. Plain numbers that only look like a module stay as they are."""
+    new = lambda m: m[1] + names[m[2]]  # noqa: E731
     if name.startswith("docs/checks/") or name == "docs/test-results.md":  # evidence: only its item and the heading, never the output of a test
-        text = re.sub(rf'("item":\s*")({_known(rm.items)})(?=")', r"\g<1>0.\2", text)
-        return re.sub(rf"^(# Checks for module )({_known(of['module'])})(?=\s*$)", r"\g<1>0.\2", text, count=1, flags=re.M)
-    if name == "docs/roadmap.md":
-        text = re.sub(r"<!--\r?\nItem ID = .*?-->", lambda _: EXPLAINED.replace("\n", "\r\n" if "\r\n" in text else "\n"), text, count=1, flags=re.S)
-        text = re.sub(r"^Version: (\d+\.\d+\.\d+)\.\d+(?=\r?$)", r"Version: 0.\1", text, flags=re.M)
-        modules = _known(of["module"])
-        text = re.sub(rf"^(### \[[ xX]\] )({modules})(?= )", r"\g<1>0.\2", text, flags=re.M)
-        text = re.sub(r"(?<= \| depends: )[^|\r\n]+", lambda m: re.sub(rf"(?<![\d.])({modules})(?![\d.])", r"0.\1", m[0]), text)
+        text = re.sub(rf'("item":\s*")({_known(names)})(?=")', new, text)
+        return re.sub(rf"^(# Checks for module )({_known(kinds['module'])})(?=\s*$)", new, text, count=1, flags=re.M)
     edge, end = r"(?<![\w.])", r"(?!\w|\.\d)"
-    text = re.sub(rf"{edge}(v?)({_known(of['module'])})\.0\.0{end}", r"\g<1>0.\2.0", text)  # the tag of a module
-    text = re.sub(rf"{edge}(v?)({_known(of['task'])}){end}", r"\g<1>0.\2", text)
-    if RECORDS.fullmatch(name):
-        text = re.sub(rf"{edge}(v?)({_known(of['feature'])}){end}", r"\g<1>0.\2", text)
-    said = rf"\bmodules? |--id[ =]|\b(?:checks|reviews)/"
-    text = re.sub(rf"({said})({_known(of['module'])}){end}", r"\g<1>0.\2", text, flags=re.I)
-    return re.sub(rf"(\breleases/v)({_known(releases)})(?![\w.]*\d)", r"\g<1>0.\2", text)
+    items = [*kinds["task"], *(kinds["feature"] if RECORDS.fullmatch(name) else ())]
+    # In one pass, so that a new version is never taken for an old number.
+    found = re.compile(rf"{edge}(?:(?P<tag>v?(?:{_known(versions)}))|v?(?P<item>{_known(items)})){end}"
+                       rf"|(?P<said>\bmodules? |--id[ =]|\b(?:checks|reviews)/)(?P<module>{_known(kinds['module'])}){end}"
+                       rf"|(?P<path>\breleases/v)(?P<release>{_known(releases)})(?![\w.]*\d)", re.I)
+
+    def change(m):
+        if m["tag"]:
+            return ("v" if m["tag"][0] == "v" else "") + versions[m["tag"].lstrip("v")]
+        if m["item"]:
+            return names[m["item"]]
+        return m["said"] + names[m["module"]] if m["said"] else f"{m['path']}0.{m['release']}"
+    return found.sub(change, text)
 
 
 def renumber(path, rm, *, dry=False):
     """Convert the records of a project. Returns what changed and the tags that could follow. `path` is info.md."""
-    if rm.numbered:
-        raise ValueError("The roadmap has the new numbers already.")
-    begun = [m.id for m in rm.modules() if "signoff" not in m.fields and (m.done or any(d.done for d in rm.descendants(m.id)))]
-    if begun:
-        raise ValueError(f"Module {begun[0]} is in progress. Sign it off first, then change the numbers.")
+    if rm.named:
+        raise ValueError("The work in the roadmap has its names already.")
     workflow = path.parent.parent
     root, docs = workflow.parent, workflow / "docs"
     if not dry and git(root, "status", "--porcelain", "--", "overlord"):
-        raise ValueError("Commit the changes in overlord/ first, so that the new numbers can be undone.")
+        raise ValueError("Commit the changes in overlord/ first, so that the new names can be undone.")
+    names, modules = _names(rm), rm.modules()
+    kinds = {kind: [i.id for i in rm.items.values() if i.kind == kind] for kind in ("module", "feature", "task")}
+    short = modules[0].id.count(".") == 1  # from before v0.7, when the first number counted milestones
+    board = docs / "roadmap.md"
+    old_board = board.read_bytes().decode("utf-8")
+    new = Roadmap.parse(_roadmap_text(old_board, rm, names))
+    begun = sum(f.done for m in modules if "signoff" not in m.fields for f in rm.children(m.id))
+    _count(new, 0 if short else modules[0].id.split(".")[0], begun)
+    versions = {}
+    for module in modules:
+        version = new.items[names[module.id]].fields.get("version")
+        for tag in (f"{module.id}.0.0", f"0.{module.id}.0") if short else (f"{module.id}.0",):
+            if version:
+                versions[tag] = version
     releases = [f.name[1:] for f in (docs / "releases").glob("v*") if re.fullmatch(r"v\d+", f.name)]
     skipped = {docs / "map", docs / "releases"}  # generated, and finished
-    files = [f for f in sorted(docs.rglob("*.md")) if not skipped & set(f.parents) and not f.is_symlink()] + [path]
-    write = {}
+    files = [f for f in sorted(docs.rglob("*.md")) if not skipped & set(f.parents) and not f.is_symlink() and f != board] + [path]
+    nl = "\r\n" if "\r\n" in old_board else "\n"
+    write = {board: new.render().replace("\n", nl)}
     for file in files:
         old = file.read_bytes().decode("utf-8")
-        new = _rewrite(file.relative_to(workflow).as_posix(), old, rm, releases)
-        if new != old:
-            write[file] = new
-    names = {docs / folder / f"{m.id}.md": docs / folder / f"0.{m.id}.md" for folder in ("checks", "reviews") for m in rm.modules()}
-    names.update({docs / "releases" / f"v{r}": docs / "releases" / f"v0.{r}" for r in releases})
-    names = {old: new for old, new in names.items() if old.exists()}
-    taken = [new.relative_to(root).as_posix() for new in names.values() if new.exists()]
+        text = _rewrite(file.relative_to(workflow).as_posix(), old, names, kinds, versions, releases)
+        if text != old:
+            write[file] = text
+    moves = {docs / folder / f"{m.id}.md": docs / folder / f"{names[m.id]}.md" for folder in ("checks", "reviews") for m in modules}
+    moves.update({docs / "releases" / f"v{r}": docs / "releases" / f"v0.{r}" for r in releases})
+    moves = {old: to for old, to in moves.items() if old.exists()}
+    taken = [to.relative_to(root).as_posix() for to in moves.values() if to.exists()]
     if taken:
         raise ValueError(f"{taken[0]} exists already.")
     local = set((git(root, "tag", "--list") or "").split())
     result = {
-        "modules": len(rm.modules()), "changed": [f.relative_to(root).as_posix() for f in write],
-        "renamed": [[a.relative_to(root).as_posix(), b.relative_to(root).as_posix()] for a, b in names.items()],
-        "tags": [[f"v{m.id}.0.0", f"v0.{m.id}.0"] for m in rm.modules() if f"v{m.id}.0.0" in local],
+        "version": new.version, "modules": len(modules), "changed": [f.relative_to(root).as_posix() for f in write],
+        "moved": [[old, name] for old, name in names.items() if name.split(".")[0] != names[rm.module_of(old)]],
+        "renamed": [[a.relative_to(root).as_posix(), b.relative_to(root).as_posix()] for a, b in moves.items()],
+        "tags": [[f"v{old}", f"v{to}"] for old, to in versions.items() if f"v{old}" in local and old != to],
     }
     if not dry:
         for file, text in write.items():
             Path(file).write_bytes(text.encode("utf-8"))
-        for old, new in names.items():
-            old.rename(new)
+        for old, to in moves.items():
+            old.rename(to)
     return result

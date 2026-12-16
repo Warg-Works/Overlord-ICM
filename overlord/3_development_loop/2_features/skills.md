@@ -7,7 +7,7 @@
 
 ## Process
 
-List the module's features. Write them to `docs/modules/M<n>.md` and to the roadmap as `- [ ] <module id>.F F <title>`. Put how the module works and its interfaces in `M<n>.md`; change the Design Record only where an approved decision changes. Add new components to `## Layers` in the graph as planned.
+List the module's features. Write them to `docs/modules/M<n>.md` and to the roadmap as `- [ ] M<n>.F F <title>`. Put how the module works and its interfaces in `M<n>.md`; change the Design Record only where an approved decision changes. Add new components to `## Layers` in the graph as planned.
 
 ## Outputs
 
