@@ -6,6 +6,7 @@ How the system is built. Read this first, then the page of the component you nee
 
 - [Data flow](#data-flow)
 - [Layers](#layers)
+- [Allowed exceptions](#allowed-exceptions)
 - [Planned and other parts](#planned-and-other-parts)
 - Components, written by `work.py map` from the code
 
@@ -22,7 +23,7 @@ flowchart LR
 
 ## Layers
 
-From what the user sees down to the shared basics.
+From what the user sees down to the shared basics. A component uses only its own layer and the ones below.
 
 <!-- Group the components in this order, with their exact names. Mark approved designs without code as planned. -->
 
@@ -30,6 +31,12 @@ From what the user sees down to the shared basics.
 - **Tools**: editor, exporter (planned)
 - **World**: simulation, economy
 -->
+
+## Allowed exceptions
+
+Uses that go against the layers or close a circle, and that the user accepted. The gate refuses a module for any other.
+
+<!-- - storage → ui: the progress bar, until M12 -->
 
 ## Planned and other parts
 

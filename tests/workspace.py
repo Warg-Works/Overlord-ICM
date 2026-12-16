@@ -18,7 +18,7 @@ def make_workspace(tmp):
     return Path(tmp) / "overlord" / "tooling" / "info.md"
 
 
-def inspect(info, module="0.1"):
+def inspect(info, module="M1"):
     """Record a review without findings, which a signoff needs."""
     return work.work("review", path=info, item=module, outcome="passed", markdown="No defects found.")
 

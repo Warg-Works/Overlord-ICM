@@ -160,10 +160,10 @@ class Codemap(V04):
 
     def test_gate_refreshes_and_never_fails_on_the_map(self):
         self.green()
-        self.assertIn("world.md", self.gate("0.1.1.1")["map"]["changed"])
+        self.assertIn("world.md", self.gate("M1.1.1")["map"]["changed"])
         self.write("Cargo.toml", "[workspace\n")
-        self.check("0.1.1", "check_x.py")
-        r = self.gate("0.1.1")
+        self.check("M1.1", "check_x.py")
+        r = self.gate("M1.1")
         self.assertNotIn("error", r)
         self.assertIn("Cargo.toml", r["map"]["error"])
 

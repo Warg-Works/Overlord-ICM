@@ -6,7 +6,7 @@
 
 ## Process
 
-Checkpoint a failed run as `testing` with `outcome:"failed"` and the failed run's `check_id`. Start with the first actionable error. Read its enclosing function and the failing assertion. Repair the complete block in the application or test according to scope. Run the focused test, then rerun the original command with `overlord_check` from the recorded directory. Verify baseline evidence before calling a failure pre-existing. Do not reopen signed-off modules.
+Checkpoint a failed run as `testing` with `outcome:"failed"` and the failed run's `check_id`. Start with the first actionable error. Read its enclosing function and the failing assertion. Repair the complete block in the application or test according to scope. Run the focused test, then rerun the original command with `overlord_check` from the recorded directory. Verify baseline evidence before calling a failure pre-existing. Do not reopen signed-off modules. For a defect of one of them, write under `## Missed so far` in [session-notes.md](../../docs/session-notes.md) which test should have caught it.
 
 ## Outputs
 

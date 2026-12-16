@@ -113,6 +113,7 @@ class _Reader:
             self.trees[path], self.files[path] = tree, File(path)
             for name in _module_names(path, packages, roots):
                 self.modules.setdefault(name, []).append(path)
+        self.only_named = {}  # {path: names that stand below if TYPE_CHECKING}
         self.names = {path: self._imports(path) for path in paths}
         self.tops = {path: {n.name for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))}
                      if tree else set() for path, tree in self.trees.items()}
@@ -125,12 +126,19 @@ class _Reader:
     def _imports(self, path):
         """{local name: (file, name in that file or "")}, and notes which files and libraries are used."""
         found, file, tree = {}, self.files[path], self.trees[path]
+        # Imports below `if TYPE_CHECKING:` never run. They name types, and often exist to avoid a circle.
+        named = {id(inner) for node in ast.walk(tree) if isinstance(node, ast.If) and re.fullmatch(r"(?:\w+\.)?TYPE_CHECKING", ast.unparse(node.test))
+                 for child in node.body for inner in ast.walk(child)} if tree else ()
+        real = set()
         for node in ast.walk(tree) if tree else ():
+            uses = set() if id(node) in named else file.uses
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in named:
+                real.update(alias.asname or alias.name for alias in node.names)
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     home = self.module(path, alias.name)
                     if home:
-                        file.uses.add(home)
+                        uses.add(home)
                         found[alias.asname or alias.name] = (home, "")
                     else:
                         self._library(file, alias.name)
@@ -148,12 +156,13 @@ class _Reader:
                 for alias in node.names:
                     target = inner(alias.name)
                     if target:
-                        file.uses.add(target)
+                        uses.add(target)
                         found[alias.asname or alias.name] = (target, "")
                     elif home:
                         found[alias.asname or alias.name] = (home, alias.name)
                     elif not node.level:
                         self._library(file, base)
+        self.only_named[path] = found.keys() - real
         return found
 
     @staticmethod
@@ -180,8 +189,8 @@ class _Reader:
     def read(self):
         for path, tree in self.trees.items():
             file = self.files[path]
-            for home, title in self.names[path].values():
-                if title:  # from package import name: link to the file that defines the name
+            for name, (home, title) in self.names[path].items():
+                if title and name not in self.only_named.get(path, ()):  # from package import name: link to the file that defines the name
                     file.uses.add((self.origin(home, title) or (home,))[0])
             if not tree:
                 continue

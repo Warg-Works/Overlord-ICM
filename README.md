@@ -21,7 +21,7 @@ Or copy `overlord/` into the root of your project yourself, with the entry point
 
 | Tool | Also copy | Start |
 | --- | --- | --- |
-| Claude Code | [`.claude/`](.claude/) | Run `claude --agent overlord` in the project root and describe your project. |
+| Claude Code | [`.claude/`](.claude/) | Run `claude --agent overlord --effort high` in the project root and describe your project. It uses Opus; `--model` chooses another one. |
 | OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
 | Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
@@ -64,24 +64,32 @@ A module is split into features, and a feature into tasks. Each task starts with
 
 Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
+For everything that you can see, a test opens the real program and saves pictures of each state: empty, filled, dark, a small window. Websites and Electron apps do it with [Playwright](https://playwright.dev/), other programs in their own way. The agent has to look at the pictures before the feature passes, and you find them on the status page when you approve the module.
+
+Overlord also looks at the code itself. A module does not pass when components use each other in a circle, or use one in a layer above them, unless you accepted that in [`graph.md`](overlord/tooling/graph.md). Its own commits are refused when a file seems to hold a key or a password. For databases it lists places that are often wrong, such as a query that is put together from text.
+
 Only `work.py gate` ticks a box in the roadmap, and only with a matching check on record. `work.py gate --verify` finds a box that was ticked by hand.
 
 Some work ends in a choice, not in a passing test: which library, which file format. That is an evaluation task. Overlord runs the comparison, writes a report, and waits for your `approve decision <id>`.
 
 ### Version numbers
 
-Versions read `RELEASE.MILESTONE.MODULE.FEATURE`. `0.5.27.8` is feature 8 of module 27, with five milestones finished.
+Work and versions are two different things.
 
-| Part | Counts |
-| --- | --- |
-| RELEASE | Full releases. It stays `0` until you say that everything in your outline is done. |
-| MILESTONE | Finished milestones |
-| MODULE | Modules, in roadmap order. The count goes on over milestones. |
-| FEATURE | Features of the module |
+**Work has names that never change.** Milestones are A to Z, then AA, AB and so on. Modules are `M1`, `M2`, a feature is `M27.9` and a task `M27.9.1`. Module numbers go on over milestones. The last milestone before a full release is always **Omega**: it does the final checking of everything.
 
-Roadmap items use the same numbers, and a task adds one: `0.5.27.8.1`. A finished module is tagged `v0.5.27.0`. `0.0.0.0` means the project is set up.
+**A version counts what is finished, by its size.** It reads `vR.X.Y.Z`, and when one number goes up, the ones after it go back to 0, as in [Semantic Versioning](https://semver.org/).
 
-Projects from before v0.7 counted every milestone as a release. They go on as they are. `work.py renumber` converts one between two modules, and `--dry-run` shows what would change.
+| Part | Goes up when | Example |
+| --- | --- | --- |
+| R, release | Milestone Omega is done | `v0.9.3.4` → `v1.0.0.0` |
+| X, milestone | The last module of a milestone is signed off | `v0.5.9.6` → `v0.6.0.0` |
+| Y, module | A module is signed off | `v0.5.6.9` → `v0.5.7.0` |
+| Z, feature | A feature is finished, or a defect is fixed | `v0.5.7.0` → `v0.5.7.1` |
+
+A signed-off module gets its version as a tag. `0.0.0.0` means that nothing is finished yet. A defect that shows up later is fixed in the module that has it, as a new feature of that module.
+
+Projects from before v0.7.1 used one number for both. `work.py renumber` converts them, and `--dry-run` shows what would change.
 
 ### Milestones
 
@@ -125,7 +133,7 @@ A check runs a real command and records its result with a hash of every file it 
 ## Settings
 
 - [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
-- [`assignments.md`](overlord/_config/assignments.md): which tool and model runs each step. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what.
+- [`assignments.md`](overlord/_config/assignments.md): which tool and model does each of the 14 sections, from the requirements to the release, and whether you approve it (`user`) or Overlord goes on by itself (`auto`). By default you approve requirements, design, decisions, finished modules and the release. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
 - [`checks.json`](overlord/_config/checks.json): time limits for checks.
 - [`notifications.json`](overlord/_config/notifications.json): notifications on the desktop.
 
@@ -156,8 +164,8 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `plant` | Tests the tests with planted bugs |
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
-| `assign --owner 3.4-code=codex` | Changes who does which steps |
-| `renumber` | Converts the numbers of a project from before v0.7 |
+| `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does which sections, with model and effort if you like. `--approval 3.7=auto` lets Overlord sign modules off by itself; you find them in a list later |
+| `renumber` | Gives the work of a project from before v0.7.1 its names, and counts its version anew |
 | `map` | Rebuilds the component maps |
 | `compact` | Shortens check logs without losing a record |
 

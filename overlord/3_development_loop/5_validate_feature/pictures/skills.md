@@ -1,0 +1,27 @@
+# 3.5 Look at what was built
+
+For a feature with `| look: <states>` in the roadmap. A passing test does not say that a screen looks right. You do, with your own eyes.
+
+## Take the pictures
+
+A test of the feature opens the real program, brings it into each state and saves `overlord/docs/pictures/<feature>/<state>.png`, such as `M2.3/dark.png`. Use realistic content: long names, many rows, an empty list. The feature's check has to run this test, so the pictures are always from the code that is checked. Git ignores them.
+
+- **Website or web app**: Playwright, as a development dependency of the project. With `channel: "msedge"` or `"chrome"` it uses the installed browser and downloads none. `page.screenshot({ path })`, `page.setViewportSize(...)` for a small window, `colorScheme: "dark"` for the dark look.
+- **Electron**: Playwright's `_electron.launch({ args: ["."] })`, then the same on its first window.
+- **Any other program**: its own way to save a frame, or a picture test that the project has already. A program without any gets a command for it. Do not take a picture of the whole desktop: it can show private things of the user.
+
+Wait for what the state shows, never for a fixed time. Turn animations off.
+
+## Look
+
+Open every picture itself with your image tool, not only its name or size. Compare it with the UI/UX plan (`overlord/docs/ui-ux-plan.md`) and ask:
+
+1. Is it clear at a glance what this is, and what to do next?
+2. Is anything cut off, overlapping, empty, misaligned or crowded? Does long text fit?
+3. Can everything be read, in the light and the dark look?
+4. Does it still work in the small window?
+5. Does it look like the rest of the program, and like somebody cared?
+
+Repair what you find and run the check again. Then write in a file what you saw and what you changed, one line for each state, and record it: `python3 overlord/tooling/work.py look --id=<feature> --markdown-file=PATH`. Gate the feature. New pictures after a later change need another look. Equal ones do not.
+
+If you cannot see pictures, say so. Hand the step to a harness that can, or ask the user to look at them, and write down what they said.

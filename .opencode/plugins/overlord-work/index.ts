@@ -70,13 +70,22 @@ interface WorkInput {
 }
 
 const designApproval = /^approve (?:the )?design[.!]?$/i
-const moduleApproval = /^approve module(?: \d+(?:\.\d+)*)?[.!]?$/i
-const decisionApproval = /^approve decision(?: \d+(?:\.\d+)*)?[.!]?$/i
+const moduleApproval = /^approve module(?: M\d+)?[.!]?$/i
+const decisionApproval = /^approve decision(?: M\d+(?:\.\d+)*)?[.!]?$/i
+const resultsApproval = /^approve (?:the )?results[.!]?$/i
+const releaseApproval = /^approve (?:the )?release[.!]?$/i
 // What the user says when Overlord should go on and sign modules off for them.
 const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
 const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
 // A checked file can be a folder or a pattern; permissions and paths use the part before the first wildcard.
 const fixedPart = (name: string) => name.split("/").slice(0, (name.split("/").findIndex(part => /[*?]/.test(part)) + 1 || Infinity) - 1).join("/") || "."
+
+// Whether the user lets the agent approve a section by itself: the last cell of its row in assignments.md.
+async function automatic(key: string) {
+  const table = await readFile(resolve(root, "overlord/_config/assignments.md"), "utf8").catch(() => "")
+  const row = table.split("\n").map(line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim())).find(cells => cells[0] === "`" + key + "`")
+  return row?.length === 5 && row[4].toLowerCase() === "auto"
+}
 
 // The default check timeout; work.py owns the maximum and refuses anything above it.
 async function defaultTimeout() {
@@ -205,14 +214,23 @@ export default Plugin.define({
           const messages = Array.isArray(history) ? history : history.data
           const user = messages?.findLast((message) => message.type === "user")
           const approved = user?.type === "user" && designApproval.test(user.text.trim())
-          if (action === "approve_design" && !approved) {
+          if (action === "approve_design" && !approved && !await automatic("2")) {
             return fail("Link to the design record and wait for the user's 'approve design' reply.")
           }
           if (action === "save_design" && approved) {
             return fail("Call approve_design to accept the saved design. Changing it needs another review.")
           }
         }
-        if (action === "gate" && signoff) {
+        let released = false
+        if (action === "checkpoint" && gateApproved && (phase === "validation" || phase === "handoff")) {
+          const history = await ctx.session.context({ sessionID: context.sessionID })
+          const messages = Array.isArray(history) ? history : history.data
+          const user = messages?.findLast((message) => message.type === "user")
+          released = user?.type === "user" && (phase === "handoff" ? releaseApproval : resultsApproval).test(user.text.trim())
+          if (!released) return fail(`This needs the user's explicit 'approve ${phase === "handoff" ? "release" : "results"}' reply.`)
+        }
+        const freeModule = action === "gate" && signoff && !gateApproved && await automatic("3.7")
+        if (action === "gate" && signoff && !freeModule) {
           const history = await ctx.session.context({ sessionID: context.sessionID })
           const messages = Array.isArray(history) ? history : history.data
           const user = messages?.findLast((message) => message.type === "user")
@@ -263,7 +281,7 @@ export default Plugin.define({
         if (action === "gate") {
           await assertDoc("roadmap.md", !verify)
           if (id) args.push("--id=" + id)
-          if (signoff) args.push("--signoff", "--approved", ...(delegated ? ["--delegated"] : []))
+          if (signoff) args.push("--signoff", ...(freeModule ? [] : ["--approved"]), ...(delegated ? ["--delegated"] : []))
           else if (gateApproved) args.push("--approved")
           if (reopen) args.push("--reopen")
           if (verify) args.push("--verify")
@@ -283,14 +301,12 @@ export default Plugin.define({
           await assert("edit", resolve(root, "overlord/docs/releases"))
         }
         if (action === "check" && id) {
-          if (!/^\d+(?:\.\d+){1,4}$/.test(id)) return fail("Pass a roadmap item ID such as 0.0.2.1.3.")
+          if (!/^M\d+(?:\.\d+){0,2}$/.test(id)) return fail("Pass the name of a roadmap item, such as M2.1.3.")
           args.push("--id=" + id)
           // Stage 3 evidence is written to the item's module log.
-          // Module IDs have two numbers in a project from before v0.7, and three since.
-          const size = /^### \[.\] \d+\.\d+ /m.test(await readFile(resolve(root, "overlord/docs/roadmap.md"), "utf8")) ? 2 : 3
-          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".").slice(0, size).join(".") + ".md"))
+          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".")[0] + ".md"))
         }
-        if (action === "approve_design") args.push("--approved")
+        if (action === "approve_design" && !await automatic("2")) args.push("--approved")
         if (markdown) args.push("--markdown-stdin")  // a design can exceed the command-line limit
         if (action === "resume" || action === "save_design" || action === "propose_stack") {
           await assert("read", await realpath(defaults))
@@ -305,6 +321,7 @@ export default Plugin.define({
           if (outcome) args.push("--outcome=" + outcome)
           if (check_id) args.push("--check-id=" + check_id)
           if (pin_evidence) args.push("--pin-evidence")
+          if (released) args.push("--approved")
         }
         if (action === "check" || action === "checkpoint") {
           const workspace = await realpath(root)
@@ -484,7 +501,7 @@ export default Plugin.define({
             delegated: { type: "boolean", description: "Gate with signoff only: the user said to continue without them. The module stays listed for their review." },
             reopen: { type: "boolean", description: "Gate only: reopen a gated module after user feedback." },
             verify: { type: "boolean", description: "Gate only: report ticked items whose evidence fails." },
-            approved: { type: "boolean", description: "Gate only: true after the user replied 'approve module' (with signoff) or 'approve decision <id>' (an evaluation task with report:)." },
+            approved: { type: "boolean", description: "True only after the user replied 'approve module' (gate with signoff), 'approve decision <id>' (gate of an evaluation task), 'approve results' (checkpoint validation) or 'approve release' (checkpoint handoff). Leave it out when assigned.approval is auto." },
           },
           required: ["action"],
           additionalProperties: false,
@@ -501,11 +518,12 @@ export default Plugin.define({
           properties: {
             summary: { type: "string", minLength: 1, description: "What the check verified or why it failed." },
             check_id: { type: "string", description: "Omit normally. Supply an ID only when explicitly comparing it to a particular receipt." },
+            approved: { type: "boolean", description: "True only after the user replied 'approve results' (4.3) or 'approve release' (5). Leave it out otherwise." },
           },
           required: ["summary"], additionalProperties: false,
         },
         execute: async (input, context) => {
-          const { summary, check_id } = input as { summary: string; check_id?: string }
+          const { summary, check_id, approved } = input as { summary: string; check_id?: string; approved?: boolean }
           const error = (message: string) => ({ content: JSON.stringify({ error: message }) })
           if (context.agent !== "overlord" || !summary?.trim()) return error("Overlord needs a checkpoint summary.")
           const saved = await execute({ action: "resume" }, context)
@@ -518,7 +536,7 @@ export default Plugin.define({
           if (check_id !== undefined && check_id !== check.check_id) return error("The checkpoint was not saved. Read the latest receipt and retry overlord_checkpoint with just its summary.")
           return execute({
             action: "checkpoint", phase, markdown: summary, files: check.files, check_id: check.check_id,
-            outcome: check.passed ? "passed" : "failed", pin_evidence: true,
+            outcome: check.passed ? "passed" : "failed", pin_evidence: true, approved: approved === true,
           }, context)
         },
       })

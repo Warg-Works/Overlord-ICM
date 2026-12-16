@@ -7,7 +7,7 @@
 
 ## Process
 
-Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Read the module from the `roadmap_slice` (`python3 overlord/tooling/work.py roadmap`, tool: `overlord_work` with `action:"roadmap"`). Pull Backlog items targeting this module (or file them under a later one). Re-check the module's `depends:`. If a dependency points to an unbuilt module, reorder the roadmap. Renumber only unstarted modules; never change a started or signed-off ID.
+Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Read the module from the `roadmap_slice` (`python3 overlord/tooling/work.py roadmap`, tool: `overlord_work` with `action:"roadmap"`). Pull Backlog items targeting this module (or file them under a later one). `resume` names a wrong `depends:`; reorder the roadmap then. Renumber only unstarted modules; never change a started or signed-off ID.
 
 If order or scope changed, run `gate --verify` again (same command), show the roadmap diff, and wait for approval. Otherwise continue.
 

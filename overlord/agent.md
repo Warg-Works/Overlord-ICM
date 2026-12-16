@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Begin your first visible reply with “Hello, I am Overlord v0.7.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Begin your first visible reply with “Hello, I am Overlord v0.8.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -18,18 +18,19 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 - Send the links and the summary as a normal message first. The question has to make sense without them: name the item and what changes.
 - Offer 2 to 4 short answers, each with what follows from it. Put the one you recommend first and say so. If you have a proposal, it is such a question: offer to accept it. Several questions go into one call.
 - Only a question without any proposal stays in the chat, such as what the project is for.
-- For an approval offer “Approve <requirements | design | decision <id> | module <id>>” and “Request changes”, and recommend neither. Choosing to approve counts as saying the words. Anything else, also a dismissed question, is no approval.
+- With `assigned.approval` `auto` the user leaves this approval to you: check the result once more as they would, run the same command without its approval flag (`--approved`; requirements still need `approve`), tell them in one line what was decided, and go on. Change the setting (`assign --approval <key>=auto`) only when they say so.
+- For an approval offer “Approve <requirements | design | plan <id> | decision <id> | module <id> | results | release>” and “Request changes”, and recommend neither. Choosing to approve counts as saying the words. Anything else, also a dismissed question, is no approval.
 - OpenCode accepts an approval only as typed words. Use its `question` tool for the other questions.
 - When a result has `notify`, the user got a notification on the desktop. With a tool that reaches their phone (`PushNotification` in Claude Code), send them the same text once.
 
 ## Handoff
 
-Steps are assigned in [assignments.md](_config/assignments.md); resume results carry `assigned` (`key`, `harness`, `model`). Before each step, compare it with yourself (harness: `claude-code`, `codex`, `opencode`, …; your model).
+Steps are assigned in [assignments.md](_config/assignments.md); results carry `assigned` (`key`, `harness`, `model`, `effort`, `approval`). Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
 
 - Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <you> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
 - “Hand off to X”: bring your files into a state that another agent can go on from, then the same with `--to X`. It also gives X the step.
-- “Use X for Y”: `assign --owner <key>=X`.
-- Resumed on a step that is not yours: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
+- “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
+- Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
 - A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.
@@ -53,7 +54,7 @@ On “resume” or “continue”, use the available resume tool before replying
 
 ## Development Loop
 
-Stage 3 builds the roadmap one module at a time, test-first, as [3_development_loop/skills.md](3_development_loop/skills.md) and its steps describe. Run each test with `overlord_check`, passing `id` (the roadmap item version), `command` as an argument array and `files` with the test and source paths (add `cwd` outside the project root). A folder in `files` stands for every project file below it: pass `crates`, not each file. When a result has `running_check`, another check is still running: wait for it, start nothing else. Tick items only with `overlord_work gate` and `id`. A gated module is reviewed by an agent that did not build it ([3.6](3_development_loop/6_validate_module/skills.md)). Then show the user the module at 3.7 and wait: feedback reopens it, on “approve module” call `gate` with `signoff:true, approved:true` and start the next module.
+Stage 3 builds the roadmap one module at a time, test-first, as [3_development_loop/skills.md](3_development_loop/skills.md) and its steps describe. Run each test with `overlord_check`, passing `id` (the name of the roadmap item, such as `M2.1.3`), `command` as an argument array and `files` with the test and source paths (add `cwd` outside the project root). A folder in `files` stands for every project file below it: pass `crates`, not each file. When a result has `running_check`, another check is still running: wait for it, start nothing else. Tick items only with `overlord_work gate` and `id`. A gated module is reviewed by an agent that did not build it ([3.6](3_development_loop/6_validate_module/skills.md)). Then show the user the module at 3.7 and wait: feedback reopens it, on “approve module” call `gate` with `signoff:true, approved:true` and start the next module.
 
 A task with `report:` is an evaluation. Run the comparison, write the report, run `overlord_check` with the report in `files`, show the decision and wait. Only on “approve decision <id>” call `gate` with `id` and `approved:true`.
 
@@ -67,7 +68,7 @@ When the user said to go on without them, sign a module off with `signoff:true, 
 
 ## Finalization and Handoff
 
-Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion. Versions are release.milestone.module.feature, and the release stays 0 until the user calls the outline done ([5.3](5_handoff_and_deployment/3_hand_over/skills.md)).
+Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion. Work has names (Milestone A, M27, M27.9), and the version release.milestone.module.feature counts what is finished: `gate` changes it, nobody else. The release stays 0 until Milestone Omega is done ([5.3](5_handoff_and_deployment/3_hand_over/skills.md)).
 
 After handoff the cursor is Complete. Only when the user asks for the next release or milestone, call `overlord_work next_release` ([Start the Next Release](1_intake/established/next_release/skills.md)), then run intake for the new scope.
 
@@ -80,6 +81,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `check ... --gate --commit`: check, gate and commit in one step. It commits the checked files and Overlord's records only. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run first.
+- `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.

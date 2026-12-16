@@ -19,9 +19,12 @@ LOOP = "overlord/3_development_loop/4_build_task/skills.md"
 DESIGN = "overlord/2_architecture_and_planning/1_user_flows/skills.md"
 
 
+REPORT = "# Store\n\n## Candidates\n\n## Workload\n\n## Measurements\n\n## Revisit when\n\n## Decision\n"
+
+
 class Base(unittest.TestCase):
-    tasks = "  - [ ] 0.1.1.1 T Adds two numbers | test: check_x.py\n"
-    module = "### [ ] 0.1 M1 Core | depends: none"
+    tasks = "  - [ ] M1.1.1 T Adds two numbers | test: check_x.py\n"
+    module = "### [ ] M1 Core | depends: none"
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -34,7 +37,7 @@ class Base(unittest.TestCase):
         for name, body in {"main.py": "print(1 + 1)\n", "check_ok.py": PASS, "check_x.py": FAIL}.items():
             (self.root / name).write_text(body, encoding="utf-8")
         (self.docs / "roadmap.md").write_text(
-            f"# Roadmap\n\nVersion: 0.0.0.0\n\n{self.module}\n- [ ] 0.1.1 F Add numbers\n{self.tasks}## Backlog\n",
+            f"# Roadmap\n\nVersion: 0.0.0.0\n\n{self.module}\n- [ ] M1.1 F Add numbers\n{self.tasks}## Backlog\n",
             encoding="utf-8")
         workspace.set_cursor(self.info, "3.4", LOOP, "Continue.")
 
@@ -75,34 +78,34 @@ class Timeouts(Base):
         (self.root / "overlord" / "_config" / "checks.json").write_text(text, encoding="utf-8")
 
     def test_default_cap_is_300(self):
-        self.assertIn("between 1 and 300", self.check("0.1.1.1", timeout_seconds=301)["error"])
-        self.assertIn("checks.json", self.check("0.1.1.1", timeout_seconds=301)["error"])
+        self.assertIn("between 1 and 300", self.check("M1.1.1", timeout_seconds=301)["error"])
+        self.assertIn("checks.json", self.check("M1.1.1", timeout_seconds=301)["error"])
         (self.root / "overlord" / "_config" / "checks.json").unlink()
-        self.assertIn("between 1 and 300", self.check("0.1.1.1", timeout_seconds=301)["error"])
+        self.assertIn("between 1 and 300", self.check("M1.1.1", timeout_seconds=301)["error"])
 
     def test_configured_maximum_and_default(self):
         self.config('{"default_timeout_seconds": 40, "max_timeout_seconds": 7200}')
-        r = self.check("0.1.1.1", timeout_seconds=3600)
+        r = self.check("M1.1.1", timeout_seconds=3600)
         self.assertNotIn("error", r, r)
-        self.assertEqual(self.records("checks/0.1.md")[-1]["timeout_seconds"], 3600)
-        self.check("0.1.1.1")
-        self.assertEqual(self.records("checks/0.1.md")[-1]["timeout_seconds"], 40)
-        self.assertIn("between 1 and 7200", self.check("0.1.1.1", timeout_seconds=7201)["error"])
+        self.assertEqual(self.records("checks/M1.md")[-1]["timeout_seconds"], 3600)
+        self.check("M1.1.1")
+        self.assertEqual(self.records("checks/M1.md")[-1]["timeout_seconds"], 40)
+        self.assertIn("between 1 and 7200", self.check("M1.1.1", timeout_seconds=7201)["error"])
 
     def test_bad_config_is_named(self):
         for text in ("[]", "{", '{"max_timeout_seconds": 0}', '{"max_timeout_seconds": 90000}',
                      '{"default_timeout_seconds": 400}', '{"max_timeout_seconds": "600"}'):
             self.config(text)
-            self.assertIn("overlord/_config/checks.json", self.check("0.1.1.1")["error"], text)
+            self.assertIn("overlord/_config/checks.json", self.check("M1.1.1")["error"], text)
 
     def test_timeout_is_never_red(self):
         (self.root / "check_x.py").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
-        r = self.check("0.1.1.1", timeout_seconds=1)
+        r = self.check("M1.1.1", timeout_seconds=1)
         self.assertFalse(r["passed"])
-        self.assertEqual(self.records("checks/0.1.md")[-1]["error"], "timeout")
+        self.assertEqual(self.records("checks/M1.md")[-1]["error"], "timeout")
         (self.root / "check_x.py").write_text(PASS, encoding="utf-8")
-        self.assertTrue(self.check("0.1.1.1")["passed"])
-        self.assertIn("no failing check", self.gate("0.1.1.1")["error"])
+        self.assertTrue(self.check("M1.1.1")["passed"])
+        self.assertIn("no failing check", self.gate("M1.1.1")["error"])
 
 
 class TextSources(Base):
@@ -217,43 +220,43 @@ class BuildTargets(Base):
 
 
 class Evaluations(Base):
-    tasks = "  - [ ] 0.1.1.1 E Compare stores | report: docs/decisions/store.md\n"
+    tasks = "  - [ ] M1.1.1 E Compare stores | report: docs/decisions/store.md\n"
 
     def setUp(self):
         super().setUp()
         (self.root / "docs" / "decisions").mkdir(parents=True)
-        (self.root / "docs" / "decisions" / "store.md").write_text("## Decision\nUse A.\n", encoding="utf-8")
+        (self.root / "docs" / "decisions" / "store.md").write_text(REPORT + "Use A.\n", encoding="utf-8")
 
     def ran(self):
-        return self.check("0.1.1.1", script="check_ok.py", files=["docs/decisions/store.md"])
+        return self.check("M1.1.1", script="check_ok.py", files=["docs/decisions/store.md"])
 
     def test_gate_needs_report_check_then_approval(self):
         self.assertIn("Run the comparison", work.work("resume", path=self.info)["next_action"])
-        self.assertIn("tracked docs/decisions/store.md", self.gate("0.1.1.1", approved=True)["error"])
-        self.assertTrue(self.check("0.1.1.1", script="check_ok.py")["passed"])  # report not tracked
-        self.assertIn("tracked docs/decisions/store.md", self.gate("0.1.1.1", approved=True)["error"])
+        self.assertIn("tracked docs/decisions/store.md", self.gate("M1.1.1", approved=True)["error"])
+        self.assertTrue(self.check("M1.1.1", script="check_ok.py")["passed"])  # report not tracked
+        self.assertIn("tracked docs/decisions/store.md", self.gate("M1.1.1", approved=True)["error"])
         r = self.ran()
-        self.assertIn("approve decision 0.1.1.1", r["next_action"])
-        self.assertIn("approval", self.gate("0.1.1.1")["error"])
-        self.assertIn("- [ ] 0.1.1.1", self.roadmap())
-        r = self.gate("0.1.1.1", approved=True)
-        self.assertEqual((r.get("error"), r["step"], r["version"]), (None, "3.5", "0.1.1.1"), r)
-        self.assertRegex(self.roadmap(), r"  - \[x\] 0\.1\.1\.1 E Compare stores \| report: \S+ \| green: \w+ \| decided: \d{4}-")
+        self.assertIn("approve decision M1.1.1", r["next_action"])
+        self.assertIn("approval", self.gate("M1.1.1")["error"])
+        self.assertIn("- [ ] M1.1.1", self.roadmap())
+        r = self.gate("M1.1.1", approved=True)
+        self.assertEqual((r.get("error"), r["step"], r["version"]), (None, "3.5", "0.0.0.0"), r)
+        self.assertRegex(self.roadmap(), r"  - \[x\] M1\.1\.1 E Compare stores \| report: \S+ \| green: \w+ \| decided: \d{4}-")
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
 
     def test_report_edited_after_the_check_blocks_the_gate(self):
         self.ran()
-        (self.root / "docs" / "decisions" / "store.md").write_text("## Decision\nUse B.\n", encoding="utf-8")
-        self.assertIn("changed", self.gate("0.1.1.1", approved=True)["error"])
-        self.assertIn("- [ ] 0.1.1.1", self.roadmap())
+        (self.root / "docs" / "decisions" / "store.md").write_text(REPORT + "Use B.\n", encoding="utf-8")
+        self.assertIn("changed", self.gate("M1.1.1", approved=True)["error"])
+        self.assertIn("- [ ] M1.1.1", self.roadmap())
 
     def test_failing_check_does_not_count(self):
-        self.check("0.1.1.1", files=["docs/decisions/store.md"])  # check_x.py fails
-        self.assertIn("no passing check", self.gate("0.1.1.1", approved=True)["error"])
+        self.check("M1.1.1", files=["docs/decisions/store.md"])  # check_x.py fails
+        self.assertIn("no passing check", self.gate("M1.1.1", approved=True)["error"])
 
     def test_hand_ticked_evaluation_is_reported(self):
-        (self.docs / "roadmap.md").write_text(self.roadmap().replace("- [ ] 0.1.1.1 E", "- [x] 0.1.1.1 E"), encoding="utf-8")
-        self.assertIn("0.1.1.1: decision evidence", self.gate(None, verify=True)["problems"][0])
+        (self.docs / "roadmap.md").write_text(self.roadmap().replace("- [ ] M1.1.1 E", "- [x] M1.1.1 E"), encoding="utf-8")
+        self.assertIn("M1.1.1: decision evidence", self.gate(None, verify=True)["problems"][0])
 
 
 class Hashing(Base):
@@ -268,15 +271,15 @@ class Hashing(Base):
 
     def test_checkout_with_other_line_endings_still_gates(self):
         (self.root / "main.py").write_bytes(b"print(1 + 1)\nprint(2)\n")
-        self.assertFalse(self.check("0.1.1.1")["passed"])
+        self.assertFalse(self.check("M1.1.1")["passed"])
         (self.root / "check_x.py").write_text(PASS, encoding="utf-8")
-        self.assertTrue(self.check("0.1.1.1")["passed"])
+        self.assertTrue(self.check("M1.1.1")["passed"])
         (self.root / "main.py").write_bytes(b"print(1 + 1)\r\nprint(2)\r\n")
-        self.assertNotIn("error", self.gate("0.1.1.1"))
+        self.assertNotIn("error", self.gate("M1.1.1"))
 
 
 class Platforms(Base):
-    module = "### [ ] 0.1 M1 Core | depends: none | platforms: here, elsewhere"
+    module = "### [ ] M1 Core | depends: none | platforms: here, elsewhere"
 
     def on(self, platform):
         self.addCleanup(setattr, work, "_platform", work._platform)
@@ -284,74 +287,74 @@ class Platforms(Base):
 
     def test_module_needs_a_check_from_each_platform(self):
         self.on("here")
-        self.assertFalse(self.check("0.1.1.1")["passed"])
+        self.assertFalse(self.check("M1.1.1")["passed"])
         (self.root / "check_x.py").write_text(PASS, encoding="utf-8")
-        for item in ("0.1.1.1", "0.1.1"):
+        for item in ("M1.1.1", "M1.1"):
             self.assertTrue(self.check(item)["passed"])
             self.assertNotIn("error", self.gate(item))
-        r = self.check("0.1")
+        r = self.check("M1")
         self.assertIn("on elsewhere", r["next_action"])
-        self.assertIn("on elsewhere", self.gate("0.1")["error"])
+        self.assertIn("on elsewhere", self.gate("M1")["error"])
         self.on("elsewhere")
-        self.assertEqual(self.check("0.1")["next_action"], "Gate module 0.1.")
-        self.assertEqual(self.records("checks/0.1.md")[-1]["platform"], "elsewhere")
-        self.assertNotIn("error", self.gate("0.1"))
-        self.assertRegex(self.roadmap(), r"### \[x\] 0\.1 .* \| gate: \w+ \| gate-elsewhere: \w+")
+        self.assertEqual(self.check("M1")["next_action"], "Gate module M1.")
+        self.assertEqual(self.records("checks/M1.md")[-1]["platform"], "elsewhere")
+        self.assertNotIn("error", self.gate("M1"))
+        self.assertRegex(self.roadmap(), r"### \[x\] M1 .* \| gate: \w+ \| gate-elsewhere: \w+")
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
         workspace.inspect(self.info)
-        r = self.gate("0.1", signoff=True, approved=True)
+        r = self.gate("M1", signoff=True, approved=True)
         self.assertEqual((r.get("error"), r["step"]), (None, "4.1"), r)
 
     def test_signoff_rechecks_every_platform_gate(self):
         (self.root / "check_x.py").write_text(FAIL, encoding="utf-8")
         self.on("here")
-        self.check("0.1.1.1")
+        self.check("M1.1.1")
         (self.root / "check_x.py").write_text(PASS, encoding="utf-8")
-        for item in ("0.1.1.1", "0.1.1"):
+        for item in ("M1.1.1", "M1.1"):
             self.check(item)
             self.gate(item)
-        self.check("0.1")
+        self.check("M1")
         self.on("elsewhere")
-        self.check("0.1")
-        self.assertNotIn("error", self.gate("0.1"))
+        self.check("M1")
+        self.assertNotIn("error", self.gate("M1"))
         (self.root / "main.py").write_text("print(3)\n", encoding="utf-8")
-        self.assertIn("Rerun the module check", self.gate("0.1", signoff=True, approved=True)["error"])
+        self.assertIn("Rerun the module check", self.gate("M1", signoff=True, approved=True)["error"])
 
 
 class CheckLogs(Base):
     def test_stage3_records_go_to_the_module_log(self):
-        self.assertFalse(self.check("0.1.1.1")["passed"])
-        self.assertEqual(len(self.records("checks/0.1.md")), 1)
+        self.assertFalse(self.check("M1.1.1")["passed"])
+        self.assertEqual(len(self.records("checks/M1.md")), 1)
         self.assertEqual(self.records("test-results.md"), [])
-        self.assertTrue((self.docs / "checks" / "0.1.md").read_text(encoding="utf-8").startswith("# Checks for module 0.1\n"))
+        self.assertTrue((self.docs / "checks" / "M1.md").read_text(encoding="utf-8").startswith("# Checks for module M1\n"))
 
     def test_v02_records_in_test_results_still_count(self):
-        self.assertFalse(self.check("0.1.1.1")["passed"])
-        log = self.docs / "checks" / "0.1.md"
+        self.assertFalse(self.check("M1.1.1")["passed"])
+        log = self.docs / "checks" / "M1.md"
         results = self.docs / "test-results.md"
         results.write_text(results.read_text(encoding="utf-8") + "\n" + log.read_text(encoding="utf-8").split("\n", 1)[1],
                            encoding="utf-8")
         log.unlink()
         (self.root / "check_x.py").write_text(PASS, encoding="utf-8")
-        self.assertTrue(self.check("0.1.1.1")["passed"])
-        self.assertNotIn("error", self.gate("0.1.1.1"))
+        self.assertTrue(self.check("M1.1.1")["passed"])
+        self.assertNotIn("error", self.gate("M1.1.1"))
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
 
     def test_logs_read_in_module_order(self):
         folder = self.docs / "checks"
         folder.mkdir(exist_ok=True)
-        for name in ("0.10.md", "0.2.md", "1.1.md", "notes.md"):
+        for name in ("M10.md", "M2.md", "M11.md", "notes.md"):
             (folder / name).write_text(f'<!-- overlord-check {{"id":"{name}"}} -->\n', encoding="utf-8")
-        self.assertEqual([c["id"] for c in work._checks(self.info)], ["0.2.md", "0.10.md", "1.1.md"])
+        self.assertEqual([c["id"] for c in work._checks(self.info)], ["M2.md", "M10.md", "M11.md"])
 
     def test_resume_and_roadmap_action_carry_the_slice(self):
-        text = self.roadmap().replace("## Backlog", "### [ ] 0.2 M2 Later | depends: 0.1\n- [ ] 0.2.1 F Other\n## Backlog")
+        text = self.roadmap().replace("## Backlog", "### [ ] M2 Later | depends: M1\n- [ ] M2.1 F Other\n## Backlog")
         (self.docs / "roadmap.md").write_text(text, encoding="utf-8")
         for r in (work.work("resume", path=self.info), work.work("roadmap", path=self.info)):
-            self.assertIn("  - [ ] 0.1.1.1 T Adds two numbers", r["roadmap_slice"])
-            self.assertIn("### [ ] 0.2 M2 Later", r["roadmap_slice"])
-            self.assertNotIn("0.2.1 F Other", r["roadmap_slice"])
-        self.assertEqual(work.work("roadmap", path=self.info)["module"], "0.1")
+            self.assertIn("  - [ ] M1.1.1 T Adds two numbers", r["roadmap_slice"])
+            self.assertIn("### [ ] M2 Later", r["roadmap_slice"])
+            self.assertNotIn("M2.1 F Other", r["roadmap_slice"])
+        self.assertEqual(work.work("roadmap", path=self.info)["module"], "M1")
 
 
 class NativeUi(unittest.TestCase):

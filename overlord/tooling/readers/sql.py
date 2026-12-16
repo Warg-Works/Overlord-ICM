@@ -25,6 +25,19 @@ BACK = re.compile(r"^--\s*(?:\+goose\s+Down|\+migrate\s+Down|migrate:down|\+micr
 SORTING = re.compile(r"(?:migrations?|sql|schemas?|db|databases?|tables|views|seeds?|seeders|queries|up|versions|functions|triggers|"
                      r"postgres(?:ql)?|pg|sqlite3?|mysql|mariadb|h2|hsqldb|mssql|sqlserver|oracle|init|src|resources|main|v?\d.*)$", re.I)
 EMBEDDED = re.compile(rf"\bCREATE\s+(?:VIRTUAL\s+)?TABLE\s+{MAYBE}{NAME}\s*(?:USING\s+\w+\s*)?\(")
+INDEX = re.compile(rf"\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b.*?\bON\s+(?:ONLY\s+)?{NAME}\s*(?:USING\s+\w+\s*)?\(\s*({PART})", re.I | re.S)
+MONEY = re.compile(r"(?:^|_)(?:(?:price|amount|cost|balance|salary|fee|tax)s?(?=_(?:due|paid|total|net|gross|usd|eur)$|$)|total_(?:due|paid)$|(?:sub)?total$)", re.I)
+WORDS = r"(?:SELECT\b[^\"'`]*\bFROM|INSERT\s+INTO|UPDATE\b[^\"'`]*\bSET|DELETE\s+FROM)\b"  # the beginning of a query
+# What is often wrong in queries, in SQL files and in code alike. A template with a tag, such as sql`...`, is safe.
+DOUBTS = (
+    (re.compile(r"\bNATURAL\s+(?:(?:LEFT|RIGHT|FULL|INNER)\s+)?(?:OUTER\s+)?JOIN\b"), "NATURAL JOIN changes its meaning when a column is added. Name the columns."),
+    (re.compile(r"\bMAX\s*\([^()]*\)\s*\+\s*1\b"), "The highest number plus 1 is given twice when two do it at once. Let the database count."),
+    (re.compile(rf"\b[fF][rR]?(?:\"\"\"|\"|\x27\x27\x27)\s*{WORDS}[^\"]*?(?<!\{{)\{{(?!\{{)|\b[fF][rR]?'\s*{WORDS}[^'\n]*?(?<!\{{)\{{(?!\{{)"
+                rf"|(?<![\w)\]])`\s*{WORDS}[^`]*\$\{{|\bformat!\(\s*r?#?\"\s*{WORDS}[^\"]*\{{"
+                rf"|\"\s*{WORDS}[^\"\n]*\"\s*\+\s*[A-Za-z_]|'\s*{WORDS}[^'\n]*'\s*\+\s*[A-Za-z_]"),
+     "A query is put together from text. Pass the values as parameters."),
+)
+FINE = "overlord: fine"  # in a comment on the same line
 DIALECTS = (
     ("PostgreSQL", r"\b(?:BIG|SMALL)?SERIAL\b|\bJSONB\b|\bTIMESTAMPTZ\b|\bCREATE\s+(?:EXTENSION|TYPE|DOMAIN|POLICY|SCHEMA)\b|\$\w*\$|::\w|\bBYTEA\b|\bPLPGSQL\b|\bgen_random_uuid\b"),
     ("SQLite", r"\bAUTOINCREMENT\b|\bWITHOUT\s+ROWID\b|\bPRAGMA\s|\bVIRTUAL\s+TABLE\b|\)\s*STRICT\b|\bINSERT\s+OR\s+(?:REPLACE|IGNORE)\b"),
@@ -48,6 +61,7 @@ class _Schema:
 
     def __init__(self):
         self.types, self.links = {}, {}  # (schema, name) -> Type; -> {column or number: name it refers to}
+        self.indexed = set()  # (table, column) that an index begins with, in small letters
 
     def find(self, parts):
         """The key of a name that may leave out its schema."""
@@ -76,6 +90,9 @@ class _Schema:
             columns = re.search(r"\bFOREIGN\s+KEY\s*(?:\w+\s*)?\(([^)]*)\)", part, re.I)
             if target:
                 links[(_parts(columns[1]) or ("",))[0] if columns else len(links)] = _parts(target[1])
+            if first := re.search(rf"\b(?:PRIMARY\s+KEY|UNIQUE|KEY|INDEX)\s*(?:KEY\s*|INDEX\s*)?(?:{PART}\s*)?\(\s*({PART})",
+                                   re.sub(r"\bFOREIGN\s+KEY\b", "", part, flags=re.I), re.I):
+                self.indexed.add((key[1].lower(), _parts(first[1])[0].lower()))
             if keys := re.search(r"\bPRIMARY\s+KEY\s*(?:\w+\s*)?\(([^)]*)\)", part, re.I):
                 made.fields = [(n, t.rstrip("?") + " key" if n in _parts(keys[1]) and not t.endswith("key") else t) for n, t in made.fields]
             return
@@ -95,6 +112,8 @@ class _Schema:
             links[title, "type"] = _parts(typed[1])
             short = listed(short) if typed[3] else short
         is_key = re.search(r"\bPRIMARY\s+KEY\b", rest, re.I)
+        if is_key or re.search(r"\bUNIQUE\b", rest, re.I):
+            self.indexed.add((key[1].lower(), title.lower()))
         needed = is_key or re.search(r"\bNOT\s+NULL\b|\bGENERATED\b|\bSERIAL\b|\bBIGSERIAL\b", rest, re.I)
         short = f"{short} key".strip() if is_key else short if needed or not short else optional(short)
         made.fields.append((title, short))
@@ -114,6 +133,8 @@ class _Schema:
                 names.append(_parts(name)[-1])
                 if kind in {"TABLE", "VIEW", "TYPE"}:
                     self._create(kind, name, part[create.end():], text[at:end], path, comment_above(text, code, at))
+            elif index := INDEX.match(part):
+                self.indexed.add((_parts(index[1])[-1].lower(), _parts(index[2])[0].lower()))
             elif alter := ALTER.match(part):
                 key = self.find(_parts(alter[1]))
                 if key:
@@ -123,6 +144,7 @@ class _Schema:
                 for name in pieces(re.sub(r"\b(?:CASCADE|RESTRICT)\b", "", drop[1], flags=re.I)):
                     if _parts(name) and (key := self.find(_parts(name))):
                         del self.types[key], self.links[key]
+                        self.indexed = {one for one in self.indexed if one[0] != key[1].lower()}
             elif comment := re.match(rf"\s*COMMENT\s+ON\s+(?:TABLE|VIEW|TYPE)\s+{NAME}\s+IS\s+'", part, re.I):
                 key, said = self.find(_parts(comment[1])), re.search(r"\bIS\s+'((?:''|[^'])*)'", text[at:end], re.I)
                 if key and said:
@@ -159,12 +181,14 @@ class _Schema:
             new = (key[0], moved[1].strip('"`[]'))
             made.name = new[1]
             self.types[new], self.links[new] = self.types.pop(key), self.links.pop(key)
+            self.indexed = {(new[1].lower() if table == key[1].lower() else table, column) for table, column in self.indexed}
             for others in self.links.values():
                 others.update({k: (*v[:-1], new[1]) for k, v in others.items() if v[-1] == key[1]})
             return
         if moved := re.match(rf"RENAME\s+(?:COLUMN\s+)?({PART})\s+TO\s+({PART})", rest, re.I):
             old, new = (moved[n].strip('"`[]') for n in (1, 2))
             made.fields = [(new if n == old else n, t) for n, t in made.fields]
+            self.indexed = {(table, new.lower() if (table, column) == (key[1].lower(), old.lower()) else column) for table, column in self.indexed}
             for before, after in ((old, new), ((old, "type"), (new, "type"))):
                 if before in links:
                     links[after] = links.pop(before)
@@ -193,6 +217,19 @@ class _Schema:
                         made.fields, new = kept, made.fields[-1]
                         made.fields[n] = new
 
+    def doubts(self, dialect):
+        """Columns that are often a mistake, as [(file, what)]. MySQL makes an index for each foreign key by itself."""
+        found = []
+        for key, made in self.types.items():
+            if made.kind != "table":
+                continue
+            if "MySQL" not in dialect:
+                found += [(made.file, f"{made.name}.{column} refers to another table and has no index, so deleting there and joining read everything.")
+                          for column in self.links[key] if isinstance(column, str) and column and (key[1].lower(), column.lower()) not in self.indexed]
+            found += [(made.file, f"{made.name}.{column} holds money as {kind.rstrip('?')}, which cannot keep cents exactly.")
+                      for column, kind in made.fields if MONEY.search(column) and re.match(r"(?:real|float\d*|double)\b", kind, re.I)]
+        return found
+
     def finished(self):
         """The types with their links in place."""
         doubled = {name for _, name in self.types if sum(k[1] == name for k in self.types) > 1}
@@ -204,6 +241,19 @@ class _Schema:
                 if other and other != key:
                     made.holds[self.types[other].name] = ""
         return list(self.types.values())
+
+
+def _query_doubts(path, text):
+    """What is often wrong in the queries of one file, as [(file:line, what)]."""
+    found = []
+    code = mask(text, "sql") if path.endswith(SUFFIXES) else text
+    for sign, what in DOUBTS:
+        for match in sign.finditer(code):
+            at = text.count("\n", 0, match.start())
+            line = text.splitlines()[at]
+            if FINE not in line and not re.match(r"\s*(?://|#|\*|--)", line):
+                found.append((f"{path}:{at + 1}", what))
+    return found
 
 
 def _home(path):
@@ -256,9 +306,15 @@ def scan(project, paths, components, taken):
             files.append((path, "Creates tables from code.", schema.run(path, ";\n".join(created))))
         schemas[home] = schema, files
 
+    for path in places:  # code that makes its tables often makes their indexes in another string
+        for match in INDEX.finditer(project.text(path)) if "INDEX" in project.text(path) else ():
+            for schema, _ in schemas.values():
+                schema.indexed.add((_parts(match[1])[-1].lower(), _parts(match[2])[0].lower()))
+
     made = []
     for home, (schema, files) in sorted(schemas.items()):
         types = schema.finished()
+        doubts = schema.doubts(_dialect([(path, project.text(path)) for path, *_ in files]))
         if not types and not any(names for *_, names in files):
             continue
         name = "database" if len(schemas) == 1 or not home else home.rpartition("/")[2] + "-database"
@@ -281,12 +337,16 @@ def scan(project, paths, components, taken):
             f" and {n} view{'' if n == 1 else 's'}" if (n := sum(t.kind == "view" for t in types)) else "") + "."
         component = Component(name, base or ".", about, set(), set(), sources, [], types, source=base, language=dialect)
         made.append(component)
+        for path, *_ in files:
+            doubts += [] if path in places else _query_doubts(path, project.text(path))
         known, scripts = {k[1].lower() for k in schema.types}, {path.rpartition("/")[2] for path, *_ in files if path not in places}
         for path, user in places.items():
             text = project.text(path)
             if any(_parts(m[1])[-1].lower() in known for m in QUERY.finditer(text)) or any(s in text for s in scripts) or (
                     path in inside.get(home, {})):
                 user.uses = {*user.uses, name}
+                doubts += _query_doubts(path, text)
+        component.doubts = [f"{where} {what}" for where, what in doubts]
     return made
 
 

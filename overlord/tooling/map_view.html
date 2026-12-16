@@ -126,8 +126,18 @@ button.type { margin-bottom: 8px; }
 mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 summary { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--uses); outline-offset: 2px; }
+/* The web fills a small window or the side of another program. The details lie over it, once something is chosen. */
+@media (max-width: 1200px) {
+  body:has(#board.web) { display: flex; flex-direction: column; height: 100vh; }
+  body:has(#board.web) header { padding: 12px 16px; } body:has(#board.web) #help { order: 1; flex-basis: 100%; font-size: 13px; }
+  body:has(#board.web) #search { flex: 1 1 160px; }
+  main:has(#board.web) { position: relative; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); align-items: stretch; padding: 0 16px 16px; }
+  #board.web { height: auto; min-height: 0; }
+  #board.web + #detail { position: absolute; top: 12px; right: 28px; width: min(360px, 55%); max-height: calc(100% - 80px); box-shadow: 0 4px 24px #0006; }
+  #board.web + #detail:has(#nothing) { display: none; }
+}
 @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } #detail { position: static; max-height: none; }
-  #arrows { display: none; } #board.web { height: 70vh; } #board.web + #detail { max-height: none; } #board.types { grid-template-columns: minmax(0, 1fr); } }
+  #arrows { display: none; } #board.types { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
@@ -181,6 +191,7 @@ function choose(name, file = "", type = "") {
   openType = type
   search.value = ""
   history.replaceState(null, "", chosen ? "#" + [chosen, file, type].filter(Boolean).map(encodeURIComponent).join("/") : location.pathname + location.search)
+  if (parent !== window) parent.postMessage({ map: location.hash }, "*")  // a program that shows this page can come back to the same place
   show()
 }
 
@@ -289,7 +300,7 @@ function show() {
 
 function introduce() {
   const all = Object.values(parts), files = all.reduce((sum, part) => sum + part.files.length, 0)
-  return [make("h2", { textContent: "Nothing chosen" }),
+  return [make("h2", { id: "nothing", textContent: "Nothing chosen" }),
     make("p", { className: "quiet", textContent: `${all.length} component${all.length === 1 ? "" : "s"} with ${files} files. Press Escape to come back here.` })]
 }
 
@@ -834,6 +845,8 @@ addEventListener("keydown", event => {
   openType ? choose(chosen, openFile) : choose(openFile ? chosen : "")
   if (out) leave()
 })
+// A program that shows this page has shortcuts of its own, and does not see the keys that are pressed here.
+if (parent !== window) addEventListener("keydown", event => { if (event.ctrlKey && event.shiftKey) parent.postMessage({ keys: event.code }, "*") })
 addEventListener("hashchange", () => { read(); show() })
 read()
 show()

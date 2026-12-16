@@ -28,10 +28,10 @@ class V04(Base):
     def run_check(self, item, files, script="check_x.py"):
         return work.work("check", path=self.info, command=["python3", script], files=files, kind="behavior", item=item)
 
-    def log(self, name="checks/0.1.md"):
+    def log(self, name="checks/M1.md"):
         return (self.docs / name).read_text(encoding="utf-8")
 
-    def raw(self, name="checks/0.1.md"):
+    def raw(self, name="checks/M1.md"):
         import re
         return [json.loads(r) for r in re.findall(work.CHECK_EVIDENCE, self.log(name), re.M)]
 
@@ -42,14 +42,14 @@ class V04(Base):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
                        cwd=self.root, check=True, capture_output=True)
 
-    def green(self, item="0.1.1.1", files=("check_x.py", "main.py")):
+    def green(self, item="M1.1.1", files=("check_x.py", "main.py")):
         self.assertFalse(self.run_check(item, list(files))["passed"])
         self.write("check_x.py", PASS)
         self.assertTrue(self.run_check(item, list(files))["passed"])
 
 
 class FolderInputs(V04):
-    tasks = "  - [ ] 0.1.1.1 T Adds | test: app/tests/check_a.py\n"
+    tasks = "  - [ ] M1.1.1 T Adds | test: app/tests/check_a.py\n"
 
     def setUp(self):
         super().setUp()
@@ -91,7 +91,7 @@ class FolderInputs(V04):
         self.assertEqual(self.files("app/src"), ["app/src/deep/two.py"])
 
     def test_gate_with_a_folder_proves_the_task_test(self):
-        check = lambda: self.run_check("0.1.1.1", ["app"], "app/tests/check_a.py")  # noqa: E731
+        check = lambda: self.run_check("M1.1.1", ["app"], "app/tests/check_a.py")  # noqa: E731
         self.assertFalse(check()["passed"])
         self.write("app/tests/check_a.py", PASS)
         self.assertTrue(check()["passed"])
@@ -101,13 +101,13 @@ class FolderInputs(V04):
         self.assertEqual(work.work("resume", path=self.info)["latest_check"]["files"], ["app"])
 
         self.write("app/src/new.py")
-        error = self.gate("0.1.1.1")["error"]
+        error = self.gate("M1.1.1")["error"]
         self.assertIn("app/src/new.py", error)
         (self.root / "app/src/new.py").unlink()
         (self.root / "app/src/one.py").unlink()
-        self.assertIn("app/src/one.py", self.gate("0.1.1.1")["error"])
+        self.assertIn("app/src/one.py", self.gate("M1.1.1")["error"])
         self.write("app/src/one.py")
-        self.assertNotIn("error", self.gate("0.1.1.1"))
+        self.assertNotIn("error", self.gate("M1.1.1"))
 
 
 class PackedRecords(V04):
@@ -121,7 +121,7 @@ class PackedRecords(V04):
         self.green(files=self.all)
         self.write("src/f3.py", "changed")
         (self.root / "src/f4.py").unlink()
-        self.run_check("0.1.1.1", self.all)
+        self.run_check("M1.1.1", self.all)
         first, second, third = self.raw()
         self.assertEqual(len(first["files"]), 32)
         self.assertEqual((list(second["files"]), second["base"]), (["check_x.py"], first["id"]))
@@ -130,26 +130,26 @@ class PackedRecords(V04):
         self.assertEqual(len(full["files"]), 31)
         self.assertNotIn("base", full)
         self.assertEqual(full["files"], work._hash_files(self.root, work._files(self.info, self.all)))
-        self.assertNotIn("error", self.gate("0.1.1.1"))
+        self.assertNotIn("error", self.gate("M1.1.1"))
 
     def test_record_without_its_base_is_no_evidence(self):
         self.green(files=self.all)
-        log = self.docs / "checks/0.1.md"
+        log = self.docs / "checks/M1.md"
         lines = log.read_text(encoding="utf-8").splitlines()
         first = self.raw()[0]["id"]
         log.write_text("\n".join(l for l in lines if f'"id":"{first}"' not in l), encoding="utf-8")
         self.assertEqual(self.full(), [])
-        self.assertIn("no passing check", self.gate("0.1.1.1")["error"])
+        self.assertIn("no passing check", self.gate("M1.1.1")["error"])
 
     def test_unrelated_files_stay_complete(self):
-        self.run_check("0.1.1.1", self.all)
+        self.run_check("M1.1.1", self.all)
         self.write("check_ok.py", PASS)
-        self.run_check("0.1.1.1", ["check_ok.py"], "check_ok.py")
+        self.run_check("M1.1.1", ["check_ok.py"], "check_ok.py")
         self.assertNotIn("base", self.raw()[-1])
 
     def test_compact_keeps_every_record(self):
         self.green(files=self.all)
-        log = self.docs / "checks/0.1.md"
+        log = self.docs / "checks/M1.md"
         text = log.read_text(encoding="utf-8")
         for record, whole in zip(self.raw(), self.full()):  # as v0.3 wrote them
             text = text.replace(work._metadata(record), work._metadata(whole))
@@ -161,7 +161,7 @@ class PackedRecords(V04):
         self.assertLess(r["compacted"]["bytes_after"], r["compacted"]["bytes_before"])
         self.assertEqual(self.full(), before)
         self.assertEqual(len(self.raw()[1]["files"]), 1)
-        self.assertNotIn("error", self.gate("0.1.1.1"))
+        self.assertNotIn("error", self.gate("M1.1.1"))
 
     def test_base_before_a_release_mark_still_counts(self):
         record = {"id": "a", "files": {"x": "1", "y": "2"}, "hash": "lf"}
@@ -177,7 +177,7 @@ class ReadDuringCheck(V04):
         self.write("check_x.py", "import time, pathlib\npathlib.Path('started').touch()\n"
                                  "while not pathlib.Path('stop').exists(): time.sleep(0.02)\n")
         done = {}
-        thread = threading.Thread(target=lambda: done.update(self.run_check("0.1.1.1", ["check_x.py"])))
+        thread = threading.Thread(target=lambda: done.update(self.run_check("M1.1.1", ["check_x.py"])))
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(lambda: (self.root / "stop").touch())
@@ -192,13 +192,13 @@ class ReadDuringCheck(V04):
         begin = time.monotonic()
         r = work.work("resume", path=self.info)
         self.assertLess(time.monotonic() - begin, 3)
-        self.assertEqual(r["running_check"]["item"], "0.1.1.1")
+        self.assertEqual(r["running_check"]["item"], "M1.1.1")
         self.assertIn("check_x.py", r["running_check"]["command"])
         self.assertIn("Wait", r["next_action"])
         self.assertIn("roadmap_slice", work.work("roadmap", path=self.info))
         self.assertEqual(work.work("gate", path=self.info, verify=True)["problems"], [])
         with self.assertRaisesRegex(OSError, "A check is running.*check_x.py"):
-            work.work("gate", path=self.info, item="0.1.1.1")
+            work.work("gate", path=self.info, item="M1.1.1")
         (self.root / "stop").touch()
         thread.join()
         self.assertTrue(done["passed"], done)
@@ -219,7 +219,7 @@ class ReadDuringCheck(V04):
 
 
 class Commits(V04):
-    tasks = ("  - [ ] 0.1.1.1 T Adds | test: check_x.py\n  - [ ] 0.1.1.2 T Subtracts | test: check_x.py\n")
+    tasks = ("  - [ ] M1.1.1 T Adds | test: check_x.py\n  - [ ] M1.1.2 T Subtracts | test: check_x.py\n")
 
     def gate_task(self, item):
         self.write("check_x.py", "raise SystemExit(1)\n")
@@ -227,7 +227,7 @@ class Commits(V04):
         return self.gate(item)
 
     def test_no_repository_no_hint(self):
-        r = self.gate_task("0.1.1.1")
+        r = self.gate_task("M1.1.1")
         self.assertNotIn("commit", r)
         self.assertNotIn("uncommitted", r)
 
@@ -235,32 +235,32 @@ class Commits(V04):
         self.git("init", "-q")
         self.git("add", "-A")
         self.git("commit", "-qm", "start")
-        r = self.gate_task("0.1.1.1")
-        self.assertEqual(r["commit"], "v0.1.1.1: Adds")
+        r = self.gate_task("M1.1.1")
+        self.assertEqual(r["commit"], "M1.1.1: Adds")
         self.assertNotIn("uncommitted", r)
-        r = self.gate_task("0.1.1.2")
-        self.assertEqual((r["commit"], r["uncommitted"]), ("v0.1.1.2: Subtracts", ["0.1.1.1"]))
+        r = self.gate_task("M1.1.2")
+        self.assertEqual((r["commit"], r["uncommitted"]), ("M1.1.2: Subtracts", ["M1.1.1"]))
 
 
 class DelegatedSignoff(V04):
     def setUp(self):
         super().setUp()
         self.green()
-        for item in ("0.1.1.1", "0.1.1", "0.1"):
+        for item in ("M1.1.1", "M1.1", "M1"):
             self.check(item)
             self.assertNotIn("error", self.gate(item))
         workspace.inspect(self.info)
 
     def sign(self, **more):
-        return work.work("gate", path=self.info, item="0.1", signoff=True, **more)
+        return work.work("gate", path=self.info, item="M1", signoff=True, **more)
 
     def test_delegated_signoff_waits_for_review(self):
         self.assertIn("approve module", self.sign(delegated=True)["error"])
         r = self.sign(approved=True, delegated=True)
-        self.assertEqual(r["review_pending"], ["0.1"])
+        self.assertEqual(r["review_pending"], ["M1"])
         self.assertIn("review: pending", self.roadmap())
         self.assertEqual(work.work("gate", path=self.info, verify=True)["problems"], [])
-        self.assertEqual(work.work("resume", path=self.info)["review_pending"], ["0.1"])
+        self.assertEqual(work.work("resume", path=self.info)["review_pending"], ["M1"])
         self.assertIn("error", self.sign())
         self.assertNotIn("review_pending", self.sign(approved=True))
         self.assertIn("reviewed: ", self.roadmap())
@@ -273,12 +273,12 @@ class DelegatedSignoff(V04):
 
 class PlatformWording(unittest.TestCase):
     def action(self, platforms):
-        rm = roadmap.Roadmap.parse("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 A | depends: none | platforms: "
-                                   f"{platforms}\n- [x] 0.1.1 F B | gate: x\n  - [x] 0.1.1.1 T C | test: t.py | red: a | green: b\n")
+        rm = roadmap.Roadmap.parse("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 A | depends: none | platforms: "
+                                   f"{platforms}\n- [x] M1.1 F B | gate: x\n  - [x] M1.1.1 T C | test: t.py | red: a | green: b\n")
         return roadmap.position(rm, [])[2]
 
     def test_machine_advice_only_with_several_platforms(self):
-        self.assertEqual(self.action("win32"), "Run the full suite on win32, then gate module 0.1.")
+        self.assertEqual(self.action("win32"), "Run the full suite on win32, then gate module M1.")
         self.assertIn("switching machines", self.action("win32, linux"))
 
 
