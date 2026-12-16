@@ -3,11 +3,20 @@ import re
 
 KEYS = ("1", "2", "3-plan", "3.4-test", "3.4-code", "3-validate", "3.7", "4", "5")
 CODE_ACTION = "Write least code"  # roadmap.position's 3.4 action once the task's red is recorded
-ANY = {"harness": "any", "model": ""}
+ANY = {"harness": "any", "model": "", "effort": ""}
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")  # the last word of a model cell
+
+
+def _model(words):
+    """("gpt-5", "high") from the words after the harness. `default` leaves the model to the harness."""
+    words = list(words)
+    effort = words.pop() if words and words[-1].lower() in EFFORTS else ""
+    model = " ".join(words)
+    return "" if model.lower() == "default" else model, effort.lower()
 
 
 def parse(text):
-    """Return {key: {"harness", "model"}}; a blank harness means any. Raise ValueError on a bad row."""
+    """Return {key: {"harness", "model", "effort"}}; a blank harness means any. Raise ValueError on a bad row."""
     rows = {}
     for line in text.splitlines():
         if not line.lstrip().startswith("|"):
@@ -23,21 +32,28 @@ def parse(text):
             raise ValueError(f"assignments.md: unknown key in: {line}")
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", harness):
             raise ValueError(f"assignments.md: harness must be one word in: {line}")
-        rows[key] = {"harness": harness, "model": model}
+        rows[key] = {"harness": harness, **dict(zip(("model", "effort"), _model(model.split())))}
     return rows
 
 
 def assign(text, changes):
-    """Put each {key: harness} into the table. The model goes when the harness changes, since it belongs to it."""
+    """Put each {key: "harness model effort"} into the table. The harness alone keeps the model only when it stays the same."""
     unknown = sorted(changes.keys() - set(KEYS))
     if unknown:
         raise ValueError(f"Unknown key {unknown[0]}. Choose from {', '.join(KEYS)}.")
     now, left = parse(text), dict(changes)
 
     def change(match):
-        harness = left.pop(match[2], None)
-        same = harness is None or harness == now[match[2]]["harness"]
-        return match[0] if same else f"{match[1]} {harness} | |"
+        harness, *words = left.pop(match[2], "").split() or [""]
+        harness, row = harness.lower(), now[match[2]]
+        if not harness or (harness == row["harness"] and not words):
+            return match[0]
+        if words and harness == "any":
+            raise ValueError("A model needs a harness that runs it.")
+        cell = " ".join(filter(None, _model(words)))
+        if not re.fullmatch(r"[\w./:@ \[\]-]*", cell):
+            raise ValueError(f"This is no name of a model: {cell}")
+        return f"{match[1]} {harness} | {cell + ' ' if cell else ''}|"
     text = re.sub(r"^([ \t]*\|[ \t]*`?([^|`\s]+)`?[ \t]*\|[^|\n]*\|)[^|\n]*\|[^|\n]*\|[ \t]*(?=\r?$)",
                   lambda match: change(match) if match[2] in KEYS else match[0], text, flags=re.M)
     if left:
@@ -50,11 +66,13 @@ def handoff(text, log, sender, receiver, step, next_action, notes, today):
     """Return (assignments, log) after passing the current step on. `notes` are done, next and watch."""
     sender, receiver = sender.strip().lower(), receiver.strip().lower()
     rows, key = parse(text), key_for(step, next_action)
-    owner = lookup(rows, key)["harness"]
+    row = lookup(rows, key)
+    owner = row["harness"]
     receiver = receiver or (owner if owner != "any" else "")
     if not sender or not receiver or "any" in (sender, receiver):
         raise ValueError("Say who hands over and who goes on: --from and --to, each one word such as claude-code or codex.")
-    if sender == receiver:
+    # The same harness goes on in a new session when the step names the model or effort to use.
+    if sender == receiver and not (owner == receiver and (row["model"] or row["effort"])):
         raise ValueError(f"{receiver} already has this step.")
     if owner not in ("any", receiver):
         # Both halves of building a task move together when they had the same owner, or it would come straight back.
@@ -63,9 +81,9 @@ def handoff(text, log, sender, receiver, step, next_action, notes, today):
     if not all(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) for name in (sender, receiver)):
         raise ValueError("A harness is one word, such as claude-code or codex.")
     done, following, watch = (" ".join((note or "").split()).replace("|", "/") for note in notes)
-    row = f"| {today} | {sender} | {receiver} | {step} | {done} | {following or ' '.join((next_action or '').split()).replace('|', '/')} | {watch} |"
+    line = f"| {today} | {sender} | {receiver} | {step} | {done} | {following or ' '.join((next_action or '').split()).replace('|', '/')} | {watch} |"
     newline = "\r\n" if "\r\n" in log else "\n"
-    return text, log + ("" if log.endswith("\n") else newline) + row + newline, receiver
+    return text, log + ("" if log.endswith("\n") else newline) + line + newline, receiver
 
 
 def key_for(step, next_action):

@@ -1,6 +1,10 @@
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
@@ -23,9 +27,9 @@ TABLE = """# Assignments
 class Assignments(unittest.TestCase):
     def test_parse_reads_rows_and_lowercases_harness(self):
         rows = assignments.parse(TABLE)
-        self.assertEqual(rows["2"], {"harness": "claude-code", "model": "opus"})
-        self.assertEqual(rows["3.4-test"], {"harness": "claude-code", "model": ""})
-        self.assertEqual(rows["4"], {"harness": "any", "model": ""})
+        self.assertEqual(rows["2"], {"harness": "claude-code", "model": "opus", "effort": ""})
+        self.assertEqual(rows["3.4-test"], {"harness": "claude-code", "model": "", "effort": ""})
+        self.assertEqual(rows["4"], {"harness": "any", "model": "", "effort": ""})
         self.assertNotIn("Key", rows)
 
     def test_parse_refuses_unknown_key_and_bad_harness(self):
@@ -37,7 +41,7 @@ class Assignments(unittest.TestCase):
     def test_parse_refuses_misshaped_rows_and_strips_backticks(self):
         with self.assertRaisesRegex(ValueError, "Notes"):
             assignments.parse("| Key | Steps | Harness | Model | Notes |\n")
-        self.assertEqual(assignments.parse("| `4` | x | `codex` | `gpt-5` |\n")["4"], {"harness": "codex", "model": "gpt-5"})
+        self.assertEqual(assignments.parse("| `4` | x | `codex` | `gpt-5` |\n")["4"], {"harness": "codex", "model": "gpt-5", "effort": ""})
 
     def test_attach_falls_back_to_any_on_bad_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -59,14 +63,14 @@ class Assignments(unittest.TestCase):
 
     def test_lookup_defaults_to_any(self):
         rows = assignments.parse(TABLE)
-        self.assertEqual(assignments.lookup(rows, "3.4-code"), {"key": "3.4-code", "harness": "codex", "model": "gpt-5"})
-        self.assertEqual(assignments.lookup(rows, "5"), {"key": "5", "harness": "any", "model": ""})
+        self.assertEqual(assignments.lookup(rows, "3.4-code"), {"key": "3.4-code", "harness": "codex", "model": "gpt-5", "effort": ""})
+        self.assertEqual(assignments.lookup(rows, "5"), {"key": "5", "harness": "any", "model": "", "effort": ""})
 
     def test_shipped_template_is_all_any(self):
         text = (Path(__file__).resolve().parents[1] / "overlord" / "_config" / "assignments.md").read_text(encoding="utf-8")
         rows = assignments.parse(text)
         self.assertEqual(set(rows), set(assignments.KEYS))
-        self.assertTrue(all(r == {"harness": "any", "model": ""} for r in rows.values()))
+        self.assertTrue(all(r == {"harness": "any", "model": "", "effort": ""} for r in rows.values()))
 
 
 
@@ -93,14 +97,14 @@ class PassingOn(unittest.TestCase):
     def test_assign_changes_only_the_named_rows(self):
         before = self.table.read_text(encoding="utf-8")
         result = self.run_("assign", owners=["3-plan=Claude-Code", "3.4-code=codex"])
-        self.assertEqual((result["assignments"]["3-plan"], result["assignments"]["3.4-code"], result["assignments"]["4"]), ("claude-code", "codex", "any"))
+        self.assertEqual(tuple(result["assignments"][k]["harness"] for k in ("3-plan", "3.4-code", "4")), ("claude-code", "codex", "any"))
         changed = [a for a, b in zip(before.splitlines(), self.table.read_text(encoding="utf-8").splitlines()) if a != b]
         self.assertEqual(len(changed), 2)
         self.assertEqual(self.run_("assign")["assignments"], result["assignments"])
 
     def test_assign_refuses_and_changes_nothing(self):
         before = self.table.read_bytes()
-        for bad in (["9=codex"], ["2=two words"], ["2"], ["2="], ["2=co|dex"], ["2=codex", "x=codex"]):
+        for bad in (["9=codex"], ["2=any gpt-5 high"], ["2=codex gp*t"], ["2"], ["2="], ["2=co|dex"], ["2=codex", "x=codex"]):
             with self.subTest(bad):
                 self.assertIn("error", self.run_("assign", owners=bad))
                 self.assertEqual(self.table.read_bytes(), before)
@@ -110,6 +114,41 @@ class PassingOn(unittest.TestCase):
         self.assertNotIn("gpt-5", assignments.assign(TABLE, {"3.4-code": "opencode"}))
         windows = TABLE.replace("\n", "\r\n")
         self.assertEqual(assignments.assign(windows, {"2": "codex"}).count("\r\n"), windows.count("\r\n"))
+
+    def test_model_and_effort_come_with_the_harness(self):
+        cases = {"codex gpt-5 high": ("codex", "gpt-5", "high"), "opencode some/model-2": ("opencode", "some/model-2", ""),
+                 "codex HIGH": ("codex", "", "high"), "codex default": ("codex", "", ""), "claude-code opus[1m] max": ("claude-code", "opus[1m]", "max")}
+        for owner, (harness, model, effort) in cases.items():
+            with self.subTest(owner):
+                result = self.run_("assign", owners=["3.4-test=" + owner])
+                self.assertEqual(result["assigned"], {"key": "3.4-test", "harness": harness, "model": model, "effort": effort})
+        self.assertEqual(self.run_("assign", owners=["3.4-test=claude-code"])["assigned"]["model"], "opus[1m]")
+        self.assertEqual(self.run_("assign", owners=["3.4-test=codex"])["assigned"]["model"], "")
+
+    def test_the_same_harness_goes_on_with_another_model(self):
+        self.run_("assign", owners=["3.4-test=claude-code"])
+        self.assertIn("already", self.run_("handoff", sender="claude-code")["error"])
+        self.run_("assign", owners=["3.4-test=claude-code sonnet medium"])
+        result = self.run_("handoff", sender="claude-code")
+        self.assertIn("claude-code (sonnet, effort medium)", result["user_reply"])
+        self.assertEqual((len(self.rows()), result["assigned"]["model"]), (1, "sonnet"))
+
+    def test_status_returns_the_dashboard_and_the_last_session(self):
+        self.addCleanup(lambda: work._last_path(self.info).unlink(missing_ok=True))
+        def command(*args, **env):
+            done = subprocess.run([sys.executable, str(self.info.parent / "work.py"), *args], capture_output=True, encoding="utf-8",
+                                  env={**{k: v for k, v in os.environ.items() if k != "OVERLORD_SESSION"}, **env})
+            return json.loads(done.stdout)
+        first = command("status")
+        self.assertNotIn("last_command", first)
+        self.assertEqual(first["dashboard"]["milestones"][0]["modules"][0]["id"], "0.1")
+        command("resume", OVERLORD_SESSION="app-1")
+        command("assign", OVERLORD_SESSION="only looks")
+        last = command("status", OVERLORD_SESSION="only looks")["last_command"]
+        self.assertEqual((last["session"], last["action"]), ("app-1", "resume"))
+        self.assertLess(abs(time.time() - last["at"]), 60)
+        command("roadmap")
+        self.assertEqual(command("status")["last_command"]["session"], "")
 
     def test_handoff_goes_to_the_owner_and_writes_one_row(self):
         self.run_("assign", owners=["3.4-test=codex"])
@@ -122,10 +161,10 @@ class PassingOn(unittest.TestCase):
     def test_handing_to_someone_else_gives_them_the_step(self):
         self.run_("assign", owners=["3.4-test=codex", "3.4-code=codex"])
         owned = self.run_("handoff", sender="codex", receiver="claude-code")["assignments"]
-        self.assertEqual((owned["3.4-test"], owned["3.4-code"], owned["3-plan"]), ("claude-code", "claude-code", "any"))
+        self.assertEqual(tuple(owned[k]["harness"] for k in ("3.4-test", "3.4-code", "3-plan")), ("claude-code", "claude-code", "any"))
 
     def test_a_step_that_anyone_may_do_stays_open(self):
-        self.assertEqual(self.run_("handoff", sender="codex", receiver="opencode")["assignments"]["3.4-test"], "any")
+        self.assertEqual(self.run_("handoff", sender="codex", receiver="opencode")["assignments"]["3.4-test"]["harness"], "any")
 
     def test_handoff_refuses_and_writes_nothing(self):
         before = self.table.read_bytes(), self.log.read_bytes()

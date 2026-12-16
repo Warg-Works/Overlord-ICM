@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Begin your first visible reply with “Hello, I am Overlord v0.7.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Begin your first visible reply with “Hello, I am Overlord v0.7.1, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -24,12 +24,12 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 
 ## Handoff
 
-Steps are assigned in [assignments.md](_config/assignments.md); resume results carry `assigned` (`key`, `harness`, `model`). Before each step, compare it with yourself (harness: `claude-code`, `codex`, `opencode`, …; your model).
+Steps are assigned in [assignments.md](_config/assignments.md); results carry `assigned` (`key`, `harness`, `model`, `effort`). Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
 
 - Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <you> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
 - “Hand off to X”: bring your files into a state that another agent can go on from, then the same with `--to X`. It also gives X the step.
-- “Use X for Y”: `assign --owner <key>=X`.
-- Resumed on a step that is not yours: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
+- “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
+- Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
 - A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.

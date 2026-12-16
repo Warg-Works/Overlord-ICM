@@ -78,11 +78,13 @@ def collect(info_path, saved, rm, project, running=None):
 
 
 def write(info_path, saved, rm, project, running=None):
+    """Write the page and return what it shows."""
     page = info_path.parent.parent / "docs" / "status.html"
     if page.is_symlink():
         raise ValueError("overlord/docs/status.html must not be a link.")
-    data = json.dumps(collect(info_path, saved, rm, project, running), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    shown = collect(info_path, saved, rm, project, running)
+    data = json.dumps(shown, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     text = Path(__file__).with_name("status_view.html").read_text(encoding="utf-8").replace("/*DATA*/null", data)
     page.touch()
     _atomic_write(page, text)
-    return page
+    return shown

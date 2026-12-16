@@ -1098,8 +1098,8 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners):
         for owner in owners:
             key, equals, harness = owner.partition("=")
             if not equals or not harness.strip():
-                raise ValueError("Write --owner as KEY=HARNESS, such as 3.4-code=codex.")
-            changes[key.strip()] = harness.strip().lower()
+                raise ValueError("Write --owner as KEY=HARNESS, such as 3.4-code=codex, or with model and effort: '3.4-code=codex gpt-5 high'.")
+            changes[key.strip()] = harness.strip()
         changed, reply = assignments.assign(text, changes), {}
     else:
         if not saved["step"] or saved["status"] == "Complete":
@@ -1107,13 +1107,35 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners):
         log = _project_doc(path, "handoff-log.md")
         changed, rows, receiver = assignments.handoff(text, log.read_bytes().decode("utf-8"), sender, receiver, saved["step"],
                                                       saved["next_action"], notes, date.today().isoformat())
-        reply = {"handed_to": receiver, "user_reply": f"Next: {saved['step']} → {receiver}. Open it and say resume."}
+        new = assignments.lookup(assignments.parse(changed), assignments.key_for(saved["step"], saved["next_action"]))
+        how = ", ".join(filter(None, (new["model"], new["effort"] and f"effort {new['effort']}"))) if new["harness"] == receiver else ""
+        reply = {"handed_to": receiver, "user_reply": f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. Open it and say resume."}
     if changed != text:
         _atomic_write(table, changed)
     if reply:  # last, since whoever waits for this row goes on right away
         _atomic_write(log, rows)
     owned = assignments.parse(changed)
-    return assignments.attach({**saved, "assignments": {k: assignments.lookup(owned, k)["harness"] for k in assignments.KEYS}, **reply}, path)
+    return assignments.attach({**saved, "assignments": {k: {**assignments.ANY, **owned.get(k, {})} for k in assignments.KEYS}, **reply}, path)
+
+
+def _last_path(path):
+    """Says which session ran the last command. Not part of the project: it only matters on this computer, for a while."""
+    return _lock_path(path).with_suffix(".last.json")
+
+
+def _note_session(path, action):
+    """A program that starts agents names their session in OVERLORD_SESSION, and so learns of commands from elsewhere."""
+    try:
+        _last_path(path).write_text(json.dumps({"session": os.environ.get("OVERLORD_SESSION", ""), "action": action, "at": int(time.time())}), encoding="utf-8")
+    except OSError:
+        pass  # it never stops a command
+
+
+def _last_command(path):
+    try:
+        return {"last_command": json.loads(_last_path(path).read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return {}
 
 
 def _planted_path(path):
@@ -1178,8 +1200,8 @@ def _work(
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "status":
-            page = _show_status(path, text, running)
-            return {**saved, "page": status.PAGE} if page else refused("The status page could not be written.")
+            data = _show_status(path, text, running)
+            return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
                 return _pass_on(path, saved, action, sender, receiver, notes, owners)
@@ -1520,7 +1542,7 @@ def main():
                         "'Co-Authored-By: ...'. Repeat for each.")
     parser.add_argument("--since", default="", help="With affected: compare with this commit, tag or branch.")
     parser.add_argument("--bugs", default="", help="With plant: a JSON file, " + planted.EXAMPLE)
-    parser.add_argument("--owner", action="append", default=[], help="With assign: who does which steps, as KEY=HARNESS "
+    parser.add_argument("--owner", action="append", default=[], help="With assign: who does which steps, as KEY=HARNESS or 'KEY=HARNESS MODEL EFFORT' "
                         f"({', '.join(assignments.KEYS)}). Repeat for each. Without it, only shows them.")
     parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
@@ -1537,6 +1559,8 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
+    if args.action != "status" and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+        _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(
             args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
