@@ -22,19 +22,53 @@ ENDING = re.compile(r"\.(?:rs|pyi?|[mc]?[jt]sx?|go|java|sql)$")
 
 def essential(edges):
     """The edges without those that a longer way already implies. What reaches what stays the same."""
-    kept = set(edges)
-    for edge in sorted(edges):
-        rest = kept - {edge}
-        seen, todo = set(), [edge[0]]
-        while todo:
-            node = todo.pop()
-            for a, b in rest:
-                if a == node and b not in seen:
-                    seen.add(b)
-                    todo.append(b)
-        if edge[1] in seen:
-            kept = rest
-    return sorted(kept)
+    after = {}
+    for a, b in edges:
+        after.setdefault(a, set()).add(b)
+    for a, b in sorted(edges):
+        after[a].remove(b)
+        if b not in _reached(after, a):
+            after[a].add(b)
+    return sorted((a, b) for a in after for b in after[a])
+
+
+def _reached(after, start):
+    """Everything that can be reached from `start`, which only counts itself when a circle leads back to it."""
+    seen, todo = set(), [start]
+    while todo:
+        new = after.get(todo.pop(), set()) - seen
+        seen |= new
+        todo.extend(new)
+    return seen
+
+
+# Rules
+
+EXCEPTIONS = "## Allowed exceptions"
+
+
+def broken_rules(components, layers, graph):
+    """What stands against the architecture: circles, and uses of a layer further up. Exceptions need a reason in graph.md."""
+    section = re.search(rf"^{EXCEPTIONS}\s*$(.*?)(?=^## |^<!-- overlord:map -->|\Z)", graph, re.M | re.S)
+    allowed = set(re.findall(r"^[-*] +`?([\w./-]+)`? *(?:→|->) *`?([\w./-]+)`? *: *\S", re.sub(r"<!--.*?-->", "", section[1], flags=re.S), re.M)) if section else set()
+    after = {c.name: {u for u in c.uses if (c.name, u) not in allowed} for c in components}
+    place = {name: n for n, (_, parts) in enumerate(layers) for name, _ in parts}
+    found = [f"{name} uses {other}, which stands above it: {layers[place[name]][0]} → {layers[place[other]][0]}"
+             for name in sorted(after) for other in sorted(after[name]) if name in place and other in place and place[other] < place[name]]
+    circled = set()
+    for name in sorted(after):
+        reached = _reached(after, name)
+        if name in reached and name not in circled:
+            circle = sorted(other for other in reached if name in _reached(after, other))
+            circled.update(circle)
+            found.append("In a circle: " + ", ".join(circle))
+    return found
+
+
+def check_rules(info_path, project=""):
+    """The broken rules of a project, without writing anything."""
+    graph = info_path.with_name("graph.md").read_text(encoding="utf-8")
+    return broken_rules(scan(info_path.parent.parent.parent, project), _layers(graph), graph)
 
 
 def _node(name):
@@ -172,6 +206,9 @@ def _page(component):
         out += ["", "```mermaid", "flowchart LR"]
         out += [f'    {_node(n)}["{_label(n)}"]' for n in sorted({n for edge in edges for n in edge})]
         out += [f"    {_node(a)} --> {_node(b)}" for a, b in edges] + ["```"]
+    if component.doubts:
+        out += ["", "## Worth a look", "", "Often wrong, not always. A comment `overlord: fine` on the line of a query takes it off the list.", ""]
+        out += [f"- {doubt}" for doubt in component.doubts]
     if component.tests:
         out += ["", "## Tests and examples", ""]
         out += [f"- `{t.name}`" + (f": {t.about}" if t.about else "") for t in component.tests]
@@ -305,5 +342,7 @@ def update(info_path, project="", nearby=False):
     if len(undescribed) > UNDESCRIBED:  # an established project may have hundreds
         undescribed[UNDESCRIBED:] = [f"and {len(undescribed) - UNDESCRIBED} more"]
     extra = {"changed": changed, "undescribed": undescribed,
-             "without_layer": [c.name for c in components if layers and not c.layer]}
+             "without_layer": [c.name for c in components if layers and not c.layer],
+             "broken_rules": broken_rules(components, layers, graph),
+             "worth_a_look": [f"{c.name}: {doubt}" for c in components if not nearby or _file(c.name) in changed for doubt in c.doubts][:UNDESCRIBED]}
     return {**result, **{key: value for key, value in extra.items() if value}}

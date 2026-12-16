@@ -921,7 +921,27 @@ def _refresh_map(path, text):
         made = codemap.update(path, _project_fields(text)["name"], nearby=True)
     except Exception as error:  # noqa: BLE001
         return {"map": {"error": f"{error} Fix it, then run work.py map."}}
-    return {"map": {key: made[key] for key in ("changed", "undescribed", "without_layer") if key in made}} if "changed" in made else {}
+    return {"map": {key: made[key] for key in ("changed", "undescribed", "without_layer", "broken_rules", "worth_a_look") if key in made}} if made.keys() & {"changed", "broken_rules"} else {}
+
+
+def _bare_report(path, name):
+    """What an evaluation report lacks, or ""."""
+    file = path.parent.parent.parent / name
+    text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
+    missing = [h for h in ("Candidates", "Workload", "Measurements", "Decision", "Revisit when") if not re.search(rf"^#+ .*\b{h}\b", text, re.M | re.I)]
+    return f"{name} has no heading {', '.join(missing)}. See 3_development_loop/4_build_task/evaluation/skills.md, then check it again." if text and missing else ""
+
+
+def _against_architecture(path, text):
+    """Why a module may not pass yet, or "". A map that cannot be read stops nothing here."""
+    if not codemap.supported(path.parent.parent.parent):
+        return ""
+    try:
+        broken = codemap.check_rules(path, _project_fields(text)["name"])
+    except Exception:  # noqa: BLE001
+        return ""
+    return ("The code goes against the architecture. " + ". ".join(broken[:8]) + (f". And {len(broken) - 8} more" if len(broken) > 8 else "") +
+            f". Repair it. If it has to be so, ask the user and write it in graph.md under “{codemap.EXCEPTIONS}” as `- a → b: reason`.") if broken else ""
 
 
 def _show_status(path, text, running=None):
@@ -964,6 +984,29 @@ def _tell(path, text, message):
     return {"notify": message}
 
 
+# What gives access and never belongs into a commit. The name of a token alone is fine; a long value beside it is not.
+SECRETS = re.compile(
+    r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{40,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}|(?:AKIA|ASIA)[A-Z0-9]{16}|"
+    r"xox[abprs]-[A-Za-z0-9-]{20,}|AIza[\w-]{35}|npm_[A-Za-z0-9]{36}|glpat-[\w-]{20,})(?![\w-])|"
+    r"""(?i:\b\w*(?:api_?key|secret|token|passwo?r?d|credentials?)\w*["']?\s*(?::\s*[&\w]+\s*)?(?::|=>?)\s*["'])(?=[^"']*[0-9])(?=[^"']*[A-Za-z])[^"'\s<>{}$]{16,}["']""")
+NO_SECRET = "overlord: no secret"  # in a comment on the same line, for made-up values in tests
+
+
+def _secrets(root, names):
+    """Where the files of a commit seem to hold a key or a password, as "file:line". The value itself is never shown."""
+    found = []
+    for name in names:
+        file = root / name
+        if name.startswith("overlord/docs/checks/") or file.is_symlink() or not file.is_file() or file.stat().st_size > 2_000_000:
+            continue
+        data = file.read_bytes()
+        if b"\0" in data[:8000]:
+            continue
+        found += [f"{name}:{n}" for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1)
+                  if SECRETS.search(line) and NO_SECRET not in line]
+    return found
+
+
 def _commit(path, message, inputs, trailers=()):
     """Commit the files of a check and Overlord's records, and nothing else that happens to be changed."""
     root = path.parent.parent.parent
@@ -977,6 +1020,9 @@ def _commit(path, message, inputs, trailers=()):
     left = sorted(set(dirty) - set(ours))
     if not ours:
         return {"commit_error": "Nothing to commit."}
+    if secret := _secrets(root, ours):
+        return {"commit_error": f"This looks like a key or a password: {', '.join(secret[:8])}. Nothing was committed. Move it into a file that git ignores, "
+                                f"or into an environment variable. If it is made up, write “{NO_SECRET}” in a comment on that line."}
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as handle:
         handle.write("\0".join(ours))  # a list of many files would be too long for a command line on Windows
     options = [f"--pathspec-from-file={handle.name}", "--pathspec-file-nul"]
@@ -1474,6 +1520,10 @@ def _work(
                     changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
                     if changed:
                         return refused(_stale(changed, "the module check before signoff"))
+                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text)):
+                    return refused(wrong)
+                if item in rm.items and rm.items[item].evaluation and (bare := _bare_report(path, rm.items[item].fields["report"])):
+                    return refused(bare)
                 # Where the user chose automatic approval, they can still look at a module later.
                 free = waits["3.7" if signoff else "3.4-decide"] == "auto"
                 green = roadmap.gate(rm, item, checks, today=str(date.today()), signoff=signoff, approved=approved or free,
@@ -1506,6 +1556,9 @@ def _work(
                 result.update(made)
             result.update(notes)
         elif action == "save_design":
+            missing = [name for name in ("Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
+            if missing:
+                result["missing_headings"] = f"Add {' and '.join(missing)} to the design, with “None” where there is nothing, and save it again."
             result.update(_tell(path, updated, "The design is ready for you to read."))
         elif action == "checkpoint" and result["status"] == "Complete":
             result.update(_tell(path, updated, "The release is finished and handed over."))

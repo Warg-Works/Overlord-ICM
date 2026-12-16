@@ -19,7 +19,12 @@ Honor a user-selected or existing stack. If none is selected, pass applicable `s
 
 Match every user-facing screen, form or navigation control to a UI category, alongside any backend or storage.
 
-Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Review the stack in the [Design Record](../../docs/design-record.md) before confirming it in [Project Info](../../tooling/info.md#project-info).
+Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Keep two lists in the Design Record, and write “None” where there is nothing:
+
+- `## Decisions`: each choice that would be costly to reverse. What was chosen, why, the best alternative that was rejected, and when to look at it again.
+- `## Assumptions`: what the design takes for granted, such as a graphics API or one user at a time, and what happens if it is wrong.
+
+Review the stack in the [Design Record](../../docs/design-record.md) before confirming it in [Project Info](../../tooling/info.md#project-info).
 
 ## Outputs
 

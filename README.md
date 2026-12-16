@@ -64,6 +64,8 @@ A module is split into features, and a feature into tasks. Each task starts with
 
 Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
+Overlord also looks at the code itself. A module does not pass when components use each other in a circle, or use one in a layer above them, unless you accepted that in [`graph.md`](overlord/tooling/graph.md). Its own commits are refused when a file seems to hold a key or a password. For databases it lists places that are often wrong, such as a query that is put together from text.
+
 Only `work.py gate` ticks a box in the roadmap, and only with a matching check on record. `work.py gate --verify` finds a box that was ticked by hand.
 
 Some work ends in a choice, not in a passing test: which library, which file format. That is an evaluation task. Overlord runs the comparison, writes a report, and waits for your `approve decision <id>`.
@@ -129,7 +131,7 @@ A check runs a real command and records its result with a hash of every file it 
 ## Settings
 
 - [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
-- [`assignments.md`](overlord/_config/assignments.md): which tool and model runs each step. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
+- [`assignments.md`](overlord/_config/assignments.md): which tool and model does each of the 14 sections, from the requirements to the release, and whether you approve it (`user`) or Overlord goes on by itself (`auto`). By default you approve requirements, design, decisions, finished modules and the release. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
 - [`checks.json`](overlord/_config/checks.json): time limits for checks.
 - [`notifications.json`](overlord/_config/notifications.json): notifications on the desktop.
 
@@ -160,7 +162,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `plant` | Tests the tests with planted bugs |
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
-| `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does which steps, with model and effort if you like |
+| `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does which sections, with model and effort if you like. `--approval 3.7=auto` lets Overlord sign modules off by itself; you find them in a list later |
 | `renumber` | Gives the work of a project from before v0.7.1 its names, and counts its version anew |
 | `map` | Rebuilds the component maps |
 | `compact` | Shortens check logs without losing a record |

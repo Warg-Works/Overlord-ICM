@@ -19,6 +19,9 @@ LOOP = "overlord/3_development_loop/4_build_task/skills.md"
 DESIGN = "overlord/2_architecture_and_planning/1_user_flows/skills.md"
 
 
+REPORT = "# Store\n\n## Candidates\n\n## Workload\n\n## Measurements\n\n## Revisit when\n\n## Decision\n"
+
+
 class Base(unittest.TestCase):
     tasks = "  - [ ] M1.1.1 T Adds two numbers | test: check_x.py\n"
     module = "### [ ] M1 Core | depends: none"
@@ -222,7 +225,7 @@ class Evaluations(Base):
     def setUp(self):
         super().setUp()
         (self.root / "docs" / "decisions").mkdir(parents=True)
-        (self.root / "docs" / "decisions" / "store.md").write_text("## Decision\nUse A.\n", encoding="utf-8")
+        (self.root / "docs" / "decisions" / "store.md").write_text(REPORT + "Use A.\n", encoding="utf-8")
 
     def ran(self):
         return self.check("M1.1.1", script="check_ok.py", files=["docs/decisions/store.md"])
@@ -243,7 +246,7 @@ class Evaluations(Base):
 
     def test_report_edited_after_the_check_blocks_the_gate(self):
         self.ran()
-        (self.root / "docs" / "decisions" / "store.md").write_text("## Decision\nUse B.\n", encoding="utf-8")
+        (self.root / "docs" / "decisions" / "store.md").write_text(REPORT + "Use B.\n", encoding="utf-8")
         self.assertIn("changed", self.gate("M1.1.1", approved=True)["error"])
         self.assertIn("- [ ] M1.1.1", self.roadmap())
 

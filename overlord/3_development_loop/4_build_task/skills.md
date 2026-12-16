@@ -29,14 +29,11 @@ Each half has its own row in [assignments.md](../../_config/assignments.md): `3.
 
 ### Evaluation task (`report:`)
 
-1. Run every candidate on the same workload with a script or benchmark kept in the project.
-2. Write the report at the task's `report:` path with these headings: Candidates, Workload, Measurements, Decision, Revisit when.
-3. Check with `<item>` = the task ID, the comparison command, and `files` = the report + the comparison sources. It must pass.
-4. Give the user the decision in one line with a link to the report and ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Only after it, gate with approval: `overlord_work` with `action:"gate"`, `id:"<item>"`, `approved:true`, or `python3 overlord/tooling/work.py gate --id=<item> --approved`.
+Follow [compare and decide](./evaluation/skills.md) instead of the two halves above.
 
 ### All tasks
 
-For a web app also read [web app](./web_app/skills.md). For an engine, simulation, library or command-line tool in a compiled language also read [native](./native/skills.md).
+For a web app also read [web app](./web_app/skills.md). For an engine, simulation, library or command-line tool in a compiled language also read [native](./native/skills.md). When the task reads or writes a database, also read [stored data](./database/skills.md).
 
 Build one behavior through the real app. Write a finite test that reads the change back with independent data. Give `overlord_check` the test command as an argument array and both test and source paths in `files`.
 

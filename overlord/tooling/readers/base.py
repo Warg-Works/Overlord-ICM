@@ -45,6 +45,7 @@ class Component:
     layer: str = ""
     language: str = ""
     source: str = ""  # the folder that file names start from
+    doubts: list = field(default_factory=list)  # places that are often wrong, such as "orders.sql:12: ..."
 
 
 @dataclass
