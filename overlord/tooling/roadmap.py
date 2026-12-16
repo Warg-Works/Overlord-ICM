@@ -323,6 +323,7 @@ def inspect(rm, item_id, outcome, *, today, approved=False):
         raise GateError(f"module {item_id} is {'already signed off' if it.done else 'not gated yet'}")
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the review")
+    it.fields.pop("inspected", None)  # a failed review also takes back an earlier one
     if outcome != "failed":
         it.fields["inspected"] = "skipped" if outcome == "skipped" else today
 

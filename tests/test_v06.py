@@ -80,6 +80,15 @@ class Review(Loop):
         self.assertNotIn("inspected", self.roadmap())
         self.assertEqual(self.log("reviews/0.1.md").count("## "), 2)
 
+    def test_a_failed_review_takes_back_an_earlier_one(self):
+        self.gated()
+        for earlier, approved in (("passed", False), ("skipped", True)):
+            with self.subTest(earlier):
+                self.assertEqual(self.review(earlier, approved=approved)["step"], "3.7")
+                self.assertEqual(self.review("failed", "main.py:1 is wrong")["step"], "3.6")
+                self.assertNotIn("inspected", self.roadmap())
+                self.assertIn("fresh eyes", self.gate("0.1", signoff=True, approved=True)["error"])
+
     def test_only_the_user_skips_it(self):
         self.gated()
         self.assertIn("only the user", self.review("skipped", "")["error"])
