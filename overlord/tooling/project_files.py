@@ -1,4 +1,5 @@
 """Which files belong to the project. Checks and component maps both ask this."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -25,11 +26,54 @@ def _is_code(name):
     return name.split("/")[0] not in WORKFLOW_ROOTS and not name.endswith((".md", ".pyc", "/"))
 
 
-def source_tree(root):
-    """Git's name for the project's code as it is now, with changes nobody committed yet. Leaves the index alone.
+def _listed(root, *args, env=None):
+    done = subprocess.run(["git", *args, "-z"], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    return [n for n in done.stdout.decode("utf-8", "surrogateescape").split("\0") if n]
 
-    "" without git, None when git could not read it.
+
+def _open_files(root, env=None):
+    """Code that differs from the index: changed, deleted or not in git yet."""
+    names = _listed(root, "diff-files", "--name-only", "--relative", env=env) + _listed(root, "ls-files", "--others", "--exclude-standard", env=env)
+    return [n for n in names if _is_code(n)]
+
+
+def _content(root, name):
+    """What git would call the file as it is now. Writes nothing."""
+    path = Path(root) / name
+    if not os.path.lexists(path):
+        return ""
+    found = git(path, "rev-parse", "HEAD") if path.is_dir() else git(root, "hash-object", "--", name)
+    if found:
+        return found.strip()
+    try:
+        about = path.lstat()
+    except OSError:
+        return "unreadable"
+    return f"unreadable {about.st_size} {about.st_mtime_ns}"
+
+
+def code_state(root):
+    """A short name for the project's code as it is now, with changes nobody committed yet. "" where git does not know the project.
+
+    It only reads, so it also works where .git cannot be written.
     """
+    if git(root, "rev-parse", "--git-dir") is None:
+        return ""
+    try:
+        files = {}
+        for line in _listed(root, "ls-files", "--stage"):
+            about, _, name = line.partition("\t")
+            if _is_code(name):
+                files[name] = about.split()[1]
+        files.update({name: _content(root, name) for name in _open_files(root)})
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"  # differs from every other state, so nothing passes as unchanged
+    lines = [f"{name}\0{value}" for name, value in sorted(files.items()) if value]
+    return hashlib.sha256("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()[:12] if lines else ""
+
+
+def source_tree(root):
+    """The same code as a git tree, to compare with later, or "" when git cannot store all of it. Leaves the index alone."""
     places = (git(root, "rev-parse", "--show-toplevel", "--git-path", "index", "--show-prefix") or "").splitlines()
     if len(places) < 2:
         return ""
@@ -42,23 +86,21 @@ def source_tree(root):
             return subprocess.run(["git", *args], cwd=cwd, env={**env, **more}, input="\0".join(names).encode("utf-8", "surrogateescape"),
                                   capture_output=True, timeout=120)
 
-        def listed(cwd, *args):
-            return [n for n in ask(cwd, "ls-files", "-z", *args).stdout.decode("utf-8", "surrogateescape").split("\0") if n]
-
         try:
             if index.is_file():
                 shutil.copyfile(index, copy)  # git then only reads the files that changed
-            if ask(root, "add", "-A", "--ignore-errors", "--", ".").returncode:
-                # One file that git cannot take, or a repository inside this one, must not hide the others.
-                ask(root, "add", "-A", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul", GIT_LITERAL_PATHSPECS="1",
-                    names=[n for n in listed(root, "--cached", "--others", "--exclude-standard") if _is_code(n)])
-            others = [n for n in listed(top) if not (n.startswith(prefix) and _is_code(n[len(prefix):]))]
+            if ask(root, "add", "-A", "--", ".").returncode:  # such as a repository without a commit inside this one
+                if names := _open_files(root, env):
+                    ask(root, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", names=names, GIT_LITERAL_PATHSPECS="1")
+                if _open_files(root, env):
+                    return ""
+            others = [n for n in _listed(top, "ls-files", env=env) if not (n.startswith(prefix) and _is_code(n[len(prefix):]))]
             if others and ask(top, "update-index", "--force-remove", "-z", "--stdin", names=others).returncode:
-                return None
+                return ""
             done = ask(top, "write-tree")
         except (OSError, subprocess.TimeoutExpired):
-            return None
-        return done.stdout.decode().strip() or None
+            return ""
+        return done.stdout.decode().strip()
 
 
 def run(command, cwd, seconds, output):

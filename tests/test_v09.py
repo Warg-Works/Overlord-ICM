@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import roadmap  # noqa: E402
 import work  # noqa: E402
 import workspace  # noqa: E402
-from project_files import source_tree  # noqa: E402
+from project_files import code_state, source_tree  # noqa: E402
 from test_v03 import FAIL, PASS  # noqa: E402
 from test_v06 import Loop  # noqa: E402
 
@@ -29,15 +29,7 @@ def red(item, path):
     return {"item": item, "id": item, "passed": False, "exit_code": 1, "error": None, "files": {path: "h"}, "kind": "behavior"}
 
 
-class Hunt(Loop):
-    def features(self):
-        self.green()
-        for item in ("M1.1.1", "M1.1"):
-            self.check(item)
-            result = self.gate(item)
-            self.assertNotIn("error", result)
-        return result
-
+class Fixing(Loop):
     def add(self, lines):
         board = self.docs / "roadmap.md"
         text = board.read_text(encoding="utf-8")
@@ -51,6 +43,16 @@ class Hunt(Loop):
         for item in (task, feature):
             self.check(item)
             self.assertNotIn("error", self.gate(item))
+
+
+class Hunt(Fixing):
+    def features(self):
+        self.green()
+        for item in ("M1.1.1", "M1.1"):
+            self.check(item)
+            result = self.gate(item)
+            self.assertNotIn("error", result)
+        return result
 
     def test_it_comes_before_the_module_is_tested(self):
         self.assertIn("Open: M1.1", self.hunt("passed")["error"])
@@ -102,6 +104,30 @@ class Hunt(Loop):
         self.assertIn("M1.2", self.hunt()["reviewer"]["only"])
         r = self.hunt("passed")
         self.assertEqual((r.get("error"), r["step"]), (None, "4.1"))
+        r = self.hunt("failed", "Not for zero.")
+        self.assertEqual((r["step"], r["assigned"]["key"]), ("3.3", "3-plan"))
+        self.add("- [ ] M1.3 F Fix: zero again\n  - [ ] M1.3.1 T Zero | test: check_x.py\n")
+        self.build("M1.3.1", "M1.3")
+        self.assertEqual(work.work("resume", path=self.info)["assigned"]["key"], "3.6-hunt")
+        self.assertEqual(self.hunt("passed")["step"], "4.1")
+
+    def test_a_task_that_is_done_after_the_gate_reopens_its_feature(self):
+        self.features()
+        rm = work._roadmap(self.info)[1]
+        checks = work._checks(self.info)
+        self.assertFalse(roadmap.grown(rm, roadmap._log(checks), rm.items["M1.1"]))
+        checks.append({**checks[-1], "id": "late"})
+        rm.items["M1.1.1"].fields["green"] = "late"
+        self.assertIn("--reopen", roadmap.position(rm, checks)[2])
+        self.assertIsNone(roadmap.gate(rm, "M1", checks, today="2026-12-16", reopen=True))
+        self.assertFalse(rm.items["M1.1"].done)
+
+    def test_a_bug_of_another_module_is_fixed_there(self):
+        self.features()
+        self.add("### [ ] M2 Other | depends: M1\n")
+        self.hunt("failed", "x")
+        self.add("- [ ] M2.1 F Fix\n  - [ ] M2.1.1 T Zero | test: check_x.py\n")
+        self.assertEqual(work.work("resume", path=self.info)["assigned"]["key"], "3.6-hunt")
 
     def test_only_in_the_development_loop(self):
         workspace.set_cursor(self.info, "2.6", "overlord/2_architecture_and_planning/6_roadmap/skills.md", "Go.")
@@ -122,7 +148,7 @@ class Hunt(Loop):
         self.assertEqual(roadmap.position(rm, [])[0], "3.7")
 
 
-class BeforePushing(Loop):
+class BeforePushing(Fixing):
     def test_code_changed_after_the_hunt_is_hunted_too(self):
         self.repository()
         self.gated()
@@ -144,7 +170,15 @@ class BeforePushing(Loop):
         self.review("passed")
         self.write("extra.py", "1/0\n")
         self.assertEqual(self.hunt("failed", "extra.py:1")["step"], "3.3")
-        self.assertIn("bug hunt", self.gate("M1", signoff=True, approved=True)["error"])
+        self.assertIn("not gated", self.gate("M1", signoff=True, approved=True)["error"])
+        self.add("- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n")
+        self.build("M1.2.1", "M1.2")
+        self.assertEqual(self.hunt("passed")["assigned"]["key"], "3.6-docs")
+        self.document()
+        self.check("M1")
+        self.assertNotIn("error", self.gate("M1"))
+        self.assertEqual(self.review("passed")["step"], "3.7")
+        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
 
     def test_the_hunter_gets_files_that_are_not_in_git_yet(self):
         self.repository()
@@ -159,27 +193,53 @@ class BeforePushing(Loop):
 
     def test_what_is_not_the_code_of_this_project_does_not_count(self):
         self.repository()
-        before = source_tree(self.root)
-        self.write(".claude/settings.local.json", "{}")
-        self.write("README.md", "# x\n")
-        self.assertEqual(source_tree(self.root), before)
-        inner = self.root / "part"
-        self.write("part/a.py", "a\n")
-        part = source_tree(inner)
-        self.write("other.py", "b\n")
-        self.assertEqual(source_tree(inner), part)
-        self.assertNotEqual(source_tree(self.root), before)
+        for state in (code_state, source_tree):
+            with self.subTest(state.__name__):
+                before = state(self.root)
+                self.assertTrue(before)
+                self.write(".claude/settings.local.json", "{}")
+                self.write("README.md", "# x\n")
+                self.assertEqual(state(self.root), before)
+                inner = self.root / "part"
+                self.write("part/a.py", f"a{state}\n")
+                part = state(inner)
+                self.write("other.py", f"b{state}\n")
+                self.assertEqual(state(inner), part)
+                self.assertNotEqual(state(self.root), before)
+
+    def test_the_state_is_the_same_before_and_after_a_commit(self):
+        self.repository()
+        self.write("a b.py", "1\n")
+        (self.root / "main.py").unlink(missing_ok=True)
+        before = code_state(self.root)
+        self.git("add", "-A")
+        self.assertEqual(code_state(self.root), before)
+        self.git("commit", "-qm", "x")
+        self.assertEqual(code_state(self.root), before)
 
     def test_a_file_that_git_cannot_take_hides_no_other(self):
         self.repository()
         subprocess.run(["git", "init", "-q", "nested"], cwd=self.root, check=True)  # without a commit git add fails
-        before = source_tree(self.root)
-        self.assertTrue(before)
+        before = code_state(self.root), source_tree(self.root)
+        self.assertTrue(all(before))
         self.write("n.py", "1\n")
-        self.assertNotIn(source_tree(self.root), (before, None, ""))
+        for old, new in zip(before, (code_state(self.root), source_tree(self.root))):
+            self.assertNotIn(new, (old, ""))
+
+    def test_the_state_is_only_read(self):
+        self.repository()
+        inside = lambda: sorted((str(f), f.stat().st_mtime_ns) for f in (self.root / ".git").rglob("*") if f.is_file())
+        self.write("n.py", "1\n")
+        before = inside()
+        self.assertTrue(code_state(self.root))
+        self.assertEqual(inside(), before)
 
     def test_without_git_nothing_is_compared(self):
-        self.assertEqual(source_tree(self.root), "")
+        self.assertEqual((code_state(self.root), source_tree(self.root)), ("", ""))
+        self.repository()
+        self.write(".gitignore", "inner/\n")
+        self.write("inner/a.py", "1\n")
+        self.assertEqual(code_state(self.root / "inner"), "")
 
     def test_records_and_pages_are_no_code(self):
         self.repository()
@@ -291,7 +351,7 @@ class DesignInParts(Loop):
         self.assertIn("save_design", self.do("resume")["next_action"])
 
     def test_any_fits_whoever_does_the_design(self):
-        self.do("assign", owners=["2-arch=claude-code opus high"])
+        self.do("assign", owners=["2-arch=claude-code opus high", "2.6=claude-code"])
         self.do("propose_stack", stack_needs=["script"])
         self.assertIn("save_design", self.do("resume")["next_action"])
 

@@ -303,7 +303,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"{item_id} is not a module")
         if "signoff" in it.fields:
             raise GateError(f"module {item_id} is already signed off")
-        bare = [f.id for f in rm.children(item_id) if unshown(f, _log(checks))]
+        log = _log(checks)
+        bare = [f.id for f in rm.children(item_id) if unshown(f, log) or grown(rm, log, f)]
         # an ungated module may still reopen for new items: it was reopened before they were added
         if not it.done and (signoff or not (unticked or bare)):
             raise GateError(f"module {item_id} is not gated yet")
@@ -324,13 +325,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 it.fields["review"] = "pending"
             return None
         # with nothing new unticked only the module reopens, so its check can rerun after files change
-        # a feature with a new unticked task must be gated again after that task's green
-        for x in [it] + [f for f in rm.children(item_id) if f.id in bare or any(not t.done for t in rm.children(f.id))]:
-            if x.done and x.kind == "feature":
-                x.fields["counted"] = "before"  # the version has it already
-            x.done = False
-            for key in [k for k in x.fields if GATE_FIELD.match(k) or k in ("inspected", "docs")]:
-                del x.fields[key]
+        _reopen(it, *(f for f in rm.children(item_id) if f.id in bare))
         return None
 
     if it.done:
@@ -406,6 +401,21 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     return checks[g]
 
 
+def _reopen(*items):
+    for x in items:
+        if x.done and x.kind == "feature":
+            x.fields["counted"] = "before"  # the version has it already
+        x.done = False
+        for key in [k for k in x.fields if GATE_FIELD.match(k) or k in ("inspected", "docs")]:
+            del x.fields[key]
+
+
+def grown(rm, log, feature):
+    """Whether a finished feature got a task after its gate, done or not. It must be gated again."""
+    gated = log.get(_evidence(feature), (None,))[0] if feature.done else None
+    return feature.done and any(not t.done or gated is not None and log.get(_evidence(t), (-1,))[0] > gated for t in rm.children(feature.id))
+
+
 def hunted(rm, mod):
     """Whether somebody looked for hidden bugs in a module. Nothing to hunt in one without tests, nor in one reviewed before v0.9."""
     if mod.fields.get("hunted", "").startswith("failed"):
@@ -414,13 +424,22 @@ def hunted(rm, mod):
 
 
 def last_hunted(mod):
-    """The code that the last hunt saw, as a git tree, or ""."""
+    """The code that the last hunt saw: its state, and its git tree where there is one."""
     words = mod.fields.get("hunted", "").split()
-    return "".join(words[2:3] if words[:1] == ["failed"] else words[1:2])
+    return (*words[2 if words[:1] == ["failed"] else 1:], "", "")[:2]
 
 
-def _tasks(rm, module):
-    return [d for d in rm.descendants(module) if d.kind == "task"]
+def _tasks(rm):
+    return sum(i.kind == "task" for i in rm.items.values())
+
+
+def _unfixed(rm, mod):
+    """What to do about a hunt that found bugs, as long as no module got a new task for them, or None."""
+    before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
+    if before and _tasks(rm) <= int(before[1]):
+        return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
+                               f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
+    return None
 
 
 def _hunt(module):
@@ -471,8 +490,9 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
     if outcome == "failed":
-        it.fields.pop("inspected", None)
-        it.fields["hunted"] = f"failed {len(_tasks(rm, item_id))} {seen}".strip()  # the next hunt is due when there are more tasks
+        if "signoff" not in it.fields:
+            _reopen(it)
+        it.fields["hunted"] = f"failed {_tasks(rm)} {seen}".strip()  # the next hunt is due when there are more tasks
     else:
         it.fields["hunted"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
 
@@ -627,8 +647,11 @@ def position(rm, checks):
         mid, feats = mod.id, rm.children(mod.id)
         if "signoff" in mod.fields:
             found = _build(rm, checks, [f for f in later(rm, log, mod) if not f.done])
+            found = found or _unfixed(rm, mod)
             if found:
                 return found
+            if mod.fields.get("hunted", "").startswith("failed"):
+                return "3.6", mid, f"Hunt for bugs in module {mid} again, only in its fixes: {_hunt(mid)}"
             continue
         wrong = _depends(rm, mod)
         if wrong:
@@ -646,16 +669,14 @@ def position(rm, checks):
             return "3.3", mid, f"Ask the user to approve the plan of module {mid}. After 'approve plan {mid}', run approve_plan with its name and approval."
         if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
             return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
-        new = next((f for f in feats if f.done and any(not t.done for t in rm.children(f.id))), None)
+        new = next((f for f in feats if grown(rm, log, f)), None)
         if new:
             return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
         found = _build(rm, checks, feats)
         if found:
             return found
-        before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
-        if before and len(_tasks(rm, mid)) <= int(before[1]):
-            return "3.3", mid, (f"Add a task for each bug that the hunt found in module {mid} (overlord/docs/reviews/{mid}.md), best in a new "
-                                f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mid} --outcome passed.")
+        if found := _unfixed(rm, mod):
+            return found
         if not hunted(rm, mod):
             return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
         if not documented(rm, mod):

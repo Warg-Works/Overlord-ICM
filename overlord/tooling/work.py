@@ -30,7 +30,7 @@ import assignments
 import codemap
 import notify
 import planted
-from project_files import WORKFLOW_ROOTS, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import WORKFLOW_ROOTS, code_state as _code_state, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
@@ -1182,15 +1182,13 @@ def _base(root, module, was=""):
     return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else ""
 
 
-UNREADABLE = "Git could not read the project's files, so nobody can tell later what was hunted. `git add -A --dry-run` names the reason."
 NO_CODE = '":!overlord" ":!.claude" ":!.agents" ":!.opencode" ":!*.md"'  # what source_tree leaves out
 
 
 def _unhunted(root, module):
     """Whether code changed after the bug hunt. Only known in a git repository."""
-    seen = roadmap.last_hunted(module)
-    now = _source_tree(root) if seen else ""
-    return now is None or bool(now) and not now.startswith(seen)
+    seen, _ = roadmap.last_hunted(module)
+    return bool(seen) and _code_state(root) != seen
 
 
 def _review_log(path, item, heading, markdown):
@@ -1248,9 +1246,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             raise ValueError("Pass --id with a module.")
         root = path.parent.parent.parent
         base = _base(root, item, rm.items[item].fields.get("was", ""))
-        seen, now = roadmap.last_hunted(rm.items[item]), _source_tree(root) if hunting else ""
-        if now is None:
-            raise ValueError(UNREADABLE)
+        seen, now = roadmap.last_hunted(rm.items[item])[1], _source_tree(root) if hunting else ""
         # Only what changed since the last hunt, when git still has the code of then.
         again = hunting and seen and now and not now.startswith(seen) and _git(root, "cat-file", "-e", seen) is not None
         changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} {now[:12]} -- . {NO_CODE}" if base and now else f"git diff {base} -- . :!overlord" if base else ""
@@ -1260,23 +1256,22 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **({"changes": changes} if changes else {}),
-            **({"not_in_git_yet": new[:50]} if new and not hunting else {}),
+            **({"not_in_git_yet": new[:50]} if new and not (hunting and now) else {}),
             **({"only": f"Only the fixes {', '.join(fixes)} and what they touch. Other changes belong to other modules."} if fixes else
                {"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
         }}
     if outcome != "skipped" and not markdown.strip():
         raise ValueError("Pass what the reviewer found with --markdown-file.")
     if hunting:
-        seen = _source_tree(path.parent.parent.parent)
-        if seen is None:
-            raise ValueError(UNREADABLE)
-        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen[:12])
+        root = path.parent.parent.parent
+        seen = f"{_code_state(root)} {_source_tree(root)[:12]}".strip()
+        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen)
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
     if markdown.strip():
         _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", markdown)
     _atomic_write(doc, rm.render())
-    if "signoff" in rm.items[item].fields:  # a fix: the project goes on where it is
+    if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
         return text, rm, {}
     step, _, action = roadmap.position(rm, _checks(path))
     updated = _move(text, step, f"{'Bug hunt in' if hunting else 'Review of'} {item}: {outcome}.", action)

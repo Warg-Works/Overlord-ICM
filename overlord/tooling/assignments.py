@@ -182,9 +182,9 @@ def read(info_path):
 
 
 def goes_on(rows, key, following):
-    """Whether whoever does the section `key` can do `following` too. `any` fits everyone."""
+    """Whether whoever does the section `key` can do `following` too. `any`, a blank model and a blank effort fit everyone."""
     one, other = ({field: lookup(rows, k)[field] for field in ANY} for k in (key, following))
-    return other["harness"] == "any" or one == other
+    return other["harness"] == "any" or all(other[field] in ("", one[field]) for field in ANY)
 
 
 def approvals(info_path):
