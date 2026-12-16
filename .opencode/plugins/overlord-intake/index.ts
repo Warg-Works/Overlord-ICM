@@ -225,7 +225,7 @@ export default Plugin.define({
             }
           }
         }
-        const intakeStep = /^(?:[1-3]\.|established$)/.test(state.step || "")
+        const intakeStep = /^(?:1\.|established$)/.test(state.step || "")
         if (intakeStep && state.status === "Active") {
           delete request.tools.overlord_work
           delete request.tools.overlord_check
