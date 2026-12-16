@@ -130,7 +130,7 @@ def _roadmap(path):
     rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
     rm.approvals = assignments.approvals(path)
     try:
-        rm.apart = not assignments.same_owner(assignments.read(path), "3.4-test", "3.4-code")
+        rm.apart = not assignments.goes_on(assignments.read(path), "3.4-test", "3.4-code")
     except ValueError:
         pass  # a broken table is shown with the step
     root = path.parent.parent.parent
@@ -482,7 +482,7 @@ def _next_owner(path, step, nonvisual=False):
         return ""
     own = assignments.key_for(step, "")
     for later in DESIGN_STEPS[DESIGN_STEPS.index(step) + 1:]:
-        if not (nonvisual and later == "2.5") and not assignments.same_owner(rows, own, assignments.key_for(later, "")):
+        if not (nonvisual and later == "2.5") and not assignments.goes_on(rows, own, assignments.key_for(later, "")):
             return later
     return ""
 
@@ -1182,11 +1182,15 @@ def _base(root, module, was=""):
     return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else ""
 
 
+UNREADABLE = "Git could not read the project's files, so nobody can tell later what was hunted. `git add -A --dry-run` names the reason."
+NO_CODE = '":!overlord" ":!.claude" ":!.agents" ":!.opencode" ":!*.md"'  # what source_tree leaves out
+
+
 def _unhunted(root, module):
     """Whether code changed after the bug hunt. Only known in a git repository."""
-    _, _, seen = module.fields.get("hunted", "").partition(" ")
+    seen = roadmap.last_hunted(module)
     now = _source_tree(root) if seen else ""
-    return bool(now) and not now.startswith(seen)
+    return now is None or bool(now) and not now.startswith(seen)
 
 
 def _review_log(path, item, heading, markdown):
@@ -1244,30 +1248,40 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             raise ValueError("Pass --id with a module.")
         root = path.parent.parent.parent
         base = _base(root, item, rm.items[item].fields.get("was", ""))
-        seen, now = rm.items[item].fields.get("hunted", "").partition(" ")[2], _source_tree(root) if hunting else ""
+        seen, now = roadmap.last_hunted(rm.items[item]), _source_tree(root) if hunting else ""
+        if now is None:
+            raise ValueError(UNREADABLE)
         # Only what changed since the last hunt, when git still has the code of then.
         again = hunting and seen and now and not now.startswith(seen) and _git(root, "cat-file", "-e", seen) is not None
-        changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} -- . :!overlord" if base else ""
+        changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} {now[:12]} -- . {NO_CODE}" if base and now else f"git diff {base} -- . :!overlord" if base else ""
+        new = [n for n in (_git(root, "ls-files", "--others", "--exclude-standard") or "").splitlines() if not n.startswith("overlord/")]
+        fixes = [f.id for f in rm.children(item) if "signoff" in rm.items[item].fields and roadmap.FIX.match(f.title)]
         return text, None, {"reviewer": {
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **({"changes": changes} if changes else {}),
-            **({"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
+            **({"not_in_git_yet": new[:50]} if new and not hunting else {}),
+            **({"only": f"Only the fixes {', '.join(fixes)} and what they touch. Other changes belong to other modules."} if fixes else
+               {"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
         }}
     if outcome != "skipped" and not markdown.strip():
         raise ValueError("Pass what the reviewer found with --markdown-file.")
     if hunting:
-        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(path.parent.parent.parent)[:12])
+        seen = _source_tree(path.parent.parent.parent)
+        if seen is None:
+            raise ValueError(UNREADABLE)
+        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen[:12])
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
     if markdown.strip():
         _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", markdown)
     _atomic_write(doc, rm.render())
+    if "signoff" in rm.items[item].fields:  # a fix: the project goes on where it is
+        return text, rm, {}
     step, _, action = roadmap.position(rm, _checks(path))
     updated = _move(text, step, f"{'Bug hunt in' if hunting else 'Review of'} {item}: {outcome}.", action)
     if outcome == "failed" and hunting:
-        return updated, rm, {"next_action": f"Check each finding. Add a task for each real one to {item}, build them, and let the hunter look at the fixes."
-                             + (f" Reopen {item} first: gate --id {item} --reopen." if rm.items[item].done else "")}
+        return updated, rm, {}
     if outcome == "failed":
         return updated, rm, {"next_action": f"Check each finding. Reopen {item} (gate --id {item} --reopen), add a task for each real one, "
                              "build them, gate the module again, and let the reviewer look at the fixes."}
@@ -1558,6 +1572,10 @@ def _work(
                 elif gate:
                     return None, result  # gated by the caller, once this lock is free
             return result
+
+        if action in ("review", "hunt", "document", "module_ui") and (outcome or action in ("document", "module_ui")) \
+                and not re.match(r"[345]\." if action == "hunt" else r"3\.", step or ""):  # fixes of signed modules are hunted in any later stage
+            return refused("Record this during the development loop (Stage 3).")
 
         if action in ("review", "hunt"):
             try:

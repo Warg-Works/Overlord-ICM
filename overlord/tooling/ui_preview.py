@@ -30,7 +30,7 @@ class PreviewFiles(SimpleHTTPRequestHandler):
         pass
 
 
-def capture(root, page, width, height, narrow):
+def capture(root, page, width, height, narrow, name=""):
     relative = Path(page)
     source = root / relative
     if (relative.is_absolute() or ".." in relative.parts or "\\" in page
@@ -46,7 +46,11 @@ def capture(root, page, width, height, narrow):
     if not browser:
         raise ValueError("Chromium was not found. Set OVERLORD_BROWSER to its executable or capture the preview manually.")
     docs = root / "overlord" / "docs"
-    output = docs / (NARROW_PREVIEW if narrow else PREVIEW)
+    output = docs / (name or (NARROW_PREVIEW if narrow else PREVIEW))
+    if name and (not output.resolve().is_relative_to(docs.resolve()) or output.suffix != ".png"):
+        raise ValueError("Pass --output as a .png below overlord/docs/, such as modules/M1-ui.png.")
+    if name and docs.is_dir():
+        output.parent.mkdir(parents=True, exist_ok=True)
     if output.resolve() != output or not docs.is_dir() or (output.exists() and not output.is_file()):
         raise ValueError("The preview needs a regular output path under overlord/docs/.")
 
@@ -83,10 +87,11 @@ def main():
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int, default=800)
     parser.add_argument("--narrow", action="store_true", help="Save to the secondary narrow preview file")
+    parser.add_argument("--output", default="", help="Another file below overlord/docs/, such as modules/M1-ui.png")
     args = parser.parse_args()
     try:
         width = args.width if args.width is not None else 400 if args.narrow else 1280
-        result = capture(Path(__file__).resolve().parents[2], args.path, width, args.height, args.narrow)
+        result = capture(Path(__file__).resolve().parents[2], args.path, width, args.height, args.narrow, args.output)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         if isinstance(error, subprocess.SubprocessError):
             error = "Chromium could not finish the capture. Use a browser capture and save it in overlord/docs/."

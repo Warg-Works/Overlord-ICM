@@ -353,6 +353,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         return checks[g]
 
     if it.kind == "task":
+        if rm.items[it.parent].done:
+            raise GateError(f"{it.parent} is finished. " + ("Put the task into a new feature" if "signoff" in mod.fields else f"Reopen it first: gate --id {mod.id} --reopen"))
         test = it.fields.get("test")
         if not test:
             raise GateError(f"task {item_id} has no test: or report: field")
@@ -406,7 +408,19 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
 
 def hunted(rm, mod):
     """Whether somebody looked for hidden bugs in a module. Nothing to hunt in one without tests, nor in one reviewed before v0.9."""
+    if mod.fields.get("hunted", "").startswith("failed"):
+        return False
     return bool({"hunted", "inspected"} & mod.fields.keys()) or _baseline(mod) or not any(_task_tests(rm, mod.id))
+
+
+def last_hunted(mod):
+    """The code that the last hunt saw, as a git tree, or ""."""
+    words = mod.fields.get("hunted", "").split()
+    return "".join(words[2:3] if words[:1] == ["failed"] else words[1:2])
+
+
+def _tasks(rm, module):
+    return [d for d in rm.descendants(module) if d.kind == "task"]
 
 
 def _hunt(module):
@@ -427,7 +441,9 @@ def _open_module(rm, item_id):
 
 
 def _built_module(rm, item_id):
-    it = _open_module(rm, item_id)
+    it = rm.items.get(item_id)
+    if it is None or "signoff" not in it.fields or not any(FIX.match(f.title) for f in rm.children(item_id)):
+        it = _open_module(rm, item_id)  # a signed module can only have fixes that need it
     if unticked := [f.id for f in rm.children(item_id) if not f.done]:
         raise GateError(f"first finish the features of {item_id}. Open: {', '.join(unticked)}")
     return it
@@ -454,8 +470,10 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
-    it.fields.pop("hunted", None)
-    if outcome != "failed":
+    if outcome == "failed":
+        it.fields.pop("inspected", None)
+        it.fields["hunted"] = f"failed {len(_tasks(rm, item_id))} {seen}".strip()  # the next hunt is due when there are more tasks
+    else:
         it.fields["hunted"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
 
 
@@ -628,9 +646,16 @@ def position(rm, checks):
             return "3.3", mid, f"Ask the user to approve the plan of module {mid}. After 'approve plan {mid}', run approve_plan with its name and approval."
         if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
             return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
+        new = next((f for f in feats if f.done and any(not t.done for t in rm.children(f.id))), None)
+        if new:
+            return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
         found = _build(rm, checks, feats)
         if found:
             return found
+        before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
+        if before and len(_tasks(rm, mid)) <= int(before[1]):
+            return "3.3", mid, (f"Add a task for each bug that the hunt found in module {mid} (overlord/docs/reviews/{mid}.md), best in a new "
+                                f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mid} --outcome passed.")
         if not hunted(rm, mod):
             return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
         if not documented(rm, mod):

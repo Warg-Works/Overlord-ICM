@@ -14,7 +14,7 @@ When all features are done, `python3 overlord/tooling/work.py hunt --id=<module>
 Check each finding yourself before you believe it. Save the report, with what became of each finding, as text in a file:
 
 - Nothing real found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
-- Real bugs, or planted ones that survived: the same with `--outcome=failed`. Add a task for each and the kind to `## Missed so far`, build them test first, and have the fixes looked at.
+- Real bugs, or planted ones that survived: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
 ### Write the documentation
@@ -41,7 +41,7 @@ In a git repository, code that changed after the bug hunt is hunted once more be
 
 ### Push
 
-Push the module or open its pull request only when `resume` has reached 3.7: by then every line was hunted and reviewed. When the user wants it sooner, say what is still open and do as they say. What a reviewer or a tool on the server still finds there goes the same way: check it, add a task with a test, write the kind under `## Missed so far`, and have the fix hunted before the next push.
+Push the module or open its pull request only when `resume` has reached 3.7: by then every line was hunted and reviewed. When the user wants it sooner, say what is still open and do as they say. What a reviewer or a tool on the server still finds there goes the same way: check it, add a task with a test, write the kind under `## Missed so far`, and have the fix hunted before the next push, also in a module that is signed off (`hunt --id=<module>`).
 
 ## Outputs
 

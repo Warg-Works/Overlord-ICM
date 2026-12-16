@@ -181,9 +181,10 @@ def read(info_path):
     return parse(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def same_owner(rows, *keys):
-    """Whether one session can do all of these sections."""
-    return len({tuple(lookup(rows, key)[field] for field in ("harness", "model", "effort")) for key in keys}) == 1
+def goes_on(rows, key, following):
+    """Whether whoever does the section `key` can do `following` too. `any` fits everyone."""
+    one, other = ({field: lookup(rows, k)[field] for field in ANY} for k in (key, following))
+    return other["harness"] == "any" or one == other
 
 
 def approvals(info_path):
