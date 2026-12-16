@@ -1,5 +1,6 @@
 """Component maps of projects in Python, JavaScript, TypeScript, Go, C, C++, Java and SQL."""
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -504,6 +505,21 @@ class Pages(Reader):
         for line in diagram.splitlines():
             if line.startswith("        ") and not line.strip().startswith("<<"):
                 self.assertNotRegex(line.replace("()", ""), r"[{}<>~()]")
+
+
+class OddInput(Reader):
+    """Broken or strange files may be read badly, but they must not stop a gate."""
+    odd = {"a.cpp": "class " + "[[]]" * 60 + " a b c {};\n", "b.go": "package b\n" + "type A struct {\n" * 3000, "c.ts": "export" + " " * 20000 + "\n" + "type A = a: b;\n" * 3000,
+             "d.ts": "x = " + "`${" * 3000, "e.py": "'CREATE TABLE a ('\n" * 3000, "F.java": "\n" * 20000 + "class F<", "g.sql": "CREATE TABLE a (id int);\n" + "CREATE TABLE b (" * 3000}
+
+    def test_it_ends(self):
+        code = "import pathlib, sys; sys.path.insert(0, sys.argv[1]); import codemap; print(*[c.language for c in codemap.scan(pathlib.Path(sys.argv[2]))])"
+        tool = Path(codemap.__file__).parent
+        for name, text in self.odd.items():  # each is a project of its own, or it would be left out as a helper script
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                Path(folder, name).write_text(text, encoding="utf-8")
+                done = subprocess.run([sys.executable, "-B", "-c", code, str(tool), folder], capture_output=True, text=True, timeout=15)
+                self.assertTrue(done.stdout.strip(), done.stderr[-300:])
 
 
 class Undescribed(Reader):

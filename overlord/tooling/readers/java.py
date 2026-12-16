@@ -50,7 +50,7 @@ def read(project, paths, units):
     for path, file in files.items():
         text = project.text(path)
         code[path] = mask(text, "java")
-        found = re.search(r"^\s*package\s+([\w.]+)\s*;", code[path], re.M)
+        found = re.search(r"^[ \t]*package\s+([\w.]+)\s*;", code[path], re.M)
         package[path] = found[1] if found else ""
         raw[path] = list(_types(path, text, code[path]))
         file.types = [made for made, _ in raw[path]]
@@ -61,7 +61,7 @@ def read(project, paths, units):
             siblings.setdefault(package[path], {})[name] = path, name
     for path, file in files.items():
         scope = dict(siblings.get(package[path], {}))
-        for static, name in re.findall(r"^\s*import\s+(static\s+)?([\w.]+(?:\.\*)?)\s*;", code[path], re.M):
+        for static, name in re.findall(r"^[ \t]*import\s+(static\s+)?([\w.]+(?:\.\*)?)\s*;", code[path], re.M):
             name = name.rpartition(".")[0] if static else name
             if name.removesuffix(".*") in siblings and name.endswith(".*"):
                 scope.update(siblings[name.removesuffix(".*")])
@@ -72,7 +72,7 @@ def read(project, paths, units):
                 file.uses.add(known[name.rpartition(".")[0]][0])
             elif name.partition(".")[0] not in OWN:
                 file.libraries.add(".".join(p for p in name.split(".")[:3] if p.islower()))
-        words = set(re.findall(r"(?<![.\w])([A-Z]\w*)", re.sub(r"^\s*import\s[^\n]*", "", code[path], flags=re.M)))
+        words = set(re.findall(r"(?<![.\w])([A-Z]\w*)", re.sub(r"^[ \t]*import\s[^\n]*", "", code[path], flags=re.M)))
         file.uses |= {home for name, (home, _) in scope.items() if name in words and home != path}
         for made, links in raw[path]:
             made.links = [(relation, scope[name], many) for relation, name, many in links if name in scope]

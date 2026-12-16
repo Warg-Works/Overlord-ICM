@@ -240,11 +240,13 @@ def scan(project, paths, components, taken):
     inside = {}
     for path, component in places.items():
         text = project.text(path)
+        broken = 0
         for match in EMBEDDED.finditer(text) if "CREATE" in text else ():
             end, depth = match.end(), 1
-            while end < len(text) and depth:
+            while end < min(len(text), match.end() + 20000) and depth and broken < 5:
                 depth += (text[end] == "(") - (text[end] == ")")
                 end += 1
+            broken += bool(depth)
             if depth or any(schema.find(_parts(match[1])) for schema, _ in schemas.values()):
                 continue
             inside.setdefault(component.path, {}).setdefault(path, []).append(_readable(text[match.start():end]))

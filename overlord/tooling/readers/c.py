@@ -16,7 +16,7 @@ TABLES = {"map", "unordered_map", "multimap", "unordered_multimap", "flat_map", 
 WRAPPERS = {"unique_ptr", "shared_ptr", "weak_ptr", "reference_wrapper", "atomic", "TSharedPtr", "TUniquePtr", "TObjectPtr", "QPointer"}
 NOISE = (r"\b(?:const|constexpr|constinit|volatile|static|mutable|inline|extern|struct|class|enum|union|typename|unsigned|signed|register|"
          r"restrict|virtual|explicit|friend)\b|\[\[.*?\]\]|[*&]")
-TYPE = re.compile(r"(?<![\w<,])(class|struct|union|enum(?:\s+(?:class|struct))?)\b\s*(?:\[\[.*?\]\]\s*|\w+\s*\([^)]*\)\s*|[A-Z][A-Z0-9_]+\s+(?=\w))*"
+TYPE = re.compile(r"(?<![\w<,])(class|struct|union|enum(?:\s+(?:class|struct))?)\b\s*(?:\[\[[^\]]*\]\]\s*|\w+\s*\([^)]*\)\s*|[A-Z][A-Z0-9_]+\s+(?=\w))*"
                   r"(\w+)?\s*(?:final\s*)?(?::(?!:)\s*(.*))?$", re.S)
 SPACE = re.compile(r"^\s*(?:inline\s+)?namespace\b[\w\s:]*$|^\s*extern\s*\"[^\"]*\"\s*$")
 SHOWN = re.compile(r"\b(public|protected|private)\s*(?:\w+\s*)?:(?!:)")

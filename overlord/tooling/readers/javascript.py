@@ -95,7 +95,7 @@ def _type(text, many=False):
 
 def _members(code, start, end):
     """(start, end) of each member: they end with ; or , or at the end of a line that nothing continues."""
-    out, open_now, head = [], [], start
+    open_now, head, before = [], start, ""  # before: the last sign of the member so far
     for n in range(start, end):
         char, outer = code[n], open_now[-1:] in ([], ["<"])
         if char in "([{" or (char == "<" and outer and re.match(r"[\w$]", code[n - 1:n])):
@@ -105,20 +105,27 @@ def _members(code, start, end):
                 pass
         elif char == ">" and open_now[-1:] == ["<"] and code[n - 1:n] != "=":
             open_now.pop()
-        if open_now:
-            continue
-        after, before = code[n + 1:end].lstrip()[:1], code[head:n].rstrip()[-1:]
-        if char in ";," or (char == "\n" and before not in "|&=:<(" and after not in tuple("|&=.?:{")) or (
-                char == "}" and "(" in code[head:n] and "=" not in code[head:n].partition("(")[0]):  # the end of a method
-            out.append((head, n + (char == "}")))
+        if not open_now and before and (char in ";," or char == "\n" and before not in "|&=:<(" and _next(code, n + 1, end) not in tuple("|&=.?:{") or (
+                char == "}" and "(" in code[head:n] and "=" not in code[head:n].partition("(")[0])):  # the end of a method
+            yield head, n + (char == "}")
+            head, before = n + 1, ""
+        elif char in ";," and not open_now:
             head = n + 1
-    return [(a, b) for a, b in [*out, (head, end)] if code[a:b].strip()]
+        elif not char.isspace():
+            before = char
+    if before:
+        yield head, end
+
+
+def _next(code, at, end):
+    """The next sign that is no space."""
+    found = re.compile(r"\S").search(code, at, end)
+    return found[0] if found else ""
 
 
 def _statement_end(code, at):
     """The end of the `type X = ...` whose right side starts at `at`."""
-    found = _members(code, at, min(len(code), at + 20000))
-    return found[0][1] if found else at
+    return next(_members(code, at, min(len(code), at + 20000)), (at, at))[1]
 
 
 def _closing(text):
@@ -210,15 +217,15 @@ class _Reader:
                 file.libraries.add("/".join(wanted.split("/")[:2 if wanted[0] == "@" else 1]))
             return home
 
-        for match in re.finditer(r"^[ \t]*(import|export)\s+(?:type\s+)?([\w$*{},\s]*?)\s*from\s*" + quoted, code, re.M):
-            home = target(match, 4)
+        for match in re.finditer(r"^[ \t]*(import|export)\b([\w$*{},\s]*?)\bfrom\b\s*" + quoted, code, re.M):
+            home, names = target(match, 4), re.sub(r"^\s*type\s+(?=[\w${*])", "", match[2]).strip()
             if not home:
                 continue
-            inner, renamed = re.search(r"\{(.*?)\}", match[2], re.S), []
+            inner, renamed = re.search(r"\{(.*?)\}", names, re.S), []
             for part in pieces(inner[1]) if inner else []:
                 words = re.sub(r"^type\s+", "", part).split()
                 renamed.append((words[0], words[-1]))
-            outside = re.sub(r"\{.*?\}", "", match[2], flags=re.S)
+            outside = re.sub(r"\{.*?\}", "", names, flags=re.S)
             if match[1] == "export":
                 self.exports[path].update({local: (home, name) for name, local in renamed})
                 if "*" in outside:
@@ -282,8 +289,8 @@ class _Reader:
 
     def _items(self, path, code):
         names = []
-        for match in re.finditer(r"^export\s+(default\s+)?(?:declare\s+)?(?:(?:async|abstract)\s+)*"
-                                 r"(?:(?:function\s*\*?|class|const\s+enum|const|let|var|interface|type|enum|namespace)(?![\w$])\s*)?"
+        for match in re.finditer(r"^export\b[ \t]*(default\b[ \t]*)?(?:declare\b[ \t]*)?(?:(?:async|abstract)\b[ \t]*)*"
+                                 r"(?:(?:function\b[ \t]*\*?|class|const[ \t]+enum|const|let|var|interface|type|enum|namespace)(?![\w$])[ \t]*)?"
                                  r"(" + WORD + ")?", code, re.M):
             name = match[2] if match[2] not in {"from", "as", "new", "extends", "true", "false", "null"} else None
             if match[1]:

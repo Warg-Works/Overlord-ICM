@@ -129,7 +129,7 @@ def _blank(text):
     return re.sub(r"[^\n]", " ", text)
 
 
-def _template(text, at):
+def _template(text, at, inside=0):
     """The end of the `template ${literal}` that starts at `at`."""
     at += 1
     while at < len(text):
@@ -140,8 +140,8 @@ def _template(text, at):
         elif text.startswith("${", at):
             depth, at = 1, at + 2
             while at < len(text) and depth:
-                if text[at] == "`":
-                    at = _template(text, at)
+                if text[at] == "`" and inside < 20:
+                    at = _template(text, at, inside + 1)
                     continue
                 depth += (text[at] == "{") - (text[at] == "}")
                 at += 1

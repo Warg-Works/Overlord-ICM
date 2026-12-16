@@ -104,7 +104,7 @@ def read(project, paths, units):
             used = {homes.get((target, name)) for name in re.findall(r"(?<![.\w])" + re.escape(alias) + r"\.(\w+)", body)} - {None}
             file.uses |= used or set(sorted(packages.get(target, []))[:1])
         # Names of methods, fields and keys are no links, even when a type has the same name.
-        plain = re.sub(r"^func\s*\([^)]*\)\s*\w+|^\s+\w+(?:\s*,\s*\w+)*(?=[ \t]+[\w*\[])|\b\w+(?=\s*:(?!=))", lambda m: (
+        plain = re.sub(r"^func\s*\([^)]*\)\s*\w+|^[ \t]+\w+(?:[ \t]*,[ \t]*\w+)*(?=[ \t]+[\w*\[])|\b\w+(?=\s*:(?!=))", lambda m: (
             re.sub(r"\w+$", "", m[0]) if m[0].startswith("func") else m[0] if re.match(r"\s+(?:return|case|go|defer|range|else|var)\b", m[0]) else ""),
             _without_methods(body, closes[path]), flags=re.M)
         for name in set(re.findall(r"(?<![.\w])(\w+)", plain)) - {*named[path]}:  # files of one package need no import
@@ -134,7 +134,7 @@ def _without_methods(code, closes):
     """The code without the names that interfaces ask for."""
     for match in reversed(list(re.finditer(r"\binterface\s*\{", code))):
         end = closes.get(match.end() - 1, len(code))
-        code = code[:match.end()] + re.sub(r"^\s*\w+(?=\()", "", code[match.end():end], flags=re.M) + code[end:]
+        code = code[:match.end()] + re.sub(r"^[ \t]*\w+(?=\()", "", code[match.end():end], flags=re.M) + code[end:]
     return code
 
 
@@ -167,7 +167,8 @@ def _types(path, text, code, closes):
         made, links = Type(name, body or "type", path, name[:1].isupper(), comment_above(text, code, match.start())), []
         if body:
             opening = code.find("{", match.start(3))
-            lines = code[opening + 1:closes.get(opening, len(code))].split("\n") if opening >= 0 else []
+            end = closes.get(opening, len(code))
+            lines = code[opening + 1:end].split("\n") if opening >= 0 and end < len(code) else []  # a body that never ends is broken code
             depth = 0
             for line in lines:
                 line, inner = re.sub(r"\s*[`\"].*$", "", line).strip(), depth
