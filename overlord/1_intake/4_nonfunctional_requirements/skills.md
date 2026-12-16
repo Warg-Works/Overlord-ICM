@@ -1,13 +1,17 @@
-# 1.4 Define nonfunctional requirements
+# 1.4 Quality requirements, limits and risks
 
 ## Inputs
 
-- **work**: agreed functions in [Requirements and Scope](../../docs/requirements-and-scope.md).
+- **work**: `docs/specification.md`.
 
 ## Process
 
-Propose quality needs that follow from the agreed functions, such as accessibility, privacy, or supported devices. Put them in the draft before review. Ask a focused question only when an unresolved decision affects scope.
+Write the sections 3.2, 4 and 15.
+
+Take at most five qualities that decide whether this project succeeds, such as speed, safety of the data, accessibility, privacy, or how easily it is changed. Each gets a number, and where and how it is measured. A number that nobody asked for is a proposal: say so in the chat. Fewer is better; a quality without a check is a wish and belongs to the goals.
+
+Risks: what could make the project fail, and how one would notice early. Open questions: what nobody knows yet, with what is assumed until then and when it has to be decided.
 
 ## Outputs
 
-Quality needs in the draft. Next: [1.5](../5_confirm_scope/skills.md).
+These sections without open marks. Next: [1.5](../5_confirm_scope/skills.md).

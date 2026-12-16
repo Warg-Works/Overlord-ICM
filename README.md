@@ -6,6 +6,7 @@ Overlord is my take on a drop-in ICM (Interpretable Context Methodology) for sof
 
 What you get:
 
+- **A specification in a standard form.** Overlord interviews you, or converts the document that you have, and writes down what is built, why and how. You choose how thorough: prototype, standard or technical.
 - **A plan you approve, then tested work.** Nothing counts as done until a recorded check proves it.
 - **Work that survives a closed session.** Everything is saved in plain files. Say `resume` in a new session and it goes on from the saved step.
 - **A map of your code.** Pages, diagrams and a browser view made from the source, so the agent finds its way without reading everything, and so do you.
@@ -25,7 +26,7 @@ Or copy `overlord/` into the root of your project yourself, with the entry point
 | OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
 | Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
-All of them follow the same [agent prompt](overlord/agent.md), run the same commands and read the same [guides](overlord/guides/): architecture, patterns, reading a codebase, finding causes, refactoring, security, and UI and UX.
+All of them follow the same [agent prompt](overlord/agent.md), run the same commands and read the same [guides](overlord/guides/): specification, architecture, patterns, reading a codebase, finding causes, refactoring, security, and UI and UX.
 
 ## What you say
 
@@ -33,8 +34,8 @@ Overlord stops where a decision is yours. In Claude Code you get a question to c
 
 | Say | When |
 | --- | --- |
-| `approve requirements` | The drafted requirements are right. Edit the file or ask for changes first if they are not. |
-| `approve design` | The design, technology choices and roadmap are right. Building starts after this. |
+| `approve requirements` | The first part of the specification is right: what is built, for whom and why. Edit the file or ask for changes first if they are not. |
+| `approve design` | The whole specification, the style guide and the roadmap are right. Building starts after this. |
 | `approve decision <id>` | You accept what a comparison recommends, such as a library. |
 | `approve module` | You tried the finished module and are happy with it. Anything else you say about it becomes new tasks. |
 | `resume` | You want to continue saved work. |
@@ -52,11 +53,23 @@ When something waits for you, or a milestone is complete, you also get a notific
 
 ## How it works
 
-1. [Intake](overlord/1_intake/skills.md): brief, requirements and confirmed scope.
-2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, user interface, [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a style guide with a rendered preview to review first.
+1. [Intake](overlord/1_intake/skills.md): an interview, and the first part of the specification: purpose, goals, requirements with their checks, limits and risks.
+2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): the second part: structure, interfaces, data, security and decisions. Then the [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a style guide with a picture to review first.
 3. [Development loop](overlord/3_development_loop/skills.md): the roadmap, one module at a time.
 4. [Finalization](overlord/4_finalization/skills.md): full test suite, fixes, and every accepted requirement checked against the running project.
 5. [Handoff and deployment](overlord/5_handoff_and_deployment/skills.md): a verified local handoff. Deploying anywhere else needs your explicit go-ahead.
+
+### The two standard documents
+
+`docs/specification.md` and `docs/style-guide.md` belong to your project and can be read without Overlord. Their sections have the same numbers in every project ([specification](overlord/templates/specification.md), [style guide](overlord/templates/style-guide.md)). The form follows what professionals use: [arc42](https://arc42.org/overview), the [C4 model](https://c4model.com/), requirements that can be verified as in ISO/IEC/IEEE 29148, and the non-goals and rejected options of design docs.
+
+| Level | For | Adds |
+| --- | --- | --- |
+| Prototype | Finding something out | Purpose, goals, requirements, limits, the costly decisions, risks |
+| Standard | Software that people use | Flows, diagrams, interfaces, data, security, operation, milestones |
+| Technical | What others build on, or where mistakes are expensive | Exact contracts, performance, required test results |
+
+A level can be raised later without losing anything. If you have an outline, a specification or a style guide already, Overlord converts it: your file stays as it is, a list says where each part of it went, and numbers and names that got lost are reported. From the standard level on, a second agent reads the specification without help and reports contradictions and gaps before you see it. Every requirement has to be covered by a module of the roadmap. Colors in the style guide are checked for enough contrast.
 
 ### The development loop
 
@@ -144,8 +157,9 @@ A check runs a real command and records its result with a hash of every file it 
 | Path | Holds |
 | --- | --- |
 | [`overlord/tooling/info.md`](overlord/tooling/info.md) | Project profile and the saved step |
+| `docs/specification.md`, `docs/style-guide.md` | What is built, why and how, and what all screens share |
 | [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) | The plan, with the evidence for every ticked box |
-| [`overlord/docs/`](overlord/docs/) | Requirements, design, feedback, results and handoff notes |
+| [`overlord/docs/`](overlord/docs/) | Records of the work: design of this release, feedback, results and handoff notes |
 | `overlord/docs/modules/` | One brief per module |
 | `overlord/docs/checks/` | One check log per module. Setup, finalization and handoff are in `test-results.md` |
 | `overlord/docs/reviews/` | One review log per module |
@@ -162,6 +176,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `roadmap` | Shows the current module in full and the others in one line |
 | `gate --verify` | Lists ticked items whose evidence does not hold |
 | `status --open` | Opens the status page |
+| `spec`, `style` | Name what is still open in the specification or the style guide. `--level technical` raises the level, `--file docs/mine.md` converts a document of yours |
 | `affected` | Names the components that a change can break, and the tests to run first |
 | `plant` | Tests the tests with planted bugs |
 | `lean` | Names places that are often bloat: unused code, interfaces with one use, repeated blocks, very long files |

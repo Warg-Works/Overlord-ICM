@@ -6,16 +6,20 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 import intake  # noqa: E402
+import spec  # noqa: E402
 import work  # noqa: E402
 
 os.environ["OVERLORD_NOTIFICATIONS"] = "off"  # tests finish many modules
 
 
-def make_workspace(tmp):
-    """Copy the repo's overlord/ into tmp/overlord; return tmp/overlord/tooling/info.md."""
+def make_workspace(tmp, specification=False):
+    """Copy the repo's overlord/ into tmp/overlord; return tmp/overlord/tooling/info.md. Without `specification` like a project from before v0.10."""
     src = Path(__file__).resolve().parents[1] / "overlord"
     shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("__pycache__"))
-    return Path(tmp) / "overlord" / "tooling" / "info.md"
+    info = Path(tmp) / "overlord" / "tooling" / "info.md"
+    if not specification:
+        info.write_text(info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
+    return info
 
 
 def inspect(info, module="M1"):

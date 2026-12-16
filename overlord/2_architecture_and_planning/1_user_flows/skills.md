@@ -6,8 +6,8 @@
 
 ## Process
 
-Read the confirmed scope. For each key task, map entry, success, and recovery. For a project without an interface, record a skip. Load UI/UX guidance at [2.5](../5_ui_and_ux/skills.md).
+Read the approved part 1 of `docs/specification.md`. From `standard` on its section 5 has the main flows: check that every functional requirement appears in one, and that each flow says what happens on failure. Correct gaps there. Without a specification, map entry, success and recovery of each key task in the Design Record. For a project without an interface, record a skip. Load UI/UX guidance at [2.5](../5_ui_and_ux/skills.md).
 
 ## Outputs
 
-Flows and requirement IDs in the [Design Record](../../docs/design-record.md). Next: [2.2](../2_high_level_architecture/skills.md).
+Flows with requirement IDs in section 5 of the specification. Next: [2.2](../2_high_level_architecture/skills.md).

@@ -1,6 +1,6 @@
 # 1.2 Project brief: native projects
 
-Read with [1.2 Capture the project brief](../skills.md).
+Read with [1.2 Project brief](../skills.md).
 
 - Scope one milestone per release. Take its deliverables as functional requirements and its completion check as an acceptance criterion, in the outline's own words.
 - Record target platforms and the reference hardware as nonfunctional requirements. A performance figure is a requirement only when this release must measure it.

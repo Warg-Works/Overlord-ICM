@@ -20,7 +20,8 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    BRIEF_FIELDS, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, _announce, _atomic_write, _complete_step, _complete_substeps,
+    ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    _announce, _atomic_write, _complete_step, _complete_substeps, _shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
     _lock_path, _section, running_note,
 )
@@ -35,8 +36,9 @@ from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_has
 import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
+import spec
 import status
-from ui_plan import PLAN, REVIEW_LINK, REVIEW_STAMP, review_digest, visual_interface
+from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, review_digest, review_link, visual_interface
 import update
 
 
@@ -70,6 +72,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
+SPEC_HOW = "Write the open sections of part 2 in docs/specification.md (work.py spec names them). The Design Record holds only what concerns this release."
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
     "propose_stack and stack_needs, then continue Design."
@@ -394,16 +397,19 @@ def _pending(text, path, *, include_context=False):
         result["next_action"] = result["next_action"].replace("overlord_work check", "overlord_check")
     if step == DESIGN_REVIEW_STEP and result["next_action"] == DESIGN_REVIEW:
         result["design_file"] = "overlord/docs/design-record.md"
+        if spec.exists(path.parent.parent.parent):
+            result["specification"] = spec.file("").as_posix()
         if include_context:
             body, stack = _design_parts(_design(path).read_text(encoding="utf-8"))
             if REVIEW_STAMP.search(body):
-                result["ui_plan_file"] = f"overlord/docs/{PLAN}"
+                result["ui_plan_file"] = "docs/style-guide.md" if STYLE_LINK in body else f"overlord/docs/{PLAN}"
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
-        result["next_action"] = DESIGN_READ if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
+        read = f"{SPEC_HOW} {DESIGN_READ}" if spec.exists(path.parent.parent.parent) else DESIGN_READ
+        result["next_action"] = read if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
         if following := _next_owner(path, step):
-            result["next_action"] = (DESIGN_READ.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
+            result["next_action"] = (read.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
                 f" Step {following} belongs to another model: finish what comes before it, save it with "
                 f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.")
         if include_context:
@@ -443,6 +449,8 @@ def _pending(text, path, *, include_context=False):
         if include_context:
             # The current module in full and one line per other module: enough to work from.
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
+            if found := _covered(path, rm, rm.module_of(item)):
+                result["requirements"] = found
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
@@ -473,6 +481,91 @@ def _pending(text, path, *, include_context=False):
                     }
     result.pop("question", None)
     return assignments.attach(result, path)
+
+
+def _covers(module):
+    return [i.strip().upper() for i in module.fields.get("covers", "").split(",") if i.strip() and i.strip().lower() != "none"]
+
+
+def _covered(path, rm, module):
+    """The requirements that a module has to meet, with their checks, from the specification."""
+    doc = spec.file(path.parent.parent.parent)
+    if not module or not doc.is_file():
+        return []
+    try:
+        known, _ = spec.requirements(doc.read_text(encoding="utf-8"))
+    except ValueError as error:
+        return [str(error)]
+    return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
+
+
+def _uncovered(path, rm):
+    """Why the modules of this release do not add up to its requirements, or ""."""
+    doc = spec.file(path.parent.parent.parent)
+    if not doc.is_file():
+        return ""
+    text = doc.read_text(encoding="utf-8")
+    known, now = spec.requirements(text)[0], spec.in_scope(text)
+    named = {i: m.id for m in rm.modules() for i in _covers(m)}
+    planned = {i for m in rm.modules() if "signoff" not in m.fields for i in _covers(m)}
+    if unknown := [f"{i} in {named[i]}" for i in named if i not in known]:
+        return f"The specification does not have {', '.join(unknown)}."
+    if missing := [i for i in now if i not in planned]:
+        return f"No module covers {', '.join(missing)}. Add “| covers: {missing[0]}” to the heading of the module that builds it, with commas between several."
+    return ""
+
+
+
+
+def _documents(text, path, kind, to, files, outcome, markdown, approved):
+    """Make, grow, check or record the reading of the specification or the style guide. Returns the new info.md and what to show."""
+    root, step = path.parent.parent.parent, _read_cursor(text, path)["step"] or ""
+    doc = spec.file(root, kind)
+    early = kind == spec.SPEC and step.startswith("1.")
+    if doc.is_symlink() or (root / "docs").is_symlink():
+        raise ValueError("docs/ must be a regular folder of the project.")
+    if not doc.is_file() and not to:
+        raise ValueError(f"There is no {doc.relative_to(root).as_posix()} yet. Choose its level: --level {', '.join(spec.LEVELS)}.")
+    shown = {}
+    if to:
+        for name in files:  # before anything is written
+            if not (root / name).resolve().is_file():
+                raise ValueError(f"Put the document into the project first: {name} is not a file in it.")
+        before = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+        made = spec.grown(before, kind, to, _project_fields(text)["name"])
+        doc.parent.mkdir(exist_ok=True)
+        doc.touch()
+        _atomic_write(doc, made)
+    elif files:
+        to = "same"
+    for name in files:
+        spec.add_source(root, kind, name)
+    part = "what" if early else "how"
+    if outcome:
+        if kind != spec.SPEC:
+            raise ValueError("Only the specification has a cold reading. The user looks at the style guide.")
+        if outcome == "skipped" and not approved:
+            raise ValueError("Only the user can leave the cold reading out: --approved.")
+        if not markdown.strip():
+            raise ValueError("Pass what the reader found, and what became of it, with --markdown-file.")
+        spec.record_review(root, part, outcome, markdown)
+    missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
+    unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
+    shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(doc.read_text(encoding="utf-8")), open=missing or [unread] if missing or unread else [])
+    if hints:
+        shown["hints"] = hints
+    if spec.sources(root, kind) and not missing and (gone := spec.lost(root, kind)):
+        shown["not_found_again"] = gone[:40]
+    if kind == spec.SPEC and step in (BRIEF_STEP, FIRST_REQUIREMENTS_STEP, SCOPE_STEP):
+        ready = not shown["open"] and step != BRIEF_STEP
+        if step != BRIEF_STEP:
+            text = _edit_section(_complete_substeps(text, *([FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP] if ready else [])), "## Resume Cursor", _field_changes({
+                "Current step and substep": SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP,
+                "Step file": INTAKE_STEPS[SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP][0],
+                "Last confirmed decision": "Part 1 of the specification is ready for review." if ready else "The specification is being written.",
+                "Next action": DRAFT_REVIEW_PROMPT if ready else WRITE_SPEC,
+            }))
+    return text, shown
 
 
 def _next_owner(path, step, nonvisual=False):
@@ -1228,7 +1321,7 @@ def _commit(path, message, inputs, trailers=()):
     prefix = (_git(root, "rev-parse", "--show-prefix") or "").strip()
     dirty = [entry[3:].removeprefix(prefix) for entry in listed.split("\0") if entry]
     patterns = [_pattern(i) if re.search(r"[*?[]", i) else re.compile(re.escape(i.rstrip("/")) + r"(?:/.*)?\Z") for i in inputs]
-    ours = [n for n in dirty if n.startswith("overlord/") or any(p.match(n) for p in patterns)]
+    ours = [n for n in dirty if n.startswith("overlord/") or re.match(r"docs/(?:specification|style-guide)[./-]", n) or any(p.match(n) for p in patterns)]
     left = sorted(set(dirty) - set(ours))
     if not ours:
         return {"commit_error": "Nothing to commit."}
@@ -1488,6 +1581,10 @@ def _next_release(text, path):
             raise ValueError(f"{name} differs from the one in overlord/docs/releases/v{done}/, which belongs to an earlier release. "
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
         records.append((doc, template))
+    document = spec.file(path.parent.parent.parent)
+    if document.is_file():
+        finished = re.findall(r"^- ([A-Z]+-\d+):", (archive / "scope-and-acceptance.md").read_text(encoding="utf-8").partition("## In Scope")[2].partition("## Deferred")[0], re.M)
+        records.append((document, spec.finish(document.read_text(encoding="utf-8"), finished, f"v{done}")))
     results = _project_doc(path, "test-results.md")
     # Checks before this mark belong to the finished release and cannot back a new checkpoint.
     records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {done} -->")))
@@ -1570,7 +1667,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "look", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1587,7 +1684,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="",
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1759,6 +1856,16 @@ def _work(
             _show_status(path, updated)
             return _pending(updated, path)
 
+        if action in ("spec", "style"):
+            try:
+                updated, shown = _documents(text, path, spec.SPEC if action == "spec" else spec.STYLE, level, files, outcome, markdown, approved)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            if updated != text:
+                _atomic_write(path, updated)
+            _show_status(path, updated)
+            return {**_pending(updated, path), **shown}
+
         if action == "lean":
             return {**saved, "lean": _lean(path.parent.parent.parent, since)}
 
@@ -1799,6 +1906,11 @@ def _work(
             body, _ = _design_parts(markdown)
             if not body:
                 return refused("Pass the full design Markdown as markdown.")
+            root = path.parent.parent.parent
+            if spec.exists(root) and not saved.get("design_file"):
+                missing = spec.problems(root)[0] or list(filter(None, [spec.unread(root, "how")]))
+                if missing:
+                    return refused("The specification is not ready for review: " + " ".join(missing[:8]))
             if conflict := _launch_conflict(body):
                 return refused(conflict)
             nonvisual = bool(re.search(r"^Interface:[ \t]*nonvisual[ \t]*$", body, re.M | re.I))
@@ -1823,8 +1935,8 @@ def _work(
                     stamp = review_digest(doc.parent)
                 except (OSError, ValueError) as error:
                     return refused(str(error))
-                if REVIEW_LINK not in body:
-                    body += f"\n\n{REVIEW_LINK}"
+                if review_link(doc.parent) not in body:
+                    body += f"\n\n{review_link(doc.parent)}"
                 body += f"\n\n<!-- overlord:ui-review {stamp} -->"
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
@@ -1865,7 +1977,7 @@ def _work(
                     current = review_digest(doc.parent)
                 except (OSError, ValueError) as error:
                     return refused(str(error))
-                if not stamp or stamp[1] != current or REVIEW_LINK not in body:
+                if not stamp or stamp[1] != current or review_link(doc.parent) not in body:
                     return refused("The UI/UX review files changed. Save the design again and ask for fresh approval.")
             _scope(path)
             try:
@@ -1873,6 +1985,11 @@ def _work(
                 if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
                 rm.check_milestones()
+                if spec.exists(path.parent.parent.parent):
+                    if missing := spec.problems(path.parent.parent.parent)[0]:
+                        raise ValueError("The specification is not complete any more: " + " ".join(missing[:8]))
+                    if missing := _uncovered(path, rm):
+                        raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):
                         raise RoadmapError("Add this milestone's modules to the roadmap before approval.")
@@ -2071,6 +2188,8 @@ def main():
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
     parser.add_argument("--step", default="", help="With design_step: the step of the design that comes next, such as 2.5.")
+    parser.add_argument("--level", default="", choices=("", *spec.LEVELS), help="With spec and style: how thorough the document is. It can be raised later. "
+                        "--file names a document that the user brought.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
@@ -2090,7 +2209,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
-            dry=args.dry_run, to_step=args.step,
+            dry=args.dry_run, to_step=args.step, level=args.level,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

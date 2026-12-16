@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { Plugin } from "@opencode/plugin"
 
-const reviewReply = "Review the [requirements and scope](overlord/docs/requirements-and-scope.md). Request edits or reply `approve requirements`."
+const reviewReply = (file = "overlord/docs/requirements-and-scope.md") => `Review the [${file.startsWith("docs/") ? "specification" : "requirements and scope"}](${file}). Request edits or reply \`approve requirements\`.`
 const run = promisify(execFile)
 // On Windows `python3` can be the Store stub (exit 9009), so use the first name that reports Python 3.
 let interpreter: Promise<string[]> | undefined
@@ -54,10 +54,13 @@ const work = fileURLToPath(new URL("../../../overlord/tooling/work.py", import.m
 const functional = fileURLToPath(new URL("../../../overlord/docs/functional-requirements.md", import.meta.url))
 const nonfunctional = fileURLToPath(new URL("../../../overlord/docs/nonfunctional-requirements.md", import.meta.url))
 const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-scope.md", import.meta.url))
+const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
+const hasSpecification = () => readFile(specification).then(() => true, () => false)
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
 const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
 const stackDefaults = fileURLToPath(new URL("../../../overlord/tooling/stack-defaults.json", import.meta.url))
 const workflowSteps: Record<string, URL> = {
+  "1.2": new URL("../../../overlord/1_intake/2_project_brief/skills.md", import.meta.url),
   "1.3": new URL("../../../overlord/1_intake/3_functional_requirements/skills.md", import.meta.url),
   "1.4": new URL("../../../overlord/1_intake/4_nonfunctional_requirements/skills.md", import.meta.url),
   "1.5": new URL("../../../overlord/1_intake/5_confirm_scope/skills.md", import.meta.url),
@@ -250,8 +253,9 @@ export default Plugin.define({
               request.system.push({ type: "text", text: `The user supplied a project brief. Your next response is an overlord_intake tool call. Use action advance, step 1.1, answer ${route}, and the user's supplied name, purpose, requirements and constraints. Save the brief before replying. Omit an unspecified stack.
 ${skill}` })
             } else if (state.draft_file && (changeIntent.test(user.text) || scopeIntent.test(user.text) || reviewApproval.test(user.text.trim()))) {
-              await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [draft] })
-              const savedDraft = await readFile(draft, "utf8")
+              const current = await hasSpecification() ? specification : draft
+              await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [current] })
+              const savedDraft = await readFile(current, "utf8")
               const approved = reviewApproval.test(user.text.trim())
               const tool = request.tools.overlord_intake
               const properties = tool.input.properties as Record<string, object>
@@ -281,9 +285,9 @@ ${skill}` })
       if (typeof text !== "string") return
       let saved
       try { saved = JSON.parse(text) } catch { return }
-      if (saved?.error || saved?.status !== "Active" || saved?.step !== "1.5" || saved?.user_reply !== reviewReply) return
+      if (saved?.error || saved?.status !== "Active" || saved?.step !== "1.5" || saved?.user_reply !== reviewReply(saved?.draft_file)) return
       request.tools = {}
-      request.system.push({ type: "text", text: `The draft is saved. Send this review request now and wait for the user: ${reviewReply}` })
+      request.system.push({ type: "text", text: `The draft is saved. Send this review request now and wait for the user: ${reviewReply(saved.draft_file)}` })
     })
     await ctx.tool.transform((tools) => {
       tools.add({
@@ -395,8 +399,9 @@ ${skill}` })
             const confirming = scopeAnswer && userApproved
             const writingDraft = requirements.length > 0 || constraints.length > 0 ||
               in_scope.length > 0 || replace_requirements || replace_constraints
-            if (writingDraft || confirming) await assert("read", draft)
-            if (writingDraft) await assert("edit", draft)
+            const current = await hasSpecification() ? specification : draft
+            if (writingDraft || confirming) await assert("read", current)
+            if (writingDraft) await assert("edit", current)
             if (confirming || qualityAnswer || scopeAnswer) {
               await assert("read", functional)
               await assert("read", nonfunctional)
@@ -432,14 +437,14 @@ ${skill}` })
 
           const result = JSON.parse(output)
           if (result.draft_file && step === "1.5" && action === "advance" && !result.error && !userApproved) {
-            result.saved_draft = await readContext(draft)
+            result.saved_draft = await readContext(await hasSpecification() ? specification : draft)
           }
           if (result.draft_file) {
-            result.user_reply = reviewReply
+            result.user_reply = reviewReply(result.draft_file)
             output = JSON.stringify(result)
           }
-          const stepFile = workflowSteps[result.step]
-          if (!result.draft_file && stepFile && (result.handoff_prompt || (result.step === "2.1" && result.status === "Active"))) {
+          const stepFile = workflowSteps[result.step === "1.3" && !(await hasSpecification()) ? "1.2" : result.step]
+          if (!result.draft_file && stepFile && (result.handoff_prompt || (result.step === "1.3" && result.status === "Active") || (result.step === "2.1" && result.status === "Active"))) {
             result.step_instructions = await readContext(fileURLToPath(stepFile))
             if (result.step === "1.5") {
               result.saved_requirements = [await readContext(functional), await readContext(nonfunctional)]

@@ -387,8 +387,10 @@ export default Plugin.define({
         }
         if (result.design_file) {
           const stackNote = result.proposed_stack ? "Proposed stack: " + result.proposed_stack + "\n\n" : ""
-          const ui = result.ui_plan_file ? ", [UI/UX plan](overlord/docs/ui-ux-plan.md), and [rendered preview](overlord/docs/ui-ux-preview.png)" : ""
-          result.user_reply = stackNote + "Review the [design record](overlord/docs/design-record.md)" + ui + ". Request edits or reply `approve design`."
+          const ui = result.ui_plan_file === "docs/style-guide.md" ? ", the [style guide](docs/style-guide.md) and its [picture](docs/style-guide.png)"
+            : result.ui_plan_file ? ", [UI/UX plan](overlord/docs/ui-ux-plan.md), and [rendered preview](overlord/docs/ui-ux-preview.png)" : ""
+          const whole = result.specification ? `the [specification](${result.specification}), the [roadmap](overlord/docs/roadmap.md), ` : ""
+          result.user_reply = stackNote + "Review " + whole + "the [design record](overlord/docs/design-record.md)" + ui + ". Request edits or reply `approve design`."
         }
         if (result.status === "Active" && !result.draft_file && !result.design_file && result.next_action) {
           result.agent_instruction = "Act before replying. " + result.next_action
@@ -448,7 +450,9 @@ export default Plugin.define({
           if (await realpath(source).catch(() => null) !== source || !source.startsWith(workspace + sep)) {
             return fail("Write a regular HTML mockup inside the project first.")
           }
-          const output = resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
+          const standard = await lstat(resolve(workspace, "docs/style-guide.md")).then((stat) => stat.isFile(), () => false)
+          const output = standard ? resolve(workspace, "docs", narrow ? "style-guide-narrow.png" : "style-guide.png")
+            : resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
           const permit = (action: "read" | "edit" | "shell", resources: string[]) => ctx.permission.assert({
             sessionID: context.sessionID, agent: context.agent, action, resources,
             source: { type: "tool", messageID: context.messageID, id: context.id },

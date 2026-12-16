@@ -45,9 +45,11 @@ def _waiting(docs, saved, rm):
     waiting = []
     free = (saved.get("assigned") or {}).get("approval") == "auto"  # the agent goes on by itself here
     if saved.get("draft_file") and not free:
-        waiting.append({"title": "Read the requirements", "say": "approve requirements", "link": "requirements-and-scope.md"})
+        waiting.append({"title": "Read the requirements", "say": "approve requirements",
+                        "link": "../../" + saved["draft_file"] if saved["draft_file"].startswith("docs/") else "requirements-and-scope.md"})
     if saved.get("design_file") and not free:
-        waiting.append({"title": "Read the design and the roadmap", "say": "approve design", "link": "design-record.md"})
+        waiting.append({"title": "Read the design and the roadmap", "say": "approve design",
+                        "link": "../../" + saved["specification"] if saved.get("specification") else "design-record.md"})
     if rm and step == "3.3" and item in rm.items and "approve the plan" in (saved.get("next_action") or ""):
         waiting.append({"title": f"Read the plan of module {_plain(rm.items[item].title)}", "say": f"approve plan {item}", "link": f"modules/{item}.md"})
     asked = re.match(r"Ask the user for “(approve (?:results|release))”", saved.get("next_action") or "")

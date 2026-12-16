@@ -1,17 +1,27 @@
-# 1.2 Capture the project brief
+# 1.2 Project brief and level of the specification
 
 ## Inputs
 
-- **work**: the user’s description.
+- **ref**: [specification.md](../../guides/specification.md), parts 1 and 3.
+- **work**: the user’s description, and any outline, specification or design that they have.
 
 ## Process
 
 Use the user’s description. Ask “What should the project do?” only if the goal is missing. Capture a name, audience, or stack if supplied. Carry concrete requirements into 1.3 without asking for them again.
 
-When the user points to an outline or specification, record its workspace path under `Reference documents` in [Project Info](../../tooling/info.md#project-info) and read it instead of asking for what it already states. If it covers more than one release, ask which milestone this release delivers and take requirements from that part only.
+Then ask two things in one call:
+
+1. “How thorough should the specification be?” Prototype, standard or technical. Recommend one for this project and say why.
+2. “Do you have a document already?” An outline, a specification, notes, or none. Look into the project for one first. Ask them to put the file into the project, such as into `docs/`.
+
+Run `python3 overlord/tooling/work.py spec --level=LEVEL`, with `--file=PATH` for each document that they have. It writes `docs/specification.md` with the sections of this level. Record their documents under `Reference documents` in [Project Info](../../tooling/info.md#project-info).
+
+Say which model fits the level and whether it differs from the one that is working. If the user wants to change, `assign` the steps `1`, `2-arch` and `2.6` and [hand over](../../agent.md#handoff) now, before anything is written.
+
+If their document covers more than one release, all of it goes into the specification. Ask which part this release delivers; the rest goes to “3.3 Not in this release”.
 
 For an engine, simulation, library or command-line tool in a compiled language, also read [native](./native/skills.md).
 
 ## Outputs
 
-Brief (goal, name, audience, stack, supplied requirements). Next: [1.3](../3_functional_requirements/skills.md).
+Brief (goal, name, audience, stack) and `docs/specification.md` with its open sections. Next: [1.3](../3_functional_requirements/skills.md).
