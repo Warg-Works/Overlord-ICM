@@ -56,6 +56,8 @@ const nonfunctional = fileURLToPath(new URL("../../../overlord/docs/nonfunctiona
 const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-scope.md", import.meta.url))
 const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
 const hasSpecification = () => readFile(specification).then(() => true, () => false)
+// Projects that began with v0.10 get one with the first answer.
+const usesSpecification = async () => await hasSpecification() || (await readFile(info, "utf8")).includes("<!-- overlord:require-specification -->")
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
 const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
 const stackDefaults = fileURLToPath(new URL("../../../overlord/tooling/stack-defaults.json", import.meta.url))
@@ -399,7 +401,7 @@ ${skill}` })
             const confirming = scopeAnswer && userApproved
             const writingDraft = requirements.length > 0 || constraints.length > 0 ||
               in_scope.length > 0 || replace_requirements || replace_constraints
-            const current = await hasSpecification() ? specification : draft
+            const current = await usesSpecification() ? specification : draft
             if (writingDraft || confirming) await assert("read", current)
             if (writingDraft) await assert("edit", current)
             if (confirming || qualityAnswer || scopeAnswer) {
@@ -443,7 +445,7 @@ ${skill}` })
             result.user_reply = reviewReply(result.draft_file)
             output = JSON.stringify(result)
           }
-          const stepFile = workflowSteps[result.step === "1.3" && !(await hasSpecification()) ? "1.2" : result.step]
+          const stepFile = workflowSteps[result.step === "1.3" && !(await hasSpecification()) && await usesSpecification() ? "1.2" : result.step]
           if (!result.draft_file && stepFile && (result.handoff_prompt || (result.step === "1.3" && result.status === "Active") || (result.step === "2.1" && result.status === "Active"))) {
             result.step_instructions = await readContext(fileURLToPath(stepFile))
             if (result.step === "1.5") {

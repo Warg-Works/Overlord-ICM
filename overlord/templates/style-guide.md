@@ -2,6 +2,8 @@
 
 Level: <level>
 
+<!-- overlord:standard-document -->
+
 <!-- What all screens share. Screens themselves are planned with their module. Every project has the same numbers.
 Exact values only: somebody who never saw the project must get the same result.
 The notes in these marks say what belongs there. They disappear once the section is written. -->

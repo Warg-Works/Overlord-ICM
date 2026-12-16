@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
@@ -53,12 +54,16 @@ def _style_digest(root):
         raise ValueError("The style guide is not ready: " + " ".join(missing[:8]))
     docs, review = root / "docs", []
     guide = _read_file(docs, "style-guide.md", "docs/")
-    pictures = re.findall(r"^!\[[^\n\]]+\]\((?:\./)?([\w./-]+\.png)\)$", guide.decode("utf-8").replace("\r\n", "\n"), re.M)
+    pictures = re.findall(r"^!\[[^\n\]]+\]\(<?(?:\./)?([^)>\n]+?\.(?:png|jpe?g|svg|webp|gif))>?\)$", spec.read(docs / "style-guide.md"), re.M | re.I)
     if "style-guide.png" not in pictures:
         raise ValueError("Show the picture in section 12 of docs/style-guide.md: ![What it shows](style-guide.png), with its file docs/style-guide.png.")
     for name in pictures:
-        review.append(_read_file(docs, name, "docs/"))
-        preview_size(review[-1])
+        picture = (docs / unquote(name)).resolve()
+        if root.resolve() not in picture.parents or not picture.is_file():
+            raise ValueError(f"{name} in docs/style-guide.md is no file of the project.")
+        review.append(picture.read_bytes())
+        if name == "style-guide.png":
+            preview_size(review[-1])
     return hashlib.sha256(b"".join(hashlib.sha256(file).digest() for file in (guide, *review))).hexdigest()
 
 
@@ -67,7 +72,7 @@ def review_digest(docs):
     root = docs.parent.parent
     if spec.exists(root, spec.STYLE):
         return _style_digest(root)
-    if spec.exists(root):
+    if spec.exists(root) and not (docs / PLAN).is_file():  # the plan of an older project stays until the user wants the standard document
         raise ValueError("Make the style guide first: work.py style --level LEVEL [--file THEIR_GUIDE], as step 2.5 says.")
     plan = _read_file(docs, PLAN)
     markdown = plan.decode("utf-8").replace("\r\n", "\n")

@@ -437,10 +437,29 @@ def _approved_draft_updates(info_path):
     )
 
 
+def _added(info_path, functional, quality, text=None):
+    """The specification with new requirements. An ID that any release had is never used again."""
+    return spec.add(spec.read(spec.file(_root(info_path))) if text is None else text, functional, quality, _id_floors(info_path))
+
+
+def _finished_before(root):
+    """{ID: text} of what earlier releases had in scope."""
+    found = {i: r.text for i, r in spec.finished(root).items()}
+    for doc in sorted(Path(root).glob("overlord/docs/releases/*/scope-and-acceptance.md")):
+        found.update(re.findall(r"^- (N?FR-\d+):[ \t]*(.+?)[ \t]*$", spec.read(doc).partition("## In Scope")[2].partition("## Deferred")[0], re.M))
+    return found
+
+
 def _approved_specification(info_path):
     """Like an approved draft, from the specification. Where it words a requirement anew that is not done yet, the new words count."""
-    text = spec.file(_root(info_path)).read_text(encoding="utf-8")
+    root = _root(info_path)
+    text = spec.read(spec.file(root))
     found, _ = spec.requirements(text)
+    old = _finished_before(root)
+    if taken := [i for i, r in found.items() if not r.done and i in old and " ".join(r.text.split()) != " ".join(old[i].split())]:
+        floors = _id_floors(info_path)
+        raise ValueError(f"{taken[0]} was finished in an earlier release and said “{old[taken[0]]}”. Keep it with “- Done:”, and give the new one an ID "
+                         f"above FR-{floors['FR']} or NFR-{floors['NFR']}.")
     now = spec.in_scope(text)
     open_ones = {i: r.text for i, r in found.items() if not r.done}
     updates = []
@@ -486,6 +505,8 @@ def advance(
         root = _root(path)
         with_spec = spec.exists(root)
         needs_spec = spec.REQUIRED in text.splitlines()
+        if needs_spec and step in ("1.1", BRIEF_STEP, FIRST_REQUIREMENTS_STEP) and (stranger := spec.stranger(root)) and _answer_label(answer, STATUS_ANSWERS) != "Established":
+            return {**pending, "error": stranger}
         if step == FIRST_REQUIREMENTS_STEP and pending["status"] == "Active" and (with_spec or needs_spec):
             collecting_requirements = True
         start, end = _section(text, "## Resume Cursor")
@@ -537,7 +558,7 @@ def advance(
                 elif with_spec and (replace_requirements or replace_constraints or in_scope or include_everything):
                     return {**pending, "error": f"Change the requirements and “3.3 Not in this release” in {SPEC_FILE}, then ask for approval again."}
                 elif with_spec and (confirmed or quality):
-                    updates.append((spec.file(root), spec.add(spec.file(root).read_text(encoding="utf-8"), confirmed, quality, floors)))
+                    updates.append((spec.file(root), _added(path, confirmed, quality)))
                     label, next_step, next_action = "Added requirements to the specification.", FIRST_REQUIREMENTS_STEP, WRITE_SPEC
                 elif approved:
                     if replace_requirements or replace_constraints or in_scope:
@@ -569,7 +590,7 @@ def advance(
                 return {**pending, "next_action": ASK_LEVEL, **({"error": "Make the specification first."} if confirmed or quality else {})}
             if not (confirmed or quality):
                 return {**pending, "next_action": WRITE_SPEC}
-            updates.append((spec.file(root), spec.add(spec.file(root).read_text(encoding="utf-8"), confirmed, quality, floors)))
+            updates.append((spec.file(root), _added(path, confirmed, quality)))
             label, next_step, next_action = "Added requirements to the specification.", FIRST_REQUIREMENTS_STEP, WRITE_SPEC
         elif collecting_requirements:
             if not confirmed:
@@ -613,11 +634,15 @@ def advance(
             if with_spec or needs_spec:
                 # What the user said already is kept, and the level is theirs to choose. It only grows.
                 name = _read_field(text[slice(*_section(text, "### Project Info"))], "Project Name")
-                document = spec.file(root).read_text(encoding="utf-8") if with_spec else spec.grown("", spec.SPEC, "prototype", name)
+                document = spec.read(spec.file(root)) if with_spec else spec.grown("", spec.SPEC, "prototype", name)
                 if confirmed or quality or not with_spec:
-                    spec.file(root).parent.mkdir(exist_ok=True)
+                    spec.inside(root, spec.file(root)).parent.mkdir(exist_ok=True)
                     spec.file(root).touch()
-                    updates.append((spec.file(root), spec.add(document, confirmed, quality, floors)))
+                    updates.append((spec.file(root), _added(path, confirmed, quality, document)))
+                words = root / "overlord" / "docs" / "brief.md"
+                if source_brief and source_brief.strip() and not words.exists():
+                    spec.inside(root, words).write_text(source_brief.strip() + "\n", encoding="utf-8", newline="\n")
+                    spec.add_source(root, spec.SPEC, "overlord/docs/brief.md")
                 next_action = WRITE_SPEC if with_spec else ASK_LEVEL
             elif confirmed:
                 updates.append(_draft_update(path, requirements=confirmed, constraints=quality, source_brief=source_brief))
@@ -637,7 +662,7 @@ def advance(
         # Recording precedes the cursor write so a retry can deduplicate completed writes.
         for update in updates:
             if update:
-                _atomic_write(*update)
+                _atomic_write(update[0], spec.like(*update))
         _atomic_write(path, text)
         return _shown(result, path)
 

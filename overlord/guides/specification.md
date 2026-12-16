@@ -16,6 +16,8 @@ Recommend one and say why in a sentence. When in doubt recommend `standard`. The
 
 **One model writes the whole document.** The beginning carries everything else, so it does not go to a weaker model than the rest. A prototype needs a fast model (such as Claude Sonnet), `standard` a strong one (Claude Opus), `technical` the strongest (Claude Fable or its equal). When the user agrees, write it into the steps `1`, `2-arch` and `2.6` with `assign`. After raising the level, the new model first reads the old text critically and corrects it, before it adds to it.
 
+**Short enough to be read.** Each statement has one home. A requirement names the rule that it checks and links to it; it does not say it again. Rules of a subject stand in section 5, or in a chapter when they are long (`docs/specification/<subject>.md`), and what others must meet exactly in section 12. The main document stays readable in one sitting, at most about 8,000 words.
+
 Settle here what is expensive to change later: goals, requirements, interfaces, data, formats, security. How a module works inside is decided with that module. What nobody can know yet is an open question with a date, not a guess.
 
 ## 2. The interview
@@ -29,19 +31,21 @@ Take what the user said already, look at what is there, and write down what foll
 5. **Looks:** only whether there is an interface, and whether a logo, colors or a style guide exist.
 6. **What worries the user:** the risk that they see, and what they would cut first.
 
-Ask about facts and wishes, not about technology that you can judge better yourself; propose that and give the reason. What the user leaves to you stands in the document as your choice (section 11 or “Assumptions”), so that they see it at the approval. Never invent a number: propose one and say that it is a proposal.
+Ask about facts and wishes, not about technology that you can judge better yourself; propose that and give the reason. What the user leaves to you stands in the document as your choice (section 11 or “Assumptions”), so that they see it at the approval. Never invent a number: propose one and write “(proposed)” behind it. At the approval list these numbers.
 
 ## 3. A document that the user brought
 
 Make the standard document from it, at the level that the user chose. Their own file stays as it is.
 
-1. `work.py spec --level LEVEL --file THEIR_DOCUMENT` also writes `overlord/docs/specification-sources.md`: one row for each heading of their document. For a PDF or a Word file write the rows yourself.
-2. Go through it from beginning to end. Put each statement where it belongs. Take exact wording over word for word: numbers, formats, rules, names, examples. Long exact parts (a grammar, a protocol, a table of test results) become files in `docs/specification/`, linked from their section. Make a sentence a requirement when one can check it, give it an ID and a check. IDs that exist already stay (`overlord/docs/functional-requirements.md`).
-3. Write in the last column of the list where each part is now, or `left out: ` with the reason.
-4. Do not smooth over contradictions and gaps. Collect them and ask, as in the interview, only about what their document does not answer. Sections of this level that it has nothing for are written new.
-5. `work.py spec` names rows without a place, and as `not_found_again` the numbers and names that the new document does not have. Look at each: lost, or left out on purpose?
+1. Name everything that describes the project with `--file`: their document, and in a project that is being built also the design record and reports with decisions. Where two of them differ, the later decision counts. `work.py spec --level LEVEL --file THEIR_DOCUMENT` also writes `overlord/docs/specification-sources.md`: one row for each heading of their document. For a PDF or a Word file write the rows yourself.
+2. Go through it from beginning to end. Put each statement where it belongs. Take exact wording over word for word: numbers, formats, rules, names, examples. Long exact parts (a grammar, a protocol, a table of test results) become files in `docs/specification/`, linked from their section. Make a sentence a requirement when the user would miss it and one can check it; give it an ID and a check. Not every rule becomes one: one requirement can stand for a whole table of rules. What a later release brings is written in full too, with its ID under 3.3, but shorter. IDs that exist already stay (`overlord/docs/functional-requirements.md`).
+3. What exists in the code already is described as the code does it, above all formats and interfaces. A requirement that a released version meets gets `- Done: <version>`; when half of a release is finished, the version of the module. Many of them go into `docs/specification/finished.md`, in the same form.
+4. Write in the last column of the list where each part is now (`3.1`, `8, 12`, or the name of a chapter), or `left out: ` with the reason.
+5. Do not smooth over contradictions and gaps. Collect them and ask, as in the interview, only about what their document does not answer. Sections of this level that it has nothing for are written new. What the user cannot answer now becomes an open question in section 15, with your recommended answer as “Until then”.
+6. `work.py spec` names rows without a place, and as `not_found_again` the statements of the old document that nothing in the new one resembles. Look at each: lost, said in other words, or left out on purpose? It also counts the words. Much more than before means that things stand twice.
+7. In a project that is being built, add `| covers: ...` to the modules that are not finished, so that `resume` shows them their requirements.
 
-Then the standard document counts, and the old one is only its source. Say so to the user.
+Then the standard document counts. Ask the user whether the old one may move to `docs/old/` with a line at its top that says so. Correct what still points to it: the README, `Reference documents` in info.md, the session notes.
 
 ## 4. The cold reading
 
@@ -57,4 +61,4 @@ Each module names what it builds: `| covers: FR-1, FR-4, NFR-2` in its heading i
 
 When the work shows that the document is wrong, do not work around it. Ask the user about a change of meaning, then change the document, add a row to section 18, and go on. A better wording needs no question. The reviewer of a module compares the code with the sections that it touches: a difference is a defect in one of the two.
 
-The next release goes on in the same document. `next_release` marks what is finished with `Done:`. New requirements get new IDs, and what comes from “Not in this release” is taken off that list.
+The next release goes on in the same document. `next_release` moves what is finished to `docs/specification/finished.md`, marked with `Done:`. New requirements get new IDs, and what comes from “Not in this release” is taken off that list.

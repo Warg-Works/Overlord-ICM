@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
     ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
-    _announce, _atomic_write, _complete_step, _complete_substeps, _shown,
+    _announce, _approved_specification, _atomic_write, _complete_step, _complete_substeps, _shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
     _lock_path, _section, running_note,
 )
@@ -34,6 +34,7 @@ import notify
 import planted
 from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
+from requirements_draft import _draft_parts
 import roadmap
 from roadmap import Roadmap, RoadmapError
 import spec
@@ -487,13 +488,20 @@ def _covers(module):
     return [i.strip().upper() for i in module.fields.get("covers", "").split(",") if i.strip() and i.strip().lower() != "none"]
 
 
+def _refresh_scope(path):
+    """Bring the copy of the accepted requirements up to the specification, which may change after its approval."""
+    for update in _approved_specification(path):
+        if update:
+            _atomic_write(update[0], spec.like(*update))
+
+
 def _covered(path, rm, module):
     """The requirements that a module has to meet, with their checks, from the specification."""
     doc = spec.file(path.parent.parent.parent)
-    if not module or not doc.is_file():
+    if not module or not spec.exists(path.parent.parent.parent):
         return []
     try:
-        known, _ = spec.requirements(doc.read_text(encoding="utf-8"))
+        known, _ = spec.requirements(spec.read(doc))
     except ValueError as error:
         return [str(error)]
     return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
@@ -502,10 +510,10 @@ def _covered(path, rm, module):
 def _uncovered(path, rm):
     """Why the modules of this release do not add up to its requirements, or ""."""
     doc = spec.file(path.parent.parent.parent)
-    if not doc.is_file():
+    if not spec.exists(path.parent.parent.parent):
         return ""
-    text = doc.read_text(encoding="utf-8")
-    known, now = spec.requirements(text)[0], spec.in_scope(text)
+    text = spec.read(doc)
+    known, now = {**spec.finished(path.parent.parent.parent), **spec.requirements(text)[0]}, spec.in_scope(text)
     named = {i: m.id for m in rm.modules() for i in _covers(m)}
     planned = {i for m in rm.modules() if "signoff" not in m.fields for i in _covers(m)}
     if unknown := [f"{i} in {named[i]}" for i in named if i not in known]:
@@ -522,8 +530,9 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     root, step = path.parent.parent.parent, _read_cursor(text, path)["step"] or ""
     doc = spec.file(root, kind)
     early = kind == spec.SPEC and step.startswith("1.")
-    if doc.is_symlink() or (root / "docs").is_symlink():
-        raise ValueError("docs/ must be a regular folder of the project.")
+    if stranger := spec.stranger(root, kind):
+        raise ValueError(stranger)
+    spec.inside(root, doc)
     if not doc.is_file() and not to:
         raise ValueError(f"There is no {doc.relative_to(root).as_posix()} yet. Choose its level: --level {', '.join(spec.LEVELS)}.")
     shown = {}
@@ -531,16 +540,21 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         for name in files:  # before anything is written
             if not (root / name).resolve().is_file():
                 raise ValueError(f"Put the document into the project first: {name} is not a file in it.")
-        before = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+        before = spec.read(doc) if doc.is_file() else ""
         made = spec.grown(before, kind, to, _project_fields(text)["name"])
+        if early and not before:  # what was drafted before the project had a specification
+            draft = _draft_parts(_project_doc(path, "requirements-and-scope.md").read_text(encoding="utf-8"))
+            made = spec.add(made, list(draft.functional.items()), list(draft.nonfunctional.items()))
+            made = spec.put_off(made, draft.deferred) if draft.deferred else made
+        if before and kind == spec.SPEC and spec.level(before) != to:
+            spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)
         doc.touch()
-        _atomic_write(doc, made)
-    elif files:
-        to = "same"
+        _atomic_write(doc, spec.like(doc, made) if before else made)
     for name in files:
         spec.add_source(root, kind, name)
     part = "what" if early else "how"
+    missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
     if outcome:
         if kind != spec.SPEC:
             raise ValueError("Only the specification has a cold reading. The user looks at the style guide.")
@@ -548,14 +562,29 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             raise ValueError("Only the user can leave the cold reading out: --approved.")
         if not markdown.strip():
             raise ValueError("Pass what the reader found, and what became of it, with --markdown-file.")
+        if missing:
+            raise ValueError("First write what is open, then let somebody read it: " + " ".join(missing[:5]))
         spec.record_review(root, part, outcome, markdown)
-    missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
+    if kind == spec.SPEC and not missing:
+        scope = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
+        if step[:1] in ("2", "3", "4") and "<!-- overlord-scope:start -->" in scope:
+            _refresh_scope(path)
+        if spec.reviewed(root, part) == ("passed", False):
+            hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
-    shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(doc.read_text(encoding="utf-8")), open=missing or [unread] if missing or unread else [])
+    shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
     if hints:
         shown["hints"] = hints
     if spec.sources(root, kind) and not missing and (gone := spec.lost(root, kind)):
-        shown["not_found_again"] = gone[:40]
+        shown["not_found_again"] = {heading: [part[:160] for part in parts[:6]] + ([f"... and {len(parts) - 6} more"] if len(parts) > 6 else [])
+                                    for heading, parts in list(gone.items())[:25]}
+        if len(gone) > 25:
+            shown["not_found_again"]["..."] = [f"{len(gone) - 25} more headings: {', '.join(list(gone)[25:])}"]
+    if spec.sources(root, kind):
+        now, before = spec.words(root, kind)
+        shown["words"] = {"now": now, "before": before}
+        if before and now > 1.4 * before:
+            shown["words"]["note"] = "Much longer than what it was made from. Look for what stands in two places, and leave one."
     if kind == spec.SPEC and step in (BRIEF_STEP, FIRST_REQUIREMENTS_STEP, SCOPE_STEP):
         ready = not shown["open"] and step != BRIEF_STEP
         if step != BRIEF_STEP:
@@ -1582,9 +1611,16 @@ def _next_release(text, path):
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
         records.append((doc, template))
     document = spec.file(path.parent.parent.parent)
-    if document.is_file():
+    if spec.exists(path.parent.parent.parent):
+        spec.read_again(path.parent.parent.parent)
         finished = re.findall(r"^- ([A-Z]+-\d+):", (archive / "scope-and-acceptance.md").read_text(encoding="utf-8").partition("## In Scope")[2].partition("## Deferred")[0], re.M)
-        records.append((document, spec.finish(document.read_text(encoding="utf-8"), finished, f"v{done}")))
+        rest, rows = spec.finish(spec.read(document), finished, f"v{done}")
+        if rows:
+            store = path.parent.parent.parent / spec.FINISHED
+            spec.inside(path.parent.parent.parent, store).parent.mkdir(parents=True, exist_ok=True)
+            before = spec.read(store) if store.is_file() else "# Finished requirements\n\nOf earlier releases. They still hold.\n"
+            store.touch()
+            records += [(store, f"{before.rstrip()}\n\n{rows}\n"), (document, spec.like(document, rest))]
     results = _project_doc(path, "test-results.md")
     # Checks before this mark belong to the finished release and cannot back a new checkpoint.
     records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {done} -->")))
@@ -1990,6 +2026,7 @@ def _work(
                         raise ValueError("The specification is not complete any more: " + " ".join(missing[:8]))
                     if missing := _uncovered(path, rm):
                         raise ValueError(missing)
+                    _refresh_scope(path)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):
                         raise RoadmapError("Add this milestone's modules to the roadmap before approval.")

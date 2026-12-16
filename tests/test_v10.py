@@ -1,5 +1,7 @@
 """The specification and the style guide: made, grown, converted, checked, and used by the steps."""
+import os
 import re
+import shutil
 import struct
 import tempfile
 import unittest
@@ -97,21 +99,77 @@ class Document(Documents):
     def test_what_a_machine_can_see_is_missing(self):
         self.fill(level="technical")
         for number, body, says in (
-            (8, "", "8. Data is empty"), (8, "| A | B |\n|---|---|", "8. Data is empty"), (9, "To be decided.", "Decide it"),
+            (8, "", "8. Data is empty"), (8, "| A | B |\n|---|---|", "8. Data is empty"), (9, "TBD", "Decide it"), (9, "---", "9. Security and privacy is empty"),
             (6, "Two parts.", "no diagram"), (15, "### Open questions\n\n- **Q-1**: Season tickets?", "Decide by"),
             (14, "| T1 | FR-1 |", "no required result for NFR-1"), (7, "See [calls](specification/calls.md).", "leads nowhere"),
+            (7, "See [the data](#8-data) and [more](#8-date).", "#8-date in"),
             (3, REQUIREMENTS.replace("Check: A show with 80 bookings prints 80 names.", "Check:"), "FR-2 has no"),
             (3, REQUIREMENTS.replace("Check: A show with 80 bookings prints 80 names.", "Check: the theatre can print the list of visitors"), "only repeats"),
             (3, REQUIREMENTS.replace("- FR-2, since", "- FR-9, since"), "FR-9"),
             (3, REQUIREMENTS.replace("**FR-2**", "**FR-1**"), "FR-1 stands twice"),
+            (3, REQUIREMENTS + "\n- **FR-003**: More.", "FR-003"), (3, REQUIREMENTS + "\n- FR-2a: More.", "FR-2a"),
         ):
             with self.subTest(says=says):
                 self.fill({number: body})
                 self.assertIn(says, self.open())
         self.fill({10: "Write `TBD` in the file.\n\n```\n## 3. No heading\nTBD\n```"})
         self.assertIn("TBD", self.open())
-        self.fill({10: "As follows.\n\n```\n## 3. No heading\nTBD ???\n```"})
-        self.assertEqual(self.open(), "")
+        (self.root / "my plan.md").write_text("x", encoding="utf-8")
+        for number, body in (
+            (10, "As follows.\n\n```\n## 3. No heading\nTBD ???\n```"),
+            (10, "As follows.\n\n````\n```\n## 3. No heading\n```\n````"),
+            (10, "Call `handlers[name](event)` and see [my plan](<../my plan.md>)."),
+            (10, "A draw is to be decided by the jury."),
+            (15, "### Open questions\n\n- **Q-1**: Season tickets?\n  Until then: no. TBD by the owner.\n  Decide by: M2"),
+        ):
+            with self.subTest(body=body):
+                self.fill({number: body})
+                self.assertEqual(self.open(), "")
+
+    def test_a_row_goes_on_without_indentation(self):
+        self.fill({3: REQUIREMENTS.replace("    One gets it", "One gets it")}, level="prototype")
+        self.assertTrue(spec.requirements(self.doc.read_text(encoding="utf-8"))[0]["FR-1"].check.endswith("reads that it is gone."))
+
+    def test_a_file_of_the_project_with_the_same_name_is_left_alone(self):
+        self.doc.parent.mkdir()
+        self.doc.write_text("# My own\n\n## 1. Mine\n", encoding="utf-8")
+        self.assertFalse(spec.exists(self.root))
+        self.assertIn("of its own", self.spec(level="standard", files=["docs/specification.md"])["error"])
+        self.assertIn("of its own", intake.advance("new", self.info, "1.1", ["Book"], purpose="Seats")["error"])
+        self.assertEqual(self.doc.read_text(encoding="utf-8"), "# My own\n\n## 1. Mine\n")
+
+    def test_nothing_is_written_through_a_link(self):
+        outside = self.root.parent / (self.root.name + "-outside")
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, True)
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(self.root / "docs"))
+        else:
+            (self.root / "docs").symlink_to(outside, target_is_directory=True)
+        self.assertIn("no links", self.spec(level="prototype")["error"])
+        with self.assertRaises(ValueError):
+            intake.advance("new", self.info, "1.1", ["Book"], purpose="Seats")
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_texts_of_other_programs(self):
+        (self.root / "old.txt").write_bytes("Die Bühne hat große Plätze für viele Gäste.".encode("cp1252"))
+        (self.root / "bom.md").write_bytes(b"\xef\xbb\xbf# Seats\n\nMany.\n")
+        self.spec(level="prototype", files=["old.txt"])
+        listed = self.root / "overlord/docs/specification-sources.md"
+        listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 1 |") + "\nA note of mine.\n", encoding="utf-8")
+        self.spec(files=["bom.md"])
+        self.assertEqual([row[1:] for row in spec.sources(self.root)], [["the whole text", "1"], ["Seats", ""]])
+        self.assertIn("A note of mine.", listed.read_text(encoding="utf-8"))
+        listed.write_text(listed.read_text(encoding="utf-8").replace("Seats |  |", "Seats | 1 |"), encoding="utf-8")
+        self.fill()
+        self.assertEqual(list(self.spec()["not_found_again"].values()), [["Die Bühne hat große Plätze für viele Gäste."]])
+
+    def test_line_ends_stay(self):
+        self.fill(level="prototype")
+        self.doc.write_bytes(self.doc.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.spec(level="standard")
+        self.assertNotIn(b"\n", self.doc.read_bytes().replace(b"\r\n", b""))
 
     def test_a_vague_word_is_a_hint(self):
         self.fill({3: REQUIREMENTS.replace("Within 200 ms with 50 visitors at once, measured on the server.", "It does not feel late.")}, level="prototype")
@@ -120,20 +178,23 @@ class Document(Documents):
     def test_nothing_of_the_users_document_is_lost(self):
         own = self.root / "docs" / "outline.md"
         own.parent.mkdir()
-        own.write_text("# Theatre\n\n## Seats\n\nRow 37 has `broken_seat` chairs.\n\n```\n## no heading\n```\n\n## Money | cash\n\nIt costs 12.50 each.\n", encoding="utf-8")
+        own.write_text("# Theatre\n\n## Seats\n\nRow 37 has `broken_seat` chairs near the pillar of the hall.\n\n```\n## no heading\n```\n\n## Money | cash\n\nIt costs 12.50 each and is paid at the door.\n\n## Only a heading\n\n### Doors\n\nOpen.\n", encoding="utf-8")
         before = own.read_bytes()
         self.assertIn("not a file", self.spec(level="prototype", files=["docs/nothing.md"])["error"])
         self.assertFalse(self.doc.exists())
         self.spec(level="prototype", files=["docs/outline.md"])
         self.fill({4: "Row 37 has broken chairs."})
         listed = self.root / "overlord/docs/specification-sources.md"
-        self.assertEqual([row[1] for row in spec.sources(self.root)], ["Theatre", "Seats", "Money / cash"])
+        self.assertEqual([row[1] for row in spec.sources(self.root)], ["Seats", "Money / cash", "Doors"])
         self.assertIn("3 parts of the user's own document", self.open())
-        listed.write_text(listed.read_text(encoding="utf-8").replace("Theatre |  |", "Theatre | 1 |").replace("Seats |  |", "Seats | 4 |")
+        listed.write_text(listed.read_text(encoding="utf-8").replace("Doors |  |", "Doors | docs/specification/doors.md |").replace("Seats |  |", "Seats | 4 |")
                           .replace("cash |  |", "cash | left out: no payment |"), encoding="utf-8")
         result = self.spec()
         self.assertEqual(result["open"], [])
-        self.assertEqual(sorted(result["not_found_again"]), ["12.50", "broken_seat"])
+        self.assertEqual(result["not_found_again"], {"Seats": ["Row 37 has `broken_seat` chairs near the pillar of the hall."]})
+        self.assertEqual(sorted(result["words"]), ["before", "note", "now"])
+        self.fill({4: "Row 37, near the pillar of the hall, has broken chairs (`broken_seat`)."})
+        self.assertNotIn("not_found_again", self.spec())
         self.spec(level="prototype", files=["docs/outline.md"])  # a second time changes nothing
         self.assertEqual(len(spec.sources(self.root)), 3)
         self.assertEqual(own.read_bytes(), before)
@@ -168,7 +229,9 @@ class Intake(Documents):
 
     def test_from_the_first_word_to_the_approval(self):
         self.brief()
-        self.fill(level="standard")
+        self.spec(level="standard")
+        self.assertIn("First write what is open", self.spec(outcome="passed", markdown="Read.")["error"])
+        self.fill()
         result = self.spec()
         self.assertEqual(result["step"], "1.3")
         self.assertIn("fresh eyes", result["open"][0])
@@ -189,6 +252,33 @@ class Intake(Documents):
         self.assertIn("- FR-2", scope.partition("## Deferred")[2])
         work.work("propose_stack", path=self.info, stack_needs=["web_ui"])
         self.assertIn("part 2", work.work("resume", path=self.info)["next_action"])
+
+    def test_the_words_of_the_user_are_a_source(self):
+        self.brief(requirements=["Visitors can book"], source_brief="Visitors can book. Row 37 stays free for the fire brigade.")
+        self.fill()
+        self.assertIn("overlord/docs/brief.md", self.open())
+        listed = self.root / "overlord/docs/specification-sources.md"
+        listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 3 |"), encoding="utf-8")
+        self.assertIn("Row 37", str(self.spec()["not_found_again"]))
+
+    def test_a_draft_from_before_is_taken_over(self):
+        self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
+        self.brief(requirements=["Visitors can book", "Visitors can cancel"], constraints=["Works on phones"])
+        intake.advance("x", self.info, "1.5", in_scope=["FR-1", "NFR-1"])
+        self.assertIn("Choose its level", self.spec()["error"])
+        self.assertEqual(self.spec(level="prototype")["step"], "1.3")
+        found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
+        self.assertEqual(([(i, r.text) for i, r in found.items()], later),
+                         ([("FR-1", "Visitors can book"), ("FR-2", "Visitors can cancel"), ("NFR-1", "Works on phones")], ["FR-2"]))
+
+    def test_an_id_of_a_finished_release_keeps_its_meaning(self):
+        folder = self.root / "overlord/docs/releases/v0.1"
+        folder.mkdir(parents=True)
+        (folder / "scope-and-acceptance.md").write_text("## In Scope\n\n- FR-1: Book a seat\n\n## Deferred\n", encoding="utf-8")
+        self.brief()
+        self.fill(level="prototype")
+        self.spec()
+        self.assertIn("earlier release", self.approve()["error"])
 
     def test_a_prototype_needs_no_second_reader(self):
         self.brief()
@@ -213,11 +303,20 @@ class Intake(Documents):
         self.fill(level="prototype")
         self.spec()
         self.approve()
-        text = spec.finish(self.doc.read_text(encoding="utf-8"), ["FR-1", "NFR-1"], "v0.1")
-        self.assertEqual(list(spec.in_scope(text)), [])
-        self.assertTrue(spec.requirements(text)[0]["FR-1"].check.endswith("reads that it is gone."))
-        self.assertEqual(spec.finish(text, ["FR-1", "NFR-1"], "v0.1"), text)
-        text = spec.add(text.replace("- FR-2, since the first show sells few seats", "None."), ["Visitors can cancel"])
+        filled = self.doc.read_text(encoding="utf-8").replace("\n## 6.", "\n- **FR-1**: the visitor gets a code\n\n## 6.")
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.1.0.0\n\n### [x] M1 Seats | depends: none | gate: x | signoff: 2026-12-01\n", encoding="utf-8")
+        set_cursor(self.info, "5.3", "", "", status="Complete")
+        result = work.work("next_release", path=self.info)
+        self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
+        text = self.doc.read_text(encoding="utf-8")
+        self.assertEqual(list(spec.requirements(text)[0]), ["FR-2"])
+        before = spec.finished(self.root)
+        self.assertEqual({i: r.done for i, r in before.items()}, {"FR-1": "v0.1", "NFR-1": "v0.1"})
+        self.assertTrue(before["FR-1"].check.endswith("reads that it is gone."))
+        self.assertIn("- **FR-1**: the visitor gets a code", spec.finish(filled, ["FR-1"], "v1")[0])  # only section 3 gives its rows away
+        self.doc.write_text(text.replace("- FR-2, since the first show sells few seats", "None."), encoding="utf-8")
+        intake.advance("", self.info, "1.3", ["Visitors can cancel"])
+        text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.in_scope(text)), ["FR-2", "FR-3"])
         self.doc.write_text(text.replace("print the list", "print a list").replace("- Check:\n", "- Check: A code of today is refused tomorrow.\n"), encoding="utf-8")
         for update in intake._approved_specification(self.info):
@@ -255,8 +354,14 @@ class Design(Documents):
         self.assertIn("No module covers FR-1, NFR-1", approve()["error"])
         self.modules(" | covers: FR-1, NFR-1, FR-7")
         self.assertIn("does not have FR-7 in M1", approve()["error"])
-        self.modules(" | covers: FR-1, NFR-1")
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
+            "### 3.2", "- **FR-3**: Visitors can cancel.\n  - Check: The seat is free again.\n\n### 3.2"), encoding="utf-8")
+        self.modules(" | covers: FR-1, NFR-1, FR-3")
         self.assertEqual(approve()["step"], "2.7")
+        self.assertIn("- FR-3: Visitors can cancel.", (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8"))  # the copy follows
+        self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
+        self.spec(level="technical")
+        self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
         set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
         self.assertEqual(work.work("resume", path=self.info)["requirements"][0],
                          "FR-1: A visitor can book a seat that is free. Check: With one seat left, two visitors book at once. One gets it, the other reads that it is gone.")
@@ -273,9 +378,16 @@ class Design(Documents):
         sections[2].body = ("### Roles\n\n| Role | Dark | Light | Used for |\n|---|---|---|---|\n| Canvas | #12101D | #F5F3FB | Window |\n| Text | #FFFFFF | #8A8A8A | Words |\n\n"
                             "### Readable pairs\n\n| Text | Background | Least |\n|---|---|---|\n| Text | Canvas | 4.5 |")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
+        good = guide.read_text(encoding="utf-8")
+        guide.write_text(good.replace("#8A8A8A", "dark"), encoding="utf-8")
+        self.assertIn("Text has no color like #12AB34 in the column Light", self.save(visual)["error"])
+        guide.write_text(good, encoding="utf-8")
         self.assertIn("Text on Canvas (Light) has a contrast of 3.14, and needs 4.5", self.save(visual)["error"])
         guide.write_text(guide.read_text(encoding="utf-8").replace("#8A8A8A", "#12101D"), encoding="utf-8")
         self.assertIn("style-guide.png", self.save(visual)["error"])
+        (self.root / "assets").mkdir()
+        (self.root / "assets" / "my logo.svg").write_text("<svg/>", encoding="utf-8")
+        sections[1].body = "![Logo](<../assets/my logo.svg>)"
         sections[12].body = "![Palette and main screen](style-guide.png)"
         sections[2].body = sections[2].body.replace("#8A8A8A", "#12101D")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")

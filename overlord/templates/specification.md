@@ -2,6 +2,8 @@
 
 Level: <level>
 
+<!-- overlord:standard-document -->
+
 <!-- Every project has the same numbers. A section that this level does not need is left out, and its number stays free.
 The notes in these marks say what belongs there. They disappear once the section is written. -->
 
@@ -17,7 +19,7 @@ The notes in these marks say what belongs there. They disappear once the section
 
 ## 3. Requirements
 <!-- level: prototype; part: what -->
-<!-- prototype: One sentence each, about what can be observed from outside. Never how it is built. "Check" names an input or a situation and the result that has to follow, so that two people would come to the same verdict. Quality requirements need a number, and where and how it is measured. -->
+<!-- prototype: One sentence each, about what can be observed from outside. Never how it is built. A rule that stands in section 5 or a chapter is linked, not repeated. "Check" names an input or a situation and the result that has to follow, so that two people would come to the same verdict. Quality requirements need a number, and where and how it is measured. -->
 <!-- standard: Also what happens with wrong input, with nothing there yet, at the limits and after an interruption. -->
 <!-- technical: Must, should and may, used strictly. Every limit, default and order is stated. -->
 
@@ -35,9 +37,9 @@ None.
 <!-- standard: Versions of systems and devices that are supported and tested. Laws, licences and other systems that it has to fit. -->
 <!-- technical: Reference machine and lowest machine. What is promised to old files and callers. -->
 
-## 5. Main flows
+## 5. Main flows and rules
 <!-- level: standard; part: what -->
-<!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. -->
+<!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. -->
 <!-- technical: A table of every state against every event for whatever has a life of its own, such as an order, a download or a connection. No empty cell. -->
 
 ## 6. System overview
@@ -68,7 +70,7 @@ None.
 ## 11. Decisions
 <!-- level: prototype; part: how -->
 <!-- prototype: Only what would be costly to change later, at least the choice of technology: what was chosen, why, the best option that was rejected and why. -->
-<!-- standard: One short entry each, "### D-1 <title>", with: Problem. Choice. Rejected, and why. Cost. Look at it again when. -->
+<!-- standard: One short entry each, "### D-1 <title>", with: Problem. Choice. Rejected, and why. Cost. Look at it again when. Sources and further reading below. -->
 
 ## 12. Exact contracts
 <!-- level: technical; part: how -->
