@@ -181,6 +181,119 @@ class Codemap(V04):
         self.assertNotIn("<script>alert", (self.map / "index.html").read_text(encoding="utf-8"))
 
 
+TYPES = {
+    "Cargo.toml": '[workspace]\nmembers = ["base", "shop"]\n',
+    "base/Cargo.toml": '[package]\nname = "base"\n',
+    "base/src/lib.rs": "pub trait Module { fn start(&self); fn stop(&self) {} }\n",
+    "shop/Cargo.toml": '[package]\nname = "shop"\n[dependencies]\nbase = { path = "../base" }\n',
+    "shop/src/lib.rs": "mod goods;\nmod store;\npub use goods::Good;\n",
+    "shop/src/goods.rs": """
+/// What can be traded.
+/// More.
+#[derive(Clone, Debug)]
+pub struct Good {
+    /// In grams.
+    pub weight: u32,
+    #[serde(default = "x")]
+    pub(crate) kind: Kind,
+    names: std::collections::HashMap<String, Vec<u8>>,
+}
+impl Good {
+    pub fn new() -> Self { let a = '{'; Good::other() }
+    pub(crate) async fn weigh(&self) -> u32 { 1 }
+    fn hidden(&self) {}
+}
+pub enum Kind { Food { days: u32, of: Grade }, Tool(Grade), None }
+pub struct Grade(pub u8);
+pub struct Alone;
+""",
+    "shop/src/store.rs": """
+use crate::Good;
+use crate::goods::Grade;
+use base::Module;
+use other::Kind;
+pub struct Store<T: Clone> where T: Send {
+    goods: Vec<Good>,
+    best: Option<Box<Good>>,
+    grade: std::sync::Arc<Grade>,
+    foreign: Kind,
+    also: other::Good,
+    run: fn(u8, Good) -> Vec<Grade>,
+    next: Option<Box<Store<T>>>,
+}
+pub trait Shelf { fn put(&mut self, good: Good); }
+impl<T: Clone> Shelf for Store<T> {
+    fn put(&mut self, good: Good) {}
+}
+impl<T> Module for Store<T> { fn start(&self) {} }
+impl<T> std::fmt::Display for Store<T> {}
+#[cfg(test)]
+mod tests { struct Hidden; }
+""",
+}
+
+
+class Types(V04):
+    def setUp(self):
+        super().setUp()
+        for name, text in TYPES.items():
+            self.write(name, text)
+
+    def types(self):
+        return {t.name: t for c in codemap.scan(self.root) if c.name == "shop" for t in c.types}
+
+    def test_kinds_members_and_descriptions(self):
+        found = self.types()
+        self.assertEqual({n: t.kind for n, t in found.items()}, {
+            "Good": "struct", "Kind": "enum", "Grade": "struct", "Alone": "struct", "Store": "struct", "Shelf": "trait"})
+        good = found["Good"]
+        self.assertEqual((good.file, good.public, good.about), ("goods.rs", True, "What can be traded. More."))
+        self.assertEqual(good.fields, [("weight", "u32"), ("kind", "Kind"), ("names", "String to u8[]")])
+        self.assertEqual(good.functions, ["new", "weigh"])
+        self.assertEqual(found["Kind"].fields, [("Food", ""), ("Tool", ""), ("None", "")])
+        self.assertEqual(found["Grade"].fields, [("0", "u8")])
+        self.assertEqual(found["Shelf"].functions, ["put"])
+        self.assertEqual(dict(found["Store"].fields)["best"], "Good?")
+
+    def test_links(self):
+        found = self.types()
+        self.assertEqual(found["Good"].holds, {"Kind": ""})
+        self.assertEqual(found["Kind"].holds, {"Grade": ""})
+        # Kind and other::Good come from another crate, and a type does not link to itself.
+        self.assertEqual(found["Store"].holds, {"Good": "many", "Grade": ""})
+        self.assertEqual(found["Store"].implements, ["Shelf"])
+        self.assertEqual(found["Store"].outside, ["Module (base)"])
+
+    def test_page_shows_a_class_diagram(self):
+        self.assertNotIn("error", work.work("map", path=self.info))
+        page = (self.docs / "map" / "shop.md").read_text(encoding="utf-8")
+        self.assertIn("## Main types", page)
+        self.assertNotIn("flowchart", page)
+        body = re.search(r"```mermaid\nclassDiagram\n(.*?)```", page, re.S)[1]
+        for line in ('Store *-- "many" Good : holds', "Kind *-- Grade : one of", "Store ..|> Shelf : implements",
+                     "<<enumeration>>", "<<trait>>", "weight: u32", "new()"):
+            self.assertIn(line, body)
+        self.assertNotIn("Alone", body)
+        for line in map(str.strip, body.strip().split("\n")):  # only forms that Mermaid documents
+            self.assertRegex(line, r'^(class \w+( \{)?|\}|<<\w+>>|\w+(: [^{}<>~()]+)?|\w+\(\)|and \d+ more'
+                                   r'|\w+ (\*--|\.\.\|>)( "[a-z]+")? \w+ : (holds|one of|implements))$')
+
+    def test_a_large_crate_shows_its_main_types_only(self):
+        many = "".join(f"pub struct T{n} {{ next: T{n + 1}, hub: Hub }}\n" for n in range(40))
+        self.write("shop/src/goods.rs", TYPES["shop/src/goods.rs"] + many + "pub struct T40;\npub struct Hub;\n")
+        page = codemap._page(next(c for c in codemap.scan(self.root) if c.name == "shop"))
+        self.assertLessEqual(len(re.findall(r"^ +class \w+", page, re.M)), codemap.MAIN_TYPES)
+        self.assertRegex(page, r"The \d+ most connected of 48 types")
+
+    def test_browser_data_has_every_type_and_is_split_into_lines(self):
+        work.work("map", path=self.info)
+        view = (self.docs / "map" / "index.html").read_text(encoding="utf-8")
+        import json
+        data = json.loads(re.search(r"^const data = (.*?)^const parts", view, re.M | re.S)[1])
+        self.assertEqual(len(data["components"]["shop"]["types"]), 6)
+        self.assertLess(max(map(len, view.splitlines())), 1500)
+
+
 class Drawing(unittest.TestCase):
     def test_implied_arrows_are_left_out(self):
         edges = {("a", "b"), ("b", "c"), ("a", "c"), ("c", "d"), ("a", "d")}

@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Begin your first visible reply with “Hello, I am Overlord v0.4.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Begin your first visible reply with “Hello, I am Overlord v0.5.0, and I will be assisting you today.” Greet once per chat. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -47,7 +47,7 @@ A task with `report:` is an evaluation. Run the comparison, write the report, ru
 
 Work from the `roadmap_slice` in resume results (`overlord_work roadmap` returns it too): the current module in full and one line per other module. Open roadmap.md only to edit it.
 
-Find code through the map, not by printing or searching source: the overview in [graph.md](tooling/graph.md), then `docs/map/<component>.md`, then only the files it names. The page says what each file does, its items, what it uses and its tests. Search the source when the page does not answer the question. Never read `docs/map/index.html`; it is for the user. Setup and every gate rebuild the pages. When a gate returns `map` with `undescribed` files, give each a one-line description at its top.
+Find code through the map, not by printing or searching source: the overview in [graph.md](tooling/graph.md), then `docs/map/<component>.md`, then only the files it names. The page says what each file does, its items, what it uses, its tests, and how the main types hold each other. Search the source when the page does not answer the question. Never read `docs/map/index.html`; it is for the user. Setup and every gate rebuild the pages. When a gate returns `map` with `undescribed` files, give each a one-line description at its top.
 
 After a gate, commit with the returned `commit` message if the user wants commits. `uncommitted` lists gated tasks without a commit: say so and commit them before the next task.
 
