@@ -41,7 +41,7 @@ In a git repository, code that changed after the bug hunt is hunted once more be
 
 ### Push
 
-Push the module or open its pull request only when `resume` has reached 3.7: by then every line was hunted and reviewed. When the user wants it sooner, say what is still open and do as they say. What a reviewer or a tool on the server still finds there goes the same way: check it, add a task with a test, write the kind under `## Missed so far`, and have the fix hunted before the next push, also in a module that is signed off (`hunt --id=<module>`).
+Push the module or open its pull request into `dev` ([Branches](../../agent.md#branches)) only when `resume` has reached 3.7: by then every line was hunted and reviewed. When the user wants it sooner, say what is still open and do as they say. What a reviewer or a tool on the server still finds there goes the same way: check it, add a task with a test, write the kind under `## Missed so far`, and have the fix hunted before the next push, also in a module that is signed off (`hunt --id=<module>`).
 
 ## Outputs
 

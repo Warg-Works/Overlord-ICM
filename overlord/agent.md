@@ -66,6 +66,18 @@ After a gate, commit with the returned `commit` message if the user wants commit
 
 When the user said to go on without them, sign a module off with `signoff:true, approved:true, delegated:true`. Never use `delegated` on your own judgment. `review_pending` lists those modules: when the user is back, show them first. Their “approve module <id>” clears one with an ordinary signoff.
 
+## Branches
+
+In a git repository, `main` is always stable and `dev` collects finished work. The version says what goes where:
+
+- **Feature** (Z): commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
+- **Module** (Y): when it is signed off, its branch goes into `dev` with one pull request. The next module starts from `dev` after that merge.
+- **Milestone** (X): when its last module is in `dev` and the whole suite passes there, `dev` goes into `main` with one pull request. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
+
+Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Without a `dev`, make it from `main`. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
+
+A gate with signoff returns `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way. When the user works differently, write that into the session notes and follow it.
+
 ## Finalization and Handoff
 
 Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion. Work has names (Milestone A, M27, M27.9), and the version release.milestone.module.feature counts what is finished: `gate` changes it, nobody else. The release stays 0 until Milestone Omega is done ([5.3](5_handoff_and_deployment/3_hand_over/skills.md)).

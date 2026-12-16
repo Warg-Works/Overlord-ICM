@@ -37,39 +37,39 @@ def _open_files(root, env=None):
     return [n for n in names if _is_code(n)]
 
 
+def content_hash(path):
+    """SHA-256 of a file. Text hashes with CRLF read as LF, so one commit hashes alike on every platform."""
+    data = Path(path).read_bytes()
+    if b"\0" not in data[:8192]:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def _content(root, name):
-    """What git would call the file as it is now. Writes nothing."""
     path = Path(root) / name
-    if not os.path.lexists(path):
-        return ""
-    found = git(path, "rev-parse", "HEAD") if path.is_dir() else git(root, "hash-object", "--", name)
-    if found:
-        return found.strip()
     try:
-        about = path.lstat()
+        if path.is_symlink():
+            return os.readlink(path)
+        if path.is_dir():  # a repository inside this one
+            return (git(path, "rev-parse", "HEAD") or "").strip()
+        return content_hash(path)
+    except FileNotFoundError:
+        return ""
     except OSError:
         return "unreadable"
-    return f"unreadable {about.st_size} {about.st_mtime_ns}"
 
 
 def code_state(root):
     """A short name for the project's code as it is now, with changes nobody committed yet. "" where git does not know the project.
 
-    It only reads, so it also works where .git cannot be written.
+    It reads the files itself, so it needs no access to write, and the settings of git for line ends change nothing.
     """
-    if git(root, "rev-parse", "--git-dir") is None:
-        return ""
     try:
-        files = {}
-        for line in _listed(root, "ls-files", "--stage"):
-            about, _, name = line.partition("\t")
-            if _is_code(name):
-                files[name] = about.split()[1]
-        files.update({name: _content(root, name) for name in _open_files(root)})
+        names = {n for n in _listed(root, "ls-files", "--cached", "--others", "--exclude-standard") if _is_code(n)}
+        files = [f"{name}\0{value}" for name in sorted(names) if (value := _content(root, name))]
     except (OSError, subprocess.TimeoutExpired):
-        return "unknown"  # differs from every other state, so nothing passes as unchanged
-    lines = [f"{name}\0{value}" for name, value in sorted(files.items()) if value]
-    return hashlib.sha256("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()[:12] if lines else ""
+        return ""
+    return hashlib.sha256("\n".join(files).encode("utf-8", "surrogateescape")).hexdigest()[:12] if files else ""
 
 
 def source_tree(root):

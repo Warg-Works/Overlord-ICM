@@ -226,6 +226,25 @@ class BeforePushing(Fixing):
         for old, new in zip(before, (code_state(self.root), source_tree(self.root))):
             self.assertNotIn(new, (old, ""))
 
+    def test_line_ends_and_settings_of_git_change_nothing(self):
+        self.repository()
+        (self.root / "w.py").write_bytes(b"a\r\nb\r\n")
+        states = set()
+        for setting in ("false", "true", "input"):
+            self.git("config", "core.autocrlf", setting)
+            states.add(code_state(self.root))
+            self.git("add", "-A")
+            states.add(code_state(self.root))
+        (self.root / "w.py").write_bytes(b"a\nb\n")
+        self.assertEqual({*states, code_state(self.root)}, {code_state(self.root)})
+
+    def test_a_folder_that_its_repository_ignores_does_not_loop(self):
+        self.write(".gitignore", "*\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.gated()
+        self.assertEqual(self.review("passed")["step"], "3.7")
+        self.assertRegex(self.roadmap(), r"hunted: \d{4}-\d\d-\d\d( \||\n)")
+
     def test_the_state_is_only_read(self):
         self.repository()
         inside = lambda: sorted((str(f), f.stat().st_mtime_ns) for f in (self.root / ".git").rglob("*") if f.is_file())
@@ -250,6 +269,38 @@ class BeforePushing(Fixing):
         self.write("overlord/docs/session-notes.md", "x\n")
         self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
         self.assertNotIn("A  ", staged + self.asked("status", "--porcelain"))  # the index is as it was
+
+
+class Branches(Fixing):
+    def on(self, name):
+        self.git("switch", "-q", "-C", name)
+        return work.work("resume", path=self.info).get("branch", "")
+
+    def test_each_module_has_its_own(self):
+        self.repository()
+        for wrong in ("main", "dev", "m27-old", "m10-x"):
+            with self.subTest(wrong):
+                self.assertIn("git switch -c m1-core", self.on(wrong))
+        for right in ("m1-core", "M1", "m1-anything", "my-branch", "milestone-work"):
+            with self.subTest(right):
+                self.assertEqual(self.on(right), "")
+
+    def test_finished_work_goes_into_dev_and_milestones_into_main(self):
+        self.write("overlord/docs/roadmap.md", self.roadmap().replace("### [ ] M1", "## Milestone A Start\n\n### [ ] M1")
+                   .replace("## Backlog", "### [ ] M2 More | depends: M1\n- [ ] M2.1 F Sum\n  - [ ] M2.1.1 T Sum | test: check_x.py\n## Backlog"))
+        self.repository()
+        self.on("m1-core")
+        self.gated()
+        self.review("passed")
+        r = self.gate("M1", signoff=True, approved=True)
+        self.assertEqual((r["version"], r["merge"]), ("0.0.1.0", "Ask the user, then open a pull request for m1-core into dev."))
+        self.assertIn("into dev, and after that merge for dev into main", work._merges(self.root, "0.1.0.0")["merge"])
+
+    def test_without_git_nothing_is_said(self):
+        self.gated()
+        self.review("passed")
+        self.assertNotIn("merge", self.gate("M1", signoff=True, approved=True))
+        self.assertNotIn("branch", work.work("resume", path=self.info))
 
 
 class Documentation(Loop):

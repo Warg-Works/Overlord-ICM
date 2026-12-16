@@ -30,7 +30,7 @@ import assignments
 import codemap
 import notify
 import planted
-from project_files import WORKFLOW_ROOTS, code_state as _code_state, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
@@ -532,14 +532,7 @@ def _record(text, note):
 
 
 def _hash_files(root, files):
-    """SHA-256 per file. Text hashes with CRLF read as LF, so one commit hashes alike on every platform."""
-    hashes = {}
-    for relative in files:
-        data = (root / relative).read_bytes()
-        if b"\0" not in data[:8192]:
-            data = data.replace(b"\r\n", b"\n")
-        hashes[relative] = hashlib.sha256(data).hexdigest()
-    return hashes
+    return {relative: _content_hash(root / relative) for relative in files}
 
 
 def _changed(path, check):
@@ -1069,6 +1062,30 @@ def _show_status(path, text, running=None):
         return None
 
 
+def _branch(root, rm, item):
+    """What to do when the current branch is not the one for this module, or ""."""
+    now = (_git(root, "branch", "--show-current") or "").strip()
+    module = rm.module_of(item) if item in rm.items else ""
+    if not now or not module or "signoff" in rm.items[module].fields:
+        return ""
+    other = re.match(r"m(\d+)(?!\d)", now, re.I)
+    if now not in ("main", "master", "dev") and (not other or f"M{other[1]}" == module):
+        return ""
+    words = re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
+    return f"{module} gets its own branch, made from an up-to-date dev: git switch -c {'-'.join([module.lower(), *words])}. You are on {now}. See Branches in overlord/agent.md."
+
+
+def _merges(root, version):
+    """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
+    now = (_git(root, "branch", "--show-current") or "").strip()
+    if not now:
+        return {}
+    steps = [] if now in ("main", "master", "dev") else [f"{now} into dev"]
+    if version.endswith(".0.0"):
+        steps.append("dev into main, as the milestone is complete")
+    return {"merge": "Ask the user, then open a pull request for " + ", and after that merge for ".join(steps) + "."} if steps else {}
+
+
 def _news(path, text, saved, rm, item, *, signoff=False):
     """What the user should hear about after this command, or "". Said once, when it becomes true."""
     title = lambda i: re.sub(r"^(?:M\d+|[FTE]) +", "", rm.items[i].title)  # noqa: E731
@@ -1264,7 +1281,9 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         raise ValueError("Pass what the reviewer found with --markdown-file.")
     if hunting:
         root = path.parent.parent.parent
-        seen = f"{_code_state(root)} {_source_tree(root)[:12]}".strip()
+        seen = _code_state(root)
+        if seen:
+            seen = f"{seen} {_source_tree(root)[:12]}".strip()
         roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen)
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
@@ -1445,7 +1464,10 @@ def _work(
             saved["restored"] = restored  # a run with planted bugs was killed
         if action == "resume":
             try:
-                saved.update(_review_pending(_roadmap(path)[1]))
+                rm = _roadmap(path)[1]
+                saved.update(_review_pending(rm))
+                if (saved["step"] or "").startswith("3.") and (advice := _branch(path.parent.parent.parent, rm, saved.get("item"))):
+                    saved["branch"] = advice
             except (OSError, ValueError):
                 pass  # no roadmap yet, or a broken one that the step itself reports
             return saved
@@ -1806,7 +1828,7 @@ def _work(
             notes = _commit_notes(path, rm, item)
             if rm.items[item].kind == "module" and not (signoff or reopen) and _shows_something(path, text) and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
-            result.update(version=rm.version, **({"tag": f"v{rm.version}"} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
+            result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm.version)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 covered = green.get("inputs") or list(green["files"])
