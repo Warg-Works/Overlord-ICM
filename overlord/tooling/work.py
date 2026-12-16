@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from intake import (
 from intake import STEPS as INTAKE_STEPS
 import assignments
 import codemap
+from project_files import WORKFLOW_ROOTS, git as _git, project_files as _project_files
 import roadmap
 from roadmap import Roadmap, RoadmapError
 from ui_plan import PLAN, REVIEW_LINK, REVIEW_STAMP, review_digest, visual_interface
@@ -50,9 +52,6 @@ RELEASE_DOCS = {
     "handoff.md": "# Handoff\n",
     "design-record.md": "# Design Record\n",
 }
-# Never part of a check or deliverable, and what a walk skips where git cannot say what belongs to the project.
-WORKFLOW_ROOTS = {"overlord", ".git", ".opencode", ".agents", ".claude"}
-BUILD_FOLDERS = {"target", "node_modules", "__pycache__", "dist", "build"}
 CHECK_EXCERPT_LENGTH = 1800
 STACK_PREFIX = "**Proposed stack:** "
 DESIGN_REVIEW = "Review overlord/docs/design-record.md. Request changes or reply 'approve design'."
@@ -437,28 +436,6 @@ def _pending(text, path, *, include_context=False):
     return assignments.attach(result, path)
 
 
-def _git(root, *args):
-    """What a read-only git command prints, or None when it fails or git is missing."""
-    try:
-        done = subprocess.run(["git", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
-
-
-def _project_files(root):
-    """Every file of the project: what git tracks or would track, or a walk without build and hidden folders."""
-    listed = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    if listed:
-        names = [n for n in listed.split("\0") if n and "__pycache__" not in n and (root / n).is_file()]
-    else:
-        names = []
-        for folder, folders, files in os.walk(root):
-            folders[:] = [f for f in folders if not f.startswith(".") and f not in BUILD_FOLDERS]
-            names += [(Path(folder) / f).relative_to(root).as_posix() for f in files]
-    return sorted(n for n in set(names) if n.partition("/")[0] not in WORKFLOW_ROOTS)
-
-
 def _pattern(value):
     """A path pattern as a regular expression: `*` and `?` stay in one folder, `**` crosses folders."""
     parts = re.split(r"(\*\*/|\*\*|\*|\?|\[[^]]+\])", value)
@@ -541,8 +518,19 @@ def _platform():
     return sys.platform
 
 
-def _executable(command, *, windows=os.name == "nt", which=shutil.which):
-    """On Windows a bare python3 can resolve to the Store stub: run this interpreter instead."""
+def _executable(command, directory=None, *, windows=os.name == "nt", which=shutil.which):
+    """On Windows a bare python3 can resolve to the Store stub: run this interpreter instead.
+
+    Windows starts npm, mvn and gradle only by the full name of their .cmd or .bat file.
+    """
+    if windows and directory and Path(command[0]).name in {"mvnw", "gradlew"}:
+        for suffix in (".cmd", ".bat"):
+            if (wrapper := (directory / command[0]).with_suffix(suffix)).is_file():
+                return [str(wrapper), *command[1:]]
+    if windows and not re.search(r"[/\\]|\.\w+$", command[0]):
+        found = which(command[0])
+        if found and str(found).lower().endswith((".cmd", ".bat")):
+            return [str(found), *command[1:]]
     if windows and re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", command[0], re.I):
         found = which(command[0])
         if not found or "windowsapps" in str(found).lower():
@@ -608,10 +596,68 @@ def _pytest_targets(args, root, directory, tracked):
     return True
 
 
+def _build_target(runner, args, root, directory, tracked):
+    """Whether a Java, C or C++ build tool really builds and runs tests here. None for other commands."""
+    has = lambda *names: any(_manifest(name, root, directory, tracked) for name in names)  # noqa: E731
+    if runner in {"mvn", "mvnw"}:
+        if {"test", "verify", "integration-test"} & set(args) and not re.search(r"skipTests|maven\.test\.skip", " ".join(args)) and has("pom.xml"):
+            return True
+        raise ValueError("Run mvn test or mvn verify without skipping tests, and include pom.xml in files.")
+    if runner in {"gradle", "gradlew"}:
+        if (any(re.search(r"(?:^|:)(?:check|\w*[tT]est)$", a) for a in args) and not {"-x", "-m", "--dry-run", "--exclude-task"} & set(args)
+                and has("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")):
+            return True
+        raise ValueError("Run gradle test or gradle check without leaving tasks out, and include the build.gradle or settings.gradle in files.")
+    if runner == "cmake" and "--workflow" in args:
+        presets = (directory / "CMakePresets.json").resolve()
+        name = next((a.partition("=")[2] or args[n + 1] for n, a in enumerate(args)
+                     if a.startswith("--preset=") or a == "--preset" and n + 1 < len(args)), "")
+        if presets in tracked:
+            flows = json.loads(presets.read_text(encoding="utf-8")).get("workflowPresets", [])
+            steps = [s.get("type") for f in flows if f.get("name") == name for s in f.get("steps", [])]
+            if "build" in steps and "test" in steps:
+                return True
+        raise ValueError("Run cmake --workflow --preset <name> for a workflow with build and test steps, and include CMakePresets.json in files.")
+    if runner in {"cmake", "ctest"}:
+        raise ValueError("ctest passes on an old build and when it finds no tests. Run cmake --workflow --preset <name> with build and "
+                         "test steps, or a script in files that builds and then runs ctest --no-tests=error.")
+    if runner == "make":
+        makefile = next((f for n in ("GNUmakefile", "makefile", "Makefile") if (f := (directory / n).resolve()) in tracked), None)
+        if (len(args) == 1 and args[0] in {"test", "check"} and makefile
+                and re.search(rf"^{args[0]}\s*:", makefile.read_text(encoding="utf-8", errors="replace"), re.M)):
+            return True
+        raise ValueError("Run make test or make check, a target of the Makefile, and include the Makefile in files.")
+    return None
+
+
+def _ran_no_test(command, directory, started, output):
+    """Why a passing Java, C or C++ run proves nothing: these tools succeed when there is no test at all."""
+    tool = re.sub(r"\.(?:cmd|bat|exe)$", "", Path(command[0]).name, flags=re.I)
+    if tool in {"cmake", "ctest"}:
+        return "No tests were found. Add them with add_test and enable_testing." if "No tests were found" in output else ""
+    reports = {"mvn": ("surefire-reports", "failsafe-reports"), "gradle": ("test-results",)}.get(tool.replace("mvnw", "mvn").replace("gradlew", "gradle"))
+    if not reports:
+        return ""
+    for folder, folders, names in os.walk(directory):
+        folders[:] = [f for f in folders if not f.startswith(".") and f != "node_modules"]
+        if not set(reports) & set(Path(folder).relative_to(directory).parts):
+            continue
+        for name in names:
+            report = Path(folder) / name
+            # Maven leaves old reports behind. Gradle removes them, and keeps those of a run that is up to date.
+            if name.endswith(".xml") and (tool.startswith("gradle") or report.stat().st_mtime >= started - 1) and b"<testcase" in report.read_bytes():
+                return ""
+    return f"{tool} succeeded without running a test."
+
+
 def _check_target(command, root, directory, files):
     executable, *args = command
     runner = Path(executable).name
     tracked = {(root / file).resolve() for file in files}
+    tool = re.sub(r"\.(?:cmd|bat|exe)$", "", runner, flags=re.I)
+
+    if _build_target(tool, args, root, directory, tracked):
+        return
 
     if ("/" in executable or "\\" in executable) and (directory / executable).resolve() in tracked:
         return
@@ -682,9 +728,10 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     exit_code = None
     detail = error = ""
     with _announce(path, shlex.join(command), item), tempfile.TemporaryFile() as output:
+        started = time.time()
         try:
             process = subprocess.run(
-                _executable(command), cwd=directory, timeout=timeout_seconds,
+                _executable(command, directory), cwd=directory, timeout=timeout_seconds,
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             )
             exit_code = process.returncode
@@ -703,6 +750,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         tail = captured.decode("utf-8", errors="replace").strip()
     if before != _hash_files(root, files):
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
+    if exit_code == 0 and not detail and (detail := _ran_no_test(command, directory, started, tail)):
+        error = "no-tests"
     passed = exit_code == 0 and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in output_text if char in "\n\t" or char.isprintable())
@@ -864,7 +913,7 @@ def _refresh_map(path, text):
     if not codemap.supported(path.parent.parent.parent):
         return {}
     try:
-        made = codemap.update(path, _project_fields(text)["name"])
+        made = codemap.update(path, _project_fields(text)["name"], nearby=True)
     except Exception as error:  # noqa: BLE001
         return {"map": {"error": f"{error} Fix it, then run work.py map."}}
     return {"map": {key: made[key] for key in ("changed", "undescribed", "without_layer") if key in made}} if "changed" in made else {}

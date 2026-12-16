@@ -74,9 +74,9 @@ def setup_plan(root, model, refs):
     fields["run_document"] = {"type": "string", "pattern": r"^[a-zA-Z0-9_/-]{1,50}\.md$"}
     suffix = Path(entry[1]).suffix.lower() if entry else ""
     manifests = {".py": "requirements.txt", ".js": "package.json", ".mjs": "package.json", ".ts": "package.json",
-                 ".tsx": "package.json", ".rs": "Cargo.toml", ".go": "go.mod", ".rb": "Gemfile", ".php": "composer.json"}
+                 ".tsx": "package.json", ".rs": "Cargo.toml", ".go": "go.mod", ".java": "pom.xml", ".rb": "Gemfile", ".php": "composer.json"}
     if not manifest:
-        manifest = re.search(r"(?<![\w./-])((?:[\w-]+/)*(?:pyproject\.toml|requirements\.txt|package\.json|Cargo\.toml|go\.mod|composer\.json))\b", source)
+        manifest = re.search(r"(?<![\w./-])((?:[\w-]+/)*(?:pyproject\.toml|requirements\.txt|package\.json|Cargo\.toml|go\.mod|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|CMakeLists\.txt))\b", source)
     if manifest or suffix in manifests:
         path = manifest[1] if manifest else manifests[suffix]
         fields["manifest"] = {"type": "string", "enum": [path]}

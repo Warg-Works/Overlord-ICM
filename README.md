@@ -2,109 +2,144 @@
 
 ![Overlord banner](banner.png)
 
-## About
+Overlord is my take on a drop-in ICM (Interpretable Context Methodology) for software projects. Think of it as a choose-your-own-adventure workflow for a coding agent: it reads the instructions for the current step, records what was decided, and loads specialist guidance only when it needs it. See [the ICM paper](https://arxiv.org/html/2603.16021v2) for the methodology.
 
-Overlord is my take on a drop-in ICM (Interpretable Context Methodology) for software projects. Think of it as a choose-your-own-adventure workflow for a coding agent. One agent reads the instructions for the current step, records decisions, and loads specialist guidance when it needs it. See [the ICM paper](https://arxiv.org/html/2603.16021v2) for the methodology.
+What you get:
 
-## Getting Started
+- **A plan you approve, then tested work.** Nothing counts as done until a recorded check proves it.
+- **Work that survives a closed session.** Everything is saved in plain files. Say `resume` in a new session and it goes on from the saved step.
+- **A map of your code.** Pages, diagrams and a browser view made from the source, so the agent finds its way without reading everything, and so do you.
 
-Copy `overlord/` into your project root and have Python 3 available (`python3`, or `python` on Windows). Copy the matching entry point alongside it:
+## Getting started
 
-| Harness | Also copy | Start |
+You need Python 3.10 or newer (`python3`, or `python` on Windows). Component maps of Rust code need 3.11.
+
+1. Copy `overlord/` into the root of your project.
+2. Copy the entry point of the tool you use:
+
+| Tool | Also copy | Start |
 | --- | --- | --- |
-| OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project, or type `Start`. |
-| Claude Code | [`.claude/`](.claude/) | Run `claude --agent overlord` from the project root, then describe your project. |
-| Codex CLI or Codex desktop | [`.agents/`](.agents/) | Open the project and start a prompt with `$overlord` and your goal. |
+| Claude Code | [`.claude/`](.claude/) | Run `claude --agent overlord` in the project root and describe your project. |
+| OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
+| Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
-All three entry points use the [shared agent prompt](overlord/agent.md). OpenCode uses `overlord_intake` for requirements, `overlord_work` for design, roadmap gates and resume, and `overlord_checkpoint` to save testing, validation and handoff results. Claude Code and Codex call the Python helpers from the shell. Also copy [`.opencode/skills/`](.opencode/skills/) if you want their adapters to read the six specialist skill files on demand.
+Claude Code and Codex can also use the six specialist skills: copy [`.opencode/skills/`](.opencode/skills/) as well. All three follow the same [agent prompt](overlord/agent.md).
 
-**Upgrading from v0.3:** copy the new stage folders, `agent.md` and `tooling/*.py` plus `tooling/map_view.html` over the old ones. Keep `overlord/docs/`, `_config/`, `tooling/info.md` and `tooling/graph.md`. Then run `work.py map` in a Rust project, add a `## Layers` list to `graph.md` (see the [template](overlord/tooling/graph.md)), and run `work.py compact` once to shorten the old check logs. Do this between modules, and commit it by itself.
+## What you say
 
-**Upgrading from v0.2:** v0.3 is a drop-in replacement. Copy the new `overlord/` stage folders, `_config/` and `tooling/*.py` over the old ones and keep your `overlord/docs/`, `tooling/info.md`, `_config/assignments.md` and any principles you edited. Existing evidence stays valid. New Stage 3 checks are written to `overlord/docs/checks/`.
+Overlord stops where a decision is yours, and waits for one of these:
 
-**Upgrading from v0.1:** v0.1 projects mid-run are not migrated to the v0.2 stages and roadmap. For a new project, replace `overlord/` entirely with the current copy instead of merging the two.
+| Say | When |
+| --- | --- |
+| `approve requirements` | The drafted requirements are right. Edit the file or ask for changes first if they are not. |
+| `approve design` | The design, technology choices and roadmap are right. Building starts after this. |
+| `approve decision <id>` | You accept what a comparison recommends, such as a library. |
+| `approve module` | You tried the finished module and are happy with it. Anything else you say about it becomes new tasks. |
+| `resume` | You want to continue saved work. |
+| `next release` | A release is handed off and you want to start the next one. |
 
-Review the saved requirements draft and say `approve requirements`. When no stack is specified, review the applicable defaults in the saved design. Say `approve design` to confirm the design and stack before implementation. Say `approve module` after checking each module Overlord builds. Say `approve decision <id>` to accept the choice an evaluation task recommends. Say `Resume` to pick up saved work and continue an approved project from its saved step. Overlord retries a stalled step once per change in work or check status. At setup, `overlord_setup` lets local Ollama create the launch files and suggest a startup check. Use `overlord_check` (or `work.py check` from a terminal) to run project checks from their documented directory and record evidence for checkpoints.
+You can also tell it to go on without you. Modules it signs off in that time are marked `review: pending` and listed at every `resume` until you approve them with `approve module <id>`.
 
-OpenCode exposes `overlord_file` for its active Ollama model. From a shell, set `OVERLORD_OLLAMA_MODEL` to its exact active model tag to enable focused file generation. The optional [file writer](overlord/tooling/focus.py) sends the named references to Ollama on loopback. The [slice planner](overlord/tooling/focus_plan.py) saves resumable work under `overlord/docs/focus-plans/`. Run the project checks separately to verify its output.
-
-## Process
-
-For visual projects, Step 2.5 saves a UI/UX plan and rendered preview in `overlord/docs/`. OpenCode can capture a local HTML mockup with `overlord_ui_preview`. The same tool is available from the terminal as `python3 -B overlord/tooling/ui_preview.py path/to/mockup.html`. It uses installed Chromium. Review the rendered subject, actions, and layout before building. Validation checks them in the running app, along with the planned keyboard and recovery paths.
+## How it works
 
 1. [Intake](overlord/1_intake/skills.md): brief, requirements and confirmed scope.
-2. [Architecture and Planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, UI, the [roadmap](overlord/docs/roadmap.md), then project setup.
-3. [Development Loop](overlord/3_development_loop/skills.md): build the roadmap one module at a time.
-4. [Finalization](overlord/4_finalization/skills.md): full test suite, fixes, validation against scope.
-5. [Handoff and Deployment](overlord/5_handoff_and_deployment/skills.md): local handoff; external deployment needs explicit authorization.
+2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, user interface, [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a rendered preview to review first.
+3. [Development loop](overlord/3_development_loop/skills.md): the roadmap, one module at a time.
+4. [Finalization](overlord/4_finalization/skills.md): full test suite, fixes, and every accepted requirement checked against the running project.
+5. [Handoff and deployment](overlord/5_handoff_and_deployment/skills.md): a verified local handoff. Deploying anywhere else needs your explicit go-ahead.
 
-### Development loop
+### The development loop
 
-For each module in the roadmap: finalize its plan (3.1), write its features (3.2) and tasks (3.3), then build each task test-first (3.4): a failing check, then a passing one. Validate each feature (3.5) and the module with the full suite (3.6). At 3.7 you try the module. Feedback adds items and reopens it. `approve module` signs it off and starts the next. Only `work.py gate` ticks a roadmap box, and only with matching check evidence. `gate --verify` catches a hand-ticked box.
+A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole, and then you try the module.
 
-### Evaluation tasks
+Only `work.py gate` ticks a box in the roadmap, and only with a matching check on record. `work.py gate --verify` finds a box that was ticked by hand.
 
-Some work ends in a choice, not a passing test: which library, which storage format, which rendering path. Write it as a task with `report: <path>` instead of `test: <path>`. Overlord runs the comparison, writes the report (Candidates, Workload, Measurements, Decision, Revisit when) and records a passing check that includes the report. The gate ticks it only after you reply `approve decision <id>`.
+Some work ends in a choice, not in a passing test: which library, which file format. That is an evaluation task. Overlord runs the comparison, writes a report, and waits for your `approve decision <id>`.
 
-### Platforms
+### Version numbers
 
-Add `| platforms: win32, linux` to a module that must pass on more than one system. Its gate then needs a passing module check recorded on each. Commit `overlord/docs/` before switching machines. File hashes ignore CRLF and LF differences, so the same commit verifies on both.
+The ID of every roadmap item is also its version, `MASTER.MAJOR.MINOR.TASK`. `0.2.3.4` is module 2, feature 3, task 4.
 
-### Long checks
+| Part | Counts |
+| --- | --- |
+| MASTER | Releases. `0` until the first handoff, then one more with each. New modules start with the released number. |
+| MAJOR | Modules, in roadmap order |
+| MINOR | Features of the module |
+| TASK | Tasks of the feature |
 
-A check runs for 25 seconds by default and at most 300. For compiled projects and benchmarks, raise `default_timeout_seconds` and `max_timeout_seconds` in [`overlord/_config/checks.json`](overlord/_config/checks.json), up to 24 hours. A check that times out never counts as passing or as a failing first test.
+`0.0.0.0` means the project is set up. The current version is the last item that passed its gate.
 
 ### Releases
 
-A large project ships one milestone at a time. After a handoff, ask for the next release. `work.py next_release` moves the finished scope, design record, validation results and handoff notes to `overlord/docs/releases/v<MASTER>/` and reopens intake at requirements. The architecture graph, roadmap and check logs carry over. Requirement IDs continue, new modules are numbered with the released MASTER, and checks from the earlier release cannot back the new one.
+Large projects ship one milestone at a time. After a handoff, `next release` moves the finished scope, design, results and handoff notes to `overlord/docs/releases/v<MASTER>/` and starts again at the requirements. The roadmap, architecture graph and check logs carry over. Checks of the old release cannot prove the new one.
 
-### Component maps
+## Component maps
 
-In a project with a `Cargo.toml` in its root, `work.py map` reads the code and writes:
+Overlord writes these from the source, for Rust, Python, JavaScript, TypeScript (with JSX), Go, C, C++, Java and SQL. A project in several languages gets one map:
 
-- `overlord/docs/map/<component>.md`, one page per crate: what it does, what it uses and what uses it, each file with its purpose and items, and its tests. An agent reads one page instead of searching the source.
-- An overview in [`graph.md`](overlord/tooling/graph.md): the crates grouped by the layers you name there, without arrows that others already imply.
-- `overlord/docs/map/index.html`, which opens in any browser without a server. Choose a component to see its neighbours, or search for a file, type or function.
+| File | Shows |
+| --- | --- |
+| [`overlord/tooling/graph.md`](overlord/tooling/graph.md) | The overview: how data flows, and which components build on which, grouped in layers |
+| `overlord/docs/map/<component>.md` | One component: its purpose, files, tests and neighbours, and a class diagram of its main types or tables |
+| `overlord/docs/map/index.html` | All of it, to click through and search in a browser. Choose a component, then a file, to see its types, what they hold and what holds them |
 
-Setup and every gate rebuild them, so they cannot fall behind. Descriptions come from the first `//!` lines of each file. The data flow, layers and planned parts in `graph.md` stay handwritten. Needs Python 3.11. Other projects keep a handwritten graph.
+What counts as a component:
 
-### Files in a check
+- **Rust:** each crate.
+- **Other languages:** each folder with its own `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle` or CMake `project()`. Larger ones are split by folder, so `src/store` becomes `store`. A few loose scripts beside a project in another language are left out.
+- **Databases:** one for each schema. Migrations are applied in order, so the page shows the tables as they are now, with their columns and foreign keys. PostgreSQL, SQLite and MySQL work, also `CREATE TABLE` statements inside code. The code that queries a table is shown as using the database.
 
-`--file` takes a file, a folder or a quoted pattern such as `'src/**/*.py'`. A folder stands for every file that git tracks or would track. Gates read it again: a file that was added, removed or changed since the check makes the check stale. Records store only what changed since an earlier one, and `work.py compact` shortens logs from older versions the same way. While a check runs, `resume` still works and says what is running.
+Setup and every gate rebuild the maps; `work.py map` does it by hand. Descriptions come from the code: the comment at the top of a file and the one above a type. The data flow, the layers and planned parts in `graph.md` are written by hand.
 
-### While you are away
+The readers know how people usually write these languages. They run no compiler, so unusual code can be missing from a page. Projects in other languages keep a handwritten `graph.md`.
 
-Tell Overlord to go on without you and it signs modules off with `review: pending`. `resume` lists them until you reply `approve module <id>`.
+## Checks
 
-### Native projects
+A check runs a real command and records its result with a hash of every file it covers. If one of those files changes, the check no longer counts.
 
-Steps that differ for an engine, simulation, library or command-line tool have a `native/skills.md` next to them (brief, architecture, UI, setup, build task, full suite, deliverable). Checks accept `cargo test`, `cargo bench`, `cargo run` and `cargo nextest run` when the crate's or workspace's `Cargo.toml` is in the checked files. What only a person can judge goes in a `Look and listen` list that Overlord shows you at the module check and never reports as verified.
+- **Files:** name files, folders or quoted patterns such as `'src/**/*.py'`. A folder stands for every file that git tracks or would track.
+- **Time limit:** 25 seconds unless told otherwise, at most 300. Raise both in [`checks.json`](overlord/_config/checks.json), up to 24 hours, for compiled projects and benchmarks.
+- **Platforms:** a module with `| platforms: win32, linux` in the roadmap needs a passing check from each. Commit `overlord/docs/` before you switch machines.
+- **What it can run:** test scripts in the files you name, and these runners when their manifest is among the files: `pytest`, `unittest`, `npm`, `pnpm`, `yarn` and `bun` scripts, `node --test`, `go test`, `cargo test`, `bench`, `run` and `nextest run`, `mvn test`, `gradle test`, `make test`, and `cmake --workflow` with a preset that builds and tests. `ctest` alone is refused: it would pass on an old build. Java, C and C++ runs that find no test at all count as failed.
+- **Native projects:** what only a person can judge goes on a "Look and listen" list that you get with the finished module.
 
-### Versioning
+## Settings
 
-Every roadmap item's ID is its version, `MASTER.MAJOR.MINOR.TASK`:
+- [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
+- [`assignments.md`](overlord/_config/assignments.md): which tool and model runs each step. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`.
+- [`checks.json`](overlord/_config/checks.json): time limits for checks.
 
-| Part | Meaning | Rule |
-|---|---|---|
-| MASTER | project release | `0` during development; `1` at first handoff; +1 per later release. Modules planned after a handoff start with the released MASTER |
-| MAJOR | module | module number in roadmap order, starting at 1 |
-| MINOR | feature | feature number within its module, starting at 1 |
-| TASK | task | task number within its feature, starting at 1 |
+## Where things are saved
 
-`0.2.3.4` is module 2, feature 3, task 4. `0.0.0.0` means the project is set up. The current version is the last item the gate passed.
+| Path | Holds |
+| --- | --- |
+| [`overlord/tooling/info.md`](overlord/tooling/info.md) | Project profile and the saved step |
+| [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) | The plan, with the evidence for every ticked box |
+| [`overlord/docs/`](overlord/docs/) | Requirements, design, feedback, results and handoff notes |
+| `overlord/docs/modules/` | One brief per module |
+| `overlord/docs/checks/` | One check log per module. Setup, finalization and handoff are in `test-results.md` |
+| `overlord/docs/releases/` | Scope, design and results of finished releases |
 
-### Tests
+## Commands
 
-`python3 -m unittest discover -s tests -v` (`python` on Windows)
+The agent runs these for you. From the project root, with `python3 overlord/tooling/work.py`:
 
-## Project records
+| Command | Does |
+| --- | --- |
+| `resume` | Shows the saved step and what comes next, also while a check runs |
+| `roadmap` | Shows the current module in full and the others in one line |
+| `gate --verify` | Lists ticked items whose evidence does not hold |
+| `map` | Rebuilds the component maps |
+| `compact` | Shortens check logs without losing a record |
 
-- [`overlord/tooling/info.md`](overlord/tooling/info.md) holds the project profile, resume cursor, and implementation log.
-- [`overlord/tooling/graph.md`](overlord/tooling/graph.md) maps the architecture: data flow, layers and an index of the component pages in `overlord/docs/map/`.
-- [`overlord/docs/roadmap.md`](overlord/docs/roadmap.md) holds the versioned plan and gate evidence. `work.py roadmap` prints the current module in full and one line per other module.
-- `overlord/docs/checks/<module id>.md` holds each module's check evidence. Setup, finalization and handoff checks stay in `overlord/docs/test-results.md`.
-- [`overlord/_config/principles.md`](overlord/_config/principles.md) holds the coding principles and the extension points the approved design allows.
-- [`overlord/_config/assignments.md`](overlord/_config/assignments.md) says which harness and model runs each step (default: any). Harnesses take turns: when the next step belongs to another, the agent logs a note in [`overlord/docs/handoff-log.md`](overlord/docs/handoff-log.md) and stops; open that harness and say resume.
-- [`overlord/docs/`](overlord/docs/) holds requirements, design notes, test and validation results, and handoff notes.
+`python3 -B overlord/tooling/ui_preview.py path/to/mockup.html` renders a mockup with an installed Chromium.
 
-Each stage lists its inputs and outputs so a new session can load the current work and resume from its recorded checks.
+## Local models
+
+OpenCode can let a local Ollama model write files (`overlord_file`) and launch files at setup (`overlord_setup`). From a shell, set `OVERLORD_OLLAMA_MODEL` to the tag of the running model and use the [file writer](overlord/tooling/focus.py) or the [slice planner](overlord/tooling/focus_plan.py), which saves its progress in `overlord/docs/focus-plans/`. Run the project's checks on what they write.
+
+## Working on Overlord
+
+Run the tests with `python3 -m unittest discover -s tests`. Plans are in [`docs/superpowers/plans/`](docs/superpowers/plans/).
+
+[MIT License](LICENSE)

@@ -45,6 +45,27 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 460px)
 #detail h3 { margin: 20px 0 6px; font-size: 14px; }
 #detail p { margin: 4px 0; }
 #detail code { font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+#board.types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 56px; align-items: start; }
+#board.types > header { grid-column: 1 / -1; padding: 0 0 4px; }
+#board.types h2 { font-size: 13px; font-weight: 600; color: var(--quiet); margin: 0 0 8px; }
+.type { font: inherit; color: inherit; text-align: left; display: block; width: 100%; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; margin: 0 0 16px; padding: 0; overflow-wrap: anywhere; overflow: hidden; }
+button.type { cursor: pointer; }
+button.type:hover { border-color: var(--quiet); }
+.type > * { display: block; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.type > :first-child { border-top: 0; font-size: 15px; }
+.type .small { font-size: 13px; }
+button.type { margin-bottom: 8px; }
+#arrows.focus path { opacity: .12; }
+#arrows.focus path.near { opacity: 1; }
+.type.own { border-width: 2px; border-color: var(--ink); }
+.type.holds { border-color: var(--uses); }
+.type.held { border-color: var(--used-by); }
+.type code { display: block; }
+.back { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.file button.name { font: 13px ui-monospace, Consolas, monospace; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.file.chosen { border-left: 3px solid var(--ink); padding-left: 10px; }
 .quiet { color: var(--quiet); }
 .links { display: flex; flex-wrap: wrap; gap: 6px; }
 .links button { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line);
@@ -56,13 +77,13 @@ mark { background: none; color: inherit; font-weight: 700; text-decoration: unde
 summary { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--uses); outline-offset: 2px; }
 @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } #detail { position: static; max-height: none; }
-  #arrows { display: none; } }
+  #arrows { display: none; } #board.types { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
 <header>
   <h1 id="title">Component map</h1>
-  <p>Choose a component to see what it uses and what uses it.</p>
+  <p>Choose a component to see what it uses and what uses it, then a file to see its types.</p>
   <input id="search" type="search" placeholder="Find a component, file or item" aria-label="Find a component, file or item">
 </header>
 <main>
@@ -73,7 +94,7 @@ summary { cursor: pointer; }
 const data = /*DATA*/null
 const parts = data.components, board = document.getElementById("board"), detail = document.getElementById("detail")
 const arrows = document.getElementById("arrows"), search = document.getElementById("search"), cards = {}
-let chosen = ""
+let chosen = "", openFile = ""
 
 // Text always goes through textContent, so descriptions from the code cannot become markup.
 function make(tag, options = {}, ...children) {
@@ -83,6 +104,7 @@ function make(tag, options = {}, ...children) {
 }
 
 if (data.project) document.title = document.getElementById("title").textContent = data.project + ": component map"
+const layers = []
 for (const [layer, names] of data.layers) {
   const row = make("div", { className: "cards" })
   for (const name of names) {
@@ -92,7 +114,7 @@ for (const [layer, names] of data.layers) {
     if (part) card.onclick = () => choose(chosen === name ? "" : name)
     row.append(card)
   }
-  board.append(make("section", { className: "layer" }, make("h2", { textContent: layer }), row))
+  layers.push(make("section", { className: "layer" }, make("h2", { textContent: layer }), row))
 }
 
 function links(names) {
@@ -100,15 +122,82 @@ function links(names) {
     make("button", { type: "button", textContent: name, onclick: () => choose(name) }))) : make("p", { className: "quiet", textContent: "Nothing in this project." })
 }
 
-function choose(name) {
+function choose(name, file = "") {
   chosen = parts[name] ? name : ""
+  openFile = file
   search.value = ""
-  history.replaceState(null, "", chosen ? "#" + encodeURIComponent(chosen) : location.pathname + location.search)
+  history.replaceState(null, "", chosen ? "#" + [chosen, file].filter(Boolean).map(encodeURIComponent).join("/") : location.pathname + location.search)
   show()
+}
+
+function read() {
+  const [name, file = ""] = location.hash.slice(1).split("/").map(decodeURIComponent)
+  chosen = parts[name] ? name : ""
+  openFile = chosen && parts[name].types.some(type => type.file === file) ? file : ""
+}
+
+// One type as a class box. Fields and functions in full for the chosen file, only the name for its neighbours.
+function typeBox(type, role, note) {
+  const full = role === "own"
+  const box = make(full ? "section" : "button", { className: "type " + role }, make("div", {}, make("strong", { textContent: type.name }),
+    make("span", { className: "quiet", textContent: ` ${type.kind}${type.public ? "" : ", internal"}` })))
+  if (!full) {
+    box.type = "button"
+    box.onclick = () => choose(chosen, type.file)
+    box.firstChild.append(make("div", { className: "quiet small", textContent: [type.file, note].filter(Boolean).join(", ") }))
+    return box
+  }
+  if (type.about) box.append(make("div", { textContent: type.about }))
+  const list = (title, lines) => lines.length && box.append(make("div", {}, make("span", { className: "quiet", textContent: title }), ...lines.map(line => make("code", { textContent: line }))))
+  const row = type.kind === "table" || type.kind === "view"
+  list(type.kind === "enum" ? "One of" : row ? "Columns" : "Fields", type.fields.map(([name, short]) => short ? `${name}: ${short}` : name))
+  list("Functions", type.functions.map(name => name + "()"))
+  if (row) list(type.kind === "view" ? "Reads" : "Refers to", Object.keys(type.holds))
+  list("Extends", type.extends)
+  list("Implements", type.implements)
+  list("In other components", type.outside)
+  return box
+}
+
+// Who holds the types of the chosen file on the left, what they hold on the right.
+function showTypes() {
+  const all = parts[chosen].types, own = all.filter(type => type.file === openFile), boxes = new Map()
+  const reaches = type => [...Object.keys(type.holds), ...type.extends, ...type.implements]
+  const named = name => all.find(type => type.name === name)
+  const right = [...new Set(own.flatMap(reaches).map(named))].filter(type => type && !own.includes(type))
+  const left = all.filter(type => !own.includes(type) && !right.includes(type) && reaches(type).some(name => own.includes(named(name))))
+  const column = (title, types, role, note) => make("div", {}, make("h2", { textContent: types.length ? title : "" }), ...types.map(type => {
+    const box = typeBox(type, role, note(type))
+    boxes.set(type, box)
+    return box
+  }))
+  board.className = "types"
+  board.replaceChildren(arrows, make("header", {}, make("button", { className: "back", type: "button", textContent: "All components", onclick: () => choose(chosen) }),
+    make("strong", { textContent: `${chosen} / ${openFile}` })),
+    column("Used by", left, "held", () => ""), column("Types in this file", own, "own", () => ""),
+    column("Uses", right, "holds", type => reaches(type).some(name => own.includes(named(name))) ? "and the other way round" : ""))
+  const frame = board.getBoundingClientRect(), lines = new Map()
+  arrows.classList.remove("focus")
+  for (const [type, box] of boxes) for (const name of reaches(type)) {
+    const other = named(name), target = boxes.get(other)
+    if (!target || own.includes(type) === own.includes(other)) continue
+    const a = box.getBoundingClientRect(), b = target.getBoundingClientRect()
+    if (a.right >= b.left) continue
+    const line = stroke(a.right - frame.left, a.top + 20 - frame.top, b.left - frame.left, b.top + 20 - frame.top, own.includes(type) ? "--uses" : "--used-by", true)
+    for (const end of [box, target]) lines.set(end, [...lines.get(end) || [], line])
+  }
+  // A busy file has many lines: pointing at a type keeps only its own.
+  for (const [box, near] of lines) {
+    const light = on => { arrows.classList.toggle("focus", on); near.forEach(line => line.classList.toggle("near", on)) }
+    box.onpointerenter = box.onfocus = () => light(true)
+    box.onpointerleave = box.onblur = () => light(false)
+  }
 }
 
 function show() {
   const part = parts[chosen]
+  board.className = ""
+  board.replaceChildren(arrows, ...layers)
   for (const [name, card] of Object.entries(cards)) {
     const role = !part || name === chosen ? "" : part.uses.includes(name) ? "uses" : part.usedBy.includes(name) ? "used-by" : "dim"
     card.className = ["card", parts[name] ? "" : "planned", name === chosen ? "chosen" : role].join(" ")
@@ -118,6 +207,8 @@ function show() {
   detail.replaceChildren(...part ? describe(chosen, part) : introduce())
   detail.scrollTop = 0
   draw()
+  const row = openFile && detail.querySelector(".file.chosen")
+  if (row) detail.scrollTop = row.offsetTop - 80
 }
 
 function introduce() {
@@ -131,14 +222,16 @@ function describe(name, part) {
     make("p", {}, make("code", { className: "quiet", textContent: part.path })),
     make("h3", { textContent: "Uses" }), links(part.uses), make("h3", { textContent: "Used by" }), links(part.usedBy)]
   if (part.libraries.length) out.push(make("h3", { textContent: "Libraries" }), make("p", { className: "quiet", textContent: part.libraries.join(", ") }))
-  out.push(make("h3", { textContent: "Files" }), ...part.files.map(file => fileRow(file)))
+  out.push(make("h3", { textContent: "Files" }), ...part.files.map(file => fileRow(file, "", "", name)))
   if (part.tests.length) out.push(make("details", {}, make("summary", {}, make("h3", { textContent: `Tests and examples (${part.tests.length})`, style: "display:inline-block" })),
     ...part.tests.map(([file, about]) => fileRow([file, about, [], []]))))
   return out
 }
 
-function fileRow([file, about, items, uses], owner, marked) {
-  const row = make("div", { className: "file" }, make("code", { textContent: file }))
+function fileRow([file, about, items, uses], owner, marked, home = owner) {
+  const typed = home && parts[home].types.some(type => type.file === file)
+  const row = make("div", { className: "file" + (home === chosen && file === openFile ? " chosen" : "") },
+    typed ? make("button", { className: "name", type: "button", textContent: file, title: "Show its types", onclick: () => choose(home, file) }) : make("code", { textContent: file }))
   if (owner) row.append(" ", make("span", { className: "links", style: "display:inline-flex" }, make("button", { type: "button", textContent: owner, onclick: () => choose(owner) })))
   if (about) row.append(make("div", { textContent: about }))
   if (items.length) {
@@ -153,7 +246,9 @@ function fileRow([file, about, items, uses], owner, marked) {
 function find() {
   const text = search.value.trim().toLowerCase()
   if (!text) return show()
-  chosen = ""
+  chosen = openFile = ""
+  board.className = ""
+  board.replaceChildren(arrows, ...layers)
   draw()
   const found = []
   for (const [name, card] of Object.entries(cards)) {
@@ -172,9 +267,21 @@ function find() {
     ...found.length > 60 ? [make("p", { className: "quiet", textContent: `${found.length - 60} more. Type more letters to narrow it down.` })] : [])
 }
 
+function stroke(x1, y1, x2, y2, color, sideways, level) {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+  const bend = level ? 24 : ((sideways ? x2 - x1 : y2 - y1)) / 2
+  path.setAttribute("d", sideways ? `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
+    : `M${x1},${y1} C${x1},${y1 + bend} ${x2},${level ? y2 + 24 : y2 - bend} ${x2},${y2}`)
+  path.style.stroke = `var(${color})`
+  arrows.append(path)
+  return path
+}
+
 function draw() {
   arrows.replaceChildren()
+  arrows.classList.remove("focus")
   const part = parts[chosen]
+  if (part && openFile) return showTypes()
   if (!part) return
   const frame = board.getBoundingClientRect()
   const line = (from, to, color) => {
@@ -182,11 +289,7 @@ function draw() {
     const x = r => r.left + r.width / 2 - frame.left
     const down = a.top < b.top, level = Math.abs(a.top - b.top) < 4
     const y1 = (down || level ? a.bottom : a.top) - frame.top, y2 = (level ? b.bottom : down ? b.top : b.bottom) - frame.top
-    const bend = level ? 24 : (y2 - y1) / 2
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
-    path.setAttribute("d", `M${x(a)},${y1} C${x(a)},${y1 + bend} ${x(b)},${level ? y2 + 24 : y2 - bend} ${x(b)},${y2}`)
-    path.style.stroke = `var(${color})`
-    arrows.append(path)
+    stroke(x(a), y1, x(b), y2, color, false, level)
   }
   for (const name of part.uses) if (cards[name]) line(chosen, name, "--uses")
   for (const name of part.usedBy) if (cards[name]) line(name, chosen, "--used-by")
@@ -194,9 +297,9 @@ function draw() {
 
 search.oninput = find
 addEventListener("resize", draw)
-addEventListener("keydown", event => { if (event.key === "Escape") choose("") })
-addEventListener("hashchange", () => { chosen = decodeURIComponent(location.hash.slice(1)); show() })
-chosen = parts[decodeURIComponent(location.hash.slice(1))] ? decodeURIComponent(location.hash.slice(1)) : ""
+addEventListener("keydown", event => { if (event.key === "Escape") choose(openFile ? chosen : "") })
+addEventListener("hashchange", () => { read(); show() })
+read()
 show()
 </script>
 </body>
