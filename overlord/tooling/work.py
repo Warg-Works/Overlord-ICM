@@ -1088,18 +1088,20 @@ def _branch(root, rm, item):
         return ""
     start = module.lower() + ("-tidy" if tidy else "-fix" if fix else "")
     made = next((n for n in sorted(local) if re.match(rf"{start}(?!\d)", n, re.I)), "")
-    if made:
+    source = dev if dev in local or dev not in known else f"origin/{dev}"
+    if made and dev in known and _git(root, "merge-base", "--is-ancestor", made, source) is not None:
+        go = f"git switch --no-track -C {made} {source}"  # its work is in dev already: begin again from there
+    elif made:
         go = f"git switch {made}"
     else:
         words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
-        source = dev if dev in local or dev not in known else f"origin/{dev}"
         go = f"git switch --no-track -c {'-'.join([start, *words])} {source}"
         if dev not in known:
             go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
     return f"{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
 
 
-def _merges(root, rm, done="signoff"):
+def _merges(root, rm, done="signoff", version=""):
     """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
     lines = _lines(root)
     if not lines:
@@ -1107,7 +1109,7 @@ def _merges(root, rm, done="signoff"):
     now, main, dev, *_ = lines
     handoff, tidy = done == "handoff", rm and any(roadmap.tidying(m) for m in rm.modules())
     steps = [] if now in (main, dev) or handoff and not now else [f"{now or 'the commits of this module'} into {dev}"]
-    if handoff or not tidy and rm.version.endswith(".0.0") and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
+    if handoff or not tidy and (version or rm.version).endswith(".0.0") and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
         steps.append(f"{dev} into {main}, as the milestone is complete")
     if not steps:
         return {}
@@ -1311,12 +1313,23 @@ def _lean(root, base):
     """What a module may have too much of. Without a first commit to compare with: in all files."""
     try:
         components = codemap.scan(root, "")
-        names = (_git(root, "diff", "--name-only", "--relative", base) or "").splitlines() if base else None
-        new = (_git(root, "ls-files", "--others", "--exclude-standard") or "").splitlines()
+        names = _names(root, "diff", "--name-only", "--relative", base) if base else None
+        new = _names(root, "ls-files", "--others", "--exclude-standard")
         every = {p for c in components for f in c.files for p in (f"{c.source}/{f.name}".lstrip("/"), f.name)}
-        return lean.hints(root, components, every if names is None else {*names, *new})
+        return lean.hints(root, components, every if names is None else {*names, *new}, _project_files(root))
     except (OSError, ValueError, RecursionError) as error:
         return [f"not looked for: {error}"]
+
+
+def _names(root, *args):
+    """File names that a git command lists, whatever signs they hold."""
+    return [n for n in (_git(root, *args, "-z") or "").split("\0") if n]
+
+
+def _plain_state(root):
+    """A name for the project's files as they are now, for a project without git."""
+    files = _hash_files(root, [n for n in _project_files(root) if not n.endswith(".md")])
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
 
 
 def _tidy(text, path, item, outcome, markdown, approved):
@@ -1331,26 +1344,35 @@ def _tidy(text, path, item, outcome, markdown, approved):
                 raise ValueError("Pass what was changed, what was left and why with --markdown-file.")
             if not begun:
                 raise ValueError(f"Begin with tidy --id {item} and without an outcome, before any change.")
-            now = _code_state(root)
-            if now != begun[0] or begun[0] == "unknown":
-                check = next((c for c in reversed(_checks(path)) if c.get("item") == item), None)
-                if not check or not check.get("passed") or _changed(path, check):
-                    raise ValueError(f"The code changed. Run the whole suite on it first: check --id {item} --kind behavior.")
-                if now and roadmap.last_hunted(it)[0] != now:
+            now = _code_state(root) or _plain_state(root)
+            if now != begun[0]:
+                checks = _checks(path)
+                old = next((n for n, c in enumerate(checks) if c.get("id") == begun[1]), -1) if len(begun) > 1 else -1
+                check = next((c for c in reversed(checks[old + 1:]) if c.get("item") == item), None)
+                now_tree = _source_tree(root)
+                names = _names(root, "diff", "--name-only", "--relative", begun[2], now_tree) if len(begun) > 2 and now_tree else []
+                missing = [n for n in names if (root / n).is_file() and n not in (check or {}).get("files", {})]
+                if not check or not check.get("passed") or _changed(path, check) or missing:
+                    raise ValueError(f"The code changed. Run the whole suite on it first: check --id {item} --kind behavior"
+                                     + (f", with --file for {', '.join(missing[:5])} too." if missing and check else "."))
+                if _code_state(root) and roadmap.last_hunted(it)[0] != now:
                     raise ValueError(f"The code changed. Have the changes hunted first: hunt --id {item}.")
         if markdown.strip():
             _review_log(path, item, "tidied up" if outcome == "passed" else "not tidied up", markdown)
         step, _, action = roadmap.position(rm, _checks(path))
         _atomic_write(doc, rm.render())
-        return _move(text, step, f"Tidied up after {item}: {outcome}.", action), _merges(root, rm, "tidying up")
+        if step == "4.1":
+            text, action = _complete_step(text, 3), None
+        return _move(text, step, f"Tidied up after {item}: {outcome}.", action), _merges(root, rm, "tidying up", it.fields.get("version", ""))
     if it is None or not roadmap.tidying(it):
         roadmap.tidy(rm, item, "passed", today="")  # says why not
     inside = next((modules for heading, modules in rm.milestones() if it in modules and heading), [])
     base = next(filter(None, (_base(root, m.id, m.fields.get("was", "")) for m in inside)), "")
     if it.fields["tidy"] == "due":
-        state = _code_state(root) or "unknown"
-        it.fields["tidy"] = f"due {state}"
-        it.fields["hunted"] = f"begun {state} {_source_tree(root)[:12]}".strip()  # the next hunt gets what changes from here
+        state, tree = _code_state(root) or _plain_state(root), _source_tree(root)[:12]
+        last = next((c["id"] for c in reversed(_checks(path)) if c.get("id")), "none")
+        it.fields["tidy"] = f"due {state} {last} {tree}".strip()  # the code, the last check and the git tree of now
+        it.fields["hunted"] = f"begun {state} {tree}".strip()  # the next hunt gets what changes from here
         _atomic_write(doc, rm.render())
     return _move(text, "3.8", f"Tidying up after {item} began.", f"Go on with the tidying up after {item}."), {"tidy": {
         "read": "overlord/guides/tidy.md",
@@ -1372,7 +1394,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         # Only what changed since the last hunt, when git still has the code of then.
         again = hunting and seen and now and not now.startswith(seen) and _git(root, "cat-file", "-e", seen) is not None
         changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} {now[:12]} -- . {NO_CODE}" if base and now else f"git diff {base} -- . :!overlord" if base else ""
-        new = [n for n in (_git(root, "ls-files", "--others", "--exclude-standard") or "").splitlines() if not n.startswith("overlord/")]
+        new = [n for n in _names(root, "ls-files", "--others", "--exclude-standard") if not n.startswith("overlord/")]
         fixes = [f.id for f in rm.children(item) if "signoff" in rm.items[item].fields and roadmap.FIX.match(f.title)]
         return text, None, {"reviewer": {
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",

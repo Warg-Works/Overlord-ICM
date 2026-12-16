@@ -9,7 +9,7 @@ The danger is yours: whoever looks for improvements always finds some. Finding n
 Start from the list of places (`lean`, or `python3 overlord/tooling/work.py lean` for the whole project) and the component pages. Look for:
 
 - the same logic in two modules, and two ways of doing one thing;
-- code, settings and dependencies that nobody uses any more;
+- code, settings and dependencies that nobody uses any more. “No use found” is only a hint: search templates, settings, macros and strings too, and think of frameworks, other languages and users of a library;
 - layers, interfaces and options with one user and no second one in the roadmap;
 - components that always change together, or one that does two jobs;
 - slow paths that somebody measured, or that a limit in the scope names.
@@ -30,4 +30,4 @@ For an existing project that has few tests, first write a test that holds what t
 
 ## 4. Prove it
 
-The whole suite, the same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it.
+The whole suite, the same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it. Then run the suite again and have the rest hunted.

@@ -29,7 +29,7 @@ Show each suspicion with a failing test or a small script in a temporary folder 
 
 ### What can go
 
-`lean` in what you were given names places that are often bloat: code that is used nowhere, an interface with one implementation, blocks that occur twice, very long files. These are hints. Look at each, then at the signs at the end of [patterns.md](../../../guides/patterns.md). Compare the structure with `## Patterns` in the brief and the Design Record.
+`lean` in what you were given names places that are often bloat: code without a use that could be found, an interface with one implementation, blocks that occur twice, very long files. These are hints, and “no use found” is no proof: names are also used in templates, settings, macros and strings, by a framework, by another language, or by others who build on a library. Search the whole project for the name, also without its beginning or end, before you call it unused. Look at each, then at the signs at the end of [patterns.md](../../../guides/patterns.md). Compare the structure with `## Patterns` in the brief and the Design Record.
 
 Report a part only if the module does the same without it and is easier to read. Extension points under `## Project exceptions` in [principles.md](../../../_config/principles.md) are wanted. Long is not wrong by itself, and neither is a repetition of two lines.
 

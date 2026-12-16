@@ -509,6 +509,8 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
+    if outcome == "failed" and tidying(it):
+        return  # what does not work is undone, and the rest is hunted again
     if outcome == "failed":
         if "signoff" not in it.fields:
             _reopen(it)

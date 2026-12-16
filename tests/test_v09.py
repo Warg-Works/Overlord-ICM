@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -292,7 +293,7 @@ class Branches(Fixing):
         self.assertEqual((self.asked("branch", "--show-current").strip(), self.advice()), ("m1-core", ""))
         for wrong in ("main", "dev", "m27-old", "m10-x"):
             with self.subTest(wrong):
-                self.assertIn("`git switch m1-core`", self.on(wrong))
+                self.assertIn("git switch --no-track -C m1-core dev`", self.on(wrong))
         for right in ("M1", "m1-anything", "my-branch", "milestone-work"):
             with self.subTest(right):
                 self.assertEqual(self.on(right), "")
@@ -324,6 +325,8 @@ class Branches(Fixing):
         r = work.work("tidy", path=self.info, item="M1", outcome="passed", markdown="Nothing was worth it.")
         self.assertEqual((r.get("error"), r["merge"]), (None, "Commit the tidying up first. Then ask the user, and open a pull request for dev into main, as the milestone is complete."))
         self.assertIn("-c m2-more dev`", self.advice())
+        self.git("branch", "m2-more")
+        self.assertIn("git switch --no-track -C m2-more dev`", self.advice())  # nothing in it that dev has not
         self.add("")
         board = self.docs / "roadmap.md"
         board.write_text(board.read_text(encoding="utf-8").replace("\n## Milestone B", "\n- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n## Milestone B"), encoding="utf-8")
@@ -379,6 +382,7 @@ class Tidy(Fixing):
         given = self.tidy()["tidy"]
         self.assertTrue((self.root / given["read"]).is_file() and given["lean"])
         self.assertEqual(self.tidy("passed", "Nothing is worth it.")["step"], "4.1")
+        self.assertRegex(self.info.read_text(encoding="utf-8"), r"- \[x\] \[Stage 3")
         with self.assertRaisesRegex(roadmap.GateError, "nothing to tidy up"):
             roadmap.tidy(work._roadmap(self.info)[1], "M1", "passed", today="2026-12-16")
         self.assertIn("Nothing is worth it.", self.log("reviews/M1.md"))
@@ -407,6 +411,33 @@ class Tidy(Fixing):
         self.assertIn("whole suite", self.tidy("passed")["error"])
         self.check("M1")
         self.assertNotIn("error", self.tidy("passed"))
+
+    def test_without_git_and_without_a_change(self):
+        self.complete()
+        self.tidy()
+        self.assertNotIn("error", self.tidy("passed", "Nothing."))
+
+    def test_an_older_check_or_one_without_the_changed_file_proves_nothing(self):
+        self.write("far.py", "print(1)\n")
+        self.repository()
+        self.complete()
+        self.tidy()
+        self.write("far.py", "raise SystemExit('broken')\n")  # the check of M1 never had it
+        self.assertIn("whole suite", self.tidy("passed")["error"])
+        self.check("M1")
+        self.hunt("passed")
+        self.assertIn("far.py", self.tidy("passed")["error"])
+
+    def test_after_a_failed_hunt_the_change_is_undone(self):
+        self.repository()
+        self.complete()
+        self.tidy()
+        before = (self.root / "main.py").read_text(encoding="utf-8")
+        self.write("main.py", "print(3)\n")
+        self.assertEqual(self.hunt("failed", "It prints 3.")["step"], "3.8")
+        self.write("main.py", before)
+        r = self.tidy("passed", "Undone.")
+        self.assertEqual((r.get("error"), r["step"]), (None, "4.1"))
 
     def test_only_the_user_skips_it(self):
         self.complete()
@@ -438,10 +469,32 @@ class Lean(Fixing):
         self.write("pack/pack/long.py", "".join(f"x{n} = {n}\n" for n in range(900)))
         self.write("pack/tests/test_a.py", "def test_nobody_calls():\n    pass\n")
         hints = "\n".join(work._lean(self.root, ""))
-        for part in ("a.py: forgotten is used nowhere", "long.py: 900 lines", "have the same 10 lines"):
+        for part in ("a.py: no use of forgotten found", "long.py: 900 lines", "have the same 10 lines"):
             self.assertIn(part, hints)
-        for part in ("used is used", "other is used", "test_nobody"):
+        for part in ("use of used", "use of other", "test_nobody"):
             self.assertNotIn(part, hints)
+
+    def test_a_use_outside_the_code_counts(self):
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n[project.scripts]\nrun='pack.a:entry'\n")
+        self.write("pack/pack/a.py", "def entry():\n    globals()['handle_' + 'x']()\n\n\ndef handle_x():\n    pass\n\n\n@route('/')\ndef home():\n    pass\n\n\n"
+                                     "def money(n):\n    return n\n\n\ndef lost():\n    pass\n")
+        self.write("pack/a.html", "{{ 3 | money }}\n")
+        hints = [h for h in work._lean(self.root, "") if "a.py" in h]
+        self.assertEqual(hints, ["pack/pack/a.py: no use of lost found"])
+
+    def test_many_equal_lines_take_no_time(self):
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
+        self.write("pack/pack/table.py", "T = [\n" + "    0.0, 0.0, 0.0,\n" * 20000 + "]\n")
+        started = time.time()
+        self.assertTrue(work._lean(self.root, ""))
+        self.assertLess(time.time() - started, 5)
+
+    def test_names_with_other_signs(self):
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
+        self.write("pack/pack/größe.py", "def alt():\n    pass\n")
+        self.repository()
+        self.write("pack/pack/größe.py", "def neu():\n    pass\n")
+        self.assertIn("neu", " ".join(work._lean(self.root, "HEAD")))
 
     def test_only_the_files_of_the_module(self):
         self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
