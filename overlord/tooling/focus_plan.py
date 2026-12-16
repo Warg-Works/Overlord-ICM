@@ -12,6 +12,8 @@ import sys
 import tempfile
 from urllib.request import ProxyHandler, Request, build_opener
 
+sys.dont_write_bytecode = True  # no __pycache__ in the project
+
 from focus import ROOT, active_stage, project_context, project_path, write_file
 from intake import _lock, _read_cursor
 from work import _check_target, _requires_checks

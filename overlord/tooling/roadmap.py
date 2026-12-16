@@ -8,6 +8,7 @@ VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
 SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*\d|^#+ \[.\]\s*\d|^Version:")
 KINDS = {2: "module", 3: "feature", 4: "task"}
 GATE_FIELD = re.compile(r"gate(?:-.+)?$")
+FIX = re.compile(r"(?:F )?Fix M\d+\b")  # a feature that repairs an earlier, signed-off module
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
 
 
@@ -110,6 +111,16 @@ class Roadmap:
 
     def modules(self):
         return [i for i in self.items.values() if i.kind == "module"]
+
+    def milestones(self):
+        """[(heading, its modules)] in order. Modules before any heading have the heading ""."""
+        found, modules = [], {i.line: i for i in self.modules()}
+        for n, raw in enumerate(self._lines):
+            if raw.startswith("## ") or not found:
+                found.append((raw[3:].strip() if raw.startswith("## ") else "", []))
+            if n in modules:
+                found[-1][1].append(modules[n])
+        return [(heading, inside) for heading, inside in found if inside]
 
     def slice(self, module_id):
         """Headings, every module line, the Backlog, and the full item list of module_id only."""
@@ -214,6 +225,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"module {item_id} has unticked items: {', '.join(unticked)}")
             if not approved:
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
+            if "inspected" not in it.fields and not _baseline(it):
+                raise GateError(f"module {item_id} needs a review by fresh eyes before signoff: {_inspect(item_id)}")
             it.fields["signoff"] = today
             if delegated:
                 it.fields["review"] = "pending"
@@ -222,7 +235,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         # a feature with a new unticked task must be gated again after that task's green
         for x in [it] + [f for f in rm.children(item_id) if any(not t.done for t in rm.children(f.id))]:
             x.done = False
-            for key in [k for k in x.fields if GATE_FIELD.match(k)]:
+            for key in [k for k in x.fields if GATE_FIELD.match(k) or k == "inspected"]:
                 del x.fields[key]
         return None
 
@@ -297,6 +310,24 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     return checks[g]
 
 
+def _inspect(module):
+    return f"run work.py review --id {module} and give what it returns to an agent that did not build the module."
+
+
+def inspect(rm, item_id, outcome, *, today, approved=False):
+    """Record that somebody who did not build a gated module has reviewed it, or that the user does without."""
+    it = rm.items.get(item_id)
+    if it is None or it.kind != "module":
+        raise GateError(f"{item_id} is not a module of the roadmap")
+    if not it.done or "signoff" in it.fields:
+        raise GateError(f"module {item_id} is {'already signed off' if it.done else 'not gated yet'}")
+    if outcome == "skipped" and not approved:
+        raise GateError("only the user can skip the review")
+    it.fields.pop("inspected", None)  # a failed review also takes back an earlier one
+    if outcome != "failed":
+        it.fields["inspected"] = "skipped" if outcome == "skipped" else today
+
+
 def review(rm, item_id, *, today, approved=False):
     """Record that the user looked at a module that was signed off while they were away."""
     if not approved:
@@ -354,6 +385,8 @@ def position(rm, checks):
         feats = rm.children(mid)
         if not feats or not any(rm.children(f.id) for f in feats):
             return "3.1", mid, f"Plan module {mid}: add features and tasks."
+        if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
+            return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
         for f in feats:
             if f.done:
                 continue
@@ -387,5 +420,7 @@ def position(rm, checks):
                 return "3.6", mid, (f"Run the full suite on {', '.join(missing)} (commit the roadmap and check "
                                     f"logs before switching machines), then gate module {mid}.")
             return "3.6", mid, f"Run the full suite, then gate module {mid}."
+        if "inspected" not in mod.fields:
+            return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
         return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
     return "4.1", None, "All modules signed off: start stage 4."

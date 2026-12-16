@@ -3,14 +3,16 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote
 
-OVERLORD = Path(__file__).resolve().parents[1] / "overlord"
+REPO = Path(__file__).resolve().parents[1]
+OVERLORD = REPO / "overlord"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
 class LinkTests(unittest.TestCase):
     def test_relative_links_resolve(self):
         broken = []
-        for md in sorted(OVERLORD.rglob("*.md")):
+        for md in sorted(p for place in (OVERLORD, REPO / ".opencode", REPO / ".agents", REPO / ".claude", REPO / "README.md")
+                         for p in ([place] if place.is_file() else place.rglob("*.md"))):
             if (OVERLORD / "docs") in md.parents:
                 continue
             for raw in LINK.findall(md.read_text(encoding="utf-8")):
@@ -18,7 +20,7 @@ class LinkTests(unittest.TestCase):
                     continue
                 target = unquote(raw.split("#")[0].strip("<>"))
                 if target and not (md.parent / target).exists():
-                    broken.append(f"{md.relative_to(OVERLORD)} -> {raw}")
+                    broken.append(f"{md.relative_to(REPO)} -> {raw}")
         self.assertEqual([], broken)
 
 

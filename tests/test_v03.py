@@ -265,8 +265,6 @@ class Hashing(Base):
         h = work._hash_files(self.root, ["lf.rs", "crlf.rs", "other.rs", "cr.rs", "a.bin", "b.bin"])
         self.assertEqual(h["lf.rs"], h["crlf.rs"])
         self.assertEqual(len({h["lf.rs"], h["other.rs"], h["cr.rs"], h["a.bin"], h["b.bin"]}), 5)
-        raw = work._hash_files(self.root, ["lf.rs", "crlf.rs"], normalize=False)
-        self.assertNotEqual(raw["lf.rs"], raw["crlf.rs"])
 
     def test_checkout_with_other_line_endings_still_gates(self):
         (self.root / "main.py").write_bytes(b"print(1 + 1)\nprint(2)\n")
@@ -275,14 +273,6 @@ class Hashing(Base):
         self.assertTrue(self.check("0.1.1.1")["passed"])
         (self.root / "main.py").write_bytes(b"print(1 + 1)\r\nprint(2)\r\n")
         self.assertNotIn("error", self.gate("0.1.1.1"))
-
-    def test_v02_records_compare_raw_bytes(self):
-        (self.root / "main.py").write_bytes(b"print(1 + 1)\r\n")
-        old = {"files": work._hash_files(self.root, ["main.py"], normalize=False)}
-        self.assertEqual(work._changed(self.info, old), [])
-        self.assertEqual(work._changed(self.info, {**old, "hash": "lf"}), ["main.py"])
-        (self.root / "main.py").write_bytes(b"print(1 + 1)\n")
-        self.assertEqual(work._changed(self.info, old), ["main.py"])
 
 
 class Platforms(Base):
@@ -308,6 +298,7 @@ class Platforms(Base):
         self.assertNotIn("error", self.gate("0.1"))
         self.assertRegex(self.roadmap(), r"### \[x\] 0\.1 .* \| gate: \w+ \| gate-elsewhere: \w+")
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
+        workspace.inspect(self.info)
         r = self.gate("0.1", signoff=True, approved=True)
         self.assertEqual((r.get("error"), r["step"]), (None, "4.1"), r)
 

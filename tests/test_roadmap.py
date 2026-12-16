@@ -130,6 +130,10 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(position(rm, [])[:2], ("3.6", "0.2"))
         rm.items["0.2"].done = True
         rm.items["0.2"].fields["gate"] = "ff"
+        step, item, action = position(rm, [])
+        self.assertEqual((step, item), ("3.6", "0.2"))
+        self.assertIn("review --id 0.2", action)
+        rm.items["0.2"].fields["inspected"] = TODAY
         self.assertEqual(position(rm, [])[:2], ("3.7", "0.2"))
 
     def test_position_all_signed_off(self):
@@ -263,6 +267,9 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError, "approve module"):
             gate(rm, "0.2", [], today=TODAY, signoff=True)
         self.assertNotIn("signoff", rm.items["0.2"].fields)
+        with self.assertRaisesRegex(GateError, "fresh eyes"):
+            gate(rm, "0.2", [], today=TODAY, signoff=True, approved=True)
+        rm.items["0.2"].fields["inspected"] = TODAY
         self.assertIsNone(gate(rm, "0.2", [], today=TODAY, signoff=True, approved=True))
         self.assertEqual(rm.items["0.2"].fields["signoff"], TODAY)
 

@@ -1,4 +1,4 @@
-"""Which harness and model owns each step, read from overlord/_config/assignments.md."""
+"""Which harness and model owns each step, kept in overlord/_config/assignments.md."""
 import re
 
 KEYS = ("1", "2", "3-plan", "3.4-test", "3.4-code", "3-validate", "3.7", "4", "5")
@@ -25,6 +25,47 @@ def parse(text):
             raise ValueError(f"assignments.md: harness must be one word in: {line}")
         rows[key] = {"harness": harness, "model": model}
     return rows
+
+
+def assign(text, changes):
+    """Put each {key: harness} into the table. The model goes when the harness changes, since it belongs to it."""
+    unknown = sorted(changes.keys() - set(KEYS))
+    if unknown:
+        raise ValueError(f"Unknown key {unknown[0]}. Choose from {', '.join(KEYS)}.")
+    now, left = parse(text), dict(changes)
+
+    def change(match):
+        harness = left.pop(match[2], None)
+        same = harness is None or harness == now[match[2]]["harness"]
+        return match[0] if same else f"{match[1]} {harness} | |"
+    text = re.sub(r"^([ \t]*\|[ \t]*`?([^|`\s]+)`?[ \t]*\|[^|\n]*\|)[^|\n]*\|[^|\n]*\|[ \t]*(?=\r?$)",
+                  lambda match: change(match) if match[2] in KEYS else match[0], text, flags=re.M)
+    if left:
+        raise ValueError(f"assignments.md has no row for {', '.join(sorted(left))}.")
+    parse(text)  # also refuses a harness that is not one word
+    return text
+
+
+def handoff(text, log, sender, receiver, step, next_action, notes, today):
+    """Return (assignments, log) after passing the current step on. `notes` are done, next and watch."""
+    sender, receiver = sender.strip().lower(), receiver.strip().lower()
+    rows, key = parse(text), key_for(step, next_action)
+    owner = lookup(rows, key)["harness"]
+    receiver = receiver or (owner if owner != "any" else "")
+    if not sender or not receiver or "any" in (sender, receiver):
+        raise ValueError("Say who hands over and who goes on: --from and --to, each one word such as claude-code or codex.")
+    if sender == receiver:
+        raise ValueError(f"{receiver} already has this step.")
+    if owner not in ("any", receiver):
+        # Both halves of building a task move together when they had the same owner, or it would come straight back.
+        keys = [k for k in (("3.4-test", "3.4-code") if key.startswith("3.4") else (key,)) if lookup(rows, k)["harness"] == owner]
+        text = assign(text, dict.fromkeys(keys, receiver))
+    if not all(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) for name in (sender, receiver)):
+        raise ValueError("A harness is one word, such as claude-code or codex.")
+    done, following, watch = (" ".join((note or "").split()).replace("|", "/") for note in notes)
+    row = f"| {today} | {sender} | {receiver} | {step} | {done} | {following or ' '.join((next_action or '').split()).replace('|', '/')} | {watch} |"
+    newline = "\r\n" if "\r\n" in log else "\n"
+    return text, log + ("" if log.endswith("\n") else newline) + row + newline, receiver
 
 
 def key_for(step, next_action):

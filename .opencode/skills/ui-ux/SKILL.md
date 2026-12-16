@@ -5,7 +5,7 @@ opencode/autoinvoke: false
 ---
 # UI/UX
 
-Use [Overlord’s visual planning step](../../../overlord/4_design/6_ui_and_ux/skills.md) when available. Base the preview on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
+Use [Overlord’s visual planning step](../../../overlord/2_architecture_and_planning/5_ui_and_ux/skills.md) when available. Base the preview on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
 
 ## Do not
 

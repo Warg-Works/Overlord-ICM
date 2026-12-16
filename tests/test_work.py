@@ -89,6 +89,7 @@ class WorkFlow(unittest.TestCase):
 
     def test_last_signoff_moves_to_finalization(self):
         self.gate_module()
+        workspace.inspect(self.info)
         self.assertIn("approv", work.work("gate", path=self.info, item="0.1", signoff=True)["error"])
         r = work.work("gate", path=self.info, item="0.1", signoff=True, approved=True)
         self.assertEqual(r["step"], "4.1", r)
@@ -153,6 +154,7 @@ class WorkFlow(unittest.TestCase):
         self.assertEqual((r.get("error"), r["step"]), (None, "3.6"), r)
         self.assertTrue(self.check("0.1")["passed"])
         self.assertNotIn("error", work.work("gate", path=self.info, item="0.1"))
+        workspace.inspect(self.info)
         r = work.work("gate", path=self.info, item="0.1", signoff=True, approved=True)
         self.assertEqual((r.get("error"), r["step"]), (None, "4.1"), r)
 

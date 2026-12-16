@@ -25,14 +25,14 @@ Each half has its own row in [assignments.md](../../_config/assignments.md): `3.
 3. Write the least code to pass.
 4. Check again. It must pass (green).
 5. Refactor against `principles.md`, then check again.
-6. Gate the task. In a git repository the gate returns `commit`: commit the code, roadmap, check log and component pages with that message before the next task. `uncommitted` names gated tasks that were skipped.
+6. Gate the task. From a shell, `--gate --commit` on the last check does this and the commit in one step, if the user wants commits. In a git repository the gate returns `commit`: commit the code, roadmap, check log and component pages with that message before the next task. `uncommitted` names gated tasks that were skipped.
 
 ### Evaluation task (`report:`)
 
 1. Run every candidate on the same workload with a script or benchmark kept in the project.
 2. Write the report at the task's `report:` path with these headings: Candidates, Workload, Measurements, Decision, Revisit when.
 3. Check with `<item>` = the task ID, the comparison command, and `files` = the report + the comparison sources. It must pass.
-4. Give the user the decision in one line with a link to the report and wait. Only after "approve decision <id>", gate with approval: `overlord_work` with `action:"gate"`, `id:"<item>"`, `approved:true`, or `python3 overlord/tooling/work.py gate --id=<item> --approved`.
+4. Give the user the decision in one line with a link to the report and ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Only after it, gate with approval: `overlord_work` with `action:"gate"`, `id:"<item>"`, `approved:true`, or `python3 overlord/tooling/work.py gate --id=<item> --approved`.
 
 ### All tasks
 

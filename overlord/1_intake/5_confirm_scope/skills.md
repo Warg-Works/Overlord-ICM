@@ -6,9 +6,7 @@
 
 ## Process
 
-Share the editable draft. Apply requested changes, preserve the user’s edits, and wait for `approve requirements`. The helper publishes the finalized requirements and scope on approval.
-
-For an older saved scope question, accept “all” or the selected requirement IDs.
+Share the editable draft. Apply requested changes, preserve the user’s edits, and ask for the approval ([Asking the user](../../agent.md#asking-the-user)). The helper publishes the finalized requirements and scope on approval.
 
 ## Outputs
 

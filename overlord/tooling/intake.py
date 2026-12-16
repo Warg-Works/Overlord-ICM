@@ -12,6 +12,8 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True  # no __pycache__ in the project
+
 import assignments
 from requirements_draft import parse_draft, render_draft
 
@@ -31,9 +33,6 @@ APPROVAL_ANSWERS = {"approve", "approved", "approve requirements", "looks good",
 REQUIREMENTS_CLARIFICATION = (
     "What specific actions should people be able to take, such as creating, viewing, or sharing content?"
 )
-QUALITY_PROMPT = "Any special needs, like mobile support, accessibility, or privacy? Say “none” if there are none."
-QUALITY_FOLLOWUP = "Features saved. " + QUALITY_PROMPT
-SCOPE_PROMPT = "Should the first version include everything we listed, or should anything wait?"
 ALL_SCOPE_ANSWERS = {"all", "all of them", "everything", "yes", "include everything"}
 NO_QUALITY_ANSWERS = {"none", "no", "no constraints", "no specific constraints"}
 STEPS = {
@@ -50,10 +49,6 @@ STEPS = {
         "overlord/1_intake/3_functional_requirements/skills.md",
         None,
     ),
-    NEXT_REQUIREMENTS_STEP: (
-        "overlord/1_intake/4_nonfunctional_requirements/skills.md",
-        None,
-    ),
     SCOPE_STEP: (
         "overlord/1_intake/5_confirm_scope/skills.md",
         None,
@@ -66,8 +61,7 @@ STEPS = {
 HANDOFFS = {
     "established": "Open Established Project Intake.",
     FIRST_REQUIREMENTS_STEP: "What does it need to be able to do?",
-    NEXT_REQUIREMENTS_STEP: QUALITY_PROMPT,
-    SCOPE_STEP: SCOPE_PROMPT,
+    SCOPE_STEP: DRAFT_REVIEW_PROMPT,
     DESIGN_ENTRY_STEP: "Map the first version’s main user flows from the confirmed scope.",
 }
 STATUS_ANSWERS = {
@@ -156,9 +150,9 @@ def _intake_result(step, action=None):
     step_file, question = STEPS[step]
     action = action or question or HANDOFFS[step]
     result = _result(step, step_file, question, action, "Active")
-    if step in (FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP):
+    if step in (FIRST_REQUIREMENTS_STEP, SCOPE_STEP):
         result["handoff_prompt"] = action
-    if step == SCOPE_STEP and action == DRAFT_REVIEW_PROMPT:
+    if step == SCOPE_STEP:
         result["draft_file"] = DRAFT_FILE
     return result
 
@@ -201,18 +195,11 @@ def _read_cursor(text, info_path):
 
     if (
         status == "Active"
-        and step in (FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP)
+        and step in (FIRST_REQUIREMENTS_STEP, SCOPE_STEP)
         and step_file == STEPS[step][0]
+        and action == HANDOFFS[step]
     ):
-        prompt = action
-        if step == SCOPE_STEP and prompt == DRAFT_REVIEW_PROMPT.replace("approve requirements", "approve"):
-            prompt = DRAFT_REVIEW_PROMPT
-        if (
-            prompt == HANDOFFS[step]
-            or (step == SCOPE_STEP and prompt == DRAFT_REVIEW_PROMPT)
-            or (step == NEXT_REQUIREMENTS_STEP and prompt == QUALITY_FOLLOWUP)
-        ):
-            return _intake_result(step, prompt)
+        return _intake_result(step, action)
 
     question = None
     if step in STEPS:
@@ -297,11 +284,10 @@ def running_note(running):
 @contextmanager
 def _announce(info_path, command, item):
     """Let other commands say what they are waiting for while a check runs."""
-    note = _running_path(info_path)
-    note.write_text(json.dumps({"command": command, "item": item, "started": time.strftime("%H:%M:%S")}),
-                    encoding="utf-8")
+    note, running = _running_path(info_path), {"command": command, "item": item, "started": time.strftime("%H:%M:%S")}
+    note.write_text(json.dumps(running), encoding="utf-8")
     try:
-        yield
+        yield running
     finally:
         note.unlink(missing_ok=True)
 
@@ -338,36 +324,6 @@ def _project_doc(info_path, name):
     return doc
 
 
-def _requirements_update(info_path, requirements, category="functional"):
-    if not requirements:
-        return None
-    doc = _project_doc(info_path, f"{category}-requirements.md")
-
-    text = doc.read_bytes().decode("utf-8")
-    prefix = "FR" if category == "functional" else "NFR"
-    ids = re.findall(rf"\b{prefix}-(\d+)\b", text, re.I)
-    bodies = re.findall(
-        rf"^[-*][ \t]+\*{{0,2}}{prefix}-\d+\*{{0,2}}[ \t]*[:—–-][ \t]*([^\r\n]*)",
-        text, re.M | re.I,
-    )
-    recorded = {value.strip().casefold() for value in bodies}
-    next_id = max(map(int, ids), default=0) + 1
-    additions = []
-    for requirement in requirements:
-        key = requirement.casefold()
-        if key not in recorded:
-            additions.append(f"- {prefix}-{next_id}: {requirement}")
-            recorded.add(key)
-            next_id += 1
-    if not additions:
-        return None
-    newline = "\r\n" if "\r\n" in text else "\n"
-    separator = "" if text.endswith(newline) else newline
-    if text and not ids and not text.endswith(newline + newline):
-        separator += newline
-    return doc, text + separator + newline.join(additions) + newline
-
-
 def _recorded_requirements(text, prefix):
     pattern = rf"^[-*][ \t]+\*{{0,2}}({prefix}-\d+)\*{{0,2}}[ \t]*[:—–-][ \t]*(.+)$"
     requirements = {}
@@ -380,12 +336,7 @@ def _recorded_requirements(text, prefix):
     return requirements
 
 
-def _scope_update(info_path, include_everything, selected_ids, requirements=None):
-    if requirements is None:
-        requirements = {}
-        for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
-            source = _project_doc(info_path, f"{category}-requirements.md").read_text(encoding="utf-8")
-            requirements.update(_recorded_requirements(source, prefix))
+def _scope_update(info_path, selected_ids, requirements):
     if not requirements:
         raise ValueError("Record at least one requirement before confirming scope.")
 
@@ -393,8 +344,6 @@ def _scope_update(info_path, include_everything, selected_ids, requirements=None
     unknown = selected - requirements.keys()
     if unknown:
         raise ValueError("Unknown requirement IDs: " + ", ".join(sorted(unknown)))
-    if include_everything:
-        selected = requirements.keys()
 
     doc = _project_doc(info_path, "scope-and-acceptance.md")
     text = doc.read_bytes().decode("utf-8")
@@ -466,7 +415,7 @@ def _approved_draft_updates(info_path):
     return (
         _approved_requirement_update(info_path, "functional", "FR", draft.functional),
         _approved_requirement_update(info_path, "nonfunctional", "NFR", draft.nonfunctional),
-        _scope_update(info_path, False, draft.in_scope, {**draft.functional, **draft.nonfunctional}),
+        _scope_update(info_path, draft.in_scope, {**draft.functional, **draft.nonfunctional}),
     )
 
 
@@ -492,8 +441,6 @@ def advance(
         pending = _read_cursor(text, path)
         step = pending["step"]
         collecting_requirements = step == FIRST_REQUIREMENTS_STEP and "handoff_prompt" in pending
-        collecting_quality = step == NEXT_REQUIREMENTS_STEP and "handoff_prompt" in pending
-        collecting_scope = step == SCOPE_STEP and "handoff_prompt" in pending
         reviewing_draft = "draft_file" in pending
         start, end = _section(text, "## Resume Cursor")
         later_release = _read_field(text[start:end], "Session type") == NEXT_RELEASE
@@ -502,28 +449,13 @@ def advance(
         normalized_answer = answer.casefold().strip(" ,.?!;:")
         include_everything = scope_all or normalized_answer in ALL_SCOPE_ANSWERS
         confirmed = [value for value in map(_single_line, requirements or ()) if value]
-        submitted_quality = [value for value in map(_single_line, constraints or ()) if value]
-        quality = [value for value in submitted_quality if value.casefold().strip(" ,.?!;:") not in NO_QUALITY_ANSWERS]
-        skip_quality = (
-            skip_constraints or answer.casefold().strip(" ,.?!;:") in NO_QUALITY_ANSWERS
-            or bool(submitted_quality and not quality)
-        )
-        # A client may still have the functional step selected after the quality question opened.
-        late_functional = (
-            collecting_quality and expected_step == FIRST_REQUIREMENTS_STEP
-            and confirmed and not constraints and not skip_quality
-        )
-        # A client can label a quality answer with its intended destination.
-        early_scope = collecting_quality and expected_step == SCOPE_STEP and (quality or skip_quality)
-        early_design = (
-            collecting_scope and not reviewing_draft and expected_step == DESIGN_ENTRY_STEP
-            and (include_everything or in_scope)
-        )
-        if expected_step is not None and step != expected_step and not (late_functional or early_scope or early_design):
+        quality = [value for value in map(_single_line, constraints or ())
+                   if value and value.casefold().strip(" ,.?!;:") not in NO_QUALITY_ANSWERS]
+        if expected_step is not None and step != expected_step:
             return {**pending, "error": "The cursor moved. Use the saved step."}
-        if (scope_all or in_scope) and not collecting_scope:
+        if (scope_all or in_scope) and not reviewing_draft:
             return {**pending, "error": "Scope is confirmed at Step 1.5."}
-        if pending["question"] is None and not (collecting_requirements or collecting_quality or collecting_scope):
+        if pending["question"] is None and not (collecting_requirements or reviewing_draft):
             return {**pending, "error": "Intake is not awaiting an answer."}
         project_status = _answer_label(answer, STATUS_ANSWERS) if step == "1.1" else None
         profile = {}
@@ -534,11 +466,9 @@ def advance(
         brief = step == BRIEF_STEP or (project_status == "New" and "Project Purpose" in profile)
         if (approve or replace_requirements or replace_constraints) and not reviewing_draft:
             return {**pending, "error": "The requirements draft is not awaiting review."}
-        if (constraints or skip_constraints) and not (
-            brief or collecting_requirements or collecting_quality or collecting_scope
-        ):
+        if (constraints or skip_constraints) and not (brief or collecting_requirements or reviewing_draft):
             return {**pending, "error": "Quality constraints need an active project brief or requirements step."}
-        if requirements and not (brief or collecting_requirements or collecting_quality or collecting_scope):
+        if requirements and not (brief or collecting_requirements or reviewing_draft):
             return {**pending, "error": "Functional requirements need a project brief or an active requirements step."}
         if profile and not (brief or project_status == "New"):
             return {**pending, "error": "Project brief fields are only recorded for a new project."}
@@ -574,33 +504,6 @@ def advance(
                     return pending
             except ValueError as error:
                 return {**pending, "error": str(error)}
-        elif collecting_scope:
-            if not (include_everything or in_scope):
-                if constraints or skip_constraints:
-                    return {**pending, "error": "Choose all requirements or select the IDs for this release."}
-                return pending
-            try:
-                updates.append(_scope_update(path, include_everything, in_scope or ()))
-            except ValueError as error:
-                return {**pending, "error": str(error)}
-            text = _complete_substeps(_complete_step(text, 1), SCOPE_STEP)
-            label = "Confirmed the first version’s scope."
-            next_step = DESIGN_ENTRY_STEP
-        elif collecting_quality:
-            if not (confirmed or quality or skip_quality):
-                return pending
-            functional_update = _requirements_update(path, confirmed)
-            updates.append(functional_update)
-            if quality or skip_quality:
-                updates.append(_requirements_update(path, quality, "nonfunctional"))
-                text = _complete_substeps(text, NEXT_REQUIREMENTS_STEP)
-                next_step = SCOPE_STEP
-                label = "Recorded quality requirements." if quality else "No specific quality constraints."
-            else:
-                if functional_update is None and pending["next_action"] == QUALITY_FOLLOWUP:
-                    return pending
-                next_step, next_action = NEXT_REQUIREMENTS_STEP, QUALITY_FOLLOWUP
-                label = "Recorded additional functional requirements."
         elif collecting_requirements:
             if not confirmed:
                 return {

@@ -15,6 +15,8 @@ import textwrap
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+sys.dont_write_bytecode = True  # no __pycache__ in the project
+
 from intake import _lock, resume
 from work import _project_fields
 

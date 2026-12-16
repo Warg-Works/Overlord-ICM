@@ -1,10 +1,14 @@
 """Shared test helper: a throwaway copy of the overlord/ tree."""
+import os
 from pathlib import Path
 import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 import intake  # noqa: E402
+import work  # noqa: E402
+
+os.environ["OVERLORD_NOTIFICATIONS"] = "off"  # tests finish many modules
 
 
 def make_workspace(tmp):
@@ -12,6 +16,11 @@ def make_workspace(tmp):
     src = Path(__file__).resolve().parents[1] / "overlord"
     shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("__pycache__"))
     return Path(tmp) / "overlord" / "tooling" / "info.md"
+
+
+def inspect(info, module="0.1"):
+    """Record a review without findings, which a signoff needs."""
+    return work.work("review", path=info, item=module, outcome="passed", markdown="No defects found.")
 
 
 def set_cursor(info, step, step_file, next_action, status="Active", session="New Project"):

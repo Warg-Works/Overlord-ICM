@@ -249,6 +249,7 @@ class DelegatedSignoff(V04):
         for item in ("0.1.1.1", "0.1.1", "0.1"):
             self.check(item)
             self.assertNotIn("error", self.gate(item))
+        workspace.inspect(self.info)
 
     def sign(self, **more):
         return work.work("gate", path=self.info, item="0.1", signoff=True, **more)
