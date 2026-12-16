@@ -10,7 +10,7 @@ What all screens of the project share: direction, colors, type, parts and naviga
 
 Use the accepted scope. When it contains no visual screens or changes, set `Interface: nonvisual` in the design record. The line describes this release, not the stack: a release without screens is nonvisual even when the stack names a UI library. For a native interface, also read [native](./native/skills.md).
 
-For a visual interface, load `ui-ux` when available. Save `overlord/docs/ui-ux-plan.md` with these exact `##` headings:
+For a visual interface, also follow [ui-ux.md](../../guides/ui-ux.md). Save `overlord/docs/ui-ux-plan.md` with these exact `##` headings:
 
 - **User journeys**. Name the users and their top tasks. Trace entry, actions, outcome, and recovery. Link requirement IDs.
 - **Navigation and shared parts**. The main areas and how the user moves between them, the frame around every screen, and the parts that all modules use (buttons, fields, lists, dialogs, messages) with their states: normal, pointed at, focused, disabled, empty, loading, error. Narrow and wide layouts, or the smallest and the usual window size.

@@ -28,6 +28,7 @@ from intake import STEPS as INTAKE_STEPS
 import affected
 import assignments
 import codemap
+import lean
 import notify
 import planted
 from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
@@ -1281,6 +1282,23 @@ def _planned_or_documented(text, path, action, item, outcome, markdown, files):
     return _move(text, step, f"{item}: {heading}.", next_action), rm
 
 
+def _has_patterns(path, item):
+    brief = path.parent.parent / "docs" / "modules" / f"{item}.md"
+    return brief.is_file() and bool(re.search(r"^## Patterns\b", brief.read_text(encoding="utf-8"), re.M))
+
+
+def _lean(root, base):
+    """What a module may have too much of. Without a first commit to compare with: in all files."""
+    try:
+        components = codemap.scan(root, "")
+        names = (_git(root, "diff", "--name-only", "--relative", base) or "").splitlines() if base else None
+        new = (_git(root, "ls-files", "--others", "--exclude-standard") or "").splitlines()
+        every = {p for c in components for f in c.files for p in (f"{c.source}/{f.name}".lstrip("/"), f.name)}
+        return lean.hints(root, components, every if names is None else {*names, *new})
+    except (OSError, ValueError, RecursionError) as error:
+        return [f"not looked for: {error}"]
+
+
 def _review(text, path, item, outcome, markdown, approved, hunting=False):
     """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
@@ -1299,6 +1317,9 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **({"changes": changes} if changes else {}),
+            **({"lean": found} if hunting and (found := _lean(root, base)) else {}),
+            **({"without_patterns": f"{item}.md has no ## Patterns. Judge the structure of new parts by yourself and report that it is missing."}
+               if not hunting and not _has_patterns(path, item) else {}),
             **({"not_in_git_yet": new[:50]} if new and not (hunting and now) else {}),
             **({"only": f"Only the fixes {', '.join(fixes)} and what they touch. Other changes belong to other modules."} if fixes else
                {"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
@@ -1863,7 +1884,7 @@ def _work(
                 result.update(made)
             result.update(notes)
         elif action == "save_design":
-            missing = [name for name in ("Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
+            missing = [name for name in ("Patterns", "Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
             if missing:
                 result["missing_headings"] = f"Add {' and '.join(missing)} to the design, with “None” where there is nothing, and save it again."
             result.update(_tell(path, updated, "The design is ready for you to read."))

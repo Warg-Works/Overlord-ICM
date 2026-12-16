@@ -4,7 +4,7 @@ For a module with something that a user sees, in a project with an interface. Pl
 
 ## Inputs
 
-- **ref**: the style guide in `overlord/docs/ui-ux-plan.md`: colors, type, shared parts, navigation.
+- **ref**: the style guide in `overlord/docs/ui-ux-plan.md`: colors, type, shared parts, navigation. What to avoid: [ui-ux.md](../../../guides/ui-ux.md).
 - **work**: the features in `docs/modules/M<n>.md`, the screens that exist already (`docs/pictures/`).
 
 ## Process

@@ -6,7 +6,7 @@
 
 ## Process
 
-Design the smallest set of modules and data flows that satisfies scope. Load `architecture-planning` as needed. For an engine, simulation, library or command-line tool in a compiled language, also read [native](./native/skills.md).
+Design the smallest set of modules and data flows that satisfies scope. Follow [architecture.md](../../guides/architecture.md): find the few hard parts, propose the plain option and at most two [patterns](../../guides/patterns.md) for each, let a second agent argue against it once, and decide. For an engine, simulation, library or command-line tool in a compiled language, also read [native](./native/skills.md).
 
 Honor a user-selected or existing stack. If none is selected, pass applicable `stack_needs` to `overlord_work propose_stack`:
 
@@ -19,8 +19,9 @@ Honor a user-selected or existing stack. If none is selected, pass applicable `s
 
 Match every user-facing screen, form or navigation control to a UI category, alongside any backend or storage.
 
-Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Keep two lists in the Design Record, and write “None” where there is nothing:
+Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Keep three lists in the Design Record, and write “None” where there is nothing:
 
+- `## Patterns`: the table from [architecture.md](../../guides/architecture.md), with the plain option that was rejected and why.
 - `## Decisions`: each choice that would be costly to reverse. What was chosen, why, the best alternative that was rejected, and when to look at it again.
 - `## Assumptions`: what the design takes for granted, such as a graphics API or one user at a time, and what happens if it is wrong.
 

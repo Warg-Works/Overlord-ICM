@@ -25,7 +25,7 @@ Or copy `overlord/` into the root of your project yourself, with the entry point
 | OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
 | Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
-Claude Code and Codex can also use the six specialist skills: copy [`.opencode/skills/`](.opencode/skills/) as well. All three follow the same [agent prompt](overlord/agent.md).
+All of them follow the same [agent prompt](overlord/agent.md), run the same commands and read the same [guides](overlord/guides/): architecture, patterns, reading a codebase, finding causes, refactoring, security, and UI and UX.
 
 ## What you say
 

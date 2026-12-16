@@ -1,5 +1,5 @@
 # Refactor or Optimize
 
-Confirm the area, desired improvement, and behavior to preserve. Run [Established Project Discovery](../discovery/skills.md) and load `refactorer`. If it is unavailable, identify existing checks and take a repeatable baseline for performance work.
+Confirm the area, desired improvement, and behavior to preserve. Run [Established Project Discovery](../discovery/skills.md) and follow [refactor.md](../../../guides/refactor.md).
 
 Record the baseline and acceptance checks in [Established Session Notes](../../../docs/established-session-notes.md) and [Scope and Acceptance](../../../docs/scope-and-acceptance.md). Update [modules and interfaces](../../../2_architecture_and_planning/3_modules_and_interfaces/skills.md) in the design if module boundaries or contracts change. When changes are requested, record them as a new module or as features and tasks in the [roadmap](../../../docs/roadmap.md) (next free IDs) and continue at [3.1](../../../3_development_loop/1_finalize_module_plan/skills.md). Compare behavior and measurements in Stage 4. If only advice was requested, report the plan and close the cursor.

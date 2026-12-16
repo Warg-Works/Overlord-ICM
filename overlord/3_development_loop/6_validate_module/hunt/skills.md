@@ -1,6 +1,6 @@
 # 3.6 Hunt for bugs
 
-For the agent that hunts. Its only question: where does this code do something wrong that no test noticed? Whether the module does what was promised is the next reviewer's question.
+For the agent that hunts. Its first question: where does this code do something wrong that no test noticed? Its second, shorter one: what is in it that nobody needs? Whether the module does what was promised is the next reviewer's question.
 
 You may add tests and plant bugs. Repair nothing yourself.
 
@@ -27,6 +27,12 @@ Read the changes line by line, and try:
 
 Show each suspicion with a failing test or a small script in a temporary folder before you report it. Leave out style and "could be".
 
+### What can go
+
+`lean` in what you were given names places that are often bloat: code that is used nowhere, an interface with one implementation, blocks that occur twice, very long files. These are hints. Look at each, then at the signs at the end of [patterns.md](../../../guides/patterns.md). Compare the structure with `## Patterns` in the brief and the Design Record.
+
+Report a part only if the module does the same without it and is easier to read. Extension points under `## Project exceptions` in [principles.md](../../../_config/principles.md) are wanted. Long is not wrong by itself, and neither is a repetition of two lines.
+
 ## Outputs
 
-Worst first, one entry for each bug: `file:line`, what goes wrong, and the input that shows it. Then the planted bugs that survived. Say what you could not check. "No bugs found" is a good result; do not invent any.
+Worst first, one entry for each bug: `file:line`, what goes wrong, and the input that shows it. Then the planted bugs that survived. Then, apart from the bugs, what can go: the place, what to do, and about how many lines it saves. Say what you could not check. "No bugs found" is a good result; do not invent any.

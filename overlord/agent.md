@@ -23,6 +23,15 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 - OpenCode accepts an approval only as typed words. Use its `question` tool for the other questions.
 - When a result has `notify`, the user got a notification on the desktop. With a tool that reaches their phone (`PushNotification` in Claude Code), send them the same text once.
 
+## Guides
+
+For every harness, as plain files. Read one when its subject comes up, not before:
+
+- [architecture.md](guides/architecture.md): choose a structure, with a second agent that argues against it. [patterns.md](guides/patterns.md): which pattern for which problem, with its price.
+- [read-a-codebase.md](guides/read-a-codebase.md), [diagnose.md](guides/diagnose.md), [refactor.md](guides/refactor.md), [security.md](guides/security.md), [ui-ux.md](guides/ui-ux.md).
+
+Every tool of Overlord is a command that any harness can run from a shell. The `overlord_…` tools in OpenCode call the same commands.
+
 ## Handoff
 
 Steps are assigned in [assignments.md](_config/assignments.md); results carry `assigned` (`key`, `harness`, `model`, `effort`, `approval`). Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
@@ -74,7 +83,7 @@ In a git repository, `main` is always stable and `dev` collects finished work. T
 - **Module** (Y): when it is signed off, its branch goes into `dev` with one pull request. The next module starts from `dev` after that merge.
 - **Milestone** (X): when its last module is in `dev` and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
 
-Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
+Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 
 A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way. When the user works differently, write that into the session notes and follow it.
 

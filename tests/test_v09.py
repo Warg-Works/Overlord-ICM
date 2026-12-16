@@ -340,6 +340,51 @@ class Branches(Fixing):
         self.assertNotIn("branch", work.work("resume", path=self.info))
 
 
+class Lean(Fixing):
+    def test_it_names_what_is_often_too_much(self):
+        same = "".join(f"    value_{n} = compute(value, {n})\n" for n in range(12))
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
+        self.write("pack/pack/a.py", "def used(value):\n" + same + "    return value\n\n\ndef forgotten(value):\n    return value\n")
+        self.write("pack/pack/b.py", "from pack.a import used\n\n\ndef other(value):\n" + same + "    return used(value)\n\n\nprint(other(1))\n")
+        self.write("pack/pack/long.py", "".join(f"x{n} = {n}\n" for n in range(900)))
+        self.write("pack/tests/test_a.py", "def test_nobody_calls():\n    pass\n")
+        hints = "\n".join(work._lean(self.root, ""))
+        for part in ("a.py: forgotten is used nowhere", "long.py: 900 lines", "have the same 10 lines"):
+            self.assertIn(part, hints)
+        for part in ("used is used", "other is used", "test_nobody"):
+            self.assertNotIn(part, hints)
+
+    def test_only_the_files_of_the_module(self):
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
+        self.write("pack/pack/old.py", "def forgotten():\n    pass\n")
+        self.repository()
+        self.write("pack/pack/new.py", "def lost():\n    pass\n")
+        hints = "\n".join(work._lean(self.root, "HEAD"))
+        self.assertIn("lost", hints)
+        self.assertNotIn("forgotten", hints)
+
+    def test_one_implementation(self):
+        self.write("Cargo.toml", "[package]\nname = 'one'\nversion = '0.1.0'\n")
+        self.write("src/lib.rs", "pub trait Store { fn get(&self); }\npub struct Disk;\nimpl Store for Disk { fn get(&self) {} }\npub fn open(d: Disk) { d.get() }\n")
+        self.assertIn("trait Store has one implementation, Disk", "\n".join(work._lean(self.root, "")))
+
+    def test_the_hunter_gets_it_and_the_reviewer_the_missing_decision(self):
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
+        self.write("pack/pack/new.py", "def lost():\n    pass\n")
+        self.assertIn("lost", " ".join(self.hunt()["reviewer"]["lean"]))
+        self.assertIn("## Patterns", self.review()["reviewer"]["without_patterns"])
+        self.write("overlord/docs/modules/M1.md", "# M1\n\n## Patterns\n\nNone\n")
+        self.assertNotIn("without_patterns", self.review()["reviewer"])
+
+
+class Guides(unittest.TestCase):
+    def test_no_step_needs_a_skill_of_one_harness(self):
+        repo = Path(__file__).resolve().parents[1]
+        self.assertFalse((repo / ".opencode" / "skills").exists())
+        for file in (repo / "overlord").rglob("*.md"):
+            self.assertNotRegex(file.read_text(encoding="utf-8"), r"(?i)\bload `[a-z-]+`|when available|skill is unavailable", file)
+
+
 class Documentation(Loop):
     def test_it_names_pages_of_the_project(self):
         self.green()

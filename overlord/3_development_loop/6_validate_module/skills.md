@@ -15,6 +15,7 @@ Check each finding yourself before you believe it. Save the report, with what be
 
 - Nothing real found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
 - Real bugs, or planted ones that survived: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
+- What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
 ### Write the documentation
