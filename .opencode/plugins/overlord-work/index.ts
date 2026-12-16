@@ -49,7 +49,7 @@ function phaseOf(step: unknown): keyof typeof phaseDocs | undefined {
 const afterHandoffCheck = ["overlord/5_handoff_and_deployment/2_verify_target_environment/skills.md", "overlord/5_handoff_and_deployment/3_hand_over/skills.md"]
 
 interface WorkInput {
-  action: "resume" | "roadmap" | "propose_stack" | "save_design" | "approve_design" | "check" | "checkpoint" | "gate" | "next_release"
+  action: "resume" | "roadmap" | "propose_stack" | "save_design" | "approve_design" | "check" | "checkpoint" | "gate" | "map" | "compact" | "next_release"
   markdown?: string
   stack_needs?: string[]
   phase?: keyof typeof phaseDocs
@@ -65,13 +65,18 @@ interface WorkInput {
   signoff?: boolean
   reopen?: boolean
   verify?: boolean
+  delegated?: boolean
   approved?: boolean
 }
 
 const designApproval = /^approve (?:the )?design[.!]?$/i
 const moduleApproval = /^approve module(?: \d+(?:\.\d+)*)?[.!]?$/i
 const decisionApproval = /^approve decision(?: \d+(?:\.\d+)*)?[.!]?$/i
-const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md"]
+// What the user says when Overlord should go on and sign modules off for them.
+const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
+const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
+// A checked file can be a folder or a pattern; permissions and paths use the part before the first wildcard.
+const fixedPart = (name: string) => name.split("/").slice(0, (name.split("/").findIndex(part => /[*?]/.test(part)) + 1 || Infinity) - 1).join("/") || "."
 
 // The default check timeout; work.py owns the maximum and refuses anything above it.
 async function defaultTimeout() {
@@ -154,7 +159,7 @@ export default Plugin.define({
       request.tools = { ...request.tools, overlord_work: {
         description: canCheckpoint ? "Read the saved step or checkpoint verified work." : loop ? "Read the saved step or gate roadmap items." : "Resume the active step.",
         input: { ...tool.input, properties: { ...properties,
-          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint"] : loop ? ["resume", "roadmap", "gate"] : ["resume"] },
+          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint", "gate"] : loop ? ["resume", "roadmap", "gate", "map"] : ["resume"] },
           ...(phase ? { phase: { type: "string", enum: [phase], description: "Use on checkpoint." } } : {}),
           markdown: { type: "string", description: "Completed work and evidence. For handoff, include run instructions." },
         } },
@@ -189,7 +194,7 @@ export default Plugin.define({
         const {
           action, markdown, stack_needs = [], phase, files = [], outcome,
           command = [], cwd = ".", kind = "behavior", timeout_seconds, check_id, pin_evidence,
-          id, signoff, reopen, verify, approved: gateApproved,
+          id, signoff, reopen, verify, delegated, approved: gateApproved,
         } = input as WorkInput
         if (action === "check" && (!command.length || !files.length)) {
           return fail("A new check requires command and files.",
@@ -211,7 +216,8 @@ export default Plugin.define({
           const history = await ctx.session.context({ sessionID: context.sessionID })
           const messages = Array.isArray(history) ? history : history.data
           const user = messages?.findLast((message) => message.type === "user")
-          if (!(user?.type === "user" && moduleApproval.test(user.text.trim())) || gateApproved !== true) {
+          const told = delegated && messages?.some((message) => message.type === "user" && delegation.test(message.text))
+          if (!told && !(user?.type === "user" && moduleApproval.test(user.text.trim())) || gateApproved !== true) {
             return fail("Module signoff needs the user's explicit 'approve module' reply.", "Ask the user to review the module and reply `approve module`.")
           }
         }
@@ -238,9 +244,9 @@ export default Plugin.define({
           if (edit) await assert("edit", path)
         }
         await assert("read", info)
-        if (action !== "resume" && action !== "propose_stack" && action !== "roadmap") await assert("edit", info)
+        if (action !== "resume" && action !== "propose_stack" && action !== "roadmap" && action !== "map" && action !== "compact") await assert("edit", info)
         const args = [script, action]
-        if (action !== "checkpoint" && action !== "check" && action !== "gate") {
+        if (!["checkpoint", "check", "gate", "map", "compact"].includes(action)) {
           await assertDoc(scope)
           await assertDoc(design, action === "save_design" || action === "propose_stack")
         }
@@ -257,10 +263,18 @@ export default Plugin.define({
         if (action === "gate") {
           await assertDoc("roadmap.md", !verify)
           if (id) args.push("--id=" + id)
-          if (signoff) args.push("--signoff", "--approved")
+          if (signoff) args.push("--signoff", "--approved", ...(delegated ? ["--delegated"] : []))
           else if (gateApproved) args.push("--approved")
           if (reopen) args.push("--reopen")
           if (verify) args.push("--verify")
+        }
+        if ((action === "gate" && !verify) || action === "map") {
+          await assert("edit", resolve(root, "overlord/tooling/graph.md"))
+          await assert("edit", resolve(root, "overlord/docs/map"))
+        }
+        if (action === "compact") {
+          await assertDoc(phaseDocs.testing, true)
+          await assert("edit", resolve(root, "overlord/docs/checks"))
         }
         if (action === "roadmap") await assertDoc("roadmap.md")
         if (action === "next_release") {
@@ -299,7 +313,7 @@ export default Plugin.define({
             }
             let path: string
             try {
-              path = await realpath(resolve(workspace, file))
+              path = await realpath(resolve(workspace, fixedPart(file)))
             } catch {
               return fail(
                 "Missing deliverable file: " + file,
@@ -307,7 +321,7 @@ export default Plugin.define({
               )
             }
             const rel = relative(workspace, path)
-            if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
+            if ((!rel && fixedPart(file) === file) || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
               return fail("Deliverables must be inside the workspace.")
             }
             await assert("read", path)
@@ -331,7 +345,7 @@ export default Plugin.define({
 
         let result
         try {
-          const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 6) * 1000 : 5000, input: markdown || undefined })
+          const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 10) * 1000 : 30000, input: markdown || undefined })
           result = JSON.parse(stdout)
         } catch {
           return fail("Could not run the Overlord work helper.")
@@ -446,8 +460,8 @@ export default Plugin.define({
           properties: {
             action: {
               type: "string",
-              enum: ["resume", "roadmap", "propose_stack", "save_design", "approve_design", "checkpoint", "gate", "next_release"],
-              description: "Resume reads the cursor. Propose_stack saves defaults without moving Design. Save_design records design for review. Approve_design requires the user's actual 'approve design' reply. Checkpoint records checked work in Stages 4 and 5. Gate ticks or signs off a roadmap item in Stage 3 (id required). Roadmap returns the current module's items and one line per other module. Next_release, only when the user asks after handoff, archives the finished scope and reopens intake at requirements.",
+              enum: ["resume", "roadmap", "propose_stack", "save_design", "approve_design", "checkpoint", "gate", "map", "compact", "next_release"],
+              description: "Resume reads the cursor. Propose_stack saves defaults without moving Design. Save_design records design for review. Approve_design requires the user's actual 'approve design' reply. Checkpoint records checked work in Stages 4 and 5. Gate ticks or signs off a roadmap item in Stage 3 (id required). Roadmap returns the current module's items and one line per other module. Map rebuilds the component pages from the code; every gate does so too. Compact shortens old check logs without losing a record. Next_release, only when the user asks after handoff, archives the finished scope and reopens intake at requirements.",
             },
             phase: { type: "string", enum: ["testing", "validation", "handoff"], description: "Required for checkpoint. Use the current phase." },
             markdown: { type: "string", description: "For save_design, full design and plan. For checkpoint, concrete completed work and evidence. For handoff, include how to run and use the deliverable." },
@@ -459,12 +473,13 @@ export default Plugin.define({
             files: {
               type: "array",
               items: { type: "string" },
-              description: "Workspace-relative project files changed during the work.",
+              description: "Workspace-relative project files or folders changed during the work.",
             },
             outcome: { type: "string", enum: ["passed", "failed"], description: "Actual result for testing, validation, and handoff checkpoints." },
             check_id: { type: "string", description: "Passing ID returned by overlord_check." },
             id: { type: "string", description: "Roadmap item ID for gate." },
             signoff: { type: "boolean", description: "Gate only: sign off a gated module. Needs approved:true and the user's 'approve module' reply." },
+            delegated: { type: "boolean", description: "Gate with signoff only: the user said to continue without them. The module stays listed for their review." },
             reopen: { type: "boolean", description: "Gate only: reopen a gated module after user feedback." },
             verify: { type: "boolean", description: "Gate only: report ticked items whose evidence fails." },
             approved: { type: "boolean", description: "Gate only: true after the user replied 'approve module' (with signoff) or 'approve decision <id>' (an evaluation task with report:)." },
@@ -524,7 +539,7 @@ export default Plugin.define({
               type: "array",
               items: { type: "string" },
               minItems: 1,
-              description: "Workspace-relative paths to the test script and the source it checks.",
+              description: "Workspace-relative paths to the test script and the source it checks. A folder such as src stands for every project file below it; a pattern such as src/**/*.ts for the matching ones.",
             },
             cwd: { type: "string", description: "Workspace-relative working directory. Defaults to the root." },
             timeout_seconds: { type: "integer", minimum: 1, description: "Allow more time for a full suite, a cold build or a benchmark. The default and the maximum come from overlord/_config/checks.json (25 and 300 unless changed)." },

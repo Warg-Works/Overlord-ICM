@@ -41,6 +41,11 @@ class Item:
         return self.kind == "task" and "report" in self.fields
 
     @property
+    def review_pending(self):
+        """A module signed off for a user who was away and has not looked at it yet."""
+        return self.fields.get("review") == "pending"
+
+    @property
     def platforms(self):
         return [p.strip() for p in self.fields.get("platforms", "").split(",") if p.strip()]
 
@@ -185,7 +190,8 @@ def _vt(v):
     return tuple(int(x) for x in v.split(".")) if v else ()
 
 
-def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=False):
+def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=False,
+         delegated=False):
     """Tick item_id if checks prove it; return the check whose files the caller re-hashes.
 
     Raises GateError and leaves rm unchanged on refusal: every rule is checked before any write.
@@ -209,6 +215,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             if not approved:
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
             it.fields["signoff"] = today
+            if delegated:
+                it.fields["review"] = "pending"
             return None
         # with nothing new unticked only the module reopens, so its check can rerun after files change
         # a feature with a new unticked task must be gated again after that task's green
@@ -289,6 +297,15 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     return checks[g]
 
 
+def review(rm, item_id, *, today, approved=False):
+    """Record that the user looked at a module that was signed off while they were away."""
+    if not approved:
+        raise GateError(f"review needs the user's approval: approve module {item_id}")
+    fields = rm.items[item_id].fields
+    del fields["review"]
+    fields["reviewed"] = today
+
+
 def verify(rm, checks, items=None):
     """One message per item (all, or `items`) whose tick or evidence doesn't hold up."""
     log = _log(checks)
@@ -364,6 +381,8 @@ def position(rm, checks):
             missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
             if mod.platforms and not missing:
                 return "3.6", mid, f"Gate module {mid}."
+            if len(mod.platforms) == 1:
+                return "3.6", mid, f"Run the full suite on {missing[0]}, then gate module {mid}."
             if mod.platforms:
                 return "3.6", mid, (f"Run the full suite on {', '.join(missing)} (commit the roadmap and check "
                                     f"logs before switching machines), then gate module {mid}.")

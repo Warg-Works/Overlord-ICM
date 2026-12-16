@@ -12,4 +12,4 @@ A module that must pass on more than one system gets `| platforms: <names>`, usi
 
 ## Outputs
 
-Use `save_design` to save the full [Design Record](../../docs/design-record.md). From a shell, write it to a file and pass `--markdown-file <path>`. Link it, the [roadmap](../../docs/roadmap.md) and the visual review files when applicable. Wait for `approve design`. After `approve_design`, mark approved module and component changes Planned in the [architecture graph](../../tooling/graph.md). Next: [2.7](../7_set_up_project/skills.md).
+Use `save_design` to save the full [Design Record](../../docs/design-record.md) of this release. From a shell, write it to a file and pass `--markdown-file <path>`. Link it, the [roadmap](../../docs/roadmap.md) and the visual review files when applicable. Wait for `approve design`. After `approve_design`, put the new components into `## Layers` of the [architecture graph](../../tooling/graph.md) as `name (planned)` and describe them under Planned and other parts. Next: [2.7](../7_set_up_project/skills.md).

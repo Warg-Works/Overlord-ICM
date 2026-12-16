@@ -75,10 +75,13 @@ Use Active, Blocked, or Complete. Record one next action and the workspace-relat
 - [Handoff](../docs/handoff.md)
 - [Roadmap](../docs/roadmap.md)
 - [Feedback](../docs/feedback.md)
+- [Architecture graph](graph.md) and component pages: `overlord/docs/map/`
 - Check logs, one per module: `overlord/docs/checks/<module id>.md`
-- Scope and results of earlier releases: `overlord/docs/releases/v<MASTER>/`
+- Scope, design and results of earlier releases: `overlord/docs/releases/v<MASTER>/`
 
 ## Log Format
+For changes outside the development loop. Check logs and commits already record Stage 3.
+
 Date | Step | Files or modules | Change and reason | Checks | References
 
 ## Log

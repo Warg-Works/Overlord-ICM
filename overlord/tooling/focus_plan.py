@@ -192,7 +192,7 @@ def run(root, name, task, refs, model, plan_only, *, setup=False, pin_plan=None)
     guard = require_setup if setup else active_stage
     guard(root)
     journal = project_path(root, f"overlord/docs/focus-plans/{name}.json")
-    with _lock(journal):
+    with _lock(journal, wait=600):
         guard(root)
         if pin_plan is not None and not journal.is_file():
             raise ValueError("The permitted plan no longer exists. Review its targets again.")
