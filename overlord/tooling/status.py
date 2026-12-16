@@ -33,6 +33,12 @@ def _try_it(docs, module):
     return _section(brief.read_text(encoding="utf-8"), "Look and listen") if brief.is_file() else []
 
 
+def _shown(docs, rm, module):
+    """The pictures of the features of a module: [{name, src}], with paths from overlord/docs."""
+    return [{"name": f"{_plain(feature.title)}: {state}", "src": f"pictures/{feature.id}/{name}"}
+            for feature in rm.children(module.id) for name, state in feature.states.items() if (docs / "pictures" / feature.id / name).is_file()]
+
+
 def _waiting(docs, saved, rm):
     """What the user has to decide or look at: [{title, say, about, list, link}]."""
     step, item = saved.get("step") or "", saved.get("item")
@@ -44,17 +50,21 @@ def _waiting(docs, saved, rm):
         waiting.append({"title": "Read the design and the roadmap", "say": "approve design", "link": "design-record.md"})
     if rm and step == "3.3" and item in rm.items and "approve the plan" in (saved.get("next_action") or ""):
         waiting.append({"title": f"Read the plan of module {_plain(rm.items[item].title)}", "say": f"approve plan {item}", "link": f"modules/{item}.md"})
+    asked = re.match(r"Ask the user for “(approve (?:results|release))”", saved.get("next_action") or "")
+    if asked and not free:
+        waiting.append({"title": "Look at the results" if "results" in asked[1] else "Look at the release", "say": asked[1],
+                        "link": "validation-results.md" if "results" in asked[1] else "handoff.md"})
     if rm and step == "3.7" and item in rm.items and not free:
         module = rm.items[item]
         waiting.append({"title": f"Try module {_plain(module.title)}", "say": f"approve module {item}",
-                        "about": "Anything else you say about it becomes new tasks.", "list": _try_it(docs, module)})
+                        "about": "Anything else you say about it becomes new tasks.", "list": _try_it(docs, module), "pictures": _shown(docs, rm, module)})
     if rm and step == "3.4" and item in rm.items and rm.items[item].evaluation and "Ask the user" in (saved.get("next_action") or ""):
         report = rm.items[item].fields["report"]
         waiting.append({"title": f"Decide: {_plain(rm.items[item].title)}", "say": f"approve decision {item}", "link": f"../../{report}"})
     for module in rm.modules() if rm else ():
         if module.review_pending:
             waiting.append({"title": f"Look at module {_plain(module.title)}", "say": f"approve module {module.id}",
-                            "about": "It was finished while you were away.", "list": _try_it(docs, module)})
+                            "about": "It was finished while you were away.", "list": _try_it(docs, module), "pictures": _shown(docs, rm, module)})
     return waiting
 
 

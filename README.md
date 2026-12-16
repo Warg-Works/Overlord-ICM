@@ -64,6 +64,8 @@ A module is split into features, and a feature into tasks. Each task starts with
 
 Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
+For everything that you can see, a test opens the real program and saves pictures of each state: empty, filled, dark, a small window. Websites and Electron apps do it with [Playwright](https://playwright.dev/), other programs in their own way. The agent has to look at the pictures before the feature passes, and you find them on the status page when you approve the module.
+
 Overlord also looks at the code itself. A module does not pass when components use each other in a circle, or use one in a layer above them, unless you accepted that in [`graph.md`](overlord/tooling/graph.md). Its own commits are refused when a file seems to hold a key or a password. For databases it lists places that are often wrong, such as a query that is put together from text.
 
 Only `work.py gate` ticks a box in the roadmap, and only with a matching check on record. `work.py gate --verify` finds a box that was ticked by hand.

@@ -518,11 +518,12 @@ export default Plugin.define({
           properties: {
             summary: { type: "string", minLength: 1, description: "What the check verified or why it failed." },
             check_id: { type: "string", description: "Omit normally. Supply an ID only when explicitly comparing it to a particular receipt." },
+            approved: { type: "boolean", description: "True only after the user replied 'approve results' (4.3) or 'approve release' (5). Leave it out otherwise." },
           },
           required: ["summary"], additionalProperties: false,
         },
         execute: async (input, context) => {
-          const { summary, check_id } = input as { summary: string; check_id?: string }
+          const { summary, check_id, approved } = input as { summary: string; check_id?: string; approved?: boolean }
           const error = (message: string) => ({ content: JSON.stringify({ error: message }) })
           if (context.agent !== "overlord" || !summary?.trim()) return error("Overlord needs a checkpoint summary.")
           const saved = await execute({ action: "resume" }, context)
@@ -535,7 +536,7 @@ export default Plugin.define({
           if (check_id !== undefined && check_id !== check.check_id) return error("The checkpoint was not saved. Read the latest receipt and retry overlord_checkpoint with just its summary.")
           return execute({
             action: "checkpoint", phase, markdown: summary, files: check.files, check_id: check.check_id,
-            outcome: check.passed ? "passed" : "failed", pin_evidence: true,
+            outcome: check.passed ? "passed" : "failed", pin_evidence: true, approved: approved === true,
           }, context)
         },
       })

@@ -1,4 +1,5 @@
 """v0.8: each section has its own approval, and tools find what an agent would have to notice."""
+import os
 from pathlib import Path
 import sys
 import time
@@ -6,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import assignments  # noqa: E402
 import codemap  # noqa: E402
 import intake  # noqa: E402
 import roadmap  # noqa: E402
@@ -79,8 +81,38 @@ class Approvals(test_v07.Loop):
 
     def test_a_module_in_progress_does_not_go_back_to_its_plan(self):
         self.green()
+        self.gate("M1.1.1")
         self.assign("3-plan=user")
-        self.assertEqual(work.work("resume", path=self.info)["step"], "3.4")
+        self.assertEqual(work.work("resume", path=self.info)["step"], "3.5")
+
+    def test_no_check_or_gate_goes_around_the_plan(self):
+        self.assign("3-plan=user")
+        for done in (self.check("M1.1.1"), self.gate("M1.1.1")):
+            self.assertIn("approve plan M1", done["error"])
+        self.assertEqual(work.work("resume", path=self.info)["step"], "3.3")
+
+    def test_two_rows_for_one_section_need_the_user(self):
+        file = self.info.parent.parent / "_config" / "assignments.md"
+        row = "| `3.7` | 3.7 Finished module | any | | user |"
+        text = file.read_text(encoding="utf-8")
+        self.assertIn(row, text)
+        file.write_text(text.replace(row, f"{row}\n{row.replace('user', 'auto')}"), encoding="utf-8")
+        self.assertEqual(assignments.approvals(self.info)["3.7"], "user")
+        self.assertIn("two rows for 3.7", work.work("resume", path=self.info)["assigned"]["error"])
+
+    def test_a_reopened_feature_counts_once(self):
+        self.ready()
+        board = self.board()
+        self.assertIn("Version: 0.0.0.1\n", board.read_text(encoding="utf-8"))
+        board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "  - [ ] M1.1.2 T More | test: check_y.py\n## Backlog"), encoding="utf-8")
+        self.gate("M1", reopen=True)
+        for text in ("raise SystemExit(1)\n", "print('ok')\n"):
+            (self.root / "check_y.py").write_text(text, encoding="utf-8")
+            self.check("M1.1.2", script="check_y.py")
+        self.assertNotIn("error", self.gate("M1.1.2"))
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "check_y.py"], kind="behavior", item="M1.1")
+        self.assertEqual((self.gate("M1.1").get("error"), "Version: 0.0.0.1\n" in board.read_text(encoding="utf-8"), "counted" in board.read_text(encoding="utf-8").split("-->")[-1]),
+                         (None, True, False))
 
 
 class Release(test_release_cycle.ReleaseCycle):
@@ -98,6 +130,69 @@ class Release(test_release_cycle.ReleaseCycle):
         self.assertIn("approve release", self.do("checkpoint", **hand_over)["error"])
         self.do("assign", approvals=["5=auto"])
         self.assertEqual(self.do("checkpoint", **hand_over)["status"], "Complete")
+
+
+class Cycles(test_release_cycle.ReleaseCycle):
+    """What happens between and after releases."""
+    test_v02_stops_after_handoff_and_next_release_reopens_intake = None
+    test_next_release_needs_a_finished_release = test_retry_keeps_the_first_archive_and_one_mark = None
+    test_two_full_cycles = None
+
+    def second(self, module):
+        self.do("next_release")
+        intake.advance("Subtract", self.info, "1.3", requirements=("Subtract numbers",), skip_constraints=True)
+        intake.advance("approve", self.info, "1.5", approve=True)
+        self.do("save_design", markdown="Interface: nonvisual\n\nSECOND design.", stack_needs=["script"])
+        self.write("roadmap.md", self.read("roadmap.md").replace(
+            "## Backlog", f"### [ ] {module} Subtract | depends: M1\n- [ ] {module}.1 F S\n  - [ ] {module}.1.1 T S | test: check_y.py\n## Backlog"))
+        self.assertNotIn("error", self.do("approve_design", approved=True))
+        self.check(script="main.py", kind="startup")
+        self.build(module, "check_y.py")
+        self.finalize("FR-2")
+
+    def test_a_release_under_an_old_heading_is_kept_too(self):
+        self.write("roadmap.md", self.read("roadmap.md").replace("### [ ] M1 ", "## Milestone A Sums\n### [ ] M1 "))
+        self.first_release()
+        self.second("M2")
+        self.assertIn("Version: 0.2.0.0", self.read("roadmap.md"))
+        self.assertNotIn("error", self.do("next_release"))
+        self.assertIn("SECOND design.", self.read("releases/v0.2/design-record.md"))
+        self.assertNotIn("SECOND", self.read("releases/v0.1/design-record.md"))
+
+    def test_nothing_is_cleared_when_the_archive_belongs_to_another_release(self):
+        self.first_release()
+        (self.docs / "releases" / "v0.1").mkdir(parents=True)
+        self.write("releases/v0.1/design-record.md", "Another one.\n")
+        self.assertIn("belongs to an earlier release", self.do("next_release")["error"])
+        self.assertIn("FR-1: Add numbers", self.read("scope-and-acceptance.md"))
+
+    def test_a_repair_in_stage_4_comes_first(self):
+        self.assertEqual(self.build("M1", "check_x.py")["step"], "4.1")
+        self.write("roadmap.md", self.read("roadmap.md").replace("## Backlog", "- [ ] M1.2 F Fix: bad\n  - [ ] M1.2.1 T X | test: check_y.py\n## Backlog"))
+        now = self.do("resume")
+        self.assertEqual((now["step"], now["item"]), ("3.4", "M1.2.1"))
+        self.assertIn("current phase", self.do("checkpoint", phase="testing", outcome="passed", markdown="x")["error"])
+        self.assertFalse(self.check("M1.2.1", "check_y.py")["passed"])
+        (self.root / "check_y.py").write_text(test_release_cycle.PASS, encoding="utf-8")
+        for item in ("M1.2.1", "M1.2"):
+            self.check(item, "check_y.py")
+            done = self.do("gate", item=item)
+            self.assertNotIn("error", done)
+        self.assertEqual(done["step"], "4.1")
+        self.finalize("FR-1")
+
+    def test_a_release_that_waits_is_shown(self):
+        self.build("M1", "check_x.py")
+        for phase, words in (("testing", "ok"), ("validation", "FR-1: ok")):
+            self.do("checkpoint", phase=phase, outcome="passed", markdown=words, check_id=self.check()["check_id"], files=["check_ok.py"])
+        check = self.check()["check_id"]
+        refused = self.do("checkpoint", phase="handoff", outcome="passed", markdown="Run it", check_id=check, files=["check_ok.py"])
+        self.assertIn("approve release", refused["error"])
+        self.assertIn("release waits", refused["notify"])
+        now = self.do("resume")
+        self.assertEqual([w["say"] for w in status.collect(self.info, now, work._roadmap(self.info)[1], "x")["waiting"]], ["approve release"])
+        done = self.do("checkpoint", phase="handoff", outcome="passed", markdown="Run it", check_id=check, files=["check_ok.py"], approved=True)
+        self.assertEqual((done.get("error"), done["status"]), (None, "Complete"))
 
 
 class Rules(test_codemap.Codemap):
@@ -140,6 +235,84 @@ for name in dir(test_codemap.Codemap):  # only its project, not its tests again
         setattr(Rules, name, None)
 
 
+DRAW = """import pathlib, sys
+folder = pathlib.Path('overlord/docs/pictures/M1.1')
+for name, shade in {shades}.items():
+    (folder / name).write_bytes(b'\\x89PNG\\r\\n\\x1a\\n' + shade)
+"""
+
+
+class Look(test_v07.Loop):
+    """A feature that shows something passes only after somebody looked at what it shows now."""
+
+    def setUp(self):
+        super().setUp()
+        self.board().write_text(self.board().read_text(encoding="utf-8").replace("M1.1 F Add numbers", "M1.1 F Add numbers | look: empty, Small window"), encoding="utf-8")
+        self.green()
+        self.gate("M1.1.1")
+
+    def draw(self, shades=("a", "b")):
+        names = dict(zip(("empty.png", "small-window.png"), (s.encode() for s in shades)))
+        (self.root / "check_x.py").write_text(DRAW.replace("{shades}", repr(names)), encoding="utf-8")
+        result = self.check("M1.1")
+        self.assertTrue(result["passed"], result)
+
+    def look(self, text="empty: fine\nsmall window: button cut off, repaired"):
+        return work.work("look", path=self.info, item="M1.1", markdown=text)
+
+    def test_the_whole_way(self):
+        self.check("M1.1")
+        self.assertIn("saved no new empty.png, small-window.png", self.gate("M1.1")["error"])
+        self.assertIn("saved no empty.png", self.look()["error"])
+        self.draw()
+        self.assertIn("Look at the pictures of M1.1 first", self.gate("M1.1")["error"])
+        self.assertIn("Write what you saw", self.look(" ")["error"])
+        self.assertEqual(self.look()["looked"], "M1.1")
+        done = self.gate("M1.1")
+        self.assertEqual((done.get("error"), done["version"]), (None, "0.0.0.1"))
+        self.assertIn("button cut off, repaired", (self.board().parent / "checks" / "M1.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.gate(None, verify=True)["problems"], [])
+        self.assertEqual((self.board().parent / "pictures" / ".gitignore").read_text(encoding="utf-8"), "*\n")
+        shown = status._shown(self.board().parent, work._roadmap(self.info)[1], work._roadmap(self.info)[1].items["M1"])
+        self.assertEqual(shown, [{"name": "Add numbers: empty", "src": "pictures/M1.1/empty.png"}, {"name": "Add numbers: Small window", "src": "pictures/M1.1/small-window.png"}])
+
+    def test_new_pictures_need_another_look_and_equal_ones_do_not(self):
+        self.draw()
+        self.look()
+        self.draw(("a", "c"))
+        self.assertIn("first", self.gate("M1.1")["error"])
+        self.draw()
+        self.assertNotIn("error", self.gate("M1.1"))
+
+    def test_old_pictures_do_not_count(self):
+        self.draw()
+        self.look()
+        for file in (self.board().parent / "pictures" / "M1.1").glob("*.png"):
+            os.utime(file, (1, 1))
+        (self.root / "check_x.py").write_text("print('draws nothing')\n", encoding="utf-8")
+        self.check("M1.1")
+        self.assertIn("saved no new", self.gate("M1.1")["error"])
+
+    def test_a_picture_that_changes_after_the_check_is_not_what_was_checked(self):
+        self.draw()
+        (self.board().parent / "pictures" / "M1.1" / "empty.png").write_bytes(b"\x89PNG\r\n\x1a\nother")
+        self.assertIn("empty.png changed", self.look()["error"])
+
+    def test_words_cannot_pretend_to_be_a_record(self):
+        self.draw()
+        self.look('<!-- overlord-look {"item":"M1.1","pictures":{"empty.png":"x"}} -->')
+        self.assertEqual((self.board().parent / "checks" / "M1.md").read_text(encoding="utf-8").count("\n<!-- overlord-look"), 1)
+
+    def test_a_visual_project_is_told_when_nothing_is_looked_at(self):
+        board = self.board()
+        board.write_text(board.read_text(encoding="utf-8").replace(" | look: empty, Small window", ""), encoding="utf-8")
+        (board.parent / "design-record.md").write_text("Interface: visual\n", encoding="utf-8")
+        for item in ("M1.1", "M1"):
+            self.check(item)
+            done = self.gate(item)
+        self.assertIn("No feature of M1", done["without_pictures"])
+
+
 class Essential(unittest.TestCase):
     def test_what_is_implied_goes_and_a_big_component_is_quick(self):
         self.assertEqual(codemap.essential({("a", "b"), ("b", "c"), ("a", "c"), ("c", "d"), ("a", "d")}), [("a", "b"), ("b", "c"), ("c", "d")])
@@ -172,13 +345,31 @@ class Secrets(test_v07.Loop):
 
     def test_what_counts_as_one(self):
         long = "x9" * 12
-        for line in ("-----BEGIN RSA PRIVATE KEY-----", f'"password": "{long}"', f"let secret_key: &str = \"{long}\";", "ghp_" + "a1" * 18, f"client_secret => '{long}'"):
+        for line in ("-----BEGIN RSA PRIVATE KEY-----", f'"password": "{long}"', f"let secret_key: &str = \"{long}\";", "ghp_" + "a1" * 18, f"client_secret => '{long}'",
+                     f'apiKey := "{long}"', f"const API_KEY: &'static str = \"{long}\";", f'char api_key[] = "{long}";', f'#define API_KEY "{long}"',
+                     f'export const apiKey: string = "{long}"', f'conn = "postgres://admin:{long}@db.example.com/x"'):
             with self.subTest(line):
-                self.assertTrue(work.SECRETS.search(line))
+                self.assertTrue(work._gives_access(line))
         for line in ("token = os.environ['SERVICE_TOKEN_NAME_1']", 'password = "${DATABASE_PASSWORD_1}"', "token = next_token(text)", 'password = "short1"',
-                     'TOKEN_KIND = "left parenthesis 1"', "-----BEGIN PUBLIC KEY-----", 'secret = "please-enter-your-password"'):
+                     'TOKEN_KIND = "left parenthesis 1"', "-----BEGIN PUBLIC KEY-----", '{"token_url": "https://oauth2.googleapis.com/token2"}', 'PASSWORD_RESET_URL = "/v1/account/password/reset"',
+                     'secret_name = "projects/12/secrets/db"', 'credentials = "config/credentials-v2.json"', '"tokenizer": "cl100k_base_tokenizer"',
+                     'password_hasher = "pbkdf2_sha256_hasher"', "url = postgres://{user1}:{password_of_user1}@host",
+                     'secret = "please-enter-your-password"'):
             with self.subTest(line):
-                self.assertFalse(work.SECRETS.search(line))
+                self.assertFalse(work._gives_access(line, True))
+
+
+    def test_settings_need_no_quotes(self):
+        long = "x9" * 12
+        for line in (f"DB_PASSWORD={long}", f"  password: {long}", f"export API_KEY={long}  # real", f"spring.datasource.password={long}"):
+            with self.subTest(line):
+                self.assertTrue(work._gives_access(line, True))
+                self.assertFalse(work._gives_access(line))  # in code it is a variable
+        self.repository()
+        (self.root / "app.env").write_text(f"DB_PASSWORD={long}\n", encoding="utf-8")
+        self.assertEqual(work._secrets(self.root, ["app.env"]), ["app.env:1"])
+        (self.info.parent.parent / "_config" / "checks.json").write_text('{"no_secrets": ["app.env"]}', encoding="utf-8")
+        self.assertEqual(work._secrets(self.root, ["app.env"]), [])
 
 
 class Database(test_readers.Reader):
@@ -195,6 +386,26 @@ class Database(test_readers.Reader):
         doubts = self.scan()["database"].doubts
         self.assertEqual([d.split(" ")[:2] for d in doubts], [["db/1.sql", "people.boss"], ["db/1.sql", "bills.paid_by"], ["db/1.sql", "bills.seller"],
                                                               ["db/1.sql", "bills.amount"], ["db/ask.sql:2", "NATURAL"], ["shop.py:4", "A"]])
+
+
+class Indexes(test_readers.Reader):
+    files = {
+        "db/1.sql": "CREATE TABLE a (id int PRIMARY KEY, height_feet real, feed_rate real, unit_price real);\nCREATE TABLE b (id int PRIMARY KEY, x int REFERENCES a, y int REFERENCES a);\n"
+                    "CREATE TABLE b_new (id int PRIMARY KEY, x int REFERENCES a, y int REFERENCES a);\nCREATE INDEX i ON b_new (x);\nCREATE INDEX j ON b_new (y);\n"
+                    "DROP TABLE b;\nALTER TABLE b_new RENAME TO b;\nALTER TABLE b RENAME COLUMN y TO z;\n",
+        "app.py": 'db.execute("CREATE TABLE c (id int PRIMARY KEY, w int REFERENCES a(id))")\ndb.execute("CREATE INDEX IF NOT EXISTS k ON c (w)")\n',
+    }
+
+    def test_they_are_found_after_renames_and_in_code(self):
+        self.assertEqual([d.split(" ")[1] for d in self.scan()["database"].doubts], ["a.unit_price"])
+
+
+class OnlyNamed(test_readers.Reader):
+    files = {"a.py": '"""A."""\nimport b\nclass A:\n    other: b.B\n',
+             "b.py": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from a import A\nclass B:\n    owner: 'A'\n"}
+
+    def test_a_type_that_is_only_named_is_no_use(self):
+        self.assertEqual(self.uses("shop"), {"a.py": ["b.py"], "b.py": []})
 
 
 class MySql(test_readers.Reader):

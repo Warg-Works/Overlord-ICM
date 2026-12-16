@@ -47,6 +47,12 @@ class Item:
         return self.fields.get("review") == "pending"
 
     @property
+    def states(self):
+        """{file name: state} of what has to be looked at, from look: empty, filled, small window."""
+        words = [w.strip() for w in self.fields.get("look", "").split(",")] if self.kind == "feature" else []
+        return {re.sub(r"\W+", "-", w.lower()).strip("-") + ".png": w for w in words if re.search(r"\w", w)}
+
+    @property
     def platforms(self):
         return [p.strip() for p in self.fields.get("platforms", "").split(",") if p.strip()]
 
@@ -144,10 +150,13 @@ class Roadmap:
         """The first two numbers of the version. They name the folder of a finished milestone."""
         return ".".join((self.version or "0.0.0.0").split(".")[:2])
 
-    def finish(self):
-        """At the handoff: count the milestone, unless signing off its last module has done so. Once for a repeated handoff."""
+    def finish(self, taken=False):
+        """At the handoff: count the milestone, unless signing off its last module has done so. Once for a repeated handoff.
+
+        `taken`: an earlier release is already kept under the number of the last finished milestone.
+        """
         counted = {m.fields.get("version") for m in self.modules()}
-        if any(_vt(self.version)[2:]) and f"{self.milestone()}.0.0" not in counted:
+        if any(_vt(self.version)[2:]) and (taken or f"{self.milestone()}.0.0" not in counted):
             self.count("milestone")
 
     def check_milestones(self):
@@ -301,6 +310,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         # with nothing new unticked only the module reopens, so its check can rerun after files change
         # a feature with a new unticked task must be gated again after that task's green
         for x in [it] + [f for f in rm.children(item_id) if any(not t.done for t in rm.children(f.id))]:
+            if x.done and x.kind == "feature":
+                x.fields["counted"] = "before"  # the version has it already
             x.done = False
             for key in [k for k in x.fields if GATE_FIELD.match(k) or k == "inspected"]:
                 del x.fields[key]
@@ -372,7 +383,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         raise GateError(f"no passing check for {item_id} after its children were gated {ran}")
     it.done = True
     it.fields["gate"] = checks[g].get("id")
-    if it.kind == "feature":
+    if it.kind == "feature" and not it.fields.pop("counted", ""):
         rm.count("feature")
     return checks[g]
 
@@ -455,10 +466,10 @@ def _depends(rm, mod):
     return ""
 
 
-def _untouched(rm, checks, mod):
-    """Whether no work on a module has begun: nothing is ticked and nothing was checked."""
-    ids = {i.id for i in rm.descendants(mod.id)}
-    return not any(rm.items[i].done for i in ids) and not any(c.get("item") in ids for c in checks)
+def unplanned(rm, mod):
+    """Whether the user still has to accept the plan of this module. Where work was finished already, they changed the setting later."""
+    return (rm.approvals.get("3-plan") == "user" and not {"planned", "signoff"} & mod.fields.keys()
+            and not any(i.done for i in rm.descendants(mod.id)))
 
 
 def approve_plan(rm, item_id, *, today, approved=False):
@@ -519,7 +530,7 @@ def position(rm, checks):
             return "3.1", mid, f"Correct the roadmap first: {wrong}."
         if not feats or not any(rm.children(f.id) for f in feats):
             return "3.1", mid, f"Plan module {mid}: add features and tasks."
-        if rm.approvals.get("3-plan") == "user" and "planned" not in mod.fields and _untouched(rm, checks, mod):
+        if unplanned(rm, mod):
             bare = next((f for f in feats if not rm.children(f.id)), None)
             if bare:
                 return "3.3", bare.id, f"Add tasks with test paths for feature {bare.id}."

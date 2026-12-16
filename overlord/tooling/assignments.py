@@ -56,6 +56,8 @@ def parse(text):
             raise ValueError(f"assignments.md: unknown key in: {line}")
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", harness):
             raise ValueError(f"assignments.md: harness must be one word in: {line}")
+        if key in rows:  # such as both sides of a merge conflict
+            raise ValueError(f"assignments.md: two rows for {key}")
         rows[key] = {"harness": harness, **dict(zip(("model", "effort"), _model(model.split()))), "approval": _approval(key, approval)}
     return {key: rows[key] if key in rows else {**rows[old], "approval": default or "auto"}
             for key, (_, old, default) in SECTIONS.items() if key in rows or old in rows}

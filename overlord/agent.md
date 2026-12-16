@@ -81,6 +81,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `check ... --gate --commit`: check, gate and commit in one step. It commits the checked files and Overlord's records only. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run first.
+- `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.

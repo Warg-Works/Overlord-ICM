@@ -249,7 +249,8 @@ class Renumber(Loop):
                 self.assertRegex(board, r"- \[x\] M1\.2 F Fix M1: forgets .*\n  - \[x\] M1\.2\.1 T .*\n+(?:- .*\n|\n)*## Milestone B More\n### \[ \] M2 Later \| depends: M1\n")
                 self.assertEqual(done["renumber"]["moved"], [[f"{prefix}2.1", "M1.2"], [f"{prefix}2.1.1", "M1.2.1"]])
                 self.assertEqual((done["step"], done["item"]), ("3.1", "M2"))
-                self.assertIn('"item":"M1.2.1"', (docs / "checks" / "M2.md").read_text(encoding="utf-8"))
+                self.assertIn('"item":"M1.2.1"', (docs / "checks" / "M1.md").read_text(encoding="utf-8"))
+                self.assertNotIn("overlord-check", (docs / "checks" / "M2.md").read_text(encoding="utf-8"))
                 self.assertFalse((docs / "checks" / f"{prefix}1.md").exists())
                 self.assertIn(output, (docs / "test-results.md").read_text(encoding="utf-8"))
                 self.assertEqual((docs / "modules" / "M1.md").read_text(encoding="utf-8"),
@@ -258,6 +259,41 @@ class Renumber(Loop):
                                  f"Task M1.1.1 uses Tool v{prefix}1. See [checks](checks/M1.md), module M1, v0.1.0.0 and M1.2.1.\n")
                 self.assertEqual((docs / "releases" / "v0.1" / "handoff.md").read_text(encoding="utf-8"), "Task 0.1.1.1\n")
                 self.assertIn("already", work.work("renumber", path=self.info)["error"])
+
+    def test_a_repair_that_has_begun_can_be_finished(self):
+        docs = self.prepare("0.0.")
+        board = self.board()
+        text = re.sub(r"- \[x\] (0\.0\.2\.1 F .*?) \| gate: \w+", r"- [ ] \1", board.read_text(encoding="utf-8"))
+        board.write_text(text.replace("## Backlog", "  - [ ] 0.0.2.1.2 T And this | test: check_z.py\n## Backlog"), encoding="utf-8")
+        done = work.work("renumber", path=self.info)
+        self.assertEqual((done["step"], done["item"], done["problems"]), ("3.4", "M1.2.2", []))
+        for content in ("raise SystemExit(1)\n", "print('ok')\n"):
+            (self.root / "check_z.py").write_text(content, encoding="utf-8")
+            self.check("M1.2.2", script="check_z.py")
+        self.assertNotIn("error", self.gate("M1.2.2"))
+        work.work("check", path=self.info, command=["python3", "check_z.py"], files=["check_y.py", "check_z.py"], kind="behavior", item="M1.2")
+        self.assertNotIn("error", self.gate("M1.2"))
+        self.assertEqual(self.gate(None, verify=True)["problems"], [])
+
+    def test_old_numbers_say_what_was_handed_over(self):
+        line = "### [x] {} M{} X | depends: none | gate: {} | signoff: {}\n"
+        for ids, kind, handed, version in ((("0.0.1",), "d", True, "0.1.0.0"), (("0.0.1",), "d", False, "0.0.1.0"), (("0.0.1", "0.0.2", "0.1.3"), "d", False, "0.1.1.0"),
+                                           (("1.4.1", "1.4.2"), "baseline", False, "1.4.0.0"), (("0.5",), "d", False, "0.0.1.0")):
+            with self.subTest(ids=ids, handed=handed):
+                rm = roadmap.Roadmap.parse("Version: 0.0.0.0\n" + "".join(line.format(i, n, kind, kind) for n, i in enumerate(ids, 1)))
+                names = renumber._names(rm)
+                short = ids[0].count(".") == 1
+                groups = {names[i]: f"0.{i.split('.')[0]}" if short else i.rpartition(".")[0] for i in ids}
+                new = roadmap.Roadmap.parse(renumber._roadmap_text(rm.render(), rm, names))
+                renumber._count(new, groups, handed, 0)
+                self.assertEqual(new.version, version)
+
+    def test_every_milestone_gets_a_letter(self):
+        names = ("Milestone 1 Core", "Milestone Polish", "Milestone 3: More", "Notes", "Milestone 7 Last")
+        rm = roadmap.Roadmap.parse("Version: 0.0.0.0\n" + "".join(
+            f"## {name}\n" + (f"### [ ] 0.0.{n} M{n} X | depends: none\n" if n < 4 else "") for n, name in enumerate(names, 1)))
+        text = renumber._roadmap_text(rm.render(), rm, renumber._names(rm))
+        self.assertEqual(re.findall(r"(?m)^## (.*)", text), ["Milestone A Core", "Milestone B Polish", "Milestone C More", "Notes", "Milestone D Last"])
 
     def test_tags_are_only_listed(self):
         self.prepare()

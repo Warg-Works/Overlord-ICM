@@ -26,7 +26,7 @@ SORTING = re.compile(r"(?:migrations?|sql|schemas?|db|databases?|tables|views|se
                      r"postgres(?:ql)?|pg|sqlite3?|mysql|mariadb|h2|hsqldb|mssql|sqlserver|oracle|init|src|resources|main|v?\d.*)$", re.I)
 EMBEDDED = re.compile(rf"\bCREATE\s+(?:VIRTUAL\s+)?TABLE\s+{MAYBE}{NAME}\s*(?:USING\s+\w+\s*)?\(")
 INDEX = re.compile(rf"\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b.*?\bON\s+(?:ONLY\s+)?{NAME}\s*(?:USING\s+\w+\s*)?\(\s*({PART})", re.I | re.S)
-MONEY = re.compile(r"price|amount|cost|balance|salary|fee|tax|total_(?:due|paid)|(?:sub)?total$", re.I)
+MONEY = re.compile(r"(?:^|_)(?:(?:price|amount|cost|balance|salary|fee|tax)s?(?=_(?:due|paid|total|net|gross|usd|eur)$|$)|total_(?:due|paid)$|(?:sub)?total$)", re.I)
 WORDS = r"(?:SELECT\b[^\"'`]*\bFROM|INSERT\s+INTO|UPDATE\b[^\"'`]*\bSET|DELETE\s+FROM)\b"  # the beginning of a query
 # What is often wrong in queries, in SQL files and in code alike. A template with a tag, such as sql`...`, is safe.
 DOUBTS = (
@@ -144,6 +144,7 @@ class _Schema:
                 for name in pieces(re.sub(r"\b(?:CASCADE|RESTRICT)\b", "", drop[1], flags=re.I)):
                     if _parts(name) and (key := self.find(_parts(name))):
                         del self.types[key], self.links[key]
+                        self.indexed = {one for one in self.indexed if one[0] != key[1].lower()}
             elif comment := re.match(rf"\s*COMMENT\s+ON\s+(?:TABLE|VIEW|TYPE)\s+{NAME}\s+IS\s+'", part, re.I):
                 key, said = self.find(_parts(comment[1])), re.search(r"\bIS\s+'((?:''|[^'])*)'", text[at:end], re.I)
                 if key and said:
@@ -180,12 +181,14 @@ class _Schema:
             new = (key[0], moved[1].strip('"`[]'))
             made.name = new[1]
             self.types[new], self.links[new] = self.types.pop(key), self.links.pop(key)
+            self.indexed = {(new[1].lower() if table == key[1].lower() else table, column) for table, column in self.indexed}
             for others in self.links.values():
                 others.update({k: (*v[:-1], new[1]) for k, v in others.items() if v[-1] == key[1]})
             return
         if moved := re.match(rf"RENAME\s+(?:COLUMN\s+)?({PART})\s+TO\s+({PART})", rest, re.I):
             old, new = (moved[n].strip('"`[]') for n in (1, 2))
             made.fields = [(new if n == old else n, t) for n, t in made.fields]
+            self.indexed = {(table, new.lower() if (table, column) == (key[1].lower(), old.lower()) else column) for table, column in self.indexed}
             for before, after in ((old, new), ((old, "type"), (new, "type"))):
                 if before in links:
                     links[after] = links.pop(before)
@@ -302,6 +305,11 @@ def scan(project, paths, components, taken):
         for path, created in found.items():
             files.append((path, "Creates tables from code.", schema.run(path, ";\n".join(created))))
         schemas[home] = schema, files
+
+    for path in places:  # code that makes its tables often makes their indexes in another string
+        for match in INDEX.finditer(project.text(path)) if "INDEX" in project.text(path) else ():
+            for schema, _ in schemas.values():
+                schema.indexed.add((_parts(match[1])[-1].lower(), _parts(match[2])[0].lower()))
 
     made = []
     for home, (schema, files) in sorted(schemas.items()):
