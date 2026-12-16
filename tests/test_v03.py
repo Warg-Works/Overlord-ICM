@@ -159,6 +159,43 @@ class CargoTargets(Base):
                 self.target(command, ".", files)
 
 
+class BuildTargets(Base):
+    PRESETS = ('{"workflowPresets": [{"name": "dev", "steps": [{"type": "configure"}, {"type": "build"}, {"type": "test"}]},'
+               ' {"name": "only", "steps": [{"type": "build"}]}]}')
+
+    def target(self, command, files, cwd="."):
+        for f in files:
+            (self.root / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / f).write_text({"CMakePresets.json": self.PRESETS, "Makefile": "all:\n\ntest: all\n\t./t\n"}.get(f, ""), encoding="utf-8")
+        (self.root / cwd).mkdir(parents=True, exist_ok=True)
+        work._check_target(command, self.root, (self.root / cwd).resolve(), files)
+
+    def test_tools_that_build_and_test(self):
+        for command, files in ((["mvn", "-q", "test"], ["pom.xml"]), (["./mvnw", "verify"], ["pom.xml"]), (["mvn", "test", "-Dtest=Orders"], ["pom.xml"]),
+                               (["gradle", "test"], ["build.gradle"]), (["./gradlew", ":core:test", "--tests", "Orders"], ["settings.gradle.kts"]),
+                               (["gradle", "integrationTest"], ["build.gradle.kts"]), (["cmake", "--workflow", "--preset", "dev"], ["CMakePresets.json"]),
+                               (["cmake", "--workflow", "--preset=dev"], ["CMakePresets.json"]), (["make", "test"], ["Makefile"])):
+            with self.subTest(command=command):
+                self.target(command, files)
+        self.target(["mvn", "test"], ["pom.xml"], "core")
+
+    def test_tools_that_may_prove_nothing(self):
+        for command, files in ((["mvn", "package"], ["pom.xml"]), (["mvn", "test", "-DskipTests"], ["pom.xml"]), (["mvn", "test"], ["src/A.java"]),
+                               (["gradle", "build"], ["build.gradle"]), (["gradle", "check", "-x", "test"], ["build.gradle"]), (["./gradlew", "tasks"], ["build.gradle", "gradlew"]),
+                               (["ctest"], ["CMakeLists.txt"]), (["cmake", "--build", "build"], ["CMakeLists.txt"]), (["cmake", "--workflow", "--preset", "only"], ["CMakePresets.json"]),
+                               (["make", "check"], ["Makefile"]), (["make", "-n", "test"], ["Makefile"]), (["make", "test"], ["main.c"])):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                self.target(command, files)
+
+    def test_windows_starts_command_files_by_their_full_name(self):
+        npm = r"C:\\node\\npm.CMD"
+        self.assertEqual(work._executable(["npm", "test"], windows=True, which=lambda name: npm), [npm, "test"])
+        self.assertEqual(work._executable(["npm", "test"], windows=False, which=lambda name: npm), ["npm", "test"])
+        (self.root / "gradlew.bat").write_text("", encoding="utf-8")
+        self.assertEqual(work._executable(["./gradlew", "test"], self.root, windows=True, which=lambda name: None)[1:], ["test"])
+        self.assertTrue(work._executable(["./gradlew", "test"], self.root, windows=True, which=lambda name: None)[0].endswith("gradlew.bat"))
+
+
 class Evaluations(Base):
     tasks = "  - [ ] 0.1.1.1 E Compare stores | report: docs/decisions/store.md\n"
 

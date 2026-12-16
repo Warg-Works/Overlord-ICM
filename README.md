@@ -12,7 +12,7 @@ What you get:
 
 ## Getting started
 
-You need Python 3 (`python3`, or `python` on Windows). Component maps need 3.11 or newer.
+You need Python 3.10 or newer (`python3`, or `python` on Windows). Component maps of Rust code need 3.11.
 
 1. Copy `overlord/` into the root of your project.
 2. Copy the entry point of the tool you use:
@@ -75,17 +75,23 @@ Large projects ship one milestone at a time. After a handoff, `next release` mov
 
 ## Component maps
 
-For a Rust project with a `Cargo.toml` in its root, Overlord writes these from the source:
+Overlord writes these from the source, for Rust, Python, JavaScript, TypeScript (with JSX), Go, C, C++, Java and SQL. A project in several languages gets one map:
 
 | File | Shows |
 | --- | --- |
-| [`overlord/tooling/graph.md`](overlord/tooling/graph.md) | The overview: how data flows, and which crates build on which, grouped in layers |
-| `overlord/docs/map/<crate>.md` | One crate: its purpose, files, tests and neighbours, and a class diagram of its main types |
-| `overlord/docs/map/index.html` | All of it, to click through and search in a browser. Choose a crate, then a file, to see its types, what they hold and what holds them |
+| [`overlord/tooling/graph.md`](overlord/tooling/graph.md) | The overview: how data flows, and which components build on which, grouped in layers |
+| `overlord/docs/map/<component>.md` | One component: its purpose, files, tests and neighbours, and a class diagram of its main types or tables |
+| `overlord/docs/map/index.html` | All of it, to click through and search in a browser. Choose a component, then a file, to see its types, what they hold and what holds them |
 
-Setup and every gate rebuild them; `work.py map` does it by hand. Descriptions come from the code: the first `//!` lines of a file and the `///` lines of a type. The data flow, the layers and planned parts in `graph.md` are written by hand.
+What counts as a component:
 
-Other projects keep a handwritten `graph.md`.
+- **Rust:** each crate.
+- **Other languages:** each folder with its own `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle` or CMake `project()`. Larger ones are split by folder, so `src/store` becomes `store`. A few loose scripts beside a project in another language are left out.
+- **Databases:** one for each schema. Migrations are applied in order, so the page shows the tables as they are now, with their columns and foreign keys. PostgreSQL, SQLite and MySQL work, also `CREATE TABLE` statements inside code. The code that queries a table is shown as using the database.
+
+Setup and every gate rebuild the maps; `work.py map` does it by hand. Descriptions come from the code: the comment at the top of a file and the one above a type. The data flow, the layers and planned parts in `graph.md` are written by hand.
+
+The readers know how people usually write these languages. They run no compiler, so unusual code can be missing from a page. Projects in other languages keep a handwritten `graph.md`.
 
 ## Checks
 
@@ -94,7 +100,8 @@ A check runs a real command and records its result with a hash of every file it 
 - **Files:** name files, folders or quoted patterns such as `'src/**/*.py'`. A folder stands for every file that git tracks or would track.
 - **Time limit:** 25 seconds unless told otherwise, at most 300. Raise both in [`checks.json`](overlord/_config/checks.json), up to 24 hours, for compiled projects and benchmarks.
 - **Platforms:** a module with `| platforms: win32, linux` in the roadmap needs a passing check from each. Commit `overlord/docs/` before you switch machines.
-- **Native projects:** `cargo test`, `bench`, `run` and `nextest run` work when the `Cargo.toml` is among the files. What only a person can judge goes on a "Look and listen" list that you get with the finished module.
+- **What it can run:** test scripts in the files you name, and these runners when their manifest is among the files: `pytest`, `unittest`, `npm`, `pnpm`, `yarn` and `bun` scripts, `node --test`, `go test`, `cargo test`, `bench`, `run` and `nextest run`, `mvn test`, `gradle test`, `make test`, and `cmake --workflow` with a preset that builds and tests. `ctest` alone is refused: it would pass on an old build.
+- **Native projects:** what only a person can judge goes on a "Look and listen" list that you get with the finished module.
 
 ## Settings
 

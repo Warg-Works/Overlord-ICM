@@ -168,11 +168,15 @@ class Codemap(V04):
         self.assertIn("Cargo.toml", r["map"]["error"])
 
     def test_other_projects_keep_their_graph(self):
-        (self.root / "Cargo.toml").unlink()
+        for file in self.root.rglob("*"):
+            if file.suffix in {".py", ".toml", ".rs"} and "overlord" not in file.relative_to(self.root).parts:
+                file.unlink()
+        self.write("main.rb", "puts 1")
         before = self.graph.read_bytes()
-        self.assertIn("Cargo.toml", work.work("map", path=self.info)["error"])
-        self.green()
-        self.assertNotIn("map", self.gate("0.1.1.1"))
+        error = work.work("map", path=self.info)["error"]
+        for language in ("Rust", "Python", "TypeScript", "Go", "C++", "Java", "SQL"):
+            self.assertIn(language, error)
+        self.assertEqual(work._refresh_map(self.info, self.info.read_text(encoding="utf-8")), {})
         self.assertEqual(self.graph.read_bytes(), before)
 
     def test_html_cannot_be_broken_by_descriptions(self):
@@ -262,7 +266,7 @@ class Types(V04):
         # Kind and other::Good come from another crate, and a type does not link to itself.
         self.assertEqual(found["Store"].holds, {"Good": "many", "Grade": ""})
         self.assertEqual(found["Store"].implements, ["Shelf"])
-        self.assertEqual(found["Store"].outside, ["Module (base)"])
+        self.assertEqual(found["Store"].outside, ["implements Module (base)"])
 
     def test_page_shows_a_class_diagram(self):
         self.assertNotIn("error", work.work("map", path=self.info))

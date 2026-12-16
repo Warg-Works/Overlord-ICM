@@ -149,16 +149,20 @@ function typeBox(type, role, note) {
   }
   if (type.about) box.append(make("div", { textContent: type.about }))
   const list = (title, lines) => lines.length && box.append(make("div", {}, make("span", { className: "quiet", textContent: title }), ...lines.map(line => make("code", { textContent: line }))))
-  list(type.kind === "enum" ? "One of" : "Fields", type.fields.map(([name, short]) => short ? `${name}: ${short}` : name))
+  const row = type.kind === "table" || type.kind === "view"
+  list(type.kind === "enum" ? "One of" : row ? "Columns" : "Fields", type.fields.map(([name, short]) => short ? `${name}: ${short}` : name))
   list("Functions", type.functions.map(name => name + "()"))
-  list("Implements", [...type.implements, ...type.outside])
+  if (row) list(type.kind === "view" ? "Reads" : "Refers to", Object.keys(type.holds))
+  list("Extends", type.extends)
+  list("Implements", type.implements)
+  list("In other components", type.outside)
   return box
 }
 
 // Who holds the types of the chosen file on the left, what they hold on the right.
 function showTypes() {
   const all = parts[chosen].types, own = all.filter(type => type.file === openFile), boxes = new Map()
-  const reaches = type => [...Object.keys(type.holds), ...type.implements]
+  const reaches = type => [...Object.keys(type.holds), ...type.extends, ...type.implements]
   const named = name => all.find(type => type.name === name)
   const right = [...new Set(own.flatMap(reaches).map(named))].filter(type => type && !own.includes(type))
   const left = all.filter(type => !own.includes(type) && !right.includes(type) && reaches(type).some(name => own.includes(named(name))))
@@ -170,8 +174,8 @@ function showTypes() {
   board.className = "types"
   board.replaceChildren(arrows, make("header", {}, make("button", { className: "back", type: "button", textContent: "All components", onclick: () => choose(chosen) }),
     make("strong", { textContent: `${chosen} / ${openFile}` })),
-    column("Held or implemented by", left, "held", () => ""), column("Types in this file", own, "own", () => ""),
-    column("Holds or implements", right, "holds", type => reaches(type).some(name => own.includes(named(name))) ? "and the other way round" : ""))
+    column("Used by", left, "held", () => ""), column("Types in this file", own, "own", () => ""),
+    column("Uses", right, "holds", type => reaches(type).some(name => own.includes(named(name))) ? "and the other way round" : ""))
   const frame = board.getBoundingClientRect(), lines = new Map()
   arrows.classList.remove("focus")
   for (const [type, box] of boxes) for (const name of reaches(type)) {

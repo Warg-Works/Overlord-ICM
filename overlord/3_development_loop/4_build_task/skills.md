@@ -40,6 +40,8 @@ For a web app also read [web app](./web_app/skills.md). For an engine, simulatio
 
 Build one behavior through the real app. Write a finite test that reads the change back with independent data. Give `overlord_check` the test command as an argument array and both test and source paths in `files`.
 
+Start every source file with one line that says what it does, and describe each main type or table in a comment right above it. The component pages show both, so the next reader can skip the file. Use the usual form of the language: a docstring in Python, `/** */` in JavaScript, TypeScript and Java, `// Package x ...` in Go, `//!` and `///` in Rust, `/* */` or `//` in C and C++, `--` in SQL.
+
 For visual work, follow the approved UI/UX plan and preview linked in the design record. Keep the planned states and keyboard paths with each screen.
 
 On failure, read the first relevant error and the full enclosing function or block. Edit that block in one change. Rerun the failing test, then earlier checks for the flow before gating.

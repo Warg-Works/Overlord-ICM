@@ -7,7 +7,7 @@ How the system is built. Read this first, then the page of the component you nee
 - [Data flow](#data-flow)
 - [Layers](#layers)
 - [Planned and other parts](#planned-and-other-parts)
-- Components, written by `work.py map` when the workspace root has a `Cargo.toml`
+- Components, written by `work.py map` from the code
 
 ## Data flow
 
