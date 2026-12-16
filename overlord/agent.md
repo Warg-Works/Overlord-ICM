@@ -26,11 +26,12 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 
 Steps are assigned in [assignments.md](_config/assignments.md); resume results carry `assigned` (`key`, `harness`, `model`). Before each step, compare it with yourself (harness: `claude-code`, `codex`, `opencode`, …; your model).
 
-- Finished a step and the next is not yours: append one row to [handoff-log.md](docs/handoff-log.md), reply `Next: <step> → <harness> <model>. Open it and say resume.` and stop.
-- Resumed on a step that is not yours: ask once to take over. Yes: set that row to you and continue. No: reply `Next:` as above and stop.
+- Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <you> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
+- “Hand off to X”: bring your files into a state that another agent can go on from, then the same with `--to X`. It also gives X the step.
+- “Use X for Y”: `assign --owner <key>=X`.
+- Resumed on a step that is not yours: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
-- "Hand off to X" or "use X for Y": edit the rows, write the log row, stop if the current step is now X's.
-- On resume, read the last handoff-log row and [session-notes.md](docs/session-notes.md) first. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
+- On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
 - A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.
 
 ## Intake
@@ -77,6 +78,7 @@ Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roa
 Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overlord/tooling/work.py` from the project root (`python` on Windows). For checks, use `work.py check --id ITEM --kind=behavior --command=EXECUTABLE --command=ARG --file=PATH` with an option for each argument, file or folder. Quote patterns: `--file='src/**/*.py'`. Tick items with `work.py gate --id ITEM [--signoff --approved | --reopen]` and audit with `work.py gate --verify`. Gate an evaluation task with `work.py gate --id ITEM --approved`. Use `--check-id` on checkpoints. Pass a design or any long text with `--markdown-file PATH`, not `--markdown`. These have no native tool, so run them from a shell in every harness:
 
 - `check ... --gate --commit`: check, gate and commit in one step. It commits the checked files and Overlord's records only. `--trailer 'Co-Authored-By: ...'` adds a last line.
+- `handoff` and `assign`: see [Handoff](#handoff).
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run first.
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.

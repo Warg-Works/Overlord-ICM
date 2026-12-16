@@ -1,6 +1,6 @@
 # Assignments
 
-Who runs each step. Edit any time; harnesses take turns, never run at once. `any` = whichever harness is running. Harness is one word, e.g. `claude-code`, `codex`, `opencode`. Model is optional (blank = any model in that harness). When the next step is not yours, follow [Handoff](../agent.md#handoff). Giving `3.4-test` and `3.4-code` to different harnesses means two switches per task.
+Who runs each step. Edit any time, or run `work.py assign --owner 3.4-code=codex`; harnesses take turns, never run at once. `any` = whichever harness is running. Harness is one word, e.g. `claude-code`, `codex`, `opencode`. Model is optional (blank = any model in that harness). When the next step is not yours, follow [Handoff](../agent.md#handoff). Giving `3.4-test` and `3.4-code` to different harnesses means two switches per task.
 
 | Key | Steps | Harness | Model |
 |---|---|---|---|

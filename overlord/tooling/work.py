@@ -1088,13 +1088,42 @@ def _next_release(text, path):
     return text, records
 
 
+def _pass_on(path, saved, action, sender, receiver, notes, owners):
+    """Change who does which steps, or pass the current step on with a note for the next agent."""
+    table = path.parent.parent / "_config" / "assignments.md"
+    if table.is_symlink() or not table.is_file():
+        raise ValueError("overlord/_config/assignments.md is missing.")
+    text = table.read_bytes().decode("utf-8")
+    if action == "assign":
+        changes = {}
+        for owner in owners:
+            key, equals, harness = owner.partition("=")
+            if not equals or not harness.strip():
+                raise ValueError("Write --owner as KEY=HARNESS, such as 3.4-code=codex.")
+            changes[key.strip()] = harness.strip().lower()
+        changed, reply = assignments.assign(text, changes), {}
+    else:
+        if not saved["step"] or saved["status"] == "Complete":
+            raise ValueError("There is no step to hand over.")
+        log = _project_doc(path, "handoff-log.md")
+        changed, rows, receiver = assignments.handoff(text, log.read_bytes().decode("utf-8"), sender, receiver, saved["step"],
+                                                      saved["next_action"], notes, date.today().isoformat())
+        reply = {"handed_to": receiver, "user_reply": f"Next: {saved['step']} → {receiver}. Open it and say resume."}
+    if changed != text:
+        _atomic_write(table, changed)
+    if reply:  # last, since whoever waits for this row goes on right away
+        _atomic_write(log, rows)
+    owned = assignments.parse(changed)
+    return assignments.attach({**saved, "assignments": {k: assignments.lookup(owned, k)["harness"] for k in assignments.KEYS}, **reply}, path)
+
+
 def _planted_path(path):
     """Remembers the original of a file while a bug is planted in it."""
     return _lock_path(path).with_suffix(".planted.json")
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1111,13 +1140,13 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="",
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(),
 ):
     path = Path(path)
     if path.is_symlink():
         raise ValueError("info.md must be a regular file.")
     path = path.resolve()
-    reading = action in {"resume", "roadmap", "affected", "status"} or (action == "gate" and verify)
+    reading = action in {"resume", "roadmap", "affected", "status", "assign"} or (action == "gate" and verify)
     with _lock(path, read=reading) as running:
         text = path.read_text(encoding="utf-8")
         saved = _pending(text, path, include_context=action == "resume")
@@ -1152,6 +1181,11 @@ def _work(
         if action == "status":
             page = _show_status(path, text, running)
             return {**saved, "page": status.PAGE} if page else refused("The status page could not be written.")
+        if action in {"assign", "handoff"}:
+            try:
+                return _pass_on(path, saved, action, sender, receiver, notes, owners)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
         if action == "affected":
             try:
                 root = path.parent.parent.parent
@@ -1468,6 +1502,13 @@ def main():
                         "'Co-Authored-By: ...'. Repeat for each.")
     parser.add_argument("--since", default="", help="With affected: compare with this commit, tag or branch.")
     parser.add_argument("--bugs", default="", help="With plant: a JSON file, " + planted.EXAMPLE)
+    parser.add_argument("--owner", action="append", default=[], help="With assign: who does which steps, as KEY=HARNESS "
+                        f"({', '.join(assignments.KEYS)}). Repeat for each. Without it, only shows them.")
+    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness.")
+    parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
+    parser.add_argument("--done", default="", help="With handoff: what you finished.")
+    parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
+    parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--dry-run", action="store_true", help="With update: only say what would change.")
@@ -1484,7 +1525,7 @@ def main():
             timeout_seconds=args.timeout, pin_evidence=args.pin_evidence,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
-            since=args.since, bugs=args.bugs,
+            since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

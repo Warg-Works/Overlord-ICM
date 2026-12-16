@@ -122,7 +122,7 @@ A check runs a real command and records its result with a hash of every file it 
 ## Settings
 
 - [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
-- [`assignments.md`](overlord/_config/assignments.md): which tool and model runs each step. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`.
+- [`assignments.md`](overlord/_config/assignments.md): which tool and model runs each step. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what.
 - [`checks.json`](overlord/_config/checks.json): time limits for checks.
 - [`notifications.json`](overlord/_config/notifications.json): notifications on the desktop.
 
@@ -152,6 +152,8 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `affected` | Names the components that a change can break, and the tests to run first |
 | `plant` | Tests the tests with planted bugs |
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
+| `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
+| `assign --owner 3.4-code=codex` | Changes who does which steps |
 | `map` | Rebuilds the component maps |
 | `compact` | Shortens check logs without losing a record |
 
