@@ -362,8 +362,8 @@ class Tidy(Fixing):
         given = self.tidy()["tidy"]
         self.assertTrue((self.root / given["read"]).is_file() and given["lean"])
         self.assertEqual(self.tidy("passed", "Nothing is worth it.")["step"], "4.1")
-        workspace.set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Go.")
-        self.assertIn("nothing to tidy up", self.tidy()["error"])
+        with self.assertRaisesRegex(roadmap.GateError, "nothing to tidy up"):
+            roadmap.tidy(work._roadmap(self.info)[1], "M1", "passed", today="2026-12-16")
         self.assertIn("Nothing is worth it.", self.log("reviews/M1.md"))
 
     def test_a_change_needs_the_suite_and_a_hunt(self):
