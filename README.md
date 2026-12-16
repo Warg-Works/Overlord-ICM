@@ -53,18 +53,20 @@ When something waits for you, or a milestone is complete, you also get a notific
 ## How it works
 
 1. [Intake](overlord/1_intake/skills.md): brief, requirements and confirmed scope.
-2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, user interface, [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a rendered preview to review first.
+2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, user interface, [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a style guide with a rendered preview to review first.
 3. [Development loop](overlord/3_development_loop/skills.md): the roadmap, one module at a time.
 4. [Finalization](overlord/4_finalization/skills.md): full test suite, fixes, and every accepted requirement checked against the running project.
 5. [Handoff and deployment](overlord/5_handoff_and_deployment/skills.md): a verified local handoff. Deploying anywhere else needs your explicit go-ahead.
 
 ### The development loop
 
-A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. Then an agent that did not build the module reviews it, and you try it.
+A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. When users see something of a module, its UX and UI are planned before its tasks. A finished module is hunted for hidden bugs and documented. Code that changes after the hunt is hunted again, so this is done before you push. Then an agent that did not build the module reviews it, and you try it.
 
 Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
 For everything that you can see, a test opens the real program and saves pictures of each state: empty, filled, dark, a small window. Websites and Electron apps do it with [Playwright](https://playwright.dev/), other programs in their own way. The agent has to look at the pictures before the feature passes, and you find them on the status page when you approve the module.
+
+In a git repository each module has its own branch. It goes into `dev` when you approve it, and `dev` goes into `main` when a milestone is complete, so `main` is always stable.
 
 Overlord also looks at the code itself. A module does not pass when components use each other in a circle, or use one in a layer above them, unless you accepted that in [`graph.md`](overlord/tooling/graph.md). Its own commits are refused when a file seems to hold a key or a password. For databases it lists places that are often wrong, such as a query that is put together from text.
 
