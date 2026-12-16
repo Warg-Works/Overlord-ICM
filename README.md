@@ -9,6 +9,7 @@ What you get:
 - **A plan you approve, then tested work.** Nothing counts as done until a recorded check proves it.
 - **Work that survives a closed session.** Everything is saved in plain files. Say `resume` in a new session and it goes on from the saved step.
 - **A map of your code.** Pages, diagrams and a browser view made from the source, so the agent finds its way without reading everything, and so do you.
+- **A page that says how it is going.** What waits for you, what happens now and how far each milestone is.
 
 ## Getting started
 
@@ -27,7 +28,7 @@ Claude Code and Codex can also use the six specialist skills: copy [`.opencode/s
 
 ## What you say
 
-Overlord stops where a decision is yours, and waits for one of these:
+Overlord stops where a decision is yours. In Claude Code you get a question to click through, in other tools or whenever you prefer you type one of these:
 
 | Say | When |
 | --- | --- |
@@ -40,6 +41,14 @@ Overlord stops where a decision is yours, and waits for one of these:
 
 You can also tell it to go on without you. Modules it signs off in that time are marked `review: pending` and listed at every `resume` until you approve them with `approve module <id>`.
 
+Codex can show such questions too, but outside its Plan mode only with the setting `default_mode_request_user_input = true` under `[features]` in `~/.codex/config.toml`, which is still experimental. In OpenCode approvals are always typed.
+
+## The status page
+
+Open `overlord/docs/status.html` in a browser, or run `python3 overlord/tooling/work.py status --open`. It shows what waits for you with a list of what to try, what the agent is doing, and the progress of every milestone, module and task. Leave it open: it follows the work.
+
+When something waits for you, or a milestone is complete, you also get a notification on the desktop. Turn it off in [`notifications.json`](overlord/_config/notifications.json).
+
 ## How it works
 
 1. [Intake](overlord/1_intake/skills.md): brief, requirements and confirmed scope.
@@ -50,7 +59,9 @@ You can also tell it to go on without you. Modules it signs off in that time are
 
 ### The development loop
 
-A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole, and then you try the module.
+A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. Then an agent that did not build the module reviews it, and you try it.
+
+Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
 Only `work.py gate` ticks a box in the roadmap, and only with a matching check on record. `work.py gate --verify` finds a box that was ticked by hand.
 
@@ -81,7 +92,12 @@ Overlord writes these from the source, for Rust, Python, JavaScript, TypeScript 
 | --- | --- |
 | [`overlord/tooling/graph.md`](overlord/tooling/graph.md) | The overview: how data flows, and which components build on which, grouped in layers |
 | `overlord/docs/map/<component>.md` | One component: its purpose, files, tests and neighbours, and a class diagram of its main types or tables |
-| `overlord/docs/map/index.html` | All of it, to click through and search in a browser. Choose a component, then a file, to see its types, what they hold and what holds them |
+| `overlord/docs/map/index.html` | All of it, to click through and search in a browser, in two views |
+
+The browser page switches between:
+
+- **Layers:** the components as a list by layer. Choose one, then a file, to see its types, what they hold and what holds them.
+- **Web:** the components as bubbles, larger with more types, grouped by layer (or by language when there are no layers). Point at one to see only its links. Click it twice or zoom in to open the web of its types. Drag to move around.
 
 What counts as a component:
 
@@ -89,7 +105,7 @@ What counts as a component:
 - **Other languages:** each folder with its own `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle` or CMake `project()`. Larger ones are split by folder, so `src/store` becomes `store`. A few loose scripts beside a project in another language are left out.
 - **Databases:** one for each schema. Migrations are applied in order, so the page shows the tables as they are now, with their columns and foreign keys. PostgreSQL, SQLite and MySQL work, also `CREATE TABLE` statements inside code. The code that queries a table is shown as using the database.
 
-Setup and every gate rebuild the maps; `work.py map` does it by hand. Descriptions come from the code: the comment at the top of a file and the one above a type. The data flow, the layers and planned parts in `graph.md` are written by hand.
+Setup and every gate rebuild the maps; `work.py map` does it by hand. It also repairs pages with a merge conflict. The two browser pages stay out of git. Descriptions come from the code: the comment at the top of a file and the one above a type. The data flow, the layers and planned parts in `graph.md` are written by hand.
 
 The readers know how people usually write these languages. They run no compiler, so unusual code can be missing from a page. Projects in other languages keep a handwritten `graph.md`.
 
@@ -108,6 +124,7 @@ A check runs a real command and records its result with a hash of every file it 
 - [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
 - [`assignments.md`](overlord/_config/assignments.md): which tool and model runs each step. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`.
 - [`checks.json`](overlord/_config/checks.json): time limits for checks.
+- [`notifications.json`](overlord/_config/notifications.json): notifications on the desktop.
 
 ## Where things are saved
 
@@ -118,6 +135,8 @@ A check runs a real command and records its result with a hash of every file it 
 | [`overlord/docs/`](overlord/docs/) | Requirements, design, feedback, results and handoff notes |
 | `overlord/docs/modules/` | One brief per module |
 | `overlord/docs/checks/` | One check log per module. Setup, finalization and handoff are in `test-results.md` |
+| `overlord/docs/reviews/` | One review log per module |
+| [`overlord/docs/session-notes.md`](overlord/docs/session-notes.md) | What you want from now on and what the agent learned about working on the project |
 | `overlord/docs/releases/` | Scope, design and results of finished releases |
 
 ## Commands
@@ -129,10 +148,20 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `resume` | Shows the saved step and what comes next, also while a check runs |
 | `roadmap` | Shows the current module in full and the others in one line |
 | `gate --verify` | Lists ticked items whose evidence does not hold |
+| `status --open` | Opens the status page |
+| `affected` | Names the components that a change can break, and the tests to run first |
+| `plant` | Tests the tests with planted bugs |
+| `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `map` | Rebuilds the component maps |
 | `compact` | Shortens check logs without losing a record |
 
 `python3 -B overlord/tooling/ui_preview.py path/to/mockup.html` renders a mockup with an installed Chromium.
+
+## Updating
+
+Tell the agent to update Overlord, or run `python3 overlord/tooling/work.py update` yourself, best between two modules. It gets the newest version from GitHub, or from a folder with `--source PATH`. `--dry-run` only says what would change.
+
+Your settings, records, roadmap and the handwritten parts of the graph stay as they are. If a workflow file was changed in your project, the update stops and names it. Nothing is committed, so you can look first. From a version before v0.6, run the new one on your project: `python3 path/to/overlord-ICM/overlord/tooling/update.py path/to/project`.
 
 ## Local models
 

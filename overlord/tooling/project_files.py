@@ -1,6 +1,7 @@
 """Which files belong to the project. Checks and component maps both ask this."""
 import os
 from pathlib import Path
+import signal
 import subprocess
 
 # Never part of a check, deliverable or map, and what a walk skips where git cannot say what belongs to it.
@@ -15,6 +16,26 @@ def git(root, *args):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+
+
+def run(command, cwd, seconds, output):
+    """Exit code of a command that writes to the file `output`. At the time limit everything it started ends too."""
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                               start_new_session=os.name != "nt")
+    try:
+        return process.wait(seconds)
+    except BaseException:
+        # Build tools run tests in processes of their own, which would go on and hold their files.
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.kill()
+        process.wait()
+        raise
 
 
 def project_files(root):

@@ -7,9 +7,11 @@
 <title>Component map</title>
 <style>
 :root { color-scheme: light dark; --surface: #ffffff; --page: #f6f6f6; --ink: #191919; --quiet: #666666;
-  --line: #dcdcdc; --uses: #257de0; --used-by: #f47230; }
+  --line: #dcdcdc; --uses: #257de0; --used-by: #f47230;
+  --group-1: #257de0; --group-2: #f47230; --group-3: #00b894; --group-4: #f2a600; --group-5: #ee7fac; --group-6: #008a17; --group-7: #6a4ce2; --group-8: #ec4647; --group-more: #808080; }
 @media (prefers-color-scheme: dark) { :root { --surface: #191919; --page: #101010; --ink: #efefef;
-  --quiet: #9c9c9c; --line: #383838; --uses: #338ced; --used-by: #e76624; } }
+  --quiet: #9c9c9c; --line: #383838; --uses: #338ced; --used-by: #e76624;
+  --group-1: #338ced; --group-2: #e76624; --group-3: #00a888; --group-4: #d28e05; --group-5: #e24d8b; --group-6: #0aac23; --group-7: #9887ef; --group-8: #eb6263; --group-more: #808080; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
 header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; padding: 16px 24px; }
@@ -67,6 +69,54 @@ button.type { margin-bottom: 8px; }
   text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
 .file.chosen { border-left: 3px solid var(--ink); padding-left: 10px; }
 .quiet { color: var(--quiet); }
+.switch { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.switch button { font: inherit; color: inherit; background: var(--surface); border: 0; padding: 6px 14px; cursor: pointer; }
+.switch button[aria-pressed=true] { background: var(--ink); color: var(--surface); }
+#board.web { height: calc(100vh - 102px); min-height: 420px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+#board.web + #detail { max-height: max(calc(100vh - 102px), 420px); }
+#web { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+#web:active { cursor: grabbing; }
+#web text { font: 13px system-ui, sans-serif; fill: var(--ink); text-rendering: geometricPrecision; pointer-events: none; }
+#web .steady { transform: scale(var(--steady)); }
+#web .region { fill: var(--hue); fill-opacity: .07; stroke: var(--hue); stroke-opacity: .35; vector-effect: non-scaling-stroke; }
+#web .region + g text { fill: var(--quiet); font-size: 12px; font-weight: 600; }
+#web .string { fill: none; stroke: var(--quiet); stroke-opacity: .45; stroke-width: 1.2; vector-effect: non-scaling-stroke; pointer-events: none; transition: stroke-opacity .15s; }
+#web .string.extra { display: none; }
+#web .string[data-role=uses], #web .string[data-role=used-by] { display: inline; stroke-opacity: 1; stroke-width: 2; }
+#web .string[data-role=uses] { stroke: var(--uses); }
+#web .string[data-role=used-by] { stroke: var(--used-by); }
+#web .string[data-role=dim] { stroke-opacity: .08; }
+.spot, .kind { cursor: pointer; outline: none; transition: opacity .15s; }
+.spot circle { fill: color-mix(in srgb, var(--hue) 30%, var(--surface)); stroke: var(--hue); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.spot .name { text-anchor: middle; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.spot.planned { cursor: default; }
+.spot.planned circle { fill: none; stroke-dasharray: 5 4; }
+.spot.dim, .kind.dim { opacity: .22; }
+.spot.chosen > circle, .spot:focus-visible > circle { stroke: var(--ink); stroke-width: 3.5; }
+.spot.open { cursor: grab; }
+.spot.open > circle { fill: var(--page); }
+.spot.open .name, .inner { display: none; }
+.spot.open .inner { display: inline; }
+#web .inner .steady { transform: none; }
+.kind rect { fill: var(--surface); stroke: var(--quiet); vector-effect: non-scaling-stroke; }
+.kind text { text-anchor: middle; }
+.kind.hidden-type text { fill: var(--quiet) !important; }
+.kind:hover rect { stroke: var(--ink); }
+.kind.uses rect { stroke: var(--uses); stroke-width: 2; }
+.kind.used-by rect { stroke: var(--used-by); stroke-width: 2; }
+.kind.chosen rect, .kind:focus-visible rect { stroke: var(--ink); stroke-width: 3; }
+#web.close > g > g:first-child, #web.close > g > g:nth-child(2) { opacity: .25; }
+.web .back { position: absolute; top: 12px; left: 12px; background: var(--surface); }
+.tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.tools button { font: inherit; min-width: 34px; height: 34px; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.key { position: absolute; left: 14px; bottom: 12px; margin: 0; display: flex; gap: 16px; font-size: 13px; pointer-events: none; }
+.key[hidden], .back[hidden] { display: none; }
+.key span::before { content: ""; display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.key .uses::before { background: var(--uses); }
+.key .used-by::before { background: var(--used-by); }
+#detail .type.own { border: 0; margin: 8px 0 0; }
+#detail .type.own > * { padding: 8px 0; }
+#detail .type.own > :first-child { display: none; }
 .links { display: flex; flex-wrap: wrap; gap: 6px; }
 .links button { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line);
   border-radius: 6px; padding: 2px 8px; cursor: pointer; }
@@ -77,13 +127,14 @@ mark { background: none; color: inherit; font-weight: 700; text-decoration: unde
 summary { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--uses); outline-offset: 2px; }
 @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } #detail { position: static; max-height: none; }
-  #arrows { display: none; } #board.types { grid-template-columns: minmax(0, 1fr); } }
+  #arrows { display: none; } #board.web { height: 70vh; } #board.web + #detail { max-height: none; } #board.types { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
 <header>
   <h1 id="title">Component map</h1>
-  <p>Choose a component to see what it uses and what uses it, then a file to see its types.</p>
+  <p id="help"></p>
+  <div class="switch" role="group" aria-label="View"><button type="button" id="layers">Layers</button><button type="button" id="webs">Web</button></div>
   <input id="search" type="search" placeholder="Find a component, file or item" aria-label="Find a component, file or item">
 </header>
 <main>
@@ -94,7 +145,9 @@ summary { cursor: pointer; }
 const data = /*DATA*/null
 const parts = data.components, board = document.getElementById("board"), detail = document.getElementById("detail")
 const arrows = document.getElementById("arrows"), search = document.getElementById("search"), cards = {}
-let chosen = "", openFile = ""
+let chosen = "", openFile = "", openType = "", view = new URLSearchParams(location.search).get("view")
+if (!view) try { view = localStorage.getItem("overlord-map-view") } catch { /* some browsers keep nothing for files */ }
+if (view !== "web") view = "layers"
 
 // Text always goes through textContent, so descriptions from the code cannot become markup.
 function make(tag, options = {}, ...children) {
@@ -122,18 +175,26 @@ function links(names) {
     make("button", { type: "button", textContent: name, onclick: () => choose(name) }))) : make("p", { className: "quiet", textContent: "Nothing in this project." })
 }
 
-function choose(name, file = "") {
+function choose(name, file = "", type = "") {
   chosen = parts[name] ? name : ""
   openFile = file
+  openType = type
   search.value = ""
-  history.replaceState(null, "", chosen ? "#" + [chosen, file].filter(Boolean).map(encodeURIComponent).join("/") : location.pathname + location.search)
+  history.replaceState(null, "", chosen ? "#" + [chosen, file, type].filter(Boolean).map(encodeURIComponent).join("/") : location.pathname + location.search)
   show()
 }
 
 function read() {
-  const [name, file = ""] = location.hash.slice(1).split("/").map(decodeURIComponent)
+  const [name, file = "", type = ""] = location.hash.slice(1).split("/").map(decodeURIComponent)
   chosen = parts[name] ? name : ""
-  openFile = chosen && parts[name].types.some(type => type.file === file) ? file : ""
+  openFile = chosen && parts[name].types.some(one => one.file === file) ? file : ""
+  openType = openFile && parts[name].types.some(one => one.file === file && one.name === type) ? type : ""
+}
+
+function change(next) {
+  view = next
+  try { localStorage.setItem("overlord-map-view", view) } catch { /* then it starts with the layers again */ }
+  search.value ? find() : show()
 }
 
 // One type as a class box. Fields and functions in full for the chosen file, only the name for its neighbours.
@@ -194,8 +255,23 @@ function showTypes() {
   }
 }
 
+function head() {
+  for (const [id, name] of [["layers", "layers"], ["webs", "web"]]) document.getElementById(id).setAttribute("aria-pressed", view === name)
+  document.getElementById("help").textContent = view === "web" ? "Point at a bubble to see its links. Click it twice, or zoom in, to see its types."
+    : "Choose a component to see what it uses and what uses it, then a file to see its types."
+}
+
 function show() {
   const part = parts[chosen]
+  head()
+  if (view === "web") {
+    const type = part && openType && part.types.find(one => one.file === openFile && one.name === openType)
+    detail.replaceChildren(...type ? describeType(chosen, type) : part ? describe(chosen, part) : introduce())
+    detail.scrollTop = 0
+    const row = openFile && detail.querySelector(".file.chosen")
+    if (row) detail.scrollTop = row.offsetTop - 80
+    return showWeb()
+  }
   board.className = ""
   board.replaceChildren(arrows, ...layers)
   for (const [name, card] of Object.entries(cards)) {
@@ -214,12 +290,13 @@ function show() {
 function introduce() {
   const all = Object.values(parts), files = all.reduce((sum, part) => sum + part.files.length, 0)
   return [make("h2", { textContent: "Nothing chosen" }),
-    make("p", { className: "quiet", textContent: `${all.length} components with ${files} files. Press Escape to come back here.` })]
+    make("p", { className: "quiet", textContent: `${all.length} component${all.length === 1 ? "" : "s"} with ${files} files. Press Escape to come back here.` })]
 }
 
 function describe(name, part) {
   const out = [make("h2", { textContent: name }), make("p", { textContent: part.about || "No description yet." }),
     make("p", {}, make("code", { className: "quiet", textContent: part.path })),
+    ...view === "web" && part.types.length ? [make("div", { className: "links" }, make("button", { type: "button", textContent: `Show its ${part.types.length} types`, onclick: () => enter(name) }))] : [],
     make("h3", { textContent: "Uses" }), links(part.uses), make("h3", { textContent: "Used by" }), links(part.usedBy)]
   if (part.libraries.length) out.push(make("h3", { textContent: "Libraries" }), make("p", { className: "quiet", textContent: part.libraries.join(", ") }))
   out.push(make("h3", { textContent: "Files" }), ...part.files.map(file => fileRow(file, "", "", name)))
@@ -246,10 +323,16 @@ function fileRow([file, about, items, uses], owner, marked, home = owner) {
 function find() {
   const text = search.value.trim().toLowerCase()
   if (!text) return show()
-  chosen = openFile = ""
-  board.className = ""
-  board.replaceChildren(arrows, ...layers)
-  draw()
+  chosen = openFile = openType = ""
+  head()
+  if (view === "web") {
+    showWeb()
+    if (web.inside) leave()
+  } else {
+    board.className = ""
+    board.replaceChildren(arrows, ...layers)
+    draw()
+  }
   const found = []
   for (const [name, card] of Object.entries(cards)) {
     const part = parts[name]
@@ -257,8 +340,10 @@ function find() {
     const hit = name.toLowerCase().includes(text) || (part && part.about.toLowerCase().includes(text)) || files.length
     card.className = ["card", part ? "" : "planned", hit ? "" : "dim"].join(" ")
     card.querySelector("em").textContent = ""
+    if (web.svg) mark(web.spots[name].node, "spot", [part ? "" : "planned", hit ? "" : "dim"])
     for (const file of files) found.push([file, name])
   }
+  for (const { line } of web.lines) line.dataset.role = "dim"
   // Exact item names first, so a type leads to its file at once.
   const rank = ([file]) => file[2].some(item => item.toLowerCase() === text) ? 0 : 1
   found.sort((a, b) => rank(a) - rank(b))
@@ -295,9 +380,460 @@ function draw() {
   for (const name of part.usedBy) if (cards[name]) line(name, chosen, "--used-by")
 }
 
+// The web: components as bubbles in the region of their layer. Inside of each bubble is the web of its types.
+
+// Places boxes ({ w, h, group }) so that linked ones are close, groups stay together and nothing overlaps.
+// There is no chance in it: the same code gives the same picture.
+function arrange(nodes, links, ordered = false, wide = 1.35, tilt = 0, lean = 1) {
+  const names = [...new Set(nodes.map(node => node.group))], groups = names.map(name => nodes.filter(node => node.group === name))
+  const home = new Map(names.map((name, n) => [name, groups[n]])), many = new Map(nodes.map(node => [node, 0]))
+  for (const pair of links) for (const node of pair) many.set(node, many.get(node) + 1)
+  const size = Math.sqrt(nodes.reduce((sum, node) => sum + node.w * node.h, 0)) || 1
+  groups.forEach((group, g) => {
+    const turn = g * 2.399963 + tilt, far = groups.length > 1 ? size * .7 * Math.sqrt((g + .5) / groups.length) : 0
+    const x = ordered ? Math.cos(g * Math.PI + tilt) * size * .3 : Math.cos(turn) * far * wide
+    const y = ordered ? (g - (groups.length - 1) / 2) * size * 1.2 / groups.length : Math.sin(turn) * far
+    group.forEach((node, n) => Object.assign(node, { x: x + Math.cos(n * 2.4) * 30 * Math.sqrt(n), y: y + Math.sin(n * 2.4) * 30 * Math.sqrt(n), tall: y }))
+  })
+  const frame = group => {
+    const left = Math.min(...group.map(node => node.x - node.w / 2)) - 14, right = Math.max(...group.map(node => node.x + node.w / 2)) + 14
+    const width = Math.max(right - left, (group[0].room || 0) + 28)
+    return { left, top: Math.min(...group.map(node => node.y - node.h / 2)) - 32, right: left + width, bottom: Math.max(...group.map(node => node.y + node.h / 2)) + 12 }
+  }
+  // Pushes two boxes apart the short way. Returns whether they overlapped.
+  const part = (a, b, gap, push, lean = 1) => {
+    const x = Math.min(a.right, b.right) - Math.max(a.left, b.left) + gap, y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) + gap
+    if (x <= .5 || y <= .5) return false
+    if (x < y * lean) push((a.left + a.right <= b.left + b.right ? -x : x) / 2, 0)
+    else push(0, (a.top + a.bottom <= b.top + b.bottom ? -y : y) / 2)
+    return true
+  }
+  const box = node => ({ left: node.x - node.w / 2, right: node.x + node.w / 2, top: node.y - node.h / 2, bottom: node.y + node.h / 2 })
+  const inGroups = () => {
+    let moved = false
+    for (const group of groups) for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
+      const a = group[i], b = group[j]
+      if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 10 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 10)
+        moved = part(box(a), box(b), 10, (x, y) => { a.x += x; a.y += y; b.x -= x; b.y -= y }) || moved
+    }
+    return moved
+  }
+  const ofGroups = () => {
+    const frames = groups.map(frame)
+    let moved = false
+    for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++)
+      moved = part(frames[i], frames[j], 16, (x, y) => {
+        for (const [n, sign] of [[i, 1], [j, -1]]) {
+          for (const node of groups[n]) { node.x += x * sign; node.y += y * sign }
+          for (const [side, by] of [["left", x], ["right", x], ["top", y], ["bottom", y]]) frames[n][side] += by * sign
+        }
+      }, lean) || moved
+    return moved
+  }
+  for (let step = 0; step < 300; step++) {
+    const heat = 1 - step / 300
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i], b = nodes[j], x = a.x - b.x || .1, y = a.y - b.y || .1, far = x * x + y * y
+      const push = Math.min(heat * (a.group === b.group ? 2 : .6) * (a.w + b.w) / far, .2)
+      a.x += x * push; a.y += y * push; b.x -= x * push; b.y -= y * push
+    }
+    for (const [a, b] of links) {
+      const x = b.x - a.x, y = b.y - a.y, far = Math.hypot(x, y) || 1, rest = (a.w + b.w) / 2 + 24
+      const pull = heat * .35 * Math.max(far - rest, 0) / far / Math.sqrt(Math.max(many.get(a), many.get(b)))
+      const apart = a.group !== b.group, own = apart ? .25 : 1
+      a.x += x * pull * own; a.y += y * pull * own; b.x -= x * pull * own; b.y -= y * pull * own
+      // A link between two groups moves both as a whole, or it would pull them to pieces.
+      if (apart) for (const [node, sign] of [[a, 1], [b, -1]]) {
+        const group = home.get(node.group)
+        for (const other of group) { other.x += x * pull * sign / group.length; other.y += y * pull * sign / group.length }
+      }
+    }
+    for (const group of groups) {
+      const x = group.reduce((sum, node) => sum + node.x, 0) / group.length, y = group.reduce((sum, node) => sum + node.y, 0) / group.length
+      for (const node of group) { node.x += (x - node.x) * .2 * heat; node.y += (y - node.y) * .2 * heat }
+    }
+    for (const node of nodes) {
+      node.x -= node.x * .04 * heat
+      node.y -= (ordered ? node.y - node.tall : node.y * wide) * .04 * heat
+    }
+    inGroups()
+    if (step > 60) ofGroups()  // until then groups may pass through each other to their place
+  }
+  for (let step = 0; step < 400 && inGroups(); step++);
+  for (let step = 0; step < 3000 && ofGroups(); step++);
+  return groups.map(group => ({ name: group[0].group, ...frame(group) }))
+}
+
+// Arranges from several starts and keeps the one that fits best into the picture.
+function settled(nodes, links, ordered, wide) {
+  let best = null
+  for (let n = 0; n < 18; n++) {
+    const frames = arrange(nodes, links, ordered, wide, n % 6 * Math.PI / 3, [1, 1.6, 2.5][Math.floor(n / 6)])
+    const width = Math.max(...frames.map(f => f.right)) - Math.min(...frames.map(f => f.left)), height = Math.max(...frames.map(f => f.bottom)) - Math.min(...frames.map(f => f.top))
+    const size = Math.max(width / wide, height)
+    if (!best || size < best.size - 1) best = { size, frames, places: nodes.map(({ x, y }) => ({ x, y })) }
+    if (nodes.length > 60) break
+  }
+  nodes.forEach((node, n) => Object.assign(node, best.places[n]))
+  return best.frames
+}
+
+// The links that no longer way already implies.
+function essential(pairs) {
+  const out = new Map()
+  for (const [a, b] of pairs) out.set(a, (out.get(a) || new Set()).add(b))
+  for (const [a, b] of pairs) {
+    const seen = new Set(), todo = [a]
+    while (todo.length) {
+      const at = todo.pop()
+      for (const next of out.get(at) || []) if (!(at === a && next === b) && !seen.has(next)) { seen.add(next); todo.push(next) }
+    }
+    if (seen.has(b)) out.get(a).delete(b)
+  }
+  return pairs.filter(([a, b]) => out.get(a).has(b))
+}
+
+// A line from a to b that bends around the boxes in between, or it would seem to belong to them.
+function bend(a, b, others) {
+  const x = b.x - a.x, y = b.y - a.y, far = Math.hypot(x, y) || 1
+  const between = others.filter(one => one !== a && one !== b && Math.hypot(one.x - (a.x + b.x) / 2, one.y - (a.y + b.y) / 2) < far * .8 + one.w + one.h)
+  const within = (one, px, py, gap) => one.r ? Math.hypot(one.x - px, one.y - py) < one.r + gap : Math.abs(one.x - px) < one.w / 2 + gap && Math.abs(one.y - py) < one.h / 2 + gap
+  let best = null
+  for (const by of [0, .12, -.12, .24, -.24, .38, -.38, .55, -.55, .75, -.75]) {
+    const cx = (a.x + b.x) / 2 - y * by, cy = (a.y + b.y) / 2 + x * by, at = t => [(1 - t) ** 2 * a.x + 2 * t * (1 - t) * cx + t * t * b.x, (1 - t) ** 2 * a.y + 2 * t * (1 - t) * cy + t * t * b.y]
+    const steps = Math.min(Math.max(Math.round(far / 8), 12), 60), hit = new Set()
+    for (let n = 1; n < steps; n++) for (const one of between) if (within(one, ...at(n / steps), one.r ? 5 : -4)) hit.add(one)
+    if (best && hit.size >= best.hits) continue
+    // It starts and ends at the edges.
+    let from = 0, to = 1
+    while (from < .5 && within(a, ...at(from), a.r ? 0 : -6)) from += .004
+    while (to > .5 && within(b, ...at(to), b.r ? 0 : -6)) to -= .004
+    const [x1, y1] = at(from), [x2, y2] = at(to), px = (1 - from) * (1 - to) * a.x + (from + to - 2 * from * to) * cx + from * to * b.x, py = (1 - from) * (1 - to) * a.y + (from + to - 2 * from * to) * cy + from * to * b.y
+    best = { hits: hit.size, path: `M${x1.toFixed(1)},${y1.toFixed(1)} Q${px.toFixed(1)},${py.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}` }
+    if (!hit.size) break
+  }
+  return best.path
+}
+
+function draws(tag, options = {}, ...children) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag)
+  for (const [name, value] of Object.entries(options)) element.setAttribute(name, value)
+  element.append(...children)
+  return element
+}
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)")
+const web = { svg: null, spots: {}, lines: [], regions: [], eye: { x: 0, y: 0, k: 1 }, inside: "", whole: false, flight: 0, moved: false }
+// Groups are the layers. A project without layers is grouped by language, when it has several.
+const ordered = data.layers.length > 1, everything = data.layers.flatMap(([, names]) => names)
+const groupOf = Object.fromEntries(data.layers.flatMap(([layer, names]) => names.map(name => [name, ordered ? layer : parts[name]?.language || layer])))
+const groupNames = [...new Set(everything.map(name => groupOf[name]))]
+const hue = group => `var(--group-${groupNames.indexOf(group) > 7 ? "more" : groupNames.indexOf(group) + 1})`
+
+function region({ name, left, top, right, bottom }, color) {
+  const rect = draws("rect", { class: "region", x: left, y: top, width: right - left, height: bottom - top, rx: 18, style: `--hue: ${color}` })
+  const label = draws("g", { transform: `translate(${left + 14} ${top + 19})` }, draws("text", { class: "steady" }, name))
+  return draws("g", {}, rect, label)
+}
+
+function reach(type) {
+  return [...Object.keys(type.holds), ...type.extends, ...type.implements]
+}
+
+function buildWeb() {
+  const names = everything
+  for (const name of names) {
+    const part = parts[name], r = part ? Math.min(18 + 5 * Math.sqrt(Math.max(part.types.length, part.files.length / 2)), 80) : 20
+    web.spots[name] = { name, r, group: groupOf[name], room: groupNames.length > 1 ? groupOf[name].length * 6.8 : 0, w: Math.max(2 * r, name.length * 7.4) + 8, h: 2 * r + 24 }
+  }
+  const spots = Object.values(web.spots), pairs = names.filter(name => parts[name]).flatMap(name => parts[name].uses.filter(other => web.spots[other]).map(other => [name, other]))
+  const main = new Set(essential(pairs).map(pair => pair.join("\n")))
+  web.regions = settled(spots, pairs.filter(pair => main.has(pair.join("\n"))).map(pair => pair.map(name => web.spots[name])), ordered, 1.2)
+  web.world = draws("g")
+  web.ground = draws("g")
+  web.strings = draws("g")
+  web.svg = draws("svg", { id: "web", role: "group", "aria-label": "Web of components" }, web.world)
+  web.world.append(web.ground, web.strings)
+  for (const [from, to] of pairs) {
+    const line = draws("path", { class: "string" + (main.has(from + "\n" + to) ? "" : " extra") })
+    web.lines.push({ from, to, line })
+    web.strings.append(line)
+  }
+  for (const spot of spots) {
+    spot.y -= 11  // the name stands below the bubble
+    const part = parts[spot.name]
+    spot.circle = draws("circle", { r: spot.r })
+    spot.inner = draws("g", { class: "inner" })
+    spot.node = draws("g", { class: "spot" + (part ? "" : " planned"), style: `--hue: ${hue(spot.group)}`, ...part ? { tabindex: 0, role: "button", "aria-label": `${spot.name}. ${part.about}` } : {} },
+      spot.circle, spot.inner, draws("g", { transform: `translate(0 ${spot.r})` }, draws("text", { class: "steady name", y: 17 }, spot.name)))
+    web.world.append(spot.node)
+    if (!part) continue
+    spot.node.append(draws("title", {}, part.about || spot.name))
+    spot.node.onpointerenter = () => light(spot.name)
+    spot.node.onpointerleave = () => light(chosen)
+    const press = spot.press = () => chosen === spot.name && !web.inside ? enter(spot.name) : choose(spot.name)
+    spot.node.onkeydown = event => { if (event.target === spot.node && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); press() } }
+  }
+  settle()
+  listen()
+}
+
+// Draws regions and lines where the bubbles are now.
+function settle() {
+  for (const { node, x, y } of Object.values(web.spots)) node.setAttribute("transform", `translate(${x} ${y})`)
+  for (const { from, to, line } of web.lines) {
+    line.setAttribute("d", bend(web.spots[from], web.spots[to], Object.values(web.spots)))
+  }
+  web.ground.replaceChildren(...groupNames.length > 1 ? web.regions.map(one => region(one, hue(one.name))) : [])
+}
+
+// The types of one component, drawn small inside of its bubble. Made when somebody gets close enough to see them.
+function fill(spot) {
+  const types = parts[spot.name].types
+  if (spot.types || !types.length) return
+  spot.types = types.map(type => ({ type, group: type.file, room: type.file.length * 7, w: type.name.length * 7.4 + 34, h: 40 }))
+  const named = new Map([...spot.types].reverse().map(node => [node.type.name, node]))
+  spot.links = spot.types.flatMap(node => reach(node.type).map(name => [node, named.get(name)]).filter(([, other]) => other && other !== node))
+  const files = arrange(spot.types, spot.links, false, 1.1)
+  const middle = [["left", "right"], ["top", "bottom"]].map(([a, b]) => (Math.min(...files.map(f => f[a])) + Math.max(...files.map(f => f[b]))) / 2)
+  const round = Math.max(...files.flatMap(f => [f.left, f.right].flatMap(x => [f.top, f.bottom].map(y => Math.hypot(x - middle[0], y - middle[1])))))
+  spot.k = spot.r * .97 / round
+  spot.size = [["left", "right"], ["top", "bottom"]].map(([a, b]) => Math.max(...files.map(f => f[b])) - Math.min(...files.map(f => f[a])) + 40)
+  spot.middle = middle
+  spot.inner.setAttribute("transform", `scale(${spot.k}) translate(${-middle[0]} ${-middle[1]})`)
+  spot.links = spot.links.map(([a, b]) => ({ a, b, line: draws("path", { class: "string", d: bend(a, b, spot.types) }) }))
+  for (const node of spot.types) {
+    node.node = draws("g", { class: "kind", transform: `translate(${node.x} ${node.y})`, tabindex: 0, role: "button", "aria-label": `${node.type.name}, ${node.type.kind} in ${node.type.file}` },
+      draws("rect", { x: 6 - node.w / 2, y: 7 - node.h / 2, width: node.w - 12, height: node.h - 14, rx: 13 }), draws("text", { y: 4.5 }, node.type.name))
+    if (node.type.about) node.node.append(draws("title", {}, node.type.about))
+    node.node.onpointerenter = () => lightTypes(spot, node.type)
+    node.node.onpointerleave = () => lightTypes(spot)
+    node.press = () => choose(spot.name, node.type.file, node.type.name)
+    node.node.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); node.press() } }
+  }
+  spot.inner.append(...files.map(file => region(file, hue(spot.group))), ...spot.links.map(link => link.line), ...spot.types.map(node => node.node))
+}
+
+function light(name) {
+  const part = parts[name], text = search.value.trim()
+  if (web.inside || text) return
+  for (const spot of Object.values(web.spots)) {
+    const role = !part || spot.name === name ? "" : part.uses.includes(spot.name) ? "uses" : part.usedBy.includes(spot.name) ? "used-by" : "dim"
+    mark(spot.node, "spot", [role, spot.name === chosen ? "chosen" : "", parts[spot.name] ? "" : "planned"])
+  }
+  for (const { from, to, line } of web.lines) line.dataset.role = !part ? "" : from === name ? "uses" : to === name ? "used-by" : "dim"
+  web.key.hidden = !part
+}
+
+function mark(node, base, roles) {
+  node.setAttribute("class", [base, ...roles.filter(Boolean)].join(" "))
+}
+
+function lightTypes(spot, type) {
+  if (!spot.types) return
+  const now = type || spot.types.find(node => node.type.name === openType && node.type.file === openFile)?.type
+  for (const { type: other, node } of spot.types) {
+    const role = !now ? openFile && other.file !== openFile ? "dim" : "" : other === now ? "" : reach(now).includes(other.name) ? "uses" : reach(other).includes(now.name) ? "used-by" : "dim"
+    mark(node, "kind", [role, openType && other.name === openType && other.file === openFile ? "chosen" : "", other.public ? "" : "hidden-type"])
+  }
+  for (const { a, b, line } of spot.links) line.dataset.role = now ? a.type === now ? "uses" : b.type === now ? "used-by" : "dim"
+    : openFile && a.type.file !== openFile && b.type.file !== openFile ? "dim" : ""
+  web.key.hidden = !now
+}
+
+// Moving the eye
+
+function look() {
+  const { x, y, k } = web.eye, wide = web.svg.clientWidth, high = web.svg.clientHeight
+  web.world.setAttribute("transform", `translate(${wide / 2 - x * k} ${high / 2 - y * k}) scale(${k})`)
+  web.svg.style.setProperty("--steady", 1 / Math.max(k, 1))
+  let inside = ""
+  for (const spot of Object.values(web.spots)) {
+    const near = parts[spot.name]?.types.length && spot.r * k > Math.min(wide, high) * .22 && Math.hypot(spot.x - x, spot.y - y) < spot.r + Math.min(wide, high) / 2 / k
+    if (near) fill(spot)
+    spot.node.classList.toggle("open", Boolean(near))
+    if (near && Math.hypot(spot.x - x, spot.y - y) < spot.r) inside = spot.name
+  }
+  if (inside === web.inside) return
+  web.inside = inside
+  web.svg.classList.toggle("close", Boolean(inside))
+  web.back.hidden = !inside
+  if (inside && chosen !== inside && !web.flight) choose(inside)
+  else if (inside) lightTypes(web.spots[inside])
+  else light(chosen)
+}
+
+function closest() {
+  return 1.6 / Math.min(...Object.values(web.spots).map(spot => spot.k || 1), .08)
+}
+
+function fly(x, y, k) {
+  web.whole = false  // whether all of it is in view, and should be after the window changed
+  cancelAnimationFrame(web.flight)
+  const from = { ...web.eye }, begin = performance.now(), time = calm.matches ? 0 : 450
+  const arrive = () => { web.flight = 0; web.eye = { x, y, k }; look() }
+  if (!time) return arrive()
+  const step = now => {
+    const t = Math.min((now - begin) / time, 1), s = t * t * (3 - 2 * t), zoom = from.k * (k / from.k) ** s
+    // The middle moves with the zoom, or the goal would leave the picture on the way.
+    const way = Math.abs(k / from.k - 1) < .01 ? s : (1 / from.k - 1 / zoom) / (1 / from.k - 1 / k)
+    web.eye = { x: from.x + (x - from.x) * way, y: from.y + (y - from.y) * way, k: zoom }
+    if (t === 1) return arrive()
+    web.flight = requestAnimationFrame(step)
+    look()
+  }
+  web.flight = requestAnimationFrame(step)
+}
+
+function overall() {
+  const spots = Object.values(web.spots), frames = web.regions
+  if (!spots.length) return { x: 0, y: 0, k: 1 }
+  const left = Math.min(...frames.map(f => f.left)), right = Math.max(...frames.map(f => f.right)), top = Math.min(...frames.map(f => f.top)), bottom = Math.max(...frames.map(f => f.bottom))
+  return { x: (left + right) / 2, y: (top + bottom) / 2, k: Math.min(web.svg.clientWidth / (right - left + 40), web.svg.clientHeight / (bottom - top + 40), 1.6) }
+}
+
+function enter(name) {
+  const spot = web.spots[name]
+  if (!parts[name].types.length) return
+  fill(spot)
+  fly(spot.x, spot.y, whole(spot))
+}
+
+// How close the eye has to be so that the types of a component fill the picture.
+function whole(spot) {
+  return Math.max(Math.min(web.svg.clientWidth / spot.size[0], web.svg.clientHeight / spot.size[1], 1.4) / spot.k, Math.min(web.svg.clientWidth, web.svg.clientHeight) * .3 / spot.r)
+}
+
+function leave() {
+  const { x, y, k } = overall()
+  fly(x, y, k)
+  web.whole = true
+}
+
+// Goes to where the chosen file or type is.
+function visit() {
+  const spot = web.spots[chosen]
+  if (!spot || !openFile) return
+  fill(spot)
+  const group = (spot.types || []).filter(node => openType ? node.type.name === openType && node.type.file === openFile : node.type.file === openFile)
+  if (!group.length) return
+  const x = group.reduce((sum, node) => sum + node.x, 0) / group.length, y = group.reduce((sum, node) => sum + node.y, 0) / group.length
+  fly(spot.x + (x - spot.middle[0]) * spot.k, spot.y + (y - spot.middle[1]) * spot.k, Math.max(web.inside === chosen ? web.eye.k : 0, whole(spot), .9 / spot.k))
+}
+
+function zoom(by, x = 0, y = 0) {  // x and y from the middle of the picture
+  cancelAnimationFrame(web.flight)
+  web.flight = 0
+  web.whole = false
+  const k = Math.min(Math.max(web.eye.k * by, overall().k * .5), closest()), ratio = 1 / web.eye.k - 1 / k
+  web.eye = { x: web.eye.x + x * ratio, y: web.eye.y + y * ratio, k }
+  look()
+}
+
+function listen() {
+  const svg = web.svg, fingers = new Map()
+  const middle = event => {
+    const frame = svg.getBoundingClientRect()
+    return [event.clientX - frame.left - frame.width / 2, event.clientY - frame.top - frame.height / 2]
+  }
+  let held = null, start = null
+  svg.addEventListener("wheel", event => { event.preventDefault(); zoom(Math.exp(-event.deltaY * (event.deltaMode ? .05 : .0016)), ...middle(event)) }, { passive: false })
+  svg.onpointerdown = event => {
+    if (event.button) return
+    fingers.set(event.pointerId, middle(event))
+    web.moved = fingers.size > 1
+    start = middle(event)
+    const at = event.target.closest(".kind, .spot")
+    const spot = Object.values(web.spots).find(one => one.node === at || one.node.contains(at))
+    held = !at ? {} : at.classList.contains("kind") ? spot.types.find(node => node.node === at) : spot
+  }
+  svg.onpointermove = event => {
+    const before = fingers.get(event.pointerId), now = middle(event)
+    if (!before) return
+    if (!web.moved && Math.hypot(now[0] - start[0], now[1] - start[1]) < 5) return
+    if (!web.moved) svg.setPointerCapture(event.pointerId)
+    web.moved = true
+    const x = (now[0] - before[0]) / web.eye.k, y = (now[1] - before[1]) / web.eye.k
+    if (fingers.size > 1) {
+      const other = [...fingers].find(([id]) => id !== event.pointerId)[1], far = point => Math.hypot(point[0] - other[0], point[1] - other[1])
+      zoom(far(now) / (far(before) || 1), (now[0] + other[0]) / 2, (now[1] + other[1]) / 2)
+    } else if (held?.circle && !web.inside) {
+      held.x += x
+      held.y += y
+      for (const one of web.regions) if (one.name === held.group) Object.assign(one, around(one))
+      settle()
+    } else {
+      cancelAnimationFrame(web.flight)
+      web.flight = 0
+      web.whole = false
+      web.eye = { ...web.eye, x: web.eye.x - x, y: web.eye.y - y }
+      look()
+    }
+    fingers.set(event.pointerId, now)
+  }
+  svg.onpointerup = svg.onpointercancel = event => {
+    if (!fingers.delete(event.pointerId) || fingers.size) return
+    if (!web.moved && event.type === "pointerup") held?.press ? held.press() : web.inside ? choose(web.inside) : choose("")
+    held = null
+  }
+}
+
+// The region of a layer after one of its bubbles was moved.
+function around({ name }) {
+  const own = Object.values(web.spots).filter(spot => spot.group === name)
+  const left = Math.min(...own.map(spot => spot.x - spot.w / 2)) - 14, right = Math.max(...own.map(spot => spot.x + spot.w / 2)) + 14, top = Math.min(...own.map(spot => spot.y - spot.r)) - 32
+  return { left, top, right: Math.max(right, left + own[0].room + 28), bottom: Math.max(...own.map(spot => spot.y + spot.r)) + 36 }
+}
+
+function showWeb() {
+  const first = !web.svg
+  if (first) {
+    const tool = (text, label, act) => make("button", { type: "button", textContent: text, title: label, ariaLabel: label, onclick: act })
+    web.back = make("button", { className: "back", type: "button", textContent: "All components", hidden: true, onclick: () => { choose(""); leave() } })
+    web.key = make("p", { className: "key", hidden: true }, make("span", { className: "uses", textContent: "it uses" }), make("span", { className: "used-by", textContent: "uses it" }))
+    web.tools = make("div", { className: "tools" }, tool("+", "Closer", () => zoom(1.5)), tool("−", "Farther", () => zoom(1 / 1.5)), tool("Fit", "Show everything", leave))
+    buildWeb()
+  }
+  board.className = "web"
+  if (web.svg.parentNode !== board) board.replaceChildren(web.svg, web.back, web.key, web.tools)
+  if (first) {
+    web.eye = overall()
+    web.whole = true
+  }
+  look()
+  light(chosen)
+  if (web.spots[chosen]?.types) lightTypes(web.spots[chosen])
+  if (first && everything.length === 1 && parts[everything[0]]?.types.length) enter(everything[0])
+  else if (chosen && openFile) visit()
+  else if (web.inside && chosen && chosen !== web.inside) parts[chosen].types.length ? enter(chosen) : leave()
+}
+
+function describeType(name, type) {
+  const all = parts[name].types, named = other => all.find(one => one.name === other)
+  const out = [make("h2", { textContent: type.name }), make("p", { className: "quiet", textContent: `${type.kind}${type.public ? "" : ", internal"}` }),
+    make("div", { className: "links" }, make("button", { type: "button", textContent: name, onclick: () => choose(name) }), make("button", { type: "button", textContent: type.file, onclick: () => choose(name, type.file) })),
+    typeBox(type, "own")]
+  const group = (title, names) => names.length && out.push(make("h3", { textContent: title }), make("div", { className: "links" }, ...names.map(named).filter(Boolean).map(other =>
+    make("button", { type: "button", textContent: other.name, onclick: () => choose(name, other.file, other.name) }))))
+  group("Uses", [...new Set(reach(type))])
+  group("Used by", all.filter(other => other !== type && reach(other).includes(type.name)).map(other => other.name))
+  return out
+}
+
 search.oninput = find
-addEventListener("resize", draw)
-addEventListener("keydown", event => { if (event.key === "Escape") choose(openFile ? chosen : "") })
+document.getElementById("layers").onclick = () => change("layers")
+document.getElementById("webs").onclick = () => change("web")
+addEventListener("resize", () => {
+  if (view !== "web") return draw()
+  if (web.whole) web.eye = overall()
+  look()
+})
+addEventListener("keydown", event => {
+  if (event.key !== "Escape") return
+  const out = view === "web" && web.inside && !openFile
+  openType ? choose(chosen, openFile) : choose(openFile ? chosen : "")
+  if (out) leave()
+})
 addEventListener("hashchange", () => { read(); show() })
 read()
 show()

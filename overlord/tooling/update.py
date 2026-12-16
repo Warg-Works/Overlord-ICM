@@ -1,0 +1,191 @@
+"""Puts this version of Overlord into a project that has an older one, and keeps everything that belongs to the project.
+
+The new version does the work: run `python <new Overlord>/overlord/tooling/update.py <project>`, or `work.py update` in the
+project, which fetches the new version and runs it. Nothing is committed.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from intake import _atomic_write, _lock
+from project_files import git
+
+SOURCE = "https://github.com/Warg-Works/overlord-ICM.git"
+# Everything below these belongs to Overlord. The cursor and the graph hold the project's own state.
+OWNED = re.compile(r"overlord/(?:agent\.md|[1-5]_[^/]+/.+|tooling/(?!info\.md$|graph\.md$).+)")
+# Entry points: a project has those of the tools it uses.
+ENTRIES = (".claude/agents/overlord.md", ".agents/skills/overlord/", ".opencode/opencode.jsonc", ".opencode/plugins/", ".opencode/skills/")
+# Settings and records: added when they are missing, and never changed.
+PROJECT = re.compile(r"overlord/(?:_config|docs)/.+|overlord/tooling/(?:info|graph)\.md")
+PRINCIPLES, EXCEPTIONS = "overlord/_config/principles.md", "## Project exceptions"
+BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
+
+
+def version(root):
+    """(0, 6, 0) from the greeting in agent.md."""
+    found = re.search(r"Overlord v(\d+)\.(\d+)\.(\d+)", (root / "overlord/agent.md").read_text(encoding="utf-8"))
+    return tuple(map(int, found.groups())) if found else (0,)
+
+
+def _name(number):
+    return "v" + ".".join(map(str, number))
+
+
+def _listed(root, *places):
+    """Files on disk below these places, without caches."""
+    found = []
+    for place in places:
+        start = root / place
+        files = [start] if start.is_file() else start.rglob("*") if start.is_dir() else []
+        found += [f.relative_to(root).as_posix() for f in files if f.is_file() and "__pycache__" not in f.parts]
+    return sorted(found)
+
+
+def _text(data):
+    return data.replace(b"\r\n", b"\n")
+
+
+def _originals(source, contents):
+    """Which of these contents some version of Overlord had. Its git history knows them all."""
+    ids = {hashlib.sha1(b"blob %d\0" % len(kind) + kind).hexdigest(): data
+           for data in contents for kind in (data, data.replace(b"\n", b"\r\n"))}
+    if not ids:
+        return set()
+    done = subprocess.run(["git", "cat-file", "--batch-check"], cwd=source, input="\n".join(ids).encode(), capture_output=True)
+    return {ids[line.split()[0]] for line in done.stdout.decode().splitlines() if " blob " in line}
+
+
+def _with_exceptions(new, old):
+    """The new principles with the project's own last section."""
+    head, mark, _ = new.partition(EXCEPTIONS)
+    _, found, own = old.partition(EXCEPTIONS)
+    return head + mark + own if mark and found else new
+
+
+def plan(source, project):
+    """What to write, add, remove and leave, as {path: new bytes} and lists of names."""
+    entries = [e for e in ENTRIES if (project / e).exists()]
+    offered = _listed(source, "overlord", *entries)
+    read = lambda root, name: _text((root / name).read_bytes())  # noqa: E731
+    owned = lambda name: bool(OWNED.fullmatch(name)) or any(name == e or name.startswith(e) for e in entries)  # noqa: E731
+    write, added, differing = {}, [], {}
+    for name in offered:
+        if name in BROWSER or not (owned(name) or PROJECT.fullmatch(name)):
+            continue
+        new = read(source, name)
+        if not (project / name).exists():
+            write[name] = new
+            added.append(name)
+        elif owned(name) and (old := read(project, name)) != new:
+            differing[name] = (old, new)
+    if (project / PRINCIPLES).is_file() and (source / PRINCIPLES).is_file():
+        new, old = (read(root, PRINCIPLES).decode("utf-8") for root in (source, project))
+        merged = _with_exceptions(new, old)
+        if merged != old:
+            # Compared without the project's section, which is meant to differ.
+            differing[PRINCIPLES] = (_with_exceptions(old, new).encode("utf-8"), merged.encode("utf-8"))
+    gone = {name: read(project, name) for name in _listed(project, "overlord", *entries) if owned(name) and not (source / name).exists()}
+    known = _originals(source, {old for old, _ in differing.values()} | set(gone.values()))
+    changed = sorted(name for name, (old, _) in differing.items() if old not in known)
+    write.update({name: new for name, (_, new) in differing.items() if name not in changed})
+    return {"write": write, "added": added, "changed_here": changed, "replacements": {n: differing[n][1] for n in changed},
+            "remove": sorted(n for n, data in gone.items() if data in known), "own_files": sorted(n for n, data in gone.items() if data not in known)}
+
+
+def _run_work(project, *args):
+    done = subprocess.run([sys.executable, "-B", "overlord/tooling/work.py", *args], cwd=project, stdin=subprocess.DEVNULL, capture_output=True)
+    try:
+        return json.loads(done.stdout.decode("utf-8"))
+    except ValueError:
+        return {"error": done.stderr.decode("utf-8", errors="replace").strip()[-500:] or "no answer"}
+
+
+def update(source, project, *, dry=False, replace=False):
+    info = project / "overlord/tooling/info.md"
+    if not info.is_file() or not (project / "overlord/agent.md").is_file():
+        raise ValueError(f"There is no Overlord in {project}. Copy it in as the README says.")
+    if source == project:
+        raise ValueError("Run the update from the new version, not from the project itself.")
+    new, old = version(source), version(project)
+    if new < old:
+        raise ValueError(f"The project has {_name(old)}, which is newer than {_name(new)}.")
+    with _lock(info):
+        found = plan(source, project)
+        if replace:
+            found["write"].update(found["replacements"])
+        touched = [*found["write"], *found["remove"]]
+        result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
+                  "replaced": sorted(set(found["write"]) - set(found["added"]))}
+        if found["changed_here"] and not replace:
+            return {**result, "status": "Blocked", "changed_here": found["changed_here"],
+                    "error": "These workflow files were changed in this project. Nothing was written. Show the user what differs. "
+                             "With --replace the new version takes their place; settings and records are kept in any case."}
+        if dry:
+            return {**result, "status": "Preview"}
+        unsaved = git(project, "status", "--porcelain", "--untracked-files=no", "--", *touched) if touched else ""
+        if unsaved:
+            raise ValueError("Commit these changes first, so that the update can be undone:\n" + unsaved.rstrip())
+        for name, data in found["write"].items():
+            file = project / name
+            if not file.resolve().is_relative_to(project):
+                raise ValueError(f"{name} leads out of the project.")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+            _atomic_write(file, data.decode("utf-8")) if b"\0" not in data else file.write_bytes(data)
+        for name in found["remove"]:
+            (project / name).unlink()
+        # Pages for the browser change with every gate. In git they only cause conflicts between branches.
+        for name in BROWSER:
+            if git(project, "ls-files", "--", name):
+                git(project, "rm", "--cached", "--quiet", "--", name)
+                result.setdefault("out_of_git", []).append(name)
+    made = _run_work(project, "map")
+    problems = _run_work(project, "gate", "--verify")
+    result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))
+    _run_work(project, "status")
+    return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}",
+            "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
+
+
+def fetch(info, source, *, dry=False, replace=False):
+    """Run the update of another Overlord, from a folder or a git address, on the project of `info`."""
+    project = info.parent.parent.parent
+    with tempfile.TemporaryDirectory(prefix="overlord-", ignore_cleanup_errors=True) as folder:
+        here = Path(source).expanduser()
+        if not here.is_dir():
+            here = Path(folder) / "overlord"
+            done = subprocess.run(["git", "clone", "--quiet", "--", source, str(here)], stdin=subprocess.DEVNULL, capture_output=True)
+            if done.returncode:
+                return {"status": "Blocked", "error": f"Cannot get Overlord from {source}: " + done.stderr.decode("utf-8", errors="replace").strip()[-300:]}
+        script = here / "overlord/tooling/update.py"
+        if not script.is_file():
+            return {"status": "Blocked", "error": f"{source} has no overlord/tooling/update.py. It needs v0.6 or newer."}
+        options = [*(["--dry-run"] if dry else []), *(["--replace"] if replace else [])]
+        done = subprocess.run([sys.executable, "-B", str(script.resolve()), str(project), *options], stdin=subprocess.DEVNULL, capture_output=True)
+    try:
+        return json.loads(done.stdout.decode("utf-8"))
+    except ValueError:
+        return {"status": "Blocked", "error": done.stderr.decode("utf-8", errors="replace").strip()[-500:]}
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("project", help="The folder of the project to update.")
+    parser.add_argument("--dry-run", action="store_true", help="Only say what would change.")
+    parser.add_argument("--replace", action="store_true", help="Also replace workflow files that were changed in the project.")
+    args = parser.parse_args()
+    try:
+        result = update(Path(__file__).resolve().parents[2], Path(args.project).resolve(), dry=args.dry_run, replace=args.replace)
+    except (OSError, ValueError) as error:
+        result = {"status": "Blocked", "error": str(error)}
+    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

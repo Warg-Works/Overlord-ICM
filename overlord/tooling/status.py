@@ -1,0 +1,88 @@
+"""The status page for the user: what waits for them, what happens now, and how far the project is.
+
+Every command that changes something writes it again. Git ignores it, and the agent never reads it.
+"""
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+
+from intake import _atomic_write
+
+PAGE = "overlord/docs/status.html"
+DOING = {
+    "1": "Collecting the requirements", "2": "Planning the design", "2.7": "Setting up the project", "3.1": "Planning the module",
+    "3.2": "Planning the module", "3.3": "Planning the module", "3.4": "Building", "3.5": "Testing the feature as a whole",
+    "3.6": "Testing and reviewing the module as a whole", "3.7": "Waiting for you", "4": "Testing the whole project", "5": "Preparing the handoff",
+}
+
+
+def _section(text, heading):
+    """The list items below a heading, each on one line."""
+    part = re.search(rf"^#+ {heading}\s*$(.*?)(?=^#+ |\Z)", text, re.M | re.S | re.I)
+    return [" ".join(item.split()) for item in re.findall(r"^[-*] +(.+(?:\n[ \t]+\S.*)*)", part[1], re.M)] if part else []
+
+
+def _plain(title):
+    return re.sub(r"^(?:M\d+|[FTE]) +", "", title)
+
+
+def _try_it(docs, module):
+    """What only a person can judge, from the brief of the module."""
+    number = re.match(r"M(\d+)\b", module.title)
+    brief = docs / "modules" / f"M{number[1] if number else module.id.rpartition('.')[2]}.md"
+    return _section(brief.read_text(encoding="utf-8"), "Look and listen") if brief.is_file() else []
+
+
+def _waiting(docs, saved, rm):
+    """What the user has to decide or look at: [{title, say, about, list, link}]."""
+    step, item = saved.get("step") or "", saved.get("item")
+    waiting = []
+    if saved.get("draft_file"):
+        waiting.append({"title": "Read the requirements", "say": "approve requirements", "link": "requirements-and-scope.md"})
+    if saved.get("design_file"):
+        waiting.append({"title": "Read the design and the roadmap", "say": "approve design", "link": "design-record.md"})
+    if rm and step == "3.7" and item in rm.items:
+        module = rm.items[item]
+        waiting.append({"title": f"Try module {_plain(module.title)}", "say": f"approve module {item}",
+                        "about": "Anything else you say about it becomes new tasks.", "list": _try_it(docs, module)})
+    if rm and step == "3.4" and item in rm.items and rm.items[item].evaluation and "Ask the user" in (saved.get("next_action") or ""):
+        report = rm.items[item].fields["report"]
+        waiting.append({"title": f"Decide: {_plain(rm.items[item].title)}", "say": f"approve decision {item}", "link": f"../../{report}"})
+    for module in rm.modules() if rm else ():
+        if module.review_pending:
+            waiting.append({"title": f"Look at module {_plain(module.title)}", "say": f"approve module {module.id}",
+                            "about": "It was finished while you were away.", "list": _try_it(docs, module)})
+    return waiting
+
+
+def collect(info_path, saved, rm, project, running=None):
+    docs = info_path.parent.parent / "docs"
+    step, item = saved.get("step") or "", saved.get("item")
+    current = rm.items.get(item) if rm and item else None
+    chain = []
+    while current:
+        chain.insert(0, f"{current.id} {_plain(current.title)}")
+        current = rm.items.get(current.parent)
+    done = saved.get("status") == "Complete"
+    return {
+        "project": project or "This project", "version": rm.version if rm else "", "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "doing": "Finished" if done else DOING.get(step) or DOING.get(step[:1], "Not started"), "where": chain,
+        "running": running or {}, "waiting": _waiting(docs, saved, rm), "map": (docs / "map" / "index.html").is_file(),
+        "milestones": [{"name": heading, "modules": [{
+            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "gated": m.done,
+            "features": [{"id": f.id, "title": _plain(f.title), "done": f.done,
+                          "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
+        } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],
+    }
+
+
+def write(info_path, saved, rm, project, running=None):
+    page = info_path.parent.parent / "docs" / "status.html"
+    if page.is_symlink():
+        raise ValueError("overlord/docs/status.html must not be a link.")
+    data = json.dumps(collect(info_path, saved, rm, project, running), ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    text = Path(__file__).with_name("status_view.html").read_text(encoding="utf-8").replace("/*DATA*/null", data)
+    page.touch()
+    _atomic_write(page, text)
+    return page

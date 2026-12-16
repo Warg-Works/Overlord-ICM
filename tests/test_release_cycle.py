@@ -52,6 +52,7 @@ class ReleaseCycle(unittest.TestCase):
         for item in (task, f"{module}.1", module):
             self.assertTrue(self.check(item, script)["passed"])
             self.assertNotIn("error", self.do("gate", item=item))
+        workspace.inspect(self.info, module)
         return self.do("gate", item=module, signoff=True, approved=True)
 
     def finalize(self, criterion):
