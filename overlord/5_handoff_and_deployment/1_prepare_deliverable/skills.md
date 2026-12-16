@@ -7,7 +7,7 @@
 
 ## Process
 
-Prepare the agreed source or package using its documented commands. Record setup, configuration names, and where to find the deliverable in [Handoff](../../docs/handoff.md). For a native project also read [native](./native/skills.md).
+Prepare the agreed source or package using its documented commands. What users get holds neither tests nor `overlord/`: leave them out with the settings of the package, or with `export-ignore` in `.gitattributes` for a source archive. In git they stay on every branch. Record setup, configuration names, and where to find the deliverable in [Handoff](../../docs/handoff.md). For a native project also read [native](./native/skills.md).
 
 ## Outputs
 

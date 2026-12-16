@@ -13,7 +13,7 @@ Check (tool): `overlord_check` with `id:"<item>"`, `kind:"behavior"`, `command` 
 Check (shell): `python3 overlord/tooling/work.py check --kind=behavior --id=<item> --command=EXECUTABLE --command=ARG --file=PATH` (one option per argv item or file).
 Gate (tool): `overlord_work` with `action:"gate"`, `id:"<item>"`. Gate (shell): `python3 overlord/tooling/work.py gate --id=<item>`.
 
-Each half has its own row in [assignments.md](../../_config/assignments.md): `3.4-test` until the task's red is recorded, then `3.4-code`. An evaluation belongs to `3.4-decide`.
+Each half has its own row in [assignments.md](../../_config/assignments.md): `3.4-test` until the task's red is recorded, then `3.4-code`. An evaluation belongs to `3.4-decide`. When the tests belong to another harness or model than the code, `resume` asks for the tests of the whole feature first, so that the work passes once. Give each of them a file or target of its own then, so that the missing code of one does not keep the others from running. Whoever writes the code changes no test: a wrong one goes back.
 
 ### Test
 

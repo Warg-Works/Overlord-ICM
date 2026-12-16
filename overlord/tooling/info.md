@@ -52,7 +52,7 @@ Use Active, Blocked, or Complete. Record one next action and the workspace-relat
   - [ ] [2.2 Define high-level architecture](../2_architecture_and_planning/2_high_level_architecture/skills.md)
   - [ ] [2.3 Define modules and interfaces](../2_architecture_and_planning/3_modules_and_interfaces/skills.md)
   - [ ] [2.4 Define APIs and schemas](../2_architecture_and_planning/4_api_and_schemas/skills.md)
-  - [ ] [2.5 Design the UI and UX](../2_architecture_and_planning/5_ui_and_ux/skills.md)
+  - [ ] [2.5 Style guide](../2_architecture_and_planning/5_ui_and_ux/skills.md)
   - [ ] [2.6 Build the roadmap](../2_architecture_and_planning/6_roadmap/skills.md)
   - [ ] [2.7 Set up the project](../2_architecture_and_planning/7_set_up_project/skills.md)
 - [ ] [Stage 3: Development Loop](../3_development_loop/skills.md)

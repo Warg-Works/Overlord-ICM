@@ -2,7 +2,7 @@
 
 Build the project one module at a time, gated by the [roadmap](../docs/roadmap.md).
 
-For the next unticked module: finalize its plan (3.1), write its features (3.2) and tasks (3.3), then build each task test-first (3.4). When a feature's tasks are ticked, validate the feature (3.5). When all features are ticked, validate the module with the full suite and a review by fresh eyes (3.6). Show the user the module and wait (3.7). Feedback adds items and reopens the module at 3.1; approval signs it off and starts the next module at 3.1. Only `work.py gate` ticks a roadmap box. Items have names, `M27`, `M27.9` and `M27.9.1`, that never change. The version counts what is finished.
+For the next unticked module: finalize its plan (3.1), write its features (3.2), its [UX and UI](./2_features/ux_and_ui/skills.md) if users see something of it, and its tasks (3.3), then build each task test-first (3.4). When a feature's tasks are ticked, validate the feature (3.5). When all features are ticked, hunt for bugs, write the documentation, run the full suite and let fresh eyes review it (3.6). Show the user the module and wait (3.7). Feedback adds items and reopens the module at 3.1; approval signs it off and starts the next module at 3.1. Only `work.py gate` ticks a roadmap box. Items have names, `M27`, `M27.9` and `M27.9.1`, that never change. The version counts what is finished.
 
 A task with `report:` is an evaluation: a comparison that ends in a decision the user approves ([3.3](./3_tasks/skills.md), [3.4](./4_build_task/skills.md)). Work from the `roadmap_slice` that resume returns. Each module's checks are recorded in `docs/checks/<module id>.md`.
 
@@ -13,5 +13,6 @@ A task with `report:` is an evaluation: a comparison that ends in a decision the
 5. [3.5 Validate feature](./5_validate_feature/skills.md)
 6. [3.6 Validate module](./6_validate_module/skills.md)
 7. [3.7 User check](./7_user_check/skills.md)
+8. [3.8 Tidy up](./8_tidy_up/skills.md), only after the last module of a milestone
 
 Exit: the last module is signed off. Then start [Stage 4](../4_finalization/skills.md).

@@ -25,7 +25,7 @@ Or copy `overlord/` into the root of your project yourself, with the entry point
 | OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
 | Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
-Claude Code and Codex can also use the six specialist skills: copy [`.opencode/skills/`](.opencode/skills/) as well. All three follow the same [agent prompt](overlord/agent.md).
+All of them follow the same [agent prompt](overlord/agent.md), run the same commands and read the same [guides](overlord/guides/): architecture, patterns, reading a codebase, finding causes, refactoring, security, and UI and UX.
 
 ## What you say
 
@@ -53,18 +53,20 @@ When something waits for you, or a milestone is complete, you also get a notific
 ## How it works
 
 1. [Intake](overlord/1_intake/skills.md): brief, requirements and confirmed scope.
-2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, user interface, [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a rendered preview to review first.
+2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): flows, modules, interfaces, user interface, [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a style guide with a rendered preview to review first.
 3. [Development loop](overlord/3_development_loop/skills.md): the roadmap, one module at a time.
 4. [Finalization](overlord/4_finalization/skills.md): full test suite, fixes, and every accepted requirement checked against the running project.
 5. [Handoff and deployment](overlord/5_handoff_and_deployment/skills.md): a verified local handoff. Deploying anywhere else needs your explicit go-ahead.
 
 ### The development loop
 
-A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. Then an agent that did not build the module reviews it, and you try it.
+A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. When users see something of a module, its UX and UI are planned before its tasks. A finished module is hunted for hidden bugs and documented. Code that changes after the hunt is hunted again, so this is done before you push. Then an agent that did not build the module reviews it, and you try it.
 
 Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
 For everything that you can see, a test opens the real program and saves pictures of each state: empty, filled, dark, a small window. Websites and Electron apps do it with [Playwright](https://playwright.dev/), other programs in their own way. The agent has to look at the pictures before the feature passes, and you find them on the status page when you approve the module.
+
+In a git repository each module has its own branch. It goes into `dev` when you approve it, and `dev` goes into `main` when a milestone is complete, so `main` is always stable. Before that, Overlord looks across the whole milestone for code that can go, changes at most five places, and proves that everything still works. In an existing project it offers the same at the start.
 
 Overlord also looks at the code itself. A module does not pass when components use each other in a circle, or use one in a layer above them, unless you accepted that in [`graph.md`](overlord/tooling/graph.md). Its own commits are refused when a file seems to hold a key or a password. For databases it lists places that are often wrong, such as a query that is put together from text.
 
@@ -133,7 +135,7 @@ A check runs a real command and records its result with a hash of every file it 
 ## Settings
 
 - [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
-- [`assignments.md`](overlord/_config/assignments.md): which tool and model does each of the 14 sections, from the requirements to the release, and whether you approve it (`user`) or Overlord goes on by itself (`auto`). By default you approve requirements, design, decisions, finished modules and the release. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
+- [`assignments.md`](overlord/_config/assignments.md): which tool and model does each of the 21 sections, from the requirements over architecture, style guide, the UX and UI of each module, code, bug hunt and documentation to the release, and whether you approve it (`user`) or Overlord goes on by itself (`auto`). By default you approve requirements, design, decisions, finished modules and the release. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
 - [`checks.json`](overlord/_config/checks.json): time limits for checks.
 - [`notifications.json`](overlord/_config/notifications.json): notifications on the desktop.
 
@@ -162,6 +164,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `status --open` | Opens the status page |
 | `affected` | Names the components that a change can break, and the tests to run first |
 | `plant` | Tests the tests with planted bugs |
+| `lean` | Names places that are often bloat: unused code, interfaces with one use, repeated blocks, very long files |
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does which sections, with model and effort if you like. `--approval 3.7=auto` lets Overlord sign modules off by itself; you find them in a list later |

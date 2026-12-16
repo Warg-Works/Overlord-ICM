@@ -81,9 +81,10 @@ const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "hand
 const fixedPart = (name: string) => name.split("/").slice(0, (name.split("/").findIndex(part => /[*?]/.test(part)) + 1 || Infinity) - 1).join("/") || "."
 
 // Whether the user lets the agent approve a section by itself: the last cell of its row in assignments.md.
-async function automatic(key: string) {
+async function automatic(...keys: string[]) {  // later keys: its rows before v0.9
   const table = await readFile(resolve(root, "overlord/_config/assignments.md"), "utf8").catch(() => "")
-  const row = table.split("\n").map(line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim())).find(cells => cells[0] === "`" + key + "`")
+  const rows = table.split("\n").map(line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim()))
+  const row = keys.map(key => rows.find(cells => cells[0] === "`" + key + "`")).find(Boolean)
   return row?.length === 5 && row[4].toLowerCase() === "auto"
 }
 
@@ -214,7 +215,7 @@ export default Plugin.define({
           const messages = Array.isArray(history) ? history : history.data
           const user = messages?.findLast((message) => message.type === "user")
           const approved = user?.type === "user" && designApproval.test(user.text.trim())
-          if (action === "approve_design" && !approved && !await automatic("2")) {
+          if (action === "approve_design" && !approved && !await automatic("2.6", "2")) {
             return fail("Link to the design record and wait for the user's 'approve design' reply.")
           }
           if (action === "save_design" && approved) {
@@ -306,7 +307,7 @@ export default Plugin.define({
           // Stage 3 evidence is written to the item's module log.
           await assert("edit", resolve(root, "overlord/docs/checks", id.split(".")[0] + ".md"))
         }
-        if (action === "approve_design" && !await automatic("2")) args.push("--approved")
+        if (action === "approve_design" && !await automatic("2.6", "2")) args.push("--approved")
         if (markdown) args.push("--markdown-stdin")  // a design can exceed the command-line limit
         if (action === "resume" || action === "save_design" || action === "propose_stack") {
           await assert("read", await realpath(defaults))

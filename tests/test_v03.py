@@ -292,6 +292,8 @@ class Platforms(Base):
         for item in ("M1.1.1", "M1.1"):
             self.assertTrue(self.check(item)["passed"])
             self.assertNotIn("error", self.gate(item))
+        self.assertNotIn("error", work.work("hunt", path=self.info, item="M1", outcome="passed", markdown="No bugs found."))
+        self.assertNotIn("error", work.work("document", path=self.info, item="M1", outcome="skipped", markdown="None."))
         r = self.check("M1")
         self.assertIn("on elsewhere", r["next_action"])
         self.assertIn("on elsewhere", self.gate("M1")["error"])

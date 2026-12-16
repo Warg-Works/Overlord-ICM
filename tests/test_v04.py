@@ -274,7 +274,7 @@ class DelegatedSignoff(V04):
 class PlatformWording(unittest.TestCase):
     def action(self, platforms):
         rm = roadmap.Roadmap.parse("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 A | depends: none | platforms: "
-                                   f"{platforms}\n- [x] M1.1 F B | gate: x\n  - [x] M1.1.1 T C | test: t.py | red: a | green: b\n")
+                                   f"{platforms} | hunted: 2026-12-01 | docs: none\n- [x] M1.1 F B | gate: x\n  - [x] M1.1.1 T C | test: t.py | red: a | green: b\n")
         return roadmap.position(rm, [])[2]
 
     def test_machine_advice_only_with_several_platforms(self):

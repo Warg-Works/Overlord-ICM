@@ -1,11 +1,6 @@
----
-name: ui-ux
-description: "Plan and visually review screen layouts, task flows, interaction states, and accessibility for graphical apps."
-opencode/autoinvoke: false
----
-# UI/UX
+# UI and UX
 
-Use [Overlord’s visual planning step](../../../overlord/2_architecture_and_planning/5_ui_and_ux/skills.md) when available. Base the preview on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
+For the [style guide](../2_architecture_and_planning/5_ui_and_ux/skills.md) and the [screens of a module](../3_development_loop/2_features/ux_and_ui/skills.md). Base the preview on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
 
 ## Do not
 

@@ -11,7 +11,7 @@ PLAN = "ui-ux-plan.md"
 PREVIEW = "ui-ux-preview.png"
 NARROW_PREVIEW = "ui-ux-preview-narrow.png"
 REVIEW_LINK = f"[UI/UX plan]({PLAN})"
-SECTIONS = ("User journeys", "Screens and states", "Visual system", "Accessibility", "Acceptance")
+SECTIONS = ("User journeys", "Navigation and shared parts", "Visual system", "Accessibility", "Acceptance")
 UI_STACK = re.compile(r"\b(?:React|Vue|Svelte|Angular|Electron|Tauri|Flutter|SwiftUI|WinUI|WPF|GTK|Qt|Tkinter|Jetpack Compose|Three\.js|3JS|egui|RmlUi|iced|Slint|Dear ImGui)\b", re.I)
 REVIEW_STAMP = re.compile(r"^<!-- overlord:ui-review ([0-9a-f]{64}) -->$", re.M)
 
@@ -47,6 +47,7 @@ def review_digest(docs):
     for part in re.split(r"^##[ \t]+", markdown, flags=re.M)[1:]:
         title, _, body = part.partition("\n")
         sections[title.strip()] = body.strip()
+    sections.setdefault("Navigation and shared parts", sections.get("Screens and states", ""))  # its name before v0.9
     missing = [name for name in SECTIONS if not sections.get(name)]
     if missing:
         raise ValueError(f"Fill these sections in {PLAN}: {', '.join(missing)}.")

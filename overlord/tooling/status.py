@@ -13,7 +13,7 @@ PAGE = "overlord/docs/status.html"
 DOING = {
     "1": "Collecting the requirements", "2": "Planning the design", "2.7": "Setting up the project", "3.1": "Planning the module",
     "3.2": "Planning the module", "3.3": "Planning the module", "3.4": "Building", "3.5": "Testing the feature as a whole",
-    "3.6": "Testing and reviewing the module as a whole", "3.7": "Waiting for you", "4": "Testing the whole project", "5": "Preparing the handoff",
+    "3.6": "Testing and reviewing the module as a whole", "3.7": "Waiting for you", "3.8": "Tidying up", "4": "Testing the whole project", "5": "Preparing the handoff",
 }
 
 

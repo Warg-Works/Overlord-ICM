@@ -10,6 +10,8 @@ First ask once: "Who should run each section (harness, optional model), and whic
 
 For a compiled stack, time one cold build, then ask once: "How long may one check run?" Set `default_timeout_seconds` and `max_timeout_seconds` in [checks.json](../../_config/checks.json). Also read [native](./native/skills.md).
 
+In a git repository, commit the setup on `main` and make the branch `dev` from it ([Branches](../../agent.md#branches)).
+
 In a later release, keep the existing launch files and rerun the startup check.
 
 With local Ollama, call `overlord_setup` to write the entry point, dependency manifest, startup test and run instructions. Otherwise create those files using the approved design. Run a bounded startup check through that entry point with configured dependencies. A passing setup check is enough to start Stage 3.

@@ -28,9 +28,10 @@ from intake import STEPS as INTAKE_STEPS
 import affected
 import assignments
 import codemap
+import lean
 import notify
 import planted
-from project_files import WORKFLOW_ROOTS, git as _git, project_files as _project_files, run as _run
+from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
@@ -75,9 +76,13 @@ PROPOSE_STACK = (
 )
 LOOP_FOLDERS = (
     "1_finalize_module_plan", "2_features", "3_tasks", "4_build_task",
-    "5_validate_feature", "6_validate_module", "7_user_check",
+    "5_validate_feature", "6_validate_module", "7_user_check", "8_tidy_up",
 )
+DESIGN_FOLDERS = ("1_user_flows", "2_high_level_architecture", "3_modules_and_interfaces", "4_api_and_schemas", "5_ui_and_ux", "6_roadmap")
+DESIGN_STEPS = tuple(f"2.{n}" for n in range(1, 7))
+DESIGN_GOES_ON = "Go on with the design here. What is decided so far is in overlord/docs/design-record.md."
 STEPS = {
+    **{step: (f"2_architecture_and_planning/{name}", DESIGN_GOES_ON) for step, name in zip(DESIGN_STEPS, DESIGN_FOLDERS)},
     "2.6": ("2_architecture_and_planning/6_roadmap", DESIGN_REVIEW),
     "2.7": (
         "2_architecture_and_planning/7_set_up_project",
@@ -125,6 +130,17 @@ def _roadmap(path):
     doc = _project_doc(path, "roadmap.md")
     rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
     rm.approvals = assignments.approvals(path)
+    try:
+        rm.apart = not assignments.goes_on(assignments.read(path), "3.4-test", "3.4-code")
+    except ValueError:
+        pass  # a broken table is shown with the step
+    root = path.parent.parent.parent
+    rm.unhunted = lambda module: _unhunted(root, module)
+    try:
+        design = _design(path).read_text(encoding="utf-8")
+        rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
+    except (OSError, ValueError, KeyError):
+        pass  # without a design nobody can tell
     return doc, rm
 
 
@@ -384,8 +400,12 @@ def _pending(text, path, *, include_context=False):
                 result["ui_plan_file"] = f"overlord/docs/{PLAN}"
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
-    elif step and re.fullmatch(r"2\.[1-6]", step) and result["status"] == "Active":
-        result["next_action"] = DESIGN_READ
+    elif step in DESIGN_STEPS and result["status"] == "Active":
+        result["next_action"] = DESIGN_READ if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
+        if following := _next_owner(path, step):
+            result["next_action"] = (DESIGN_READ.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
+                f" Step {following} belongs to another model: finish what comes before it, save it with "
+                f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.")
         if include_context:
             result["project"] = _project_fields(text)
             if not result["project"]["stack"]:
@@ -455,6 +475,19 @@ def _pending(text, path, *, include_context=False):
     return assignments.attach(result, path)
 
 
+def _next_owner(path, step, nonvisual=False):
+    """The first later step of the design that another harness, model or effort does, or "" when one session does the rest."""
+    try:
+        rows = assignments.read(path)
+    except ValueError:
+        return ""
+    own = assignments.key_for(step, "")
+    for later in DESIGN_STEPS[DESIGN_STEPS.index(step) + 1:]:
+        if not (nonvisual and later == "2.5") and not assignments.goes_on(rows, own, assignments.key_for(later, "")):
+            return later
+    return ""
+
+
 def _pattern(value):
     """A path pattern as a regular expression: `*` and `?` stay in one folder, `**` crosses folders."""
     parts = re.split(r"(\*\*/|\*\*|\*|\?|\[[^]]+\])", value)
@@ -500,14 +533,7 @@ def _record(text, note):
 
 
 def _hash_files(root, files):
-    """SHA-256 per file. Text hashes with CRLF read as LF, so one commit hashes alike on every platform."""
-    hashes = {}
-    for relative in files:
-        data = (root / relative).read_bytes()
-        if b"\0" not in data[:8192]:
-            data = data.replace(b"\r\n", b"\n")
-        hashes[relative] = hashlib.sha256(data).hexdigest()
-    return hashes
+    return {relative: _content_hash(root / relative) for relative in files}
 
 
 def _changed(path, check):
@@ -1037,6 +1063,86 @@ def _show_status(path, text, running=None):
         return None
 
 
+def _lines(root):
+    """(current branch, the stable branch, the one that collects, what exists). None without git or before the first commit."""
+    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        return None
+    local = set((_git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").split())
+    there = {n.partition("/")[2] for n in (_git(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin") or "").split()}
+    default = (_git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD") or "").strip().partition("/")[2]
+    known = local | there
+    dev = next((n for n in ("dev", "develop", "development") if n in known), "dev")
+    main = default if default and default != dev else next((n for n in ("main", "master", "trunk") if n in known), "main")
+    return (_git(root, "branch", "--show-current") or "").strip(), main, dev, local, known
+
+
+def _branch(root, rm, item):
+    """What to do when the current branch is not the one for this module, or ""."""
+    lines, module = _lines(root), rm.module_of(item) if item in rm.items else ""
+    if not lines or not module:
+        return ""
+    now, main, dev, local, known = lines
+    fix, tidy = "signoff" in rm.items[module].fields, roadmap.tidying(rm.items[module])
+    other = re.match(r"m(\d+)(?!\d)", now, re.I)
+    if now and now not in (main, dev) and (fix or not other or f"M{other[1]}" == module):
+        return ""
+    start = module.lower() + ("-tidy" if tidy else "-fix" if fix else "")
+    fits = [n for n in (*sorted(local), *sorted(known - local)) if re.match(rf"{start}(?!\d)", n, re.I)]
+    made = next(iter(fits), "")
+    source = dev if dev in local or dev not in known else f"origin/{dev}"
+    words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
+    name = "-".join([start, *words])
+    if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
+        fresh = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 100))) if n not in known)
+        return f"You are on no branch, and no branch holds the last commits. Keep them first: `git switch -c {fresh}`. See Branches in overlord/agent.md."
+    # Both copies of the branch count: the server may have newer commits than this computer.
+    copies = [f"refs/heads/{made}"] * (made in local) + [f"refs/remotes/origin/{made}"] * (_git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{made}") is not None)
+    if made and dev in known and all(_git(root, "merge-base", "--is-ancestor", copy, source) is not None for copy in copies):
+        go = f"git switch --no-track -C {made} {source}"  # its work is in dev already: begin again from there
+    elif made:
+        go = f"git switch {made}" + ("` and then `git pull" if len(copies) > 1 else "")
+    else:
+        go = f"git switch --no-track -c {name} {source}"
+        if dev not in known:
+            go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
+    return f"{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
+
+
+def _merges(root, rm, done="signoff", version=""):
+    """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
+    lines = _lines(root)
+    if not lines:
+        return {}
+    now, main, dev, *_ = lines
+    handoff, tidy = done == "handoff", rm and any(roadmap.tidying(m) for m in rm.modules())
+    steps = [] if now in (main, dev) or handoff and not now else [f"{now or 'the commits of this module'} into {dev}"]
+    if handoff or not tidy and (version or rm.version).endswith(".0.0") and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
+        steps.append(f"{dev} into {main}, as the milestone is complete")
+    if not steps:
+        return {}
+    return {"merge": f"Commit the {done} first. Then ask the user, and open a pull request for " + ", and after that merge for ".join(steps) + "."
+            + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
+
+
+def _open_merge(root, rm, finished=False):
+    """The merge that is still due for finished work, or "". For whoever only looks at the status."""
+    lines = _lines(root)
+    if not lines:
+        return ""
+    now, main, dev, *_ = lines
+    inside = lambda one, other: any(_git(root, "merge-base", "--is-ancestor", one, there) is not None  # noqa: E731
+                                    for there in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"))
+    name = re.match(r"m(\d+)(?!\d)", now, re.I)
+    module = rm.items.get(f"M{name[1]}") if name else None
+    begun = module and roadmap.tidying(module) and module.fields["tidy"] != "due"
+    if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not inside("HEAD", dev):
+        return f"{now} into {dev}"
+    signed = [m for m in rm.modules() if "signoff" in m.fields]
+    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or signed[-1].fields.get("version", "").endswith(".0.0")) and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
+        return f"{dev} into {main}, as the milestone is complete"
+    return ""
+
+
 def _news(path, text, saved, rm, item, *, signoff=False):
     """What the user should hear about after this command, or "". Said once, when it becomes true."""
     title = lambda i: re.sub(r"^(?:M\d+|[FTE]) +", "", rm.items[i].title)  # noqa: E731
@@ -1150,36 +1256,186 @@ def _base(root, module, was=""):
     return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else ""
 
 
-def _review(text, path, item, outcome, markdown, approved):
-    """Without an outcome: what a reviewer needs to begin. With one: record the review."""
+NO_CODE = '":!overlord" ":!.claude" ":!.agents" ":!.opencode" ":!*.md"'  # what source_tree leaves out
+
+
+def _unhunted(root, module):
+    """Whether code changed after the bug hunt. Only known in a git repository."""
+    seen, _ = roadmap.last_hunted(module)
+    return bool(seen) and _code_state(root) != seen
+
+
+def _review_log(path, item, heading, markdown):
+    """Add an entry to the reviews of a module."""
+    folder = path.parent.parent / "docs" / "reviews"
+    if folder.is_symlink():
+        raise ValueError("overlord/docs/reviews must be a regular folder inside the project.")
+    folder.mkdir(exist_ok=True)
+    log = folder / f"{item}.md"
+    if log.is_symlink():
+        raise ValueError(f"reviews/{item}.md must be a regular file.")
+    old = log.read_text(encoding="utf-8") if log.exists() else f"# Reviews of module {item}\n"
+    log.touch()
+    _atomic_write(log, _record(old, f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
+
+
+def _planned_or_documented(text, path, action, item, outcome, markdown, files):
+    """Record the UX and UI plan of a module, or its documentation. `skipped` with a reason: it needs none."""
+    doc, rm = _roadmap(path)
+    needed = outcome != "skipped"
+    if not needed and not markdown.strip():
+        raise ValueError("Pass the reason with --markdown.")
+    if action == "module_ui":
+        roadmap.design_ui(rm, item, needed)
+        brief = path.parent.parent / "docs" / "modules" / f"{item}.md"
+        plan = brief.read_text(encoding="utf-8") if brief.is_file() else ""
+        missing = [name for name in ("User experience", "User interface")
+                   if not re.search(rf"^## {name}[ \t]*\n+(?!#)\S", plan, re.M)]
+        if needed and missing:
+            raise ValueError(f"Fill the sections {' and '.join(missing)} (##) in overlord/docs/modules/{item}.md first.")
+        heading = "UX and UI" + ("" if needed else ", none needed")
+    else:
+        roadmap.document(rm, item, today=str(date.today()), needed=needed)
+        root = path.parent.parent.parent.resolve()
+        if needed and not files:
+            raise ValueError("Pass each page that you wrote or checked with --file.")
+        for name in files:
+            page = (root / name).resolve()
+            if not page.is_relative_to(root) or page.is_relative_to(root / "overlord") or not page.is_file() or not page.stat().st_size:
+                raise ValueError(f"{name} is not a page of the project's own documentation.")
+        heading = "documentation" + ("" if needed else ", none needed")
+        markdown = markdown if not needed else "\n".join([*(f"- {name}" for name in files), "", markdown]).strip()
+    if markdown.strip():
+        _review_log(path, item, heading, markdown)
+    _atomic_write(doc, rm.render())
+    step, _, next_action = roadmap.position(rm, _checks(path))
+    return _move(text, step, f"{item}: {heading}.", next_action), rm
+
+
+def _has_patterns(path, item):
+    brief = path.parent.parent / "docs" / "modules" / f"{item}.md"
+    return brief.is_file() and bool(re.search(r"^## Patterns\b", brief.read_text(encoding="utf-8"), re.M))
+
+
+def _lean(root, base):
+    """What a module may have too much of. Without a first commit to compare with: in all files."""
+    try:
+        components = codemap.scan(root, "")
+        names = _names(root, "diff", "--name-only", "--relative", base) if base else None
+        new = _names(root, "ls-files", "--others", "--exclude-standard")
+        every = {p for c in components for f in c.files for p in (f"{c.source}/{f.name}".lstrip("/"), f.name)}
+        return lean.hints(root, components, every if names is None else {*names, *new}, _project_files(root))
+    except (OSError, ValueError, RecursionError) as error:
+        return [f"not looked for: {error}"]
+
+
+def _names(root, *args):
+    """File names that a git command lists, whatever signs they hold."""
+    return [n for n in (_git(root, *args, "-z") or "").split("\0") if n]
+
+
+def _plain_state(root):
+    """A name for the project's files as they are now, for a project without git."""
+    files = _hash_files(root, [n for n in _project_files(root) if not n.endswith(".md")])
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def _tidy(text, path, item, outcome, markdown, approved):
+    """Without an outcome: remember the code and say where to look. With one: record what became of it."""
+    doc, rm = _roadmap(path)
+    root, it = path.parent.parent.parent, rm.items.get(item)
+    if outcome:
+        begun = it.fields.get("tidy", "").split()[1:] if it else []
+        roadmap.tidy(rm, item, outcome, today=str(date.today()), approved=approved)
+        if outcome == "passed":
+            if not markdown.strip():
+                raise ValueError("Pass what was changed, what was left and why with --markdown-file.")
+            if not begun:
+                raise ValueError(f"Begin with tidy --id {item} and without an outcome, before any change.")
+            now = _code_state(root) or _plain_state(root)
+            if now != begun[0]:
+                checks = _checks(path)
+                old = next((n for n, c in enumerate(checks) if c.get("id") == begun[1]), -1) if len(begun) > 1 else -1
+                check = next((c for c in reversed(checks[old + 1:]) if c.get("item") == item), None)
+                now_tree = _source_tree(root)
+                names = _names(root, "diff", "--name-only", "--relative", begun[2], now_tree) if len(begun) > 2 and now_tree else []
+                missing = [n for n in names if (root / n).is_file() and n not in (check or {}).get("files", {})]
+                if not check or not check.get("passed") or _changed(path, check) or missing:
+                    raise ValueError(f"The code changed. Run the whole suite on it first: check --id {item} --kind behavior"
+                                     + (f", with --file for {', '.join(missing[:5])} too." if missing and check else "."))
+                if _code_state(root) and roadmap.last_hunted(it)[0] != now:
+                    raise ValueError(f"The code changed. Have the changes hunted first: hunt --id {item}.")
+        if markdown.strip():
+            _review_log(path, item, "tidied up" if outcome == "passed" else "not tidied up", markdown)
+        step, _, action = roadmap.position(rm, _checks(path))
+        _atomic_write(doc, rm.render())
+        if step == "4.1":
+            text, action = _complete_step(text, 3), None
+        return _move(text, step, f"Tidied up after {item}: {outcome}.", action), _merges(root, rm, "tidying up", it.fields.get("version", ""))
+    if it is None or not roadmap.tidying(it):
+        roadmap.tidy(rm, item, "passed", today="")  # says why not
+    inside = next((modules for heading, modules in rm.milestones() if it in modules and heading), [])
+    base = next(filter(None, (_base(root, m.id, m.fields.get("was", "")) for m in inside)), "")
+    if it.fields["tidy"] == "due":
+        state, tree = _code_state(root) or _plain_state(root), _source_tree(root)[:12]
+        last = next((c["id"] for c in reversed(_checks(path)) if c.get("id")), "none")
+        it.fields["tidy"] = f"due {state} {last} {tree}".strip()  # the code, the last check and the git tree of now
+        it.fields["hunted"] = f"begun {state} {tree}".strip()  # the next hunt gets what changes from here
+        _atomic_write(doc, rm.render())
+    return _move(text, "3.8", f"Tidying up after {item} began.", f"Go on with the tidying up after {item}."), {"tidy": {
+        "read": "overlord/guides/tidy.md",
+        **({"changes": f"git diff {base} -- . :!overlord"} if base else {"changes": "The whole project."}),
+        "lean": _lean(root, base) or ["Nothing stands out. Look at the component pages for logic that exists twice."],
+    }}
+
+
+def _review(text, path, item, outcome, markdown, approved, hunting=False):
+    """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
     if not outcome:
         if item not in rm.items or rm.items[item].kind != "module":
             raise ValueError("Pass --id with a module.")
         root = path.parent.parent.parent
         base = _base(root, item, rm.items[item].fields.get("was", ""))
+        seen, now = roadmap.last_hunted(rm.items[item])[1], _source_tree(root) if hunting else ""
+        tidy = hunting and roadmap.tidying(rm.items[item])
+        # Only what changed since the last hunt, when git still has the code of then.
+        again = hunting and seen and now and not now.startswith(seen) and _git(root, "cat-file", "-e", seen) is not None
+        changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} {now[:12]} -- . {NO_CODE}" if base and now else f"git diff {base} -- . :!overlord" if base else ""
+        new = [n for n in _names(root, "ls-files", "--others", "--exclude-standard") if not n.startswith("overlord/")]
+        fixes = [f.id for f in rm.children(item) if "signoff" in rm.items[item].fields and roadmap.FIX.match(f.title)]
         return text, None, {"reviewer": {
-            "read": "overlord/3_development_loop/6_validate_module/review/skills.md",
+            "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
-            **({"changes": f"git diff {base} -- . :!overlord"} if base else {}),
+            **({"changes": changes} if changes else {}),
+            **({"also": [f"git -C {shlex.quote(name)} diff HEAD, and its new files" for name in inner]} if (inner := _open_submodules(root)) else {}),
+            **({"lean": found} if hunting and (found := _lean(root, base)) else {}),
+            **({"without_patterns": f"{item}.md has no ## Patterns. Judge the structure of new parts by yourself and report that it is missing."}
+               if not hunting and not _has_patterns(path, item) else {}),
+            **({"not_in_git_yet": new[:50]} if new and not (hunting and now) else {}),
+            **({"only": "Only what the tidying up changed. It must behave as before: compare old and new, line by line."} if tidy else
+               {"only": f"Only the fixes {', '.join(fixes)} and what they touch. Other changes belong to other modules."} if fixes else
+               {"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
         }}
     if outcome != "skipped" and not markdown.strip():
         raise ValueError("Pass what the reviewer found with --markdown-file.")
-    roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
+    if hunting:
+        root = path.parent.parent.parent
+        seen = _code_state(root)
+        if seen:
+            seen = f"{seen} {_source_tree(root)[:12]}".strip()
+        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen)
+    else:
+        roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
     if markdown.strip():
-        folder = path.parent.parent / "docs" / "reviews"
-        if folder.is_symlink():
-            raise ValueError("overlord/docs/reviews must be a regular folder inside the project.")
-        folder.mkdir(exist_ok=True)
-        log = folder / f"{item}.md"
-        if log.is_symlink():
-            raise ValueError(f"reviews/{item}.md must be a regular file.")
-        old = log.read_text(encoding="utf-8") if log.exists() else f"# Reviews of module {item}\n"
-        log.touch()
-        _atomic_write(log, _record(old, f"## {date.today()}: {outcome}\n\n{markdown.strip()}"))
+        _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", markdown)
     _atomic_write(doc, rm.render())
+    if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
+        return text, rm, {}
     step, _, action = roadmap.position(rm, _checks(path))
-    updated = _move(text, step, f"Review of {item}: {outcome}.", action)
+    updated = _move(text, step, f"{'Bug hunt in' if hunting else 'Review of'} {item}: {outcome}.", action)
+    if outcome == "failed" and hunting:
+        return updated, rm, {}
     if outcome == "failed":
         return updated, rm, {"next_action": f"Check each finding. Reopen {item} (gate --id {item} --reopen), add a task for each real one, "
                              "build them, gate the module again, and let the reviewer look at the fixes."}
@@ -1314,7 +1570,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "look", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "look", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1331,7 +1587,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False,
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="",
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1348,7 +1604,10 @@ def _work(
             saved["restored"] = restored  # a run with planted bugs was killed
         if action == "resume":
             try:
-                saved.update(_review_pending(_roadmap(path)[1]))
+                rm = _roadmap(path)[1]
+                saved.update(_review_pending(rm))
+                if (saved["step"] or "").startswith("3.") and (advice := _branch(path.parent.parent.parent, rm, saved.get("item"))):
+                    saved["branch"] = advice
             except (OSError, ValueError):
                 pass  # no roadmap yet, or a broken one that the step itself reports
             return saved
@@ -1371,6 +1630,12 @@ def _work(
                 return refused(str(error))
         if action == "status":
             data = _show_status(path, text, running)
+            try:
+                rm, root = _roadmap(path)[1], path.parent.parent.parent
+                due = {"merge": _open_merge(root, rm, saved["status"] == "Complete"), "branch": _branch(root, rm, saved.get("item")) if (saved["step"] or "").startswith("3.") else ""}
+                saved.update({key: value for key, value in due.items() if value})
+            except (OSError, ValueError):
+                pass  # no roadmap yet
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
@@ -1450,7 +1715,7 @@ def _work(
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
         waits = assignments.approvals(path)
-        if action in {"check", "gate", "review", "checkpoint", "approve_design", "approve_plan"}:
+        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -1471,14 +1736,41 @@ def _work(
                     return None, result  # gated by the caller, once this lock is free
             return result
 
-        if action == "review":
+        if action in ("review", "hunt", "document", "module_ui") and (outcome or action in ("document", "module_ui")) \
+                and not re.match(r"[345]\." if action == "hunt" else r"3\.", step or ""):  # fixes of signed modules are hunted in any later stage
+            return refused("Record this during the development loop (Stage 3).")
+
+        if action in ("review", "hunt"):
             try:
-                updated, rm, extra = _review(text, path, item, outcome, markdown, approved)
+                updated, rm, extra = _review(text, path, item, outcome, markdown, approved, hunting=action == "hunt")
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if rm:
                 _atomic_write(path, updated)
                 _show_status(path, updated)
+            return {**_pending(updated, path), **extra}
+
+        if action in ("document", "module_ui"):
+            try:
+                updated, _ = _planned_or_documented(text, path, action, item, outcome, markdown, files)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            _atomic_write(path, updated)
+            _show_status(path, updated)
+            return _pending(updated, path)
+
+        if action == "lean":
+            return {**saved, "lean": _lean(path.parent.parent.parent, since)}
+
+        if action == "tidy":
+            if not re.match(r"established|3\.", step or ""):
+                return refused("Tidy up in the development loop (Stage 3), or at the start of an existing project.")
+            try:
+                updated, extra = _tidy(text, path, item, outcome, markdown, approved)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            _atomic_write(path, updated)
+            _show_status(path, updated)
             return {**_pending(updated, path), **extra}
 
         if action == "propose_stack":
@@ -1509,6 +1801,9 @@ def _work(
                 return refused("Pass the full design Markdown as markdown.")
             if conflict := _launch_conflict(body):
                 return refused(conflict)
+            nonvisual = bool(re.search(r"^Interface:[ \t]*nonvisual[ \t]*$", body, re.M | re.I))
+            if not saved.get("design_file") and (following := _next_owner(path, step, nonvisual)):
+                return refused(f"Step {following} belongs to another model. Save what you have with design_step --step {following} and hand over.")
             proposed = ""
             if not _project_fields(text)["stack"]:
                 if stack_needs:
@@ -1534,10 +1829,27 @@ def _work(
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
+        elif action == "design_step":
+            if step not in DESIGN_STEPS or saved.get("design_file"):
+                return refused("Move between the steps 2.1 to 2.6 while the design is written, before it is saved for review.")
+            if to_step not in DESIGN_STEPS:
+                return refused("Pass --step with the step that comes next, 2.1 to 2.6.")
+            _scope(path)
+            doc = _design(path)
+            before, proposed = _design_parts(doc.read_text(encoding="utf-8"))
+            body, _ = _design_parts(markdown)
+            if stack_needs and not _project_fields(text)["stack"]:
+                try:
+                    proposed = _propose_stack(path, stack_needs)
+                except ValueError as error:
+                    return refused(str(error))
+            if not (body or before):
+                return refused("Pass the design so far with --markdown-file.")
+            updated, records = _move(text, to_step, f"The design goes on at {to_step}.", DESIGN_GOES_ON), [(doc, _design_text(body or before, proposed))]
         elif action == "approve_design":
-            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2"]):
+            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2.6"]):
                 return refused("Save the design before seeking approval.")
-            if not approved and waits["2"] == "user":
+            if not approved and waits["2.6"] == "user":
                 return refused("Wait for the user's explicit 'approve design' reply.")
             doc = _design(path)
             body, proposed = _design_parts(doc.read_text(encoding="utf-8"))
@@ -1599,7 +1911,7 @@ def _work(
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
-                section, words = {"validation": ("4-validate", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
+                section, words = {"validation": ("4.3", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
                 if section and outcome == "passed" and not approved and waits[section] == "user":
                     ask = f"Ask the user for “approve {words}”: show what was done and what is known not to work. After it, run the same checkpoint with --approved."
                     waiting = _move(text, step, _read_field(text[slice(*_section(text, "## Resume Cursor"))], "Last confirmed decision") or "", ask)
@@ -1676,7 +1988,7 @@ def _work(
             notes = _commit_notes(path, rm, item)
             if rm.items[item].kind == "module" and not (signoff or reopen) and _shows_something(path, text) and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
-            result.update(version=rm.version, **({"tag": f"v{rm.version}"} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
+            result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 covered = green.get("inputs") or list(green["files"])
@@ -1685,12 +1997,13 @@ def _work(
                 result.update(made)
             result.update(notes)
         elif action == "save_design":
-            missing = [name for name in ("Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
+            missing = [name for name in ("Patterns", "Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
             if missing:
                 result["missing_headings"] = f"Add {' and '.join(missing)} to the design, with “None” where there is nothing, and save it again."
             result.update(_tell(path, updated, "The design is ready for you to read."))
         elif action == "checkpoint" and result["status"] == "Complete":
             result.update(_tell(path, updated, "The release is finished and handed over."))
+            result.update(_merges(path.parent.parent.parent, None, "handoff"))
         _show_status(path, updated)
         return result
 
@@ -1725,7 +2038,7 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[], help="A file, a folder (every project file below it) "
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
-    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review, with --approved.")
+    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review or hunt, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
@@ -1757,6 +2070,7 @@ def main():
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
+    parser.add_argument("--step", default="", help="With design_step: the step of the design that comes next, such as 2.5.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
@@ -1776,7 +2090,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
-            dry=args.dry_run,
+            dry=args.dry_run, to_step=args.step,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

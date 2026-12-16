@@ -7,9 +7,20 @@
 
 ## Process
 
-### Test the tests
+### Hunt for bugs
 
-For logic where a wrong result would go unnoticed (calculations, limits, rules, saving), list 3 to 8 bugs of the kind that really happen, in the module's most important new code: first the kinds under `## Missed so far` in [session-notes.md](../../docs/session-notes.md), then for example a dropped condition, a comparison that is off by one, an error path that cleans up nothing, a retry that does its work twice, as JSON outside the project's source: `[{"file": "...", "old": "...", "new": "...", "name": "..."}]`. Commit first. Then `python3 overlord/tooling/work.py plant --bugs FILE --command=EXECUTABLE --command=ARG` with a test command that is quick. Write a test for each one that survives. One that ends in a build error proves nothing. Avoid bugs that could fill the memory or disk, such as a removed limit.
+When all features are done, `python3 overlord/tooling/work.py hunt --id=<module>` returns what the hunt needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. When `3.6-hunt` in [assignments.md](../../_config/assignments.md) belongs to another harness or model, hand it over: that one follows the named file itself.
+
+Check each finding yourself before you believe it. Save the report, with what became of each finding, as text in a file:
+
+- Nothing real found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
+- Real bugs, or planted ones that survived: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
+- What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
+- The user does not want a hunt: `--outcome=skipped --approved`.
+
+### Write the documentation
+
+Follow [document](./document/skills.md). It comes before the review, so that the reviewer can hold it against the code.
 
 ### Run everything
 
@@ -26,6 +37,12 @@ Check each finding yourself before you believe it. Save the review, with what be
 - Nothing real found: `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
 - Real defects: the same with `--outcome=failed`. Add the kinds that your tests missed to `## Missed so far`. Reopen the module, add a task for each, build them, gate again, and have the fixes reviewed.
 - The user does not want a review: `--outcome=skipped --approved`.
+
+In a git repository, code that changed after the bug hunt is hunted once more before the user sees the module. `hunt --id=<module>` then names only these changes.
+
+### Push
+
+Push the module or open its pull request into `dev` ([Branches](../../agent.md#branches)) only when `resume` has reached 3.7: by then every line was hunted and reviewed. When the user wants it sooner, say what is still open and do as they say. What a reviewer or a tool on the server still finds there goes the same way: check it, add a task with a test, write the kind under `## Missed so far`, and have the fix hunted before the next push, also in a module that is signed off (`hunt --id=<module>`).
 
 ## Outputs
 

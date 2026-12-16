@@ -19,14 +19,14 @@ from project_files import git
 
 SOURCE = "https://github.com/Warg-Works/overlord-ICM.git"
 # Everything below these belongs to Overlord. The cursor and the graph hold the project's own state.
-OWNED = re.compile(r"overlord/(?:agent\.md|[1-5]_[^/]+/.+|tooling/(?!info\.md$|graph\.md$).+)")
-# Entry points: a project has those of the tools it uses.
+OWNED = re.compile(r"overlord/(?:agent\.md|[1-5]_[^/]+/.+|guides/.+|tooling/(?!info\.md$|graph\.md$).+)")
+# Entry points: a project has those of the tools it uses. The skills of OpenCode became overlord/guides in v0.9.
 ENTRIES = (".claude/agents/overlord.md", ".agents/skills/overlord/", ".opencode/opencode.jsonc", ".opencode/plugins/", ".opencode/skills/")
 # Settings and records: added when they are missing, and never changed.
 PROJECT = re.compile(r"overlord/(?:_config|docs)/.+|overlord/tooling/(?:info|graph)\.md")
 PRINCIPLES, EXCEPTIONS = "overlord/_config/principles.md", "## Project exceptions"
 TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skills/overlord/",),
-         "opencode": (".opencode/opencode.jsonc", ".opencode/plugins/", ".opencode/skills/")}
+         "opencode": (".opencode/opencode.jsonc", ".opencode/plugins/")}
 # A copy of Overlord without its git history names all earlier files here, one blob ID per line.
 ORIGINALS = "originals.txt"
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")

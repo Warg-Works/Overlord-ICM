@@ -1,9 +1,4 @@
----
-name: codebase-review
-description: "Map relevant existing code, entry points, dependencies, and checks using file-backed evidence."
-opencode/autoinvoke: false
----
-# Codebase Review
+# Read an existing codebase
 
 1. Establish the question and read the project instructions for the affected area.
 2. Trace one relevant path from its entry point through the owning modules, data, and dependencies. Inspect nearby tests and run commands for supporting evidence.

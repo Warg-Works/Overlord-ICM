@@ -19,7 +19,9 @@ def make_workspace(tmp):
 
 
 def inspect(info, module="M1"):
-    """Record a review without findings, which a signoff needs."""
+    """Record a bug hunt and a review without findings, which a signoff needs."""
+    work.work("hunt", path=info, item=module, outcome="passed", markdown="No bugs found.")
+    work.work("document", path=info, item=module, outcome="skipped", markdown="Nothing to say.")
     return work.work("review", path=info, item=module, outcome="passed", markdown="No defects found.")
 
 

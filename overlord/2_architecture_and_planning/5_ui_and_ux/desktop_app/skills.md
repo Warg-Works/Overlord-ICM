@@ -1,1 +1,1 @@
-Continue at [2.5 Design the UI and UX](../skills.md).
+Continue at [2.5 Style guide](../skills.md).

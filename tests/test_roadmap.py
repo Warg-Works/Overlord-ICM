@@ -128,6 +128,11 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(position(rm, [])[:2], ("3.5", "M2.1"))
         rm.items["M2.1"].done = True
         self.assertEqual(position(rm, [])[:2], ("3.6", "M2"))
+        self.assertIn("hunt --id M2", position(rm, [])[2])
+        rm.items["M2"].fields["hunted"] = TODAY
+        self.assertIn("Document module M2", position(rm, [])[2])
+        rm.items["M2"].fields["docs"] = TODAY
+        self.assertIn("full suite", position(rm, [])[2])
         rm.items["M2"].done = True
         rm.items["M2"].fields["gate"] = "ff"
         step, item, action = position(rm, [])
@@ -267,6 +272,9 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError, "approve module"):
             gate(rm, "M2", [], today=TODAY, signoff=True)
         self.assertNotIn("signoff", rm.items["M2"].fields)
+        with self.assertRaisesRegex(GateError, "bug hunt"):
+            gate(rm, "M2", [], today=TODAY, signoff=True, approved=True)
+        rm.items["M2"].fields.update(hunted=TODAY, docs="none")
         with self.assertRaisesRegex(GateError, "fresh eyes"):
             gate(rm, "M2", [], today=TODAY, signoff=True, approved=True)
         rm.items["M2"].fields["inspected"] = TODAY
@@ -499,6 +507,7 @@ class PlatformTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError, "on linux"):
             gate(rm, "M2", [RED, GREEN, FEAT, WIN], today=TODAY)
         self.assertFalse(rm.items["M2"].done)
+        rm.items["M2"].fields.update(hunted=TODAY, docs="none")
         self.assertIn("on linux", position(rm, [RED, GREEN, FEAT, WIN])[2])
         self.assertEqual(position(rm, [RED, GREEN, FEAT, WIN, LINUX])[2], "Gate module M2.")
 
