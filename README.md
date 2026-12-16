@@ -66,7 +66,7 @@ Two commands help the agent to test well. `affected` reads the map and says whic
 
 For everything that you can see, a test opens the real program and saves pictures of each state: empty, filled, dark, a small window. Websites and Electron apps do it with [Playwright](https://playwright.dev/), other programs in their own way. The agent has to look at the pictures before the feature passes, and you find them on the status page when you approve the module.
 
-In a git repository each module has its own branch. It goes into `dev` when you approve it, and `dev` goes into `main` when a milestone is complete, so `main` is always stable.
+In a git repository each module has its own branch. It goes into `dev` when you approve it, and `dev` goes into `main` when a milestone is complete, so `main` is always stable. Before that, Overlord looks across the whole milestone for code that can go, changes at most five places, and proves that everything still works. In an existing project it offers the same at the start.
 
 Overlord also looks at the code itself. A module does not pass when components use each other in a circle, or use one in a layer above them, unless you accepted that in [`graph.md`](overlord/tooling/graph.md). Its own commits are refused when a file seems to hold a key or a password. For databases it lists places that are often wrong, such as a query that is put together from text.
 
@@ -135,7 +135,7 @@ A check runs a real command and records its result with a hash of every file it 
 ## Settings
 
 - [`principles.md`](overlord/_config/principles.md): the coding principles, and extension points your design allows.
-- [`assignments.md`](overlord/_config/assignments.md): which tool and model does each of the 20 sections, from the requirements over architecture, style guide, the UX and UI of each module, code, bug hunt and documentation to the release, and whether you approve it (`user`) or Overlord goes on by itself (`auto`). By default you approve requirements, design, decisions, finished modules and the release. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
+- [`assignments.md`](overlord/_config/assignments.md): which tool and model does each of the 21 sections, from the requirements over architecture, style guide, the UX and UI of each module, code, bug hunt and documentation to the release, and whether you approve it (`user`) or Overlord goes on by itself (`auto`). By default you approve requirements, design, decisions, finished modules and the release. They take turns: when the next step belongs to another, the agent leaves a note in the [handoff log](overlord/docs/handoff-log.md) and stops. Open the other tool and say `resume`. Say “hand off to codex” to pass the work on at any time, or “use codex for coding” to change who does what, also with a model and an effort: “use opus with high effort for planning”.
 - [`checks.json`](overlord/_config/checks.json): time limits for checks.
 - [`notifications.json`](overlord/_config/notifications.json): notifications on the desktop.
 
@@ -164,6 +164,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `status --open` | Opens the status page |
 | `affected` | Names the components that a change can break, and the tests to run first |
 | `plant` | Tests the tests with planted bugs |
+| `lean` | Names places that are often bloat: unused code, interfaces with one use, repeated blocks, very long files |
 | `check --gate --commit` | Checks, ticks the item and commits it in one step |
 | `handoff --from claude-code --to codex` | Passes the current step to another tool, with a note |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does which sections, with model and effort if you like. `--approval 3.7=auto` lets Overlord sign modules off by itself; you find them in a list later |

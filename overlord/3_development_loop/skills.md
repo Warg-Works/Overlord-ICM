@@ -13,5 +13,6 @@ A task with `report:` is an evaluation: a comparison that ends in a decision the
 5. [3.5 Validate feature](./5_validate_feature/skills.md)
 6. [3.6 Validate module](./6_validate_module/skills.md)
 7. [3.7 User check](./7_user_check/skills.md)
+8. [3.8 Tidy up](./8_tidy_up/skills.md), only after the last module of a milestone
 
 Exit: the last module is signed off. Then start [Stage 4](../4_finalization/skills.md).

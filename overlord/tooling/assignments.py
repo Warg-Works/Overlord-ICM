@@ -19,6 +19,7 @@ SECTIONS = {
     "3.6-test": ("3.6 Test the module", ("3-validate",), None),
     "3.6-review": ("3.6 Review with fresh eyes", ("3-validate",), None),
     "3.7": ("3.7 Finished module", (), "user"),
+    "3-tidy": ("3.8 Tidy up the milestone", ("3.4-code",), None),
     "4.1": ("4.1 Test the whole project", ("4-test", "4"), None),
     "4.2": ("4.2 Repair what fails", ("4-test", "4"), None),
     "4.3": ("4.3 Check the requirements", ("4-validate", "4"), "auto"),
@@ -163,6 +164,8 @@ def key_for(step, next_action):
         return "3.4-decide" if DECIDE.match(action) else "3.4-code" if action.startswith(CODE_ACTION) else "3.4-test"
     if step in ("3.1", "3.2", "3.3"):
         return "3-ui" if action.startswith("Design the UX and UI") else "3-plan"
+    if step == "3.8":
+        return "3-tidy"
     if step == "3.6":
         starts = {"Review module": "3.6-review", "Hunt for bugs": "3.6-hunt", "Document module": "3.6-docs"}
         return next((key for start, key in starts.items() if action.startswith(start)), "3.6-test")

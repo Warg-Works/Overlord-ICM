@@ -456,8 +456,8 @@ class Design(test_release_cycle.ReleaseCycle):
         self.assertEqual(intake.advance("approve", self.info, "1.5", approve=True)["step"], "2.1")
         text = "Interface: nonvisual\n\nSubtract.\n\n## Decisions\n\nNone\n"
         saved = self.do("save_design", markdown=text, stack_needs=["script"])
-        self.assertIn("Add Assumptions", saved["missing_headings"])
-        saved = self.do("save_design", markdown=text + "\n## Assumptions\n\nNone\n")
+        self.assertIn("Add Patterns and Assumptions", saved["missing_headings"])
+        saved = self.do("save_design", markdown=text + "\n## Assumptions\n\nNone\n\n## Patterns\n\nNone\n")
         self.assertNotIn("missing_headings", saved)
         self.assertIn("lets you approve", saved["next_action"])
         roadmap_text = self.read("roadmap.md")

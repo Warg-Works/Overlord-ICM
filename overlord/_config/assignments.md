@@ -24,6 +24,7 @@ Who does each section, with which model, and who approves it. Edit any time, or 
 | `3.6-test` | 3.6 Test the module | any | | auto |
 | `3.6-review` | 3.6 Review with fresh eyes | any | | auto |
 | `3.7` | 3.7 Finished module | any | | user |
+| `3-tidy` | 3.8 Tidy up the milestone | any | | auto |
 | `4.1` | 4.1 Test the whole project | any | | auto |
 | `4.2` | 4.2 Repair what fails | any | | auto |
 | `4.3` | 4.3 Check the requirements | any | | auto |

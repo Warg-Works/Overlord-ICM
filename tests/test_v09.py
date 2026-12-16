@@ -317,8 +317,12 @@ class Branches(Fixing):
         self.gated()
         self.review("passed")
         r = self.gate("M1", signoff=True, approved=True)
-        self.assertEqual((r["version"], r["merge"]), ("0.1.0.0", "Commit the signoff first. Then ask the user, and open a pull request for m1-core into dev, "
-                                                     "and after that merge for dev into main, as the milestone is complete."))
+        self.assertEqual((r["version"], r["merge"]), ("0.1.0.0", "Commit the signoff first. Then ask the user, and open a pull request for m1-core into dev. "
+                                                     "dev goes into main after the tidying up (3.8)."))
+        self.assertIn("-c m1-tidy dev`", self.on("dev"))
+        work.work("tidy", path=self.info, item="M1")
+        r = work.work("tidy", path=self.info, item="M1", outcome="passed", markdown="Nothing was worth it.")
+        self.assertEqual((r.get("error"), r["merge"]), (None, "Commit the tidying up first. Then ask the user, and open a pull request for dev into main, as the milestone is complete."))
         self.assertIn("-c m2-more dev`", self.advice())
         self.add("")
         board = self.docs / "roadmap.md"
@@ -331,13 +335,81 @@ class Branches(Fixing):
         self.gated()
         self.review("passed")
         self.assertNotIn("milestone", self.gate("M1", signoff=True, approved=True)["merge"])
-        self.assertIn("as the milestone is complete", work._merges(self.root, None, handoff=True)["merge"])
+        self.assertIn("as the milestone is complete", work._merges(self.root, None, "handoff")["merge"])
 
     def test_without_git_nothing_is_said(self):
         self.gated()
         self.review("passed")
         self.assertNotIn("merge", self.gate("M1", signoff=True, approved=True))
         self.assertNotIn("branch", work.work("resume", path=self.info))
+
+
+class Tidy(Fixing):
+    def tidy(self, outcome=None, text="Less.", **more):
+        return work.work("tidy", path=self.info, item="M1", outcome=outcome, markdown=text if outcome else "", **more)
+
+    def complete(self):
+        self.write("overlord/docs/roadmap.md", self.roadmap().replace("### [ ] M1", "## Milestone A Start\n\n### [ ] M1"))
+        self.gated()
+        self.review("passed")
+        return self.gate("M1", signoff=True, approved=True)
+
+    def test_it_comes_after_a_milestone(self):
+        self.repository()
+        r = self.complete()
+        self.assertEqual((r["step"], r["assigned"]["key"], r["version"]), ("3.8", "3-tidy", "0.1.0.0"))
+        self.assertIn("Begin with tidy", self.tidy("passed")["error"])
+        given = self.tidy()["tidy"]
+        self.assertTrue((self.root / given["read"]).is_file() and given["lean"])
+        self.assertEqual(self.tidy("passed", "Nothing is worth it.")["step"], "4.1")
+        workspace.set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Go.")
+        self.assertIn("nothing to tidy up", self.tidy()["error"])
+        self.assertIn("Nothing is worth it.", self.log("reviews/M1.md"))
+
+    def test_a_change_needs_the_suite_and_a_hunt(self):
+        self.repository()
+        self.complete()
+        self.tidy()
+        self.write("main.py", "print(2)\n")
+        self.assertIn("whole suite", self.tidy("passed")["error"])
+        self.assertNotIn("error", self.check("M1"))
+        self.assertIn("hunted", self.tidy("passed")["error"])
+        given = self.hunt()["reviewer"]
+        self.assertIn("behave as before", given["only"])
+        shown = self.asked(*given["changes"].split()[1:])
+        self.assertIn("main.py", shown)
+        self.assertNotIn("check_ok.py", shown)
+        self.assertEqual(self.hunt("passed")["step"], "3.8")
+        r = self.tidy("passed")
+        self.assertEqual((r.get("error"), r["step"]), (None, "4.1"))
+
+    def test_without_git_a_change_needs_the_suite(self):
+        self.complete()
+        self.tidy()
+        self.write("main.py", "print(2)\n")
+        self.assertIn("whole suite", self.tidy("passed")["error"])
+        self.check("M1")
+        self.assertNotIn("error", self.tidy("passed"))
+
+    def test_only_the_user_skips_it(self):
+        self.complete()
+        self.assertIn("only the user", self.tidy("skipped")["error"])
+        self.assertEqual(self.tidy("skipped", "", approved=True)["step"], "4.1")
+
+    def test_counting_an_old_project_anew_asks_for_nothing(self):
+        rm = roadmap.Roadmap.parse("# R\n\nVersion: 0.0.0.0\n\n## Milestone A Old\n### [x] M1 A | depends: none | gate: x | signoff: 2026-12-01\n")
+        rm.count_module(rm.items["M1"])
+        self.assertEqual((rm.version, rm.items["M1"].fields.get("tidy")), ("0.1.0.0", None))
+
+    def test_older_milestones_are_left_alone_and_an_existing_project_can_begin_with_it(self):
+        board = ("# Roadmap\n\nVersion: 1.4.2.0\n\n## Milestone A Old\n### [x] M1 Old | depends: none | gate: baseline | signoff: baseline{}\n"
+                 "## Milestone B New\n### [ ] M2 New | depends: M1\n- [ ] M2.1 F Sum\n  - [ ] M2.1.1 T Sum | test: check_x.py\n## Backlog\n")
+        self.write("overlord/docs/roadmap.md", board.format(""))
+        self.assertEqual(roadmap.position(work._roadmap(self.info)[1], [])[1], "M2.1.1")
+        self.write("overlord/docs/roadmap.md", board.format(" | tidy: due"))
+        self.assertEqual(roadmap.position(work._roadmap(self.info)[1], [])[:2], ("3.8", "M1"))
+        self.assertEqual(self.tidy()["tidy"]["changes"], "The whole project.")
+        self.assertEqual(self.tidy("skipped", "", approved=True)["item"], "M2.1.1")
 
 
 class Lean(Fixing):

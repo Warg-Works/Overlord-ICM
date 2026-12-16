@@ -53,7 +53,8 @@ class ReleaseCycle(unittest.TestCase):
             self.assertTrue(self.check(item, script)["passed"])
             self.assertNotIn("error", self.do("gate", item=item))
         workspace.inspect(self.info, module)
-        return self.do("gate", item=module, signoff=True, approved=True)
+        r = self.do("gate", item=module, signoff=True, approved=True)
+        return self.do("tidy", item=module, outcome="skipped", approved=True) if r.get("step") == "3.8" else r
 
     def finalize(self, criterion):
         """Testing, validation and handoff checkpoints; returns the testing check id."""

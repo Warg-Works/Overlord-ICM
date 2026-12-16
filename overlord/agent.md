@@ -28,7 +28,7 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 For every harness, as plain files. Read one when its subject comes up, not before:
 
 - [architecture.md](guides/architecture.md): choose a structure, with a second agent that argues against it. [patterns.md](guides/patterns.md): which pattern for which problem, with its price.
-- [read-a-codebase.md](guides/read-a-codebase.md), [diagnose.md](guides/diagnose.md), [refactor.md](guides/refactor.md), [security.md](guides/security.md), [ui-ux.md](guides/ui-ux.md).
+- [read-a-codebase.md](guides/read-a-codebase.md), [diagnose.md](guides/diagnose.md), [refactor.md](guides/refactor.md), [tidy.md](guides/tidy.md), [security.md](guides/security.md), [ui-ux.md](guides/ui-ux.md).
 
 Every tool of Overlord is a command that any harness can run from a shell. The `overlord_…` tools in OpenCode call the same commands.
 
@@ -59,7 +59,7 @@ On “resume” or “continue”, use the available resume tool before replying
 
 - At 2.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [2.2](2_architecture_and_planning/2_high_level_architecture/skills.md).
 - Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the mockup with `overlord_ui_preview`. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the design, roadmap and preview links for review and wait.
-- On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` when available, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (`0.0.0.0`) and enter Stage 3.
+- On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` if your harness has it, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (`0.0.0.0`) and enter Stage 3.
 
 ## Development Loop
 
@@ -81,7 +81,7 @@ In a git repository, `main` is always stable and `dev` collects finished work. T
 
 - **Feature** (Z): commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
 - **Module** (Y): when it is signed off, its branch goes into `dev` with one pull request. The next module starts from `dev` after that merge.
-- **Milestone** (X): when its last module is in `dev` and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
+- **Milestone** (X): when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
 
 Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 
@@ -107,6 +107,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
 - `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
+- `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `next_release`: starts the next release.

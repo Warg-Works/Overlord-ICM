@@ -321,6 +321,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
             it.fields["signoff"] = today
             rm.count_module(it)
+            if it.fields["version"].endswith(".0.0"):  # the last one of a milestone
+                it.fields["tidy"] = "due"
             if delegated:
                 it.fields["review"] = "pending"
             return None
@@ -459,10 +461,28 @@ def _open_module(rm, item_id):
     return it
 
 
+def tidying(mod):
+    """Whether the code is to be tidied up after this signed module: at the end of a milestone, or before work on an existing project."""
+    return "signoff" in mod.fields and mod.fields.get("tidy", "").startswith("due")
+
+
+def tidy(rm, item_id, outcome, *, today, approved=False):
+    """Record that the code was tidied up, or that the user does without."""
+    it = rm.items.get(item_id)
+    if it is None or not tidying(it):
+        raise GateError(f"nothing to tidy up after {item_id}. It is due where a signed module has `tidy: due` in the roadmap")
+    if outcome == "skipped" and not approved:
+        raise GateError("only the user can skip the tidying up")
+    if outcome == "failed":
+        raise GateError("undo what does not work, then record the rest with --outcome passed")
+    it.fields["tidy"] = "skipped" if outcome == "skipped" else today
+
+
 def _built_module(rm, item_id):
     it = rm.items.get(item_id)
     if it is None or "signoff" not in it.fields or not any(FIX.match(f.title) for f in rm.children(item_id)):
-        it = _open_module(rm, item_id)  # a signed module can only have fixes that need it
+        if it is None or not tidying(it):
+            it = _open_module(rm, item_id)  # in a signed module only its fixes and the tidying up need it
     if unticked := [f.id for f in rm.children(item_id) if not f.done]:
         raise GateError(f"first finish the features of {item_id}. Open: {', '.join(unticked)}")
     return it
@@ -652,6 +672,8 @@ def position(rm, checks):
                 return found
             if mod.fields.get("hunted", "").startswith("failed"):
                 return "3.6", mid, f"Hunt for bugs in module {mid} again, only in its fixes: {_hunt(mid)}"
+            if tidying(mod):
+                return "3.8", mid, f"Tidy up what was built up to {mid}. Begin with tidy --id {mid}, before any change."
             continue
         wrong = _depends(rm, mod)
         if wrong:
