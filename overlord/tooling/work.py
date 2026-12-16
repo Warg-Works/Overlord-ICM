@@ -17,6 +17,8 @@ from urllib.parse import quote, unquote
 from uuid import uuid4
 import webbrowser
 
+sys.dont_write_bytecode = True  # no __pycache__ in the project
+
 from intake import (
     BRIEF_FIELDS, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, _announce, _atomic_write, _complete_step, _complete_substeps,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,

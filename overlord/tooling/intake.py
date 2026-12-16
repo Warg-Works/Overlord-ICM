@@ -12,6 +12,8 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True  # no __pycache__ in the project
+
 import assignments
 from requirements_draft import parse_draft, render_draft
 

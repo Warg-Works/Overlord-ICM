@@ -16,7 +16,8 @@ Begin your first visible reply with “Hello, I am Overlord v0.6.0, and I will b
 Ask with the question tool of your harness whenever it is there: `AskUserQuestion` in Claude Code, `request_user_input` in Codex. Otherwise ask in the chat and stop.
 
 - Send the links and the summary as a normal message first. The question has to make sense without them: name the item and what changes.
-- Offer 2 to 4 short answers, each with what follows from it. Put the one you recommend first and say so. Open questions, such as what to build, stay in the chat.
+- Offer 2 to 4 short answers, each with what follows from it. Put the one you recommend first and say so. If you have a proposal, it is such a question: offer to accept it. Several questions go into one call.
+- Only a question without any proposal stays in the chat, such as what the project is for.
 - For an approval offer “Approve <requirements | design | decision <id> | module <id>>” and “Request changes”, and recommend neither. Choosing to approve counts as saying the words. Anything else, also a dismissed question, is no approval.
 - OpenCode accepts an approval only as typed words. Use its `question` tool for the other questions.
 - When a result has `notify`, the user got a notification on the desktop. With a tool that reaches their phone (`PushNotification` in Claude Code), send them the same text once.

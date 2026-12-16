@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True  # no __pycache__ in the project
+
 from intake import _atomic_write, _lock
 from project_files import git
 

@@ -8,9 +8,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from threading import Thread
 from urllib.parse import quote
+
+sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from ui_plan import NARROW_PREVIEW, PREVIEW, preview_size
 

@@ -217,6 +217,19 @@ class Affected(Loop):
         self.assertIn(["cargo", "test", "-p", "a", "-p", "b"], affected.affected(self.root, "x", ["crates/a/src/lib.rs"])["commands"])
 
 
+class Commands(unittest.TestCase):
+    def test_no_command_leaves_python_caches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = workspace.make_workspace(Path(tmp))
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            commands = [p for p in sorted(info.parent.glob("*.py")) if "__main__" in p.read_text(encoding="utf-8")]
+            self.assertGreater(len(commands), 5)
+            for command in commands:
+                with self.subTest(command.name):
+                    subprocess.run([sys.executable, str(command), "--help"], cwd=tmp, env=env, capture_output=True, timeout=30)
+                    self.assertEqual(list(Path(tmp).rglob("__pycache__")), [])
+
+
 class Planted(Loop):
     def setUp(self):
         super().setUp()
