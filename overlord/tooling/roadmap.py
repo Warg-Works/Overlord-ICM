@@ -2,14 +2,14 @@
 import re
 from dataclasses import dataclass
 
-ITEM = re.compile(r"^(?P<prefix>### |- |  - )\[(?P<mark>[ xX])\] (?P<id>\d+(?:\.\d+){1,3}) (?P<rest>.*)$")
+ITEM = re.compile(r"^(?P<prefix>### |- |  - )\[(?P<mark>[ xX])\] (?P<id>\d+(?:\.\d+){1,4}) (?P<rest>.*)$")
 VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
 # Item- or Version-shaped lines that must match ITEM/VERSION; un-numbered backlog lines stay prose.
 SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*\d|^#+ \[.\]\s*\d|^Version:")
-KINDS = {2: "module", 3: "feature", 4: "task"}
 GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 FIX = re.compile(r"(?:F )?Fix M\d+\b")  # a feature that repairs an earlier, signed-off module
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
+KINDS = {prefix: kind for kind, prefix in PREFIXES.items()}
 
 
 class RoadmapError(ValueError):
@@ -27,10 +27,7 @@ class Item:
     title: str
     fields: dict
     line: int
-
-    @property
-    def kind(self):
-        return KINDS[self.id.count(".") + 1]
+    kind: str
 
     @property
     def parent(self):
@@ -70,6 +67,7 @@ class Roadmap:
     def parse(cls, text):
         lines = text.split("\n")
         items, version, version_line = {}, "", None
+        size = 0  # parts of a module ID: 3 in RELEASE.MILESTONE.MODULE, 2 in projects from before v0.7
         for n, raw in enumerate(lines):
             m = VERSION.match(raw)
             if m:
@@ -81,15 +79,15 @@ class Roadmap:
                     raise RoadmapError(f"line {n + 1}: malformed item or Version line: {raw}")
                 continue
             iid = m["id"]
-            depth = iid.count(".") + 1
-            if depth not in KINDS:
-                raise RoadmapError(f"line {n + 1}: bad id {iid}")
-            if PREFIXES[KINDS[depth]] != m["prefix"]:
-                raise RoadmapError(f"line {n + 1}: {iid} is a {KINDS[depth]}, wrong line prefix")
+            kind, parts = KINDS[m["prefix"]], iid.count(".") + 1
+            size = size or parts - list(PREFIXES).index(kind)
+            if size not in (2, 3) or parts != size + list(PREFIXES).index(kind):
+                raise RoadmapError(f"line {n + 1}: {iid} has {parts} numbers, which does not fit a {kind} here. "
+                                   "IDs are RELEASE.MILESTONE.MODULE.FEATURE.TASK, or all without MILESTONE in a project from before v0.7")
             if iid in items:
                 raise RoadmapError(f"line {n + 1}: duplicate id {iid}")
             parent = iid.rpartition(".")[0]
-            if depth > 2 and parent not in items:
+            if kind != "module" and parent not in items:
                 raise RoadmapError(f"line {n + 1}: {iid} has no parent {parent}")
             title, *parts = m["rest"].split(" | ")
             fields = {}
@@ -98,9 +96,9 @@ class Roadmap:
                 if not sep:
                     raise RoadmapError(f"line {n + 1}: field '{p}' is not 'key: value'")
                 fields[k] = v
-            if depth == 4 and "test" in fields and "report" in fields:
+            if kind == "task" and "test" in fields and "report" in fields:
                 raise RoadmapError(f"line {n + 1}: {iid} has both test: and report:; an evaluation task has only report:")
-            items[iid] = Item(iid, m["mark"] != " ", title, fields, n)
+            items[iid] = Item(iid, m["mark"] != " ", title, fields, n, kind)
         return cls(lines, items, version, version_line)
 
     def children(self, item_id):
@@ -111,6 +109,45 @@ class Roadmap:
 
     def modules(self):
         return [i for i in self.items.values() if i.kind == "module"]
+
+    @property
+    def numbered(self):
+        """Whether the IDs name the milestone. Those from before v0.7 count each milestone as a release."""
+        return all(i.id.count(".") == 2 for i in self.modules())
+
+    def module_of(self, item_id):
+        """The ID of the module that an item belongs to, or "" for none."""
+        while item_id and self.items[item_id].kind != "module":
+            item_id = self.items[item_id].parent
+        return item_id or ""
+
+    def reach(self, item_id):
+        """Raise the version to an item that passed: RELEASE.MILESTONE.MODULE.FEATURE."""
+        self.version = max(self.version, ".".join(item_id.split(".")[:4]), key=_vt)
+
+    def milestone(self):
+        """The numbers that the IDs of new modules start with: "0.5", or "5" in a project from before v0.7."""
+        return ".".join((self.version or "0.0.0.0").split(".")[:2 if self.numbered else 1])
+
+    def finish(self, full=False):
+        """Set the version that comes after all modules: the next milestone, or the next full release."""
+        # From the module IDs, not from the version, so that a repeated handoff cannot raise it twice.
+        last = max((_vt(m.id)[:-1] for m in self.modules()), default=(0, 0))
+        self.version = f"{last[0] + 1}.0.0.0" if full or len(last) == 1 else f"{last[0]}.{last[1] + 1}.0.0"
+
+    def check_milestones(self):
+        """Refuse a plan whose headings and numbers disagree."""
+        if not self.numbered:
+            return
+        before = ()
+        for heading, modules in self.milestones():
+            numbers = sorted({_vt(m.id)[:-1] for m in modules if "signoff" not in m.fields})
+            if not heading or not numbers:
+                continue
+            if len(numbers) > 1 or numbers[0] <= before:
+                raise RoadmapError(f"The modules under '{heading}' need one milestone number of their own, higher than the one before. "
+                                   f"Now they start with {', '.join('.'.join(map(str, n)) for n in numbers)}.")
+            before = numbers[0]
 
     def milestones(self):
         """[(heading, its modules)] in order. Modules before any heading have the heading ""."""
@@ -241,7 +278,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
 
     if it.done:
         raise GateError(f"{item_id} is already done")
-    mod = rm.items[".".join(item_id.split(".")[:2])]
+    mod = rm.items[rm.module_of(item_id)]
     if "signoff" in mod.fields:
         raise GateError(f"module {mod.id} is signed off: add a 'Fix M<n>: <problem>' feature "
                         "to the current module instead")
@@ -256,7 +293,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                             f"approve decision {item_id}")
         it.done = True
         it.fields.update(green=checks[g].get("id"), decided=today)
-        rm.version = max(rm.version, item_id, key=_vt)
+        rm.reach(item_id)
         return checks[g]
 
     if it.kind == "task":
@@ -271,7 +308,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"no failing check for {item_id} that ran {test} before the passing one")
         it.done = True
         it.fields.update(red=checks[r].get("id"), green=checks[g].get("id"))
-        rm.version = max(rm.version, item_id, key=_vt)
+        rm.reach(item_id)
         return checks[g]
 
     kids = rm.children(item_id)

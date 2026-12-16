@@ -31,6 +31,7 @@ import codemap
 import notify
 import planted
 from project_files import WORKFLOW_ROOTS, git as _git, project_files as _project_files, run as _run
+import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
 import status
@@ -48,7 +49,7 @@ CHECK_TIMEOUT_CEILING = 86400
 CHECK_CONFIG = "overlord/_config/checks.json"
 LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release (\d+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
-# Reset to these when a new release starts; the previous copies move to docs/releases/v<MASTER>/.
+# Reset to these when a new milestone starts; the previous copies move to docs/releases/v<RELEASE>.<MILESTONE>/.
 RELEASE_DOCS = {
     "requirements-and-scope.md": (
         "# Requirements and Scope\n\n- [Functional Requirements](functional-requirements.md)\n"
@@ -127,7 +128,7 @@ def _roadmap(path):
 
 def _current_module(rm, checks):
     """ID of the module the loop is on, or "" once every module is signed off."""
-    return ".".join((roadmap.position(rm, checks)[1] or "").split(".")[:2])
+    return rm.module_of(roadmap.position(rm, checks)[1])
 
 
 def _in_module(item, module):
@@ -140,7 +141,7 @@ def _module_logs(path):
     if folder.is_symlink() or not folder.is_dir():
         return []
     logs = [f for f in folder.glob("*.md")
-            if re.fullmatch(r"\d+\.\d+", f.stem) and f.is_file() and not f.is_symlink()]
+            if re.fullmatch(r"\d+(?:\.\d+){1,2}", f.stem) and f.is_file() and not f.is_symlink()]
     return sorted(logs, key=lambda f: tuple(map(int, f.stem.split("."))))
 
 
@@ -411,7 +412,7 @@ def _pending(text, path, *, include_context=False):
                       next_action=action, item=item, version=rm.version)
         if include_context:
             # The current module in full and one line per other module: enough to work from.
-            result["roadmap_slice"] = rm.slice(".".join((item or "").split(".")[:2]))
+            result["roadmap_slice"] = rm.slice(rm.module_of(item))
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
@@ -788,7 +789,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     if passed and kind == "startup" and step == SETUP_STEP:
         # The project is set up: version 0.0.0.0, and the roadmap picks the first loop step.
         doc, rm = _roadmap(path)
-        if (roadmap._vt(rm.version) or (0,))[0] == 0:  # a later release keeps its version
+        if not any(map(int, rm.milestone().split("."))):  # a later milestone keeps its version
             rm.version = "0.0.0.0"
         loop_step, _, action = roadmap.position(rm, _checks(path))
         _atomic_write(doc, rm.render())
@@ -887,7 +888,7 @@ def _reviewed_criteria(path, markdown, check_id):
         raise ValueError("Give the observed result for each accepted criterion. Still missing:\n" + "\n".join(missing))
 
 
-def _checkpoint(text, path, phase, markdown, files, outcome):
+def _checkpoint(text, path, phase, markdown, files, outcome, full=False):
     number, next_step, filename, substeps, completes = PHASES[phase]
     records = []
     if phase != "handoff" and outcome not in {"passed", "failed"}:
@@ -900,8 +901,7 @@ def _checkpoint(text, path, phase, markdown, files, outcome):
         message = f"{phase.capitalize()} recorded."
         if phase == "handoff":
             doc, rm = _roadmap(path)
-            # From module IDs (first part = MASTER), not Version:, so a retried handoff can't bump twice.
-            rm.version = f"{max((int(m.id.partition('.')[0]) for m in rm.modules()), default=0) + 1}.0.0.0"
+            rm.finish(full)
             records.append((doc, rm.render()))
 
     if files:
@@ -1055,12 +1055,11 @@ def _review_pending(rm):
 
 
 def _next_release(text, path):
-    """Archive the finished release's scope, design and results, then reopen intake at requirements."""
-    rm = _roadmap(path)[1]
-    master = (roadmap._vt(rm.version) or (0,))[0]
-    if master < 1:
-        raise ValueError("Start the next release after the first handoff has passed.")
-    archive = path.parent.parent / "docs" / "releases" / f"v{master}"
+    """Archive the finished milestone's scope, design and results, then reopen intake at requirements."""
+    done = _roadmap(path)[1].milestone()
+    if not any(map(int, done.split("."))):
+        raise ValueError("Start the next milestone after the first handoff has passed.")
+    archive = path.parent.parent / "docs" / "releases" / f"v{done}"
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
     archive.mkdir(parents=True, exist_ok=True)
@@ -1073,7 +1072,7 @@ def _next_release(text, path):
         records.append((doc, template))
     results = _project_doc(path, "test-results.md")
     # Checks before this mark belong to the finished release and cannot back a new checkpoint.
-    records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {master} -->")))
+    records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {done} -->")))
     start, end = _section(text, "### Step Checklist")
     text = text[:start] + re.sub(r"^([ \t]*- )\[[xX]\]", r"\1[ ]", text[start:end], flags=re.M) + text[end:]
     text = _complete_substeps(text, "1.1", "1.2")
@@ -1082,7 +1081,7 @@ def _next_release(text, path):
         "Current step and substep": FIRST_REQUIREMENTS_STEP,
         "Step file": INTAKE_STEPS[FIRST_REQUIREMENTS_STEP][0],
         "Status": "Active",
-        "Last confirmed decision": f"Release v{master} handed off; its scope is in overlord/docs/releases/v{master}/.",
+        "Last confirmed decision": f"v{done} handed off; its scope is in overlord/docs/releases/v{done}/.",
         "Next action": HANDOFFS[FIRST_REQUIREMENTS_STEP],
     }))
     return text, records
@@ -1123,7 +1122,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1140,7 +1139,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(),
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), full_release=False, dry=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1228,6 +1227,21 @@ def _work(
                     return {**saved, "version": rm.version, **_review_pending(rm)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
+        if action == "renumber":
+            try:
+                before = roadmap.verify(_roadmap(path)[1], _checks(path))
+                done = renumber.renumber(path, _roadmap(path)[1], dry=dry)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            if dry:
+                return {**saved, "status": "Preview", "renumber": done}
+            text = path.read_text(encoding="utf-8")
+            _show_status(path, text)
+            problems = roadmap.verify(_roadmap(path)[1], _checks(path))
+            return {**_pending(text, path), **_refresh_map(path, text), "renumber": done, "problems": problems,
+                    **({"error": "The evidence no longer fits. Undo this with git restore and git clean in overlord/docs."} if len(problems) > len(before) else {}),
+                    "commit": "Number versions as release.milestone.module.feature",
+                    "next_action": "Commit. Show the user the list of tags. Rename tags only when they say so, also on the server."}
         if action == "next_release":
             if saved["status"] != "Complete":
                 return refused("Start the next release after handoff. This workflow is not complete.")
@@ -1346,15 +1360,17 @@ def _work(
                 rm = _roadmap(path)[1]
                 if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
+                rm.check_milestones()
                 if _session(text) == NEXT_RELEASE:
-                    master = (roadmap._vt(rm.version) or (0,))[0]
+                    start = rm.milestone()
                     planned = [m.id for m in rm.modules() if "signoff" not in m.fields]
                     if not planned:
-                        raise RoadmapError("Add this release's modules to the roadmap before approval.")
-                    wrong = [m for m in planned if int(m.partition(".")[0]) != master]
+                        raise RoadmapError("Add this milestone's modules to the roadmap before approval.")
+                    least = roadmap._vt(start)  # of one release, and not of a milestone that is finished
+                    wrong = [m for m in planned if roadmap._vt(m)[0] != least[0] or roadmap._vt(m)[:-1] < least]
                     if wrong:
-                        raise RoadmapError(f"Modules of this release start with {master}. Renumber "
-                                           f"{', '.join(wrong)} as {master}.N before approval.")
+                        raise RoadmapError(f"Modules of this milestone start with {start}. Renumber "
+                                           f"{', '.join(wrong)} as {start}.N before approval.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if proposed and not _project_fields(text)["stack"]:
@@ -1385,12 +1401,14 @@ def _work(
                                                    behavior=passed and phase != "handoff", passed=passed)
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)
+                if full_release and not (approved and phase == "handoff" and outcome == "passed"):
+                    raise ValueError("A full release needs the user's word that everything in the outline is done: a passed handoff with approval.")
                 note = markdown.strip().replace("<!-- overlord-check ", "&lt;!-- overlord-check ")
                 if phase == "handoff" and outcome == "passed" and evidence:
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
-                updated, records = _checkpoint(text, path, phase, note, files, outcome)
+                updated, records = _checkpoint(text, path, phase, note, files, outcome, full_release)
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "gate":
@@ -1511,7 +1529,9 @@ def main():
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
-    parser.add_argument("--dry-run", action="store_true", help="With update: only say what would change.")
+    parser.add_argument("--full-release", action="store_true", help="With the handoff checkpoint and --approved: the user said that "
+                        "everything in the outline is done. The version becomes the next full release, such as 1.0.0.0.")
+    parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     if args.action == "update":
@@ -1526,6 +1546,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner,
+            full_release=args.full_release, dry=args.dry_run,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

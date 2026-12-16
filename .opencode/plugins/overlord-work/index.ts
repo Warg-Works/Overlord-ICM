@@ -283,10 +283,12 @@ export default Plugin.define({
           await assert("edit", resolve(root, "overlord/docs/releases"))
         }
         if (action === "check" && id) {
-          if (!/^\d+(?:\.\d+){1,3}$/.test(id)) return fail("Pass a roadmap item ID such as 0.2.1.3.")
+          if (!/^\d+(?:\.\d+){1,4}$/.test(id)) return fail("Pass a roadmap item ID such as 0.0.2.1.3.")
           args.push("--id=" + id)
           // Stage 3 evidence is written to the item's module log.
-          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".").slice(0, 2).join(".") + ".md"))
+          // Module IDs have two numbers in a project from before v0.7, and three since.
+          const size = /^### \[.\] \d+\.\d+ /m.test(await readFile(resolve(root, "overlord/docs/roadmap.md"), "utf8")) ? 2 : 3
+          await assert("edit", resolve(root, "overlord/docs/checks", id.split(".").slice(0, size).join(".") + ".md"))
         }
         if (action === "approve_design") args.push("--approved")
         if (markdown) args.push("--markdown-stdin")  // a design can exceed the command-line limit
