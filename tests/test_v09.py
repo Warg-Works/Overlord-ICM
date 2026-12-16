@@ -329,6 +329,23 @@ class Branches(Fixing):
         board.write_text(board.read_text(encoding="utf-8").replace("\n## Milestone B", "\n- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n## Milestone B"), encoding="utf-8")
         self.assertIn("-c m1-fix dev`", self.on("dev"))
 
+    def test_the_status_names_what_is_still_due(self):
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
+        status = lambda: work.work("status", path=self.info)  # noqa: E731
+        self.assertIn("-c m1-core dev`", status()["branch"])
+        self.on("m1-core")
+        self.gated()
+        self.review("passed")
+        self.assertNotIn("merge", status())
+        self.gate("M1", signoff=True, approved=True)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "M1")
+        self.assertEqual(status()["merge"], "m1-core into dev")
+        self.git("branch", "-f", "dev", "m1-core")
+        self.assertNotIn("merge", status())
+
     def test_the_last_module_waits_for_the_handoff(self):
         self.repository()
         self.on("m1-core")

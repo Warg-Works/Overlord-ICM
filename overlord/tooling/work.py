@@ -1115,6 +1115,24 @@ def _merges(root, rm, done="signoff"):
             + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
 
 
+def _open_merge(root, rm):
+    """The merge that is still due for finished work, or "". For whoever only looks at the status."""
+    lines = _lines(root)
+    if not lines:
+        return ""
+    now, main, dev, *_ = lines
+    inside = lambda one, other: any(_git(root, "merge-base", "--is-ancestor", one, there) is not None  # noqa: E731
+                                    for there in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"))
+    name = re.match(r"m(\d+)(?!\d)", now, re.I)
+    module = rm.items.get(f"M{name[1]}") if name else None
+    if module and "signoff" in module.fields and not roadmap.tidying(module) and not inside("HEAD", dev):
+        return f"{now} into {dev}"
+    signed = [m for m in rm.modules() if "signoff" in m.fields]
+    if now == dev and signed and signed[-1].fields.get("version", "").endswith(".0.0") and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
+        return f"{dev} into {main}, as the milestone is complete"
+    return ""
+
+
 def _news(path, text, saved, rm, item, *, signoff=False):
     """What the user should hear about after this command, or "". Said once, when it becomes true."""
     title = lambda i: re.sub(r"^(?:M\d+|[FTE]) +", "", rm.items[i].title)  # noqa: E731
@@ -1581,6 +1599,12 @@ def _work(
                 return refused(str(error))
         if action == "status":
             data = _show_status(path, text, running)
+            try:
+                rm, root = _roadmap(path)[1], path.parent.parent.parent
+                due = {"merge": _open_merge(root, rm), "branch": _branch(root, rm, saved.get("item")) if (saved["step"] or "").startswith("3.") else ""}
+                saved.update({key: value for key, value in due.items() if value})
+            except (OSError, ValueError):
+                pass  # no roadmap yet
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
