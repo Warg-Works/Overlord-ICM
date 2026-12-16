@@ -64,7 +64,7 @@ class ReleaseCycle(unittest.TestCase):
             self.assertTrue(c["passed"], c)
             first = first or c["check_id"]
             r = self.do("checkpoint", phase=phase, outcome="passed", markdown=markdown,
-                        check_id=c["check_id"], files=["check_ok.py"])
+                        check_id=c["check_id"], files=["check_ok.py"], approved=phase == "handoff")
             self.assertNotIn("error", r, r)
         self.assertEqual(r["status"], "Complete")
         return first

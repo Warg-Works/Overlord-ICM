@@ -352,7 +352,7 @@ ${skill}` })
             }
           }
           const { action, step, answer, requirements = [], constraints = [], skip_constraints, scope_all, in_scope = [], approve, replace_requirements, replace_constraints } = data
-          if (!userApproved && (approve || (step === "1.5" && isApproval(answer || "")))) {
+          if (!userApproved && (approve || (step === "1.5" && isApproval(answer || ""))) && (await cursor(context.sessionID, context.agent)).assigned?.approval !== "auto") {
             return { content: '{"error":"Wait for the user to explicitly approve the editable draft."}' }
           }
           if (action === "resume" && (answer || data.purpose)) {

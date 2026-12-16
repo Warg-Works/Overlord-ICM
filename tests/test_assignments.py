@@ -27,9 +27,8 @@ TABLE = """# Assignments
 class Assignments(unittest.TestCase):
     def test_parse_reads_rows_and_lowercases_harness(self):
         rows = assignments.parse(TABLE)
-        self.assertEqual(rows["2"], {"harness": "claude-code", "model": "opus", "effort": ""})
-        self.assertEqual(rows["3.4-test"], {"harness": "claude-code", "model": "", "effort": ""})
-        self.assertEqual(rows["4"], {"harness": "any", "model": "", "effort": ""})
+        self.assertEqual(rows["2"], {"harness": "claude-code", "model": "opus", "effort": "", "approval": "user"})
+        self.assertEqual(rows["3.4-test"], {"harness": "claude-code", "model": "", "effort": "", "approval": "auto"})
         self.assertNotIn("Key", rows)
 
     def test_parse_refuses_unknown_key_and_bad_harness(self):
@@ -40,37 +39,66 @@ class Assignments(unittest.TestCase):
 
     def test_parse_refuses_misshaped_rows_and_strips_backticks(self):
         with self.assertRaisesRegex(ValueError, "Notes"):
-            assignments.parse("| Key | Steps | Harness | Model | Notes |\n")
-        self.assertEqual(assignments.parse("| `4` | x | `codex` | `gpt-5` |\n")["4"], {"harness": "codex", "model": "gpt-5", "effort": ""})
+            assignments.parse("| Key | Section | Harness | Model | Approval | Notes |\n")
+        self.assertEqual(assignments.parse("| `5` | x | `codex` | `gpt-5` |\n")["5"], {"harness": "codex", "model": "gpt-5", "effort": "", "approval": "user"})
+
+    def test_an_old_table_keeps_its_owners_and_grows(self):
+        old = TABLE + "| `3-validate` | Validate | codex | gpt-5 high |\n"
+        rows = assignments.parse(old)
+        self.assertEqual([rows[k]["harness"] for k in ("2.7", "3.5", "3.6-test", "3.6-review", "4-test", "3.4-decide")],
+                         ["claude-code", "codex", "codex", "codex", "any", "claude-code"])
+        self.assertEqual(assignments.assign(old, {}), old)  # looking changes nothing
+        new = assignments.assign(old + "\nMy own note.\n", {"3.6-review": "opencode"}, {"3.7": "auto"})
+        self.assertIn(assignments.HEAD, new)
+        self.assertTrue(new.startswith("# Assignments\n") and new.endswith("\nMy own note.\n"))
+        self.assertNotIn("3-validate", new)
+        rows = assignments.parse(new)
+        self.assertEqual((rows["3.6-review"]["harness"], rows["3.6-test"]["effort"], rows["3.7"]["approval"], rows["2"]["model"]),
+                         ("opencode", "high", "auto", "opus"))
+
+    def test_only_what_can_wait_can_need_the_user(self):
+        for bad in ({"3.4-code": "user"}, {"3.7": "maybe"}, {"9": "auto"}, {"2.7": "user"}):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                assignments.assign(TABLE, {}, bad)
+        self.assertEqual(assignments.parse(assignments.assign(TABLE, {}, {"3-plan": "user"}))["3-plan"]["approval"], "user")
+
+    def test_a_broken_table_turns_no_approval_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "_config"; cfg.mkdir()
+            (cfg / "assignments.md").write_text("| `3.7` | x | any | | auto |\n| `4` | x | a b | |\n", encoding="utf-8")
+            self.assertEqual(assignments.approvals(Path(d) / "tooling" / "info.md")["3.7"], "user")
 
     def test_attach_falls_back_to_any_on_bad_file(self):
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / "_config"; cfg.mkdir()
             (cfg / "assignments.md").write_text("| `4` | x | codex gpt | |\n", encoding="utf-8")
             r = assignments.attach({"step": "4.1"}, Path(d) / "tooling" / "info.md")["assigned"]
-        self.assertEqual((r["key"], r["harness"]), ("4", "any"))
+        self.assertEqual((r["key"], r["harness"]), ("4-test", "any"))
         self.assertIn("one word", r["error"])
 
     def test_key_for_steps(self):
-        cases = {("1.3", ""): "1", ("2.7", ""): "2", ("3.1", ""): "3-plan", ("3.3", ""): "3-plan",
+        cases = {("1.3", ""): "1", ("2.4", ""): "2", ("2.7", ""): "2.7", ("3.1", ""): "3-plan", ("3.3", ""): "3-plan",
                  ("3.4", "Write a failing test for M1.1.1"): "3.4-test",
                  ("3.4", "Write least code to make M1.1.1 pass"): "3.4-code",
-                 ("3.5", ""): "3-validate", ("3.6", ""): "3-validate", ("3.7", ""): "3.7",
-                 ("4.2", ""): "4", ("5.1", ""): "5"}
+                 ("3.4", "Run the comparison for M1.1.1"): "3.4-decide",
+                 ("3.5", ""): "3.5", ("3.6", "Run the full suite"): "3.6-test", ("3.6", "Review module M1 with"): "3.6-review", ("3.7", ""): "3.7",
+                 ("4.2", ""): "4-test", ("4.3", ""): "4-validate", ("5.1", ""): "5"}
         for (step, action), key in cases.items():
             self.assertEqual(assignments.key_for(step, action), key, step)
         self.assertIsNone(assignments.key_for(None, ""))
 
     def test_lookup_defaults_to_any(self):
         rows = assignments.parse(TABLE)
-        self.assertEqual(assignments.lookup(rows, "3.4-code"), {"key": "3.4-code", "harness": "codex", "model": "gpt-5", "effort": ""})
-        self.assertEqual(assignments.lookup(rows, "5"), {"key": "5", "harness": "any", "model": "", "effort": ""})
+        self.assertEqual(assignments.lookup(rows, "3.4-code"), {"key": "3.4-code", "harness": "codex", "model": "gpt-5", "effort": "", "approval": "auto"})
+        self.assertEqual(assignments.lookup(rows, "5"), {"key": "5", "harness": "any", "model": "", "effort": "", "approval": "user"})
 
     def test_shipped_template_is_all_any(self):
         text = (Path(__file__).resolve().parents[1] / "overlord" / "_config" / "assignments.md").read_text(encoding="utf-8")
         rows = assignments.parse(text)
         self.assertEqual(set(rows), set(assignments.KEYS))
-        self.assertTrue(all(r == {"harness": "any", "model": "", "effort": ""} for r in rows.values()))
+        self.assertTrue(all(r["harness"] == "any" and not r["model"] + r["effort"] for r in rows.values()))
+        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2", "3.4-decide", "3.7", "5"])
+        self.assertEqual(assignments._table(text, rows), text)
 
 
 
@@ -97,7 +125,7 @@ class PassingOn(unittest.TestCase):
     def test_assign_changes_only_the_named_rows(self):
         before = self.table.read_text(encoding="utf-8")
         result = self.run_("assign", owners=["3-plan=Claude-Code", "3.4-code=codex"])
-        self.assertEqual(tuple(result["assignments"][k]["harness"] for k in ("3-plan", "3.4-code", "4")), ("claude-code", "codex", "any"))
+        self.assertEqual(tuple(result["assignments"][k]["harness"] for k in ("3-plan", "3.4-code", "4-test")), ("claude-code", "codex", "any"))
         changed = [a for a, b in zip(before.splitlines(), self.table.read_text(encoding="utf-8").splitlines()) if a != b]
         self.assertEqual(len(changed), 2)
         self.assertEqual(self.run_("assign")["assignments"], result["assignments"])
@@ -113,15 +141,16 @@ class PassingOn(unittest.TestCase):
         self.assertIn("| codex | gpt-5 |", assignments.assign(TABLE, {"3.4-code": "codex"}))
         self.assertNotIn("gpt-5", assignments.assign(TABLE, {"3.4-code": "opencode"}))
         windows = TABLE.replace("\n", "\r\n")
-        self.assertEqual(assignments.assign(windows, {"2": "codex"}).count("\r\n"), windows.count("\r\n"))
+        changed = assignments.assign(windows, {"2": "codex"})
+        self.assertEqual(changed.count("\r\n"), changed.count("\n"))
 
     def test_model_and_effort_come_with_the_harness(self):
         cases = {"codex gpt-5 high": ("codex", "gpt-5", "high"), "opencode some/model-2": ("opencode", "some/model-2", ""),
-                 "codex HIGH": ("codex", "", "high"), "codex default": ("codex", "", ""), "claude-code opus[1m] max": ("claude-code", "opus[1m]", "max")}
+                 "codex HIGH": ("codex", "", "high"), "opencode claude-agent/opus high": ("opencode", "claude-agent/opus", "high"), "codex default": ("codex", "", ""), "claude-code opus[1m] max": ("claude-code", "opus[1m]", "max")}
         for owner, (harness, model, effort) in cases.items():
             with self.subTest(owner):
                 result = self.run_("assign", owners=["3.4-test=" + owner])
-                self.assertEqual(result["assigned"], {"key": "3.4-test", "harness": harness, "model": model, "effort": effort})
+                self.assertEqual(result["assigned"], {"key": "3.4-test", "harness": harness, "model": model, "effort": effort, "approval": "auto"})
         self.assertEqual(self.run_("assign", owners=["3.4-test=claude-code"])["assigned"]["model"], "opus[1m]")
         self.assertEqual(self.run_("assign", owners=["3.4-test=codex"])["assigned"]["model"], "")
 

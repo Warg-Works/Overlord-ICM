@@ -65,6 +65,7 @@ class Roadmap:
         self.version, self._version_line = version, version_line
         self._orig = {i.id: i._snapshot() for i in items.values()}
         self._orig_version = version
+        self.approvals = {}  # {section: "user" or "auto"} from assignments.md; what is missing needs the user
 
     @classmethod
     def parse(cls, text):
@@ -440,6 +441,38 @@ def verify(rm, checks, items=None):
     return msgs
 
 
+def _depends(rm, mod):
+    """What is wrong with the modules that this one waits for, or "". Said before it is planned, not after it is built."""
+    order = list(rm.modules())
+    for name in (d.strip() for d in mod.fields.get("depends", "none").split(",")):
+        other = rm.items.get(name)
+        if name in ("", "none") or (other in order and "signoff" in other.fields):
+            continue
+        if other not in order:
+            return f"{mod.id} depends on {name}, which is no module of the roadmap"
+        if order.index(other) >= order.index(mod):
+            return f"{mod.id} depends on {name}, which " + ("is the module itself" if other is mod else "comes later. Put it first, or drop the dependency")
+    return ""
+
+
+def _untouched(rm, checks, mod):
+    """Whether no work on a module has begun: nothing is ticked and nothing was checked."""
+    ids = {i.id for i in rm.descendants(mod.id)}
+    return not any(rm.items[i].done for i in ids) and not any(c.get("item") in ids for c in checks)
+
+
+def approve_plan(rm, item_id, *, today, approved=False):
+    """Record that the user accepted the features and tasks of a module before it is built."""
+    it = rm.items.get(item_id)
+    if it is None or it.kind != "module" or "signoff" in it.fields:
+        raise GateError(f"{item_id} is no module that is still to be built")
+    if not rm.children(item_id) or not all(rm.children(f.id) for f in rm.children(item_id)):
+        raise GateError(f"module {item_id} is not planned yet: every feature needs tasks")
+    if not approved:
+        raise GateError(f"the plan needs the user's approval: approve plan {item_id}")
+    it.fields["planned"] = today
+
+
 def _build(rm, checks, features):
     """The step for the first of these features that is not done, or None."""
     for f in features:
@@ -453,6 +486,8 @@ def _build(rm, checks, features):
                 continue
             if t.evaluation:
                 report = t.fields["report"]
+                if any(_passed(c, t.id, (report,)) for c in checks) and rm.approvals.get("3.4-decide") == "auto":
+                    return "3.4", t.id, f"Approve the decision in {report}, as the user lets you do: gate {t.id}, and tell them what was decided."
                 if any(_passed(c, t.id, (report,)) for c in checks):
                     return "3.4", t.id, (f"Ask the user to approve the decision in {report}. "
                                          f"After 'approve decision {t.id}', gate {t.id} with approval.")
@@ -479,8 +514,16 @@ def position(rm, checks):
             if found:
                 return found
             continue
+        wrong = _depends(rm, mod)
+        if wrong:
+            return "3.1", mid, f"Correct the roadmap first: {wrong}."
         if not feats or not any(rm.children(f.id) for f in feats):
             return "3.1", mid, f"Plan module {mid}: add features and tasks."
+        if rm.approvals.get("3-plan") == "user" and "planned" not in mod.fields and _untouched(rm, checks, mod):
+            bare = next((f for f in feats if not rm.children(f.id)), None)
+            if bare:
+                return "3.3", bare.id, f"Add tasks with test paths for feature {bare.id}."
+            return "3.3", mid, f"Ask the user to approve the plan of module {mid}. After 'approve plan {mid}', run approve_plan with its name and approval."
         if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
             return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
         found = _build(rm, checks, feats)
@@ -499,5 +542,7 @@ def position(rm, checks):
             return "3.6", mid, f"Run the full suite, then gate module {mid}."
         if "inspected" not in mod.fields:
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
+        if rm.approvals.get("3.7") == "auto":
+            return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
         return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
     return "4.1", None, "All modules signed off: start stage 4."

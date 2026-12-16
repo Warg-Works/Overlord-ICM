@@ -13,7 +13,7 @@ Check (tool): `overlord_check` with `id:"<item>"`, `kind:"behavior"`, `command` 
 Check (shell): `python3 overlord/tooling/work.py check --kind=behavior --id=<item> --command=EXECUTABLE --command=ARG --file=PATH` (one option per argv item or file).
 Gate (tool): `overlord_work` with `action:"gate"`, `id:"<item>"`. Gate (shell): `python3 overlord/tooling/work.py gate --id=<item>`.
 
-Each half has its own row in [assignments.md](../../_config/assignments.md): `3.4-test` until the task's red is recorded, then `3.4-code`.
+Each half has its own row in [assignments.md](../../_config/assignments.md): `3.4-test` until the task's red is recorded, then `3.4-code`. An evaluation belongs to `3.4-decide`.
 
 ### Test
 

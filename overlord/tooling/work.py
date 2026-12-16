@@ -123,7 +123,9 @@ def _move(text, step, decision, action=None):
 
 def _roadmap(path):
     doc = _project_doc(path, "roadmap.md")
-    return doc, Roadmap.parse(doc.read_text(encoding="utf-8"))
+    rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
+    rm.approvals = assignments.approvals(path)
+    return doc, rm
 
 
 def _current_module(rm, checks):
@@ -943,6 +945,10 @@ def _news(path, text, saved, rm, item, *, signoff=False):
         if heading and all("signoff" in m.fields for m in modules):
             return f"{heading} is complete."
         return ""
+    if (saved.get("assigned") or {}).get("approval") == "auto":
+        return ""
+    if saved["step"] == "3.3":
+        return f"The plan of module {title(saved['item'])} waits for you." if "approve the plan" in saved["next_action"] else ""
     if saved["step"] == "3.7":
         return f"Module {title(saved['item'])} is ready for you to try."
     if saved["step"] == "3.4" and rm.items[saved["item"]].evaluation:
@@ -1085,20 +1091,27 @@ def _next_release(text, path):
     return text, records
 
 
-def _pass_on(path, saved, action, sender, receiver, notes, owners):
+def _pairs(given, option, example):
+    """{key: value} from options such as --owner 3.4-code=codex."""
+    found = {}
+    for one in given:
+        key, equals, value = one.partition("=")
+        if not equals or not value.strip():
+            raise ValueError(f"Write {option} as {example}.")
+        found[key.strip()] = value.strip()
+    return found
+
+
+def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=()):
     """Change who does which steps, or pass the current step on with a note for the next agent."""
     table = path.parent.parent / "_config" / "assignments.md"
     if table.is_symlink() or not table.is_file():
         raise ValueError("overlord/_config/assignments.md is missing.")
     text = table.read_bytes().decode("utf-8")
     if action == "assign":
-        changes = {}
-        for owner in owners:
-            key, equals, harness = owner.partition("=")
-            if not equals or not harness.strip():
-                raise ValueError("Write --owner as KEY=HARNESS, such as 3.4-code=codex, or with model and effort: '3.4-code=codex gpt-5 high'.")
-            changes[key.strip()] = harness.strip()
-        changed, reply = assignments.assign(text, changes), {}
+        changed, reply = assignments.assign(
+            text, _pairs(owners, "--owner", "KEY=HARNESS, such as 3.4-code=codex, or with model and effort: '3.4-code=codex gpt-5 high'"),
+            _pairs(approvals, "--approval", "KEY=user or KEY=auto, such as 3.7=auto")), {}
     else:
         if not saved["step"] or saved["status"] == "Complete":
             raise ValueError("There is no step to hand over.")
@@ -1113,7 +1126,8 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners):
     if reply:  # last, since whoever waits for this row goes on right away
         _atomic_write(log, rows)
     owned = assignments.parse(changed)
-    return assignments.attach({**saved, "assignments": {k: {**assignments.ANY, **owned.get(k, {})} for k in assignments.KEYS}, **reply}, path)
+    shown = {k: {**assignments.lookup(owned, k), "name": name, "can_wait": bool(default)} for k, (name, _, default) in assignments.SECTIONS.items()}
+    return assignments.attach({**saved, "assignments": shown, **reply}, path)
 
 
 def _last_path(path):
@@ -1142,7 +1156,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1159,7 +1173,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), dry=False,
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1202,7 +1216,7 @@ def _work(
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
-                return _pass_on(path, saved, action, sender, receiver, notes, owners)
+                return _pass_on(path, saved, action, sender, receiver, notes, owners, approvals)
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "affected":
@@ -1276,7 +1290,8 @@ def _work(
             return _pending(updated, path)
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
-        if action in {"check", "gate", "review", "checkpoint", "approve_design"}:
+        waits = assignments.approvals(path)
+        if action in {"check", "gate", "review", "checkpoint", "approve_design", "approve_plan"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -1361,9 +1376,9 @@ def _work(
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
         elif action == "approve_design":
-            if step != DESIGN_REVIEW_STEP or saved["next_action"] != DESIGN_REVIEW:
+            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2"]):
                 return refused("Save the design before seeking approval.")
-            if not approved:
+            if not approved and waits["2"] == "user":
                 return refused("Wait for the user's explicit 'approve design' reply.")
             doc = _design(path)
             body, proposed = _design_parts(doc.read_text(encoding="utf-8"))
@@ -1398,7 +1413,7 @@ def _work(
                 }))
             if _session(text) in CHECKED_SESSIONS and CHECK_GATE not in text.splitlines():
                 text = _record(text, CHECK_GATE)
-            updated, records = _move(text, SETUP_STEP, "User approved the design and plan."), []
+            updated, records = _move(text, SETUP_STEP, f"{'User' if approved else 'Agent, as the user allows,'} approved the design and plan."), []
         elif action == "checkpoint":
             if phase not in PHASES:
                 return refused("Choose testing, validation, or handoff.")
@@ -1425,7 +1440,19 @@ def _work(
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
+                section, words = {"validation": ("4-validate", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
+                if section and outcome == "passed" and not approved and waits[section] == "user":
+                    raise ValueError(f"The user approves this step. Show what was done and what is known not to work, ask for “approve {words}”, "
+                                     "and after it run the same with --approved.")
                 updated, records = _checkpoint(text, path, phase, note, files, outcome)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        elif action == "approve_plan":
+            try:
+                doc, rm = _roadmap(path)
+                roadmap.approve_plan(rm, item, today=str(date.today()), approved=approved)
+                step, _, next_action = roadmap.position(rm, _checks(path))
+                updated, records = _move(text, step, f"User approved the plan of {item}.", next_action), [(doc, rm.render())]
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "gate":
@@ -1447,8 +1474,10 @@ def _work(
                     changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
                     if changed:
                         return refused(_stale(changed, "the module check before signoff"))
-                green = roadmap.gate(rm, item, checks, today=str(date.today()),
-                                     signoff=signoff, approved=approved, reopen=reopen, delegated=delegated)
+                # Where the user chose automatic approval, they can still look at a module later.
+                free = waits["3.7" if signoff else "3.4-decide"] == "auto"
+                green = roadmap.gate(rm, item, checks, today=str(date.today()), signoff=signoff, approved=approved or free,
+                                     reopen=reopen, delegated=delegated or (free and not approved))
                 if changed := _changed(path, green):
                     return refused(_stale(changed, "the check before gating"))
                 next_step, _, next_action = roadmap.position(rm, checks)
@@ -1539,6 +1568,8 @@ def main():
     parser.add_argument("--bugs", default="", help="With plant: a JSON file, " + planted.EXAMPLE)
     parser.add_argument("--owner", action="append", default=[], help="With assign: who does which steps, as KEY=HARNESS or 'KEY=HARNESS MODEL EFFORT' "
                         f"({', '.join(assignments.KEYS)}). Repeat for each. Without it, only shows them.")
+    parser.add_argument("--approval", action="append", default=[], help="With assign: who approves a section, as KEY=user or KEY=auto, "
+                        "such as 3.7=auto. Only when the user asks for it.")
     parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
@@ -1562,7 +1593,7 @@ def main():
             timeout_seconds=args.timeout, pin_evidence=args.pin_evidence,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
-            since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner,
+            since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
             dry=args.dry_run,
         )
         if args.open and "page" in result:

@@ -19,7 +19,7 @@ For a module with `platforms:`, run this check on each listed system. Commit `ov
 
 ### Review with fresh eyes
 
-After the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it.
+After the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it. When `3.6-review` belongs to another harness than the one that built the module, hand it over: that harness follows the named file itself.
 
 Check each finding yourself before you believe it. Save the review, with what became of each finding, as text in a file:
 

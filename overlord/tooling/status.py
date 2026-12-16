@@ -37,11 +37,14 @@ def _waiting(docs, saved, rm):
     """What the user has to decide or look at: [{title, say, about, list, link}]."""
     step, item = saved.get("step") or "", saved.get("item")
     waiting = []
-    if saved.get("draft_file"):
+    free = (saved.get("assigned") or {}).get("approval") == "auto"  # the agent goes on by itself here
+    if saved.get("draft_file") and not free:
         waiting.append({"title": "Read the requirements", "say": "approve requirements", "link": "requirements-and-scope.md"})
-    if saved.get("design_file"):
+    if saved.get("design_file") and not free:
         waiting.append({"title": "Read the design and the roadmap", "say": "approve design", "link": "design-record.md"})
-    if rm and step == "3.7" and item in rm.items:
+    if rm and step == "3.3" and item in rm.items and "approve the plan" in (saved.get("next_action") or ""):
+        waiting.append({"title": f"Read the plan of module {_plain(rm.items[item].title)}", "say": f"approve plan {item}", "link": f"modules/{item}.md"})
+    if rm and step == "3.7" and item in rm.items and not free:
         module = rm.items[item]
         waiting.append({"title": f"Try module {_plain(module.title)}", "say": f"approve module {item}",
                         "about": "Anything else you say about it becomes new tasks.", "list": _try_it(docs, module)})
