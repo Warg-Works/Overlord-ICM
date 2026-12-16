@@ -127,13 +127,13 @@ class _Reader:
         """{local name: (file, name in that file or "")}, and notes which files and libraries are used."""
         found, file, tree = {}, self.files[path], self.trees[path]
         # Imports below `if TYPE_CHECKING:` never run. They name types, and often exist to avoid a circle.
-        named = {id(inner) for node in ast.walk(tree) if isinstance(node, ast.If) and ast.unparse(node.test).endswith("TYPE_CHECKING")
+        named = {id(inner) for node in ast.walk(tree) if isinstance(node, ast.If) and re.fullmatch(r"(?:\w+\.)?TYPE_CHECKING", ast.unparse(node.test))
                  for child in node.body for inner in ast.walk(child)} if tree else ()
-        only_named = self.only_named.setdefault(path, set())
+        real = set()
         for node in ast.walk(tree) if tree else ():
             uses = set() if id(node) in named else file.uses
-            if id(node) in named and isinstance(node, (ast.Import, ast.ImportFrom)):
-                only_named.update(alias.asname or alias.name for alias in node.names)
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in named:
+                real.update(alias.asname or alias.name for alias in node.names)
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     home = self.module(path, alias.name)
@@ -162,6 +162,7 @@ class _Reader:
                         found[alias.asname or alias.name] = (home, alias.name)
                     elif not node.level:
                         self._library(file, base)
+        self.only_named[path] = found.keys() - real
         return found
 
     @staticmethod

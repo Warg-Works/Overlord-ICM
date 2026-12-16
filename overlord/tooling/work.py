@@ -720,23 +720,24 @@ PICTURES = "overlord/docs/pictures"
 LOOKED = r"^<!-- overlord-look (.+) -->$"
 
 
-def _pictures(path, item, since=0):
-    """{name: hash} of the pictures of a feature that were saved since then."""
+def _pictures(path, item, before=None):
+    """{name: hash} of the pictures of a feature. With `before`, {name: time} from _saved, only those saved after it."""
     folder = path.parent.parent / "docs" / "pictures" / item
     if not folder.is_dir() or folder.parent.is_symlink() or folder.is_symlink():
         return {}
     return {f.name: hashlib.sha256(f.read_bytes()).hexdigest()[:16] for f in sorted(folder.glob("*.png"))
-            if f.is_file() and not f.is_symlink() and f.stat().st_mtime >= since and f.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"}
+            if f.is_file() and not f.is_symlink() and (before is None or f.stat().st_mtime_ns != before.get(f.name)) and f.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"}
 
 
 def _make_room(path, item):
-    """The folder for the pictures of a feature. Git ignores all of them."""
+    """Make the folder for the pictures of a feature, which git ignores. Returns when each picture in it was saved."""
     folder = path.parent.parent / "docs" / "pictures"
     if folder.is_symlink():
         raise ValueError(f"{PICTURES} must be a regular folder inside the project.")
     (folder / item).mkdir(parents=True, exist_ok=True)
     if not (folder / ".gitignore").exists():
         (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    return {f.name: f.stat().st_mtime_ns for f in (folder / item).glob("*.png") if f.is_file()}
 
 
 def _unseen(path, feature, check):
@@ -804,8 +805,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     _check_target(command, root, directory, files)
     before = _hash_files(root, files)
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
-    if shown:
-        _make_room(path, item)
+    earlier = _make_room(path, item) if shown else {}
     exit_code = None
     detail = error = ""
     with _announce(path, shlex.join(command), item) as running, tempfile.TemporaryFile() as output:
@@ -843,7 +843,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         "item": item, "error": error or None, "platform": _platform(), "hash": "lf",
     }
     if shown and passed:
-        evidence["pictures"] = _pictures(path, item, started - 1)
+        evidence["pictures"] = _pictures(path, item, earlier)
     if set(inputs) - set(files):  # folders or patterns: the gate reads them again
         evidence["inputs"] = list(dict.fromkeys(inputs))
     # Stage 3 evidence lives with its module so no single log grows with the whole project.
@@ -1070,11 +1070,11 @@ TOKENS = re.compile(
     r"xox[abprs]-[A-Za-z0-9-]{20,}|AIza[\w-]{35}|npm_[A-Za-z0-9]{36}|glpat-[\w-]{20,})(?![\w-])")
 SECRET = r"(?i:api_?key|secret|token|passwo?r?d|credential)(?![a-z])s?"  # password, not passwordless
 NAMED = re.compile(  # in code: the name, perhaps its type, and a quoted value
-    rf"""(?P<name>\b\w*{SECRET}\w*)["']?(?:\[\w*\])?\s*(?::(?!=)[^="`\n]{{0,40}}=|:=|=>|=|:|(?<=\w)\s)\s*[rb]?["'`](?P<value>[\w+/=.~$!#%^*-]{{16,}})["'`]""")
-PLAIN = re.compile(rf"""^\s*(?:export\s+|-\s+)?["']?(?P<name>[\w.-]*{SECRET}[\w.-]*)["']?\s*[:=]\s*["']?(?P<value>[\w+/=.~$!#%^*-]{{16,}})["']?\s*(?:#.*)?$""")
+    rf"""(?P<name>\b\w*{SECRET}\w*)["']?(?:\[\w*\])?\s*(?::(?!=)[^="`,;)\n]{{0,40}}=|:=|=>|=|:|(?<=\w)\s)\s*[rb]?["'`](?P<value>[^\s"'`{{}}<>]{{16,}})["'`]""")
+PLAIN = re.compile(rf"""^\s*(?:export\s+|-\s+)?["']?(?P<name>[\w.-]*{SECRET}[\w.-]*)["']?\s*[:=]\s*["']?(?P<value>[^\s"'`{{}}<>]{{16,}})["']?\s*(?:#.*)?$""")
 PLAIN_FILES = re.compile(r"(?:^|/)\.env[^/]*$|\.(?:env|ya?ml|ini|cfg|conf|toml|properties)$", re.I)
 IN_URL = re.compile(r"\b\w+://[^/\s:@\"']+:(?P<value>[^/\s@\"'{}<>$]{12,})@")
-ABOUT_IT = re.compile(r"(?:url|uri|path|file|dir|name|kind|type|endpoint|hasher|prefix|header|field|label|format|pattern|id)s?$", re.I)  # token_url, secret_name
+ABOUT_IT = re.compile(r"(?:url|uri|path|file|dir|name|kind|type|endpoint|hasher)s?$", re.I)  # token_url, secret_name
 WORD = re.compile(r"[a-z]+\d{0,3}|[A-Z]+\d{0,3}|[A-Z][a-z]+|\d{1,4}|")  # config/credentials-v2.json is made of words
 NO_SECRET = "overlord: no secret"  # in a comment on the same line, for made-up values in tests
 
@@ -1675,7 +1675,7 @@ def _work(
         if action == "gate":
             notes = _commit_notes(path, rm, item)
             if rm.items[item].kind == "module" and not (signoff or reopen) and _shows_something(path, text) and not any(f.states for f in rm.children(item)):
-                result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add one before the review."
+                result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
             result.update(version=rm.version, **({"tag": f"v{rm.version}"} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:

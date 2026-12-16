@@ -1,5 +1,4 @@
 """v0.8: each section has its own approval, and tools find what an agent would have to notice."""
-import os
 from pathlib import Path
 import sys
 import time
@@ -97,7 +96,8 @@ class Approvals(test_v07.Loop):
         text = file.read_text(encoding="utf-8")
         self.assertIn(row, text)
         file.write_text(text.replace(row, f"{row}\n{row.replace('user', 'auto')}"), encoding="utf-8")
-        self.assertEqual(assignments.approvals(self.info)["3.7"], "user")
+        self.assertEqual({key for key, who in assignments.approvals(self.info).items() if who == "user"}, {"1", "2", "3-plan", "3.4-decide", "3.7", "4-validate", "5"})
+        self.assertIn("approve plan M1", self.check("M1.1.1")["error"])
         self.assertIn("two rows for 3.7", work.work("resume", path=self.info)["assigned"]["error"])
 
     def test_a_reopened_feature_counts_once(self):
@@ -287,8 +287,6 @@ class Look(test_v07.Loop):
     def test_old_pictures_do_not_count(self):
         self.draw()
         self.look()
-        for file in (self.board().parent / "pictures" / "M1.1").glob("*.png"):
-            os.utime(file, (1, 1))
         (self.root / "check_x.py").write_text("print('draws nothing')\n", encoding="utf-8")
         self.check("M1.1")
         self.assertIn("saved no new", self.gate("M1.1")["error"])
@@ -297,6 +295,25 @@ class Look(test_v07.Loop):
         self.draw()
         (self.board().parent / "pictures" / "M1.1" / "empty.png").write_bytes(b"\x89PNG\r\n\x1a\nother")
         self.assertIn("empty.png changed", self.look()["error"])
+
+    def test_what_is_added_later_is_looked_at_too(self):
+        self.draw()
+        self.look()
+        self.gate("M1.1")
+        self.check("M1")
+        board = self.board()
+        board.write_text(board.read_text(encoding="utf-8").replace("look: empty, Small window", "look: empty, Small window, dark"), encoding="utf-8")
+        self.assertIn("saved no dark.png", self.gate(None, verify=True)["problems"][0])
+        self.assertIn("Reopen module M1", self.gate("M1")["error"])
+        done = self.gate("M1", reopen=True)
+        self.assertEqual((done.get("error"), done["step"], done["item"]), (None, "3.5", "M1.1"))
+
+    def test_states_need_names_of_their_own(self):
+        line = "Version: 0.0.0.0\n\n### [ ] M1 A | depends: none{}\n- [ ] M1.1 F B | look: {}\n"
+        for module, states in (("", "C, C++"), ("", "light+dark, light/dark"), ("", ""), ("", "!"), ("", "empty,"), (" | look: empty", "dark")):
+            with self.subTest(states), self.assertRaisesRegex(roadmap.RoadmapError, "look:"):
+                roadmap.Roadmap.parse(line.format(module, states))
+        self.assertEqual(list(roadmap.Roadmap.parse(line.format("", "empty, Größe 2")).items["M1.1"].states), ["empty.png", "größe-2.png"])
 
     def test_words_cannot_pretend_to_be_a_record(self):
         self.draw()
@@ -347,13 +364,13 @@ class Secrets(test_v07.Loop):
         long = "x9" * 12
         for line in ("-----BEGIN RSA PRIVATE KEY-----", f'"password": "{long}"', f"let secret_key: &str = \"{long}\";", "ghp_" + "a1" * 18, f"client_secret => '{long}'",
                      f'apiKey := "{long}"', f"const API_KEY: &'static str = \"{long}\";", f'char api_key[] = "{long}";', f'#define API_KEY "{long}"',
-                     f'export const apiKey: string = "{long}"', f'conn = "postgres://admin:{long}@db.example.com/x"'):
+                     'password = "aB3@kd92&Lm1xQw9z"', f'secret_field = "{long}"', f'export const apiKey: string = "{long}"', f'conn = "postgres://admin:{long}@db.example.com/x"'):
             with self.subTest(line):
                 self.assertTrue(work._gives_access(line))
         for line in ("token = os.environ['SERVICE_TOKEN_NAME_1']", 'password = "${DATABASE_PASSWORD_1}"', "token = next_token(text)", 'password = "short1"',
                      'TOKEN_KIND = "left parenthesis 1"', "-----BEGIN PUBLIC KEY-----", '{"token_url": "https://oauth2.googleapis.com/token2"}', 'PASSWORD_RESET_URL = "/v1/account/password/reset"',
                      'secret_name = "projects/12/secrets/db"', 'credentials = "config/credentials-v2.json"', '"tokenizer": "cl100k_base_tokenizer"',
-                     'password_hasher = "pbkdf2_sha256_hasher"', "url = postgres://{user1}:{password_of_user1}@host",
+                     'def call(api_key: str, model="claude-3-5-sonnet-20241022"):', 'password_hasher = "pbkdf2_sha256_hasher"', "url = postgres://{user1}:{password_of_user1}@host",
                      'secret = "please-enter-your-password"'):
             with self.subTest(line):
                 self.assertFalse(work._gives_access(line, True))
@@ -361,7 +378,7 @@ class Secrets(test_v07.Loop):
 
     def test_settings_need_no_quotes(self):
         long = "x9" * 12
-        for line in (f"DB_PASSWORD={long}", f"  password: {long}", f"export API_KEY={long}  # real", f"spring.datasource.password={long}"):
+        for line in (f"DB_PASSWORD={long}", f"  password: {long}", f"export API_KEY={long}  # real", f"spring.datasource.password={long}", "DB_PASSWORD=aB3@kd92&Lm1xQw9z"):
             with self.subTest(line):
                 self.assertTrue(work._gives_access(line, True))
                 self.assertFalse(work._gives_access(line))  # in code it is a variable
@@ -406,6 +423,15 @@ class OnlyNamed(test_readers.Reader):
 
     def test_a_type_that_is_only_named_is_no_use(self):
         self.assertEqual(self.uses("shop"), {"a.py": ["b.py"], "b.py": []})
+
+
+class NamedAndUsed(test_readers.Reader):
+    files = {"a.py": '"""A."""\nimport b\nclass A: pass\n',
+             "b.py": "import typing\nif typing.TYPE_CHECKING:\n    from a import A\ndef make():\n    from a import A\n    return A()\n",
+             "c.py": "from typing import TYPE_CHECKING\nif not TYPE_CHECKING:\n    from a import A\n"}
+
+    def test_a_name_that_is_also_used_counts(self):
+        self.assertEqual(self.uses("shop"), {"a.py": ["b.py"], "b.py": ["a.py"], "c.py": ["a.py"]})
 
 
 class MySql(test_readers.Reader):

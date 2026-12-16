@@ -275,6 +275,23 @@ class Renumber(Loop):
         self.assertNotIn("error", self.gate("M1.2"))
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
 
+    def test_a_repaired_module_without_checks_gets_those_of_its_repair(self):
+        docs = self.prepare("0.0.")
+        board = self.board()
+        text = re.sub(r"(### \[x\] 0\.0\.1 .*?) \| gate.*", r"\1 | gate: baseline | signoff: baseline", board.read_text(encoding="utf-8"))
+        board.write_text(re.sub(r"(?m)^ *- \[x\] 0\.0\.1\..*\n", "", text), encoding="utf-8")
+        (docs / "checks" / "0.0.1.md").unlink()
+        preview = work.work("renumber", path=self.info, dry=True)
+        self.assertFalse((docs / "checks" / "M1.md").exists())
+        done = work.work("renumber", path=self.info)
+        self.assertEqual((done.get("error"), done["problems"], done["renumber"]), (None, [], preview["renumber"]))
+        self.assertIn('"item":"M1.1.1"', (docs / "checks" / "M1.md").read_text(encoding="utf-8"))
+
+    def test_a_full_release_stays_one(self):
+        rm = roadmap.Roadmap.parse("Version: 0.0.0.0\n### [x] M1 X | depends: none | gate: a | signoff: d\n")
+        renumber._count(rm, {"M1": "0.0"}, True, 0, full=1)
+        self.assertEqual((rm.version, rm.items["M1"].fields["version"]), ("1.0.0.0", "1.0.0.0"))
+
     def test_old_numbers_say_what_was_handed_over(self):
         line = "### [x] {} M{} X | depends: none | gate: {} | signoff: {}\n"
         for ids, kind, handed, version in ((("0.0.1",), "d", True, "0.1.0.0"), (("0.0.1",), "d", False, "0.0.1.0"), (("0.0.1", "0.0.2", "0.1.3"), "d", False, "0.1.1.0"),

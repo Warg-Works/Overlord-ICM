@@ -167,11 +167,11 @@ def read(info_path):
 
 
 def approvals(info_path):
-    """{section: "user" or "auto"}. A table that cannot be read never turns an approval off."""
+    """{section: "user" or "auto"}. With a table that cannot be read, the user approves everything that can be approved."""
     try:
         rows = read(info_path)
     except ValueError:
-        rows = {}
+        return {key: "user" if default else "auto" for key, (_, _, default) in SECTIONS.items()}
     return {key: lookup(rows, key)["approval"] for key in KEYS}
 
 
@@ -183,7 +183,7 @@ def attach(result, info_path):
     try:
         row = lookup(read(info_path), key)
     except ValueError as e:  # a config typo must not halt the workflow; show it instead
-        return {**result, "assigned": {**lookup({}, key), "error": str(e)}}
+        return {**result, "assigned": {**lookup({}, key), "approval": approvals(info_path)[key], "error": str(e)}}
     if row["approval"] == "auto" and result.get("draft_file" if key == "1" else "design_file") and key in ("1", "2"):
         result = {**result, "next_action": AUTO[key]}
     return {**result, "assigned": row}

@@ -85,11 +85,11 @@ def _roadmap_text(text, rm, names):
     return re.sub(r"^Version: .*$", "Version: 0.0.0.0", text, count=1, flags=re.M)
 
 
-def _count(rm, groups, handed, features):
+def _count(rm, groups, handed, features, full=0):
     """Set the version of every finished module and of the project, as if all had been counted from the beginning.
 
     `groups` says for each module after how many releases and milestones it was built, which its old number began with.
-    `handed`: the last of them were handed over too.
+    `handed`: the last of them were handed over too, as full release number `full` if that is more than its old number says.
     """
     modules = rm.modules()
     signed = [m for m in modules if "signoff" in m.fields]
@@ -105,6 +105,8 @@ def _count(rm, groups, handed, features):
         rest = modules[modules.index(module) + 1:]
         if groups[rest[0].id] != groups[module.id] if rest else handed:
             rm.finish(taken=not rm.version.endswith(".0.0"))
+            if not rest and full > size(rm.version)[0]:
+                rm.version = f"{full}.0.0.0"
             module.fields["version"] = rm.version
     for _ in range(features):
         rm.count("feature")
@@ -179,7 +181,7 @@ def renumber(path, rm, read, *, dry=False, handed=False):
     new = Roadmap.parse(_roadmap_text(old_board, rm, names))
     begun = sum(f.done for m in modules if "signoff" not in m.fields for f in rm.children(m.id))
     groups = {names[m.id]: f"0.{m.id.split('.')[0]}" if short else m.id.rpartition(".")[0] for m in modules}
-    _count(new, groups, handed and all("signoff" in m.fields for m in modules), begun)
+    _count(new, groups, handed and all("signoff" in m.fields for m in modules), begun, 0 if short else int((rm.version or "0").split(".")[0]))
     logs = _evidence(docs, rm, names, read)
     versions = {}
     for module in modules:
@@ -198,9 +200,12 @@ def renumber(path, rm, read, *, dry=False, handed=False):
         text = _rewrite(file.relative_to(workflow).as_posix(), text, names, kinds, versions, releases)
         if text != old:
             write[file] = text
+    for file in logs.keys() - write.keys():  # a module that had no checks of its own until now
+        if not file.exists():
+            write[file] = _rewrite(file.relative_to(workflow).as_posix(), logs[file], names, kinds, versions, releases)
     moves = {docs / folder / f"{m.id}.md": docs / folder / f"{names[m.id]}.md" for folder in ("checks", "reviews") for m in modules}
     moves.update({docs / "releases" / f"v{r}": docs / "releases" / f"v0.{r}" for r in releases})
-    moves = {old: to for old, to in moves.items() if old.exists()}
+    moves = {old: to for old, to in moves.items() if old.exists() or old in write}
     taken = [to.relative_to(root).as_posix() for to in moves.values() if to.exists()]
     if taken:
         raise ValueError(f"{taken[0]} exists already.")

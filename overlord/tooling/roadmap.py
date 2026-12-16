@@ -108,6 +108,8 @@ class Roadmap:
             if kind == "task" and "test" in fields and "report" in fields:
                 raise RoadmapError(f"line {n + 1}: {iid} has both test: and report:; an evaluation task has only report:")
             items[iid] = Item(iid, m["mark"] != " ", title, fields, n, kind)
+            if "look" in fields and (kind != "feature" or len(items[iid].states) != fields["look"].count(",") + 1):
+                raise RoadmapError(f"line {n + 1}: look: belongs to a feature and lists what it shows, each with a name of its own in letters: empty, dark, small window")
         return cls(lines, items, version, version_line)
 
     def children(self, item_id):
@@ -276,6 +278,12 @@ def later(rm, log, module):
     return [f for f in rm.children(module.id) if FIX.match(f.title) and not (f.done and log.get(_evidence(f), (-1,))[0] < gated)]
 
 
+def unshown(feature, log):
+    """The pictures that a gated feature should have and its check did not save, because look: was added or changed later."""
+    check = log.get(_evidence(feature), (0, {}))[1]
+    return [name for name in feature.states if name not in (check.get("pictures") or {})] if feature.done else []
+
+
 def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=False,
          delegated=False):
     """Tick item_id if checks prove it; return the check whose files the caller re-hashes.
@@ -292,8 +300,9 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"{item_id} is not a module")
         if "signoff" in it.fields:
             raise GateError(f"module {item_id} is already signed off")
+        bare = [f.id for f in rm.children(item_id) if unshown(f, _log(checks))]
         # an ungated module may still reopen for new items: it was reopened before they were added
-        if not it.done and (signoff or not unticked):
+        if not it.done and (signoff or not (unticked or bare)):
             raise GateError(f"module {item_id} is not gated yet")
         if signoff:
             if unticked:
@@ -309,7 +318,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             return None
         # with nothing new unticked only the module reopens, so its check can rerun after files change
         # a feature with a new unticked task must be gated again after that task's green
-        for x in [it] + [f for f in rm.children(item_id) if any(not t.done for t in rm.children(f.id))]:
+        for x in [it] + [f for f in rm.children(item_id) if f.id in bare or any(not t.done for t in rm.children(f.id))]:
             if x.done and x.kind == "feature":
                 x.fields["counted"] = "before"  # the version has it already
             x.done = False
@@ -447,6 +456,8 @@ def verify(rm, checks, items=None):
                     problems.append(f"gate evidence{where} missing or does not match the check log")
                 elif any(log.get(_evidence(k), (-1,))[0] >= c[0] for k in kids if k.done):
                     problems.append(f"gate check{where} is not after every child's evidence")
+            if it.kind == "feature" and (bare := unshown(it, log)):
+                problems.append(f"its check saved no {', '.join(bare)}. Reopen module {it.parent}, then check and gate the feature again")
         if problems:
             msgs.append(f"{it.id}: {'; '.join(problems)}")
     return msgs
