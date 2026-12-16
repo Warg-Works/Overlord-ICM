@@ -207,7 +207,9 @@ def _without_helpers(project, chosen, others):
             paths = [p for p in paths if p not in loose]
         if any(not TEST.search(p) for p in paths):
             kept[reader] = paths
-    return kept
+    if kept or others:
+        return kept
+    return {reader: paths for reader, paths in chosen.items() if any(not TEST.search(p) for p in paths)}  # these few files are the project
 
 
 def scan(root, name=""):

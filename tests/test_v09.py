@@ -246,6 +246,30 @@ class BeforePushing(Fixing):
         self.assertEqual(self.review("passed")["step"], "3.7")
         self.assertRegex(self.roadmap(), r"hunted: \d{4}-\d\d-\d\d( \||\n)")
 
+    def test_open_changes_in_a_submodule_count(self):
+        other = self.root / "other"
+        other.mkdir()
+        run = lambda *args, cwd: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always", *args],  # noqa: E731
+                                                cwd=cwd, check=True, capture_output=True)
+        (other / "a.py").write_text("1\n", encoding="utf-8")
+        run("init", "-q", cwd=other)
+        run("add", ".", cwd=other)
+        run("commit", "-qm", "x", cwd=other)
+        self.write(".gitignore", "other/\n")
+        self.repository()
+        run("submodule", "add", "-q", "./other", "sub", cwd=self.root)
+        run("commit", "-qm", "sub", cwd=self.root)
+        self.assertNotIn("also", self.hunt()["reviewer"])
+        states = [code_state(self.root)]
+        for name, text in (("a.py", "2\n"), ("new.py", "3\n")):
+            (self.root / "sub" / name).write_text(text, encoding="utf-8")
+            states.append(code_state(self.root))
+        self.assertEqual(len(set(states)), 3)
+        self.assertIn("git -C sub diff HEAD", self.hunt()["reviewer"]["also"][0])
+        (self.root / "sub" / "a.py").write_text("1\n", encoding="utf-8")
+        (self.root / "sub" / "new.py").unlink()
+        self.assertEqual(code_state(self.root), states[0])
+
     def test_the_state_is_only_read(self):
         self.repository()
         inside = lambda: sorted((str(f), f.stat().st_mtime_ns) for f in (self.root / ".git").rglob("*") if f.is_file())
@@ -516,6 +540,16 @@ class Lean(Fixing):
             self.assertIn(part, hints)
         for part in ("use of used", "use of other", "test_nobody"):
             self.assertNotIn(part, hints)
+
+    def test_a_few_files_beside_their_tests_are_a_project(self):
+        for name in ("main.py", "check_ok.py", "check_x.py"):
+            (self.root / name).unlink()
+        for name in ("price", "order", "receipt"):
+            self.write(f"{name}.py", f"def {name}():\n    pass\n")
+            self.write(f"tests/test_{name}.py", "def test_it():\n    pass\n")
+        self.write("tests/test_all.py", "def test_it():\n    pass\n")
+        component, = work.codemap.scan(self.root, "shop")
+        self.assertEqual([f.name for f in component.files], ["order.py", "price.py", "receipt.py"])
 
     def test_a_use_outside_the_code_counts(self):
         self.write("pack/pyproject.toml", "[project]\nname='pack'\n[project.scripts]\nrun='pack.a:entry'\n")

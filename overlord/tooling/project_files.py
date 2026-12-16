@@ -50,8 +50,8 @@ def _content(root, name):
     try:
         if path.is_symlink():
             return os.readlink(path)
-        if path.is_dir():  # a repository inside this one
-            return (git(path, "rev-parse", "HEAD") or "").strip()
+        if path.is_dir():  # a submodule: its commit, and what is in its files now
+            return f"{(git(path, 'rev-parse', 'HEAD') or '').strip()} {code_state(path)}"
         return content_hash(path)
     except FileNotFoundError:
         return ""
@@ -70,6 +70,12 @@ def code_state(root):
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return hashlib.sha256("\n".join(files).encode("utf-8", "surrogateescape")).hexdigest()[:12] if files else ""
+
+
+def open_submodules(root):
+    """Submodules with changes that nobody committed there yet. The tree of this repository cannot show them."""
+    links = [line.partition("\t")[2] for line in _listed(root, "ls-files", "--stage") if line.startswith("160000 ")]
+    return [name for name in links if (Path(root) / name).is_dir() and (git(Path(root) / name, "status", "--porcelain") or "").strip()]
 
 
 def source_tree(root):

@@ -31,7 +31,7 @@ import codemap
 import lean
 import notify
 import planted
-from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 import roadmap
 from roadmap import Roadmap, RoadmapError
@@ -1408,6 +1408,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **({"changes": changes} if changes else {}),
+            **({"also": [f"git -C {shlex.quote(name)} diff HEAD, and its new files" for name in inner]} if (inner := _open_submodules(root)) else {}),
             **({"lean": found} if hunting and (found := _lean(root, base)) else {}),
             **({"without_patterns": f"{item}.md has no ## Patterns. Judge the structure of new parts by yourself and report that it is missing."}
                if not hunting and not _has_patterns(path, item) else {}),
