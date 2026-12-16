@@ -332,6 +332,43 @@ class Branches(Fixing):
         board.write_text(board.read_text(encoding="utf-8").replace("\n## Milestone B", "\n- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n## Milestone B"), encoding="utf-8")
         self.assertIn("-c m1-fix dev`", self.on("dev"))
 
+    def test_commits_without_a_branch_are_kept(self):
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
+        self.git("branch", "m1-core")
+        self.git("switch", "-q", "--detach")
+        self.write("n.py", "1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.assertIn("`git switch -c m1-core-2`", self.advice())
+
+    def test_a_branch_on_the_server_is_used(self):
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
+        self.on("m1-core")
+        self.write("n.py", "1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.git("update-ref", "refs/remotes/origin/m1-core", "HEAD")
+        self.git("switch", "-q", "dev")
+        self.git("branch", "-D", "m1-core")
+        self.assertIn("`git switch m1-core`", self.advice())
+
+    def test_dev_goes_into_main_only_between_milestones_or_at_the_end(self):
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.on("dev")
+        self.write("n.py", "1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        text = "# R\n\nVersion: 0.1.0.0\n\n## Milestone A Old\n### [x] M1 A | depends: none | gate: x | signoff: 2026-12-01 | version: 0.1.0.0\n"
+        more = roadmap.Roadmap.parse(text + "## Milestone B New\n### [ ] M2 B | depends: M1\n")
+        self.assertIn("dev into main", work._open_merge(self.root, more))
+        self.assertEqual(work._open_merge(self.root, roadmap.Roadmap.parse(text)), "")
+        self.assertIn("dev into main", work._open_merge(self.root, roadmap.Roadmap.parse(text), finished=True))
+
     def test_the_status_names_what_is_still_due(self):
         self.repository()
         self.git("branch", "-M", "main")
@@ -346,6 +383,10 @@ class Branches(Fixing):
         self.git("add", "-A")
         self.git("commit", "-qm", "M1")
         self.assertEqual(status()["merge"], "m1-core into dev")
+        board = (self.docs / "roadmap.md").read_text(encoding="utf-8")
+        self.add("- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n")
+        self.assertNotIn("merge", status())
+        (self.docs / "roadmap.md").write_text(board, encoding="utf-8")
         self.git("branch", "-f", "dev", "m1-core")
         self.assertNotIn("merge", status())
 
@@ -485,6 +526,13 @@ class Lean(Fixing):
     def test_many_equal_lines_take_no_time(self):
         self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
         self.write("pack/pack/table.py", "T = [\n" + "    0.0, 0.0, 0.0,\n" * 20000 + "]\n")
+        started = time.time()
+        self.assertTrue(work._lean(self.root, ""))
+        self.assertLess(time.time() - started, 5)
+
+    def test_many_unused_names_take_no_time(self):
+        self.write("pack/pyproject.toml", "[project]\nname='pack'\n")
+        self.write("pack/pack/many.py", "".join(f"def name{n}():\n    pass\n\n\n" for n in range(5000)))
         started = time.time()
         self.assertTrue(work._lean(self.root, ""))
         self.assertLess(time.time() - started, 5)

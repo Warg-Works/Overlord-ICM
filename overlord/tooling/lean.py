@@ -23,12 +23,14 @@ def _blocks(text):
     return [(said[i][0], hash(tuple(line for _, line in said[i:i + BLOCK]))) for i in range(len(said) - BLOCK + 1)]
 
 
-def _marked(text, name):
-    """Whether something stands right above or before the name that hands it to a framework, a compiler or another language."""
-    lines = text.splitlines()
-    at = next((n for n, line in enumerate(lines) if re.search(rf"\b{re.escape(name)}\b", line)), 0)
-    above = next((line.strip() for line in reversed(lines[:at]) if line.strip()), "")
-    return above.startswith(("@", "#[", "[[")) or lines[at].strip().startswith("@") or 'extern "C"' in lines[at]
+def _marked(text):
+    """Names with something right above or before them that hands them to a framework, a compiler or another language."""
+    found, above = set(), ""
+    for line in filter(None, map(str.strip, text.splitlines())):
+        if above.startswith(("@", "#[", "[[")) or line.startswith("@") or 'extern "C"' in line:
+            found.update(WORD.findall(line))
+        above = line
+    return found
 
 
 def hints(root, components, changed, everything=()):
@@ -61,9 +63,10 @@ def hints(root, components, changed, everything=()):
         count = sum(bool(line.strip()) for line in texts[path].splitlines())
         if count > LONG:
             found.append(f"{path}: {count} lines")
+        marked = _marked(texts[path])
         for item in owner[path][1].items:
             name = (WORD.findall(item) or [""])[-1]
-            if words[name] == 1 and name.lower() not in OUTSIDE and not name.startswith(("_", *begins)) and not _marked(texts[path], name):
+            if words[name] == 1 and name.lower() not in OUTSIDE and not name.startswith(("_", *begins)) and name not in marked:
                 found.append(f"{path}: no use of {name} found")
 
     users = defaultdict(list)

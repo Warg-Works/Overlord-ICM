@@ -1087,15 +1087,21 @@ def _branch(root, rm, item):
     if now and now not in (main, dev) and (fix or not other or f"M{other[1]}" == module):
         return ""
     start = module.lower() + ("-tidy" if tidy else "-fix" if fix else "")
-    made = next((n for n in sorted(local) if re.match(rf"{start}(?!\d)", n, re.I)), "")
+    fits = [n for n in (*sorted(local), *sorted(known - local)) if re.match(rf"{start}(?!\d)", n, re.I)]
+    made = next(iter(fits), "")
     source = dev if dev in local or dev not in known else f"origin/{dev}"
-    if made and dev in known and _git(root, "merge-base", "--is-ancestor", made, source) is not None:
+    words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
+    name = "-".join([start, *words])
+    if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
+        fresh = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 100))) if n not in known)
+        return f"You are on no branch, and no branch holds the last commits. Keep them first: `git switch -c {fresh}`. See Branches in overlord/agent.md."
+    there = made if made in local else f"origin/{made}"  # perhaps only on the server so far
+    if made and dev in known and _git(root, "merge-base", "--is-ancestor", there, source) is not None:
         go = f"git switch --no-track -C {made} {source}"  # its work is in dev already: begin again from there
     elif made:
         go = f"git switch {made}"
     else:
-        words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
-        go = f"git switch --no-track -c {'-'.join([start, *words])} {source}"
+        go = f"git switch --no-track -c {name} {source}"
         if dev not in known:
             go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
     return f"{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
@@ -1117,7 +1123,7 @@ def _merges(root, rm, done="signoff", version=""):
             + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
 
 
-def _open_merge(root, rm):
+def _open_merge(root, rm, finished=False):
     """The merge that is still due for finished work, or "". For whoever only looks at the status."""
     lines = _lines(root)
     if not lines:
@@ -1127,10 +1133,11 @@ def _open_merge(root, rm):
                                     for there in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"))
     name = re.match(r"m(\d+)(?!\d)", now, re.I)
     module = rm.items.get(f"M{name[1]}") if name else None
-    if module and "signoff" in module.fields and not roadmap.tidying(module) and not inside("HEAD", dev):
+    begun = module and roadmap.tidying(module) and module.fields["tidy"] != "due"
+    if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not inside("HEAD", dev):
         return f"{now} into {dev}"
     signed = [m for m in rm.modules() if "signoff" in m.fields]
-    if now == dev and signed and signed[-1].fields.get("version", "").endswith(".0.0") and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
+    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and signed[-1].fields.get("version", "").endswith(".0.0") and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
         return f"{dev} into {main}, as the milestone is complete"
     return ""
 
@@ -1623,7 +1630,7 @@ def _work(
             data = _show_status(path, text, running)
             try:
                 rm, root = _roadmap(path)[1], path.parent.parent.parent
-                due = {"merge": _open_merge(root, rm), "branch": _branch(root, rm, saved.get("item")) if (saved["step"] or "").startswith("3.") else ""}
+                due = {"merge": _open_merge(root, rm, saved["status"] == "Complete"), "branch": _branch(root, rm, saved.get("item")) if (saved["step"] or "").startswith("3.") else ""}
                 saved.update({key: value for key, value in due.items() if value})
             except (OSError, ValueError):
                 pass  # no roadmap yet
