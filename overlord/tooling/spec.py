@@ -29,13 +29,15 @@ NOTE = re.compile(r"<!-- (prototype|standard|technical): (.*?) -->\n?", re.S)
 MARK = re.compile(r"<!-- write: .*?-->", re.S)  # still open
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?|\|[ \t]*)[*_`[]*(N?FR-?\d[^\W_]*(?:\.\d+)*)"
-                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*(?:\.\d+)*)[*_`]*(?::|[ \t]+[—–-][ \t])", re.I)
+                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*)[*_`]*(?::|[ \t]+[—–-][ \t])", re.I)
 ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b(?!\.\d):?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
 LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b(?!\.\d)", re.M)
+NAMED = re.compile(r"\b(N?)FR[-\u2010-\u2013 ]?(\d+)")
 UNSAID = re.compile(r"\bTBD\b|\bTODO:|\?\?\?")
 LATE = re.compile(r"\bto be (?:decided|defined|determined)\b", re.I)
 VAGUE = re.compile(r"\b(?:fast|quick(?:ly)?|slow|easy|easily|simple|intuitive|user-friendly|scalable|robust|secure|modern|efficient(?:ly)?|appropriate|as needed|etc)\b", re.I)
 LINK = re.compile(r"\]\((?:<([^>#]*)(?:#([^>]*))?>|([^)#\s]*)(?:#([^)\s]*))?)[^)]*\)")
+FAR = re.compile(r"[a-z][a-z+.-]*:", re.I)  # a link that leaves the project
 CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 NOTES = re.compile(r"(?:used?|for|where|notes?|why)\b", re.I)  # columns that are no theme
@@ -183,7 +185,7 @@ def grown(text, kind, to, name=""):
         head, sections, rest = _split(text)
         before = level(text)
         if LEVELS.index(to) < LEVELS.index(before):
-            raise ValueError(f"The document is at level {before} already. Nothing is taken out again.")
+            raise ValueError(f"The document is at level {before} already, and nothing is taken out again. For a lower one change its “Level:” line yourself.")
         head = re.sub(r"^Level:.*$", f"Level: {to}", head, count=1, flags=re.M)
     else:
         sections, rest, before = {}, "", ""
@@ -334,8 +336,11 @@ def _quality(text, at, early, before=()):
         return [str(error)], []
     if said := sorted((set(re.findall(r"N?FR-\d+", _hidden(own[slice(*_part(own, "Not in this release"))]))) & set(now)) - set(later)):
         hints.append(f"3.3 mentions {', '.join(said)} without a row of its own, so this stays in the release. When it has to wait, add “- {said[0]}, since ...”.")
+    named = [f"{quality}FR-{number}" for quality, number in NAMED.findall(_hidden(own))]
+    if strange := [i for i in dict.fromkeys(named) if i not in found and i not in before]:
+        problems.append(f"Section 3 mentions {', '.join(strange)}, but no row defines it. Write a requirement as “- **{strange[0]}**: ...”, or take the mention out.")
     if clash := [i for i, r in found.items() if not r.done and i in before]:
-        problems.append(f"{clash[0]} stands in {FINISHED} already, from an earlier release. Give the new requirement an ID of its own.")
+        problems.append(f"{clash[0]} stands in {FINISHED} already, from an earlier release. Give a new requirement an ID of its own. When it replaces the old one, delete the old row there.")
     if not any(i.startswith("FR-") for i in (now if early else found)):  # later all of them may be finished
         problems.append("3. Requirements: name at least one functional requirement for this release, such as “- **FR-1**: ...”.")
     for i, r in found.items():
@@ -343,7 +348,7 @@ def _quality(text, at, early, before=()):
             continue
         bare = lambda words: re.sub(r"\W+", " ", words).strip().lower()  # noqa: E731
         if not r.check:
-            problems.append(f"{i} has no “Check:” line.")
+            problems.append(f"{i} has no “Check:” line. Write below it: “  - Check: ...”.")
         elif bare(r.check) == bare(r.text):
             problems.append(f"The check of {i} only repeats it. Name an input or a situation, and the result.")
         if (word := VAGUE.search(r.text)) and not re.search(r"\d", r.text + r.check):
@@ -351,7 +356,7 @@ def _quality(text, at, early, before=()):
     sections = _split(text)[1]
     doubts = sections[15].body if 15 in sections else ""
     for line in re.split(r"\n(?=-[ \t])", doubts[slice(*_part(doubts, "Open questions", must=False))].strip()):
-        if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide\s+by[*_]{0,2}:[*_]{0,2}\s*\w", line):
+        if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide\s+by[*_]{0,2}:[*_]{0,2}[ \t]*\n?[ \t]*\w", line):
             problems.append(f"15. {line.strip('- ')[:40]}…: say “Decide by:” with a module or a date.")
     if at != "prototype" and 6 in sections and _written(sections[6].body) and not re.search(r"(?:```|~~~)[ \t]*mermaid|!\[|<img", sections[6].body):
         problems.append("6. System overview has no diagram.")
@@ -361,8 +366,13 @@ def _quality(text, at, early, before=()):
     return problems, hints
 
 
+def _cell(text):
+    """A cell without the marks of code around all of it, and without a line that would end it."""
+    return re.sub(r"^`([^`]*)`$", r"\1", text.strip().replace("|", "/"))
+
+
 def _rows(text):
-    return [[c.strip().strip("`") for c in line.strip().strip("|").split("|")] for line in text.splitlines()
+    return [[_cell(c) for c in line.strip().strip("|").split("|")] for line in text.splitlines()
             if line.lstrip().startswith("|") and not re.fullmatch(r"[|\-: ]+", line.strip())]
 
 
@@ -521,7 +531,7 @@ def _colors(text):
         if len(row) < 3 or not re.match(r"\d", row[2]):
             problems.append(f"2. The pair {' / '.join(row)} needs two tokens and the least contrast.")
             continue
-        least = float(re.match(r"\d+(?:\.\d+)?", row[2])[0])
+        least = float(re.match(r"\d+(?:[.,]\d+)?", row[2])[0].replace(",", "."))
         if least < 3:
             problems.append(f"2. {row[0]} on {row[1]}: WCAG 2.2 asks for at least 3, and for 4.5 when it is text of usual size.")
         for theme, colors in themes.items():
@@ -548,13 +558,13 @@ def _over(front, back):
 
 def _anchors(text):
     """The names that GitHub gives to headings, and those set by hand."""
-    seen, names, count = _hidden(text), set(), Counter()
+    seen, names, count = UNDERLINED.sub(r"# \1", _hidden(text)), set(), Counter()
     for heading in re.findall(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", seen, re.M):
         name = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).lower()
         name = re.sub(r"[^\w\- ]", "", name).replace(" ", "-")
         names.add(f"{name}-{count[name]}" if count[name] else name)
         count[name] += 1
-    return {*names, *re.findall(r"<a (?:id|name)=\"([^\"]+)\"", text)}
+    return {*names, *re.findall(r"<[a-z][^>]*?\s(?:id|name)=[\"']([^\"']+)", seen, re.I)}
 
 
 def belongs(root, name):
@@ -563,7 +573,7 @@ def belongs(root, name):
         return own_tokens(root)
     here, kinds = (Path(root) / name).resolve(), [kind for kind in (SPEC, STYLE) if name.startswith("docs/") and exists(root, kind)]
     return any(name == f"docs/{kind}.md" or name.startswith(f"docs/{kind}/") and name.endswith(".md")
-               or any(aim(root, doc, picture) == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)) for kind in kinds)
+               or any(not FAR.match(picture) and aim(root, doc, picture) == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)) for kind in kinds)
 
 
 def aim(root, doc, link):
@@ -613,7 +623,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
     for doc in (file(root, kind), *chapters(root, kind)):
         for link in LINK.findall(CODE.sub("", _hidden(read(doc)))):
             target, anchor = link[0] or link[2], link[1] or link[3]
-            if re.match(r"[a-z][a-z+.-]*:", target, re.I) or not (target or anchor):
+            if FAR.match(target) or not (target or anchor):
                 continue
             there = aim(root, doc, target) if target else doc
             if not there.exists() or (anchor and there.suffix == ".md" and unquote(anchor) not in _anchors(read(there))):
@@ -642,15 +652,22 @@ def sources(root, kind=SPEC):
     return [(row + ["", "", ""])[:3] for row in _rows(read(doc))[1:]] if doc.is_file() else []
 
 
+def source(root, kind, name):
+    """A document that the user brought, when it can be one."""
+    path, doc = (Path(root) / name).resolve(), file(root, kind).resolve()
+    if not path.is_file() or not path.is_relative_to(Path(root).resolve()):
+        raise ValueError(f"Put the document into the project first: {name} is not a file in it.")
+    if path == doc:
+        raise ValueError(f"{name} is the standard document itself. Give your own one another name first.")
+    if path.is_relative_to(doc.with_suffix("")):
+        raise ValueError(f"{name} lies where the chapters of the standard document go. Ask the user to let you move it, such as to docs/.")
+    return path
+
+
 def add_source(root, kind, name):
     """List every part of a document that the user brought, so that nothing of it is lost. The document stays as it is."""
-    root = Path(root).resolve()
-    path = (root / name).resolve()
-    if not path.is_file() or (root not in path.parents):
-        raise ValueError(f"Put the document into the project first: {name} is not a file in it.")
+    root, path = Path(root).resolve(), source(root, kind, name)
     name = path.relative_to(root).as_posix()
-    if path == file(root, kind).resolve():
-        raise ValueError(f"{name} is the standard document itself. Give your own one another name first.")
     rows = sources(root, kind)
     if any(row[0] == name for row in rows):
         return
@@ -661,7 +678,7 @@ def add_source(root, kind, name):
         ends = [m.start() for m in found[1:]] + [len(text)]
         headings = [m[1] for m, end in zip(found, ends) if re.search(r"^(?!#)\s*\S", text[m.end():end], re.M)]  # not those with nothing under them
     whole = "the whole text" if path.suffix.lower() in (".md", ".markdown", ".txt") else "(add one row for each of its parts)"
-    new = [f"| {name} | {heading.replace('|', '/')} |  |" for heading in headings or [whole]]
+    new = [f"| {name} | {_cell(heading)} |  |" for heading in headings or [whole]]
     doc = inside(root, sources_file(root, kind))
     if rows:  # whatever else stands in the list stays
         lines = read(doc).rstrip("\n").split("\n")
@@ -706,8 +723,8 @@ def lost(root, kind=SPEC, least=0.7):
         if path.suffix.lower() not in (".md", ".markdown", ".txt") or not path.is_file():
             continue
         skipped = {row[1] for row in sources(root, kind) if row[0] == name and re.match(r"left out: *\S", row[2], re.I)}
-        for heading, part, words in _statements(read(path)):
-            if len(words) < 4 or (heading.replace("|", "/") or "the whole text") in skipped:
+        for heading, part, words in _statements(read(path)) if "the whole text" not in skipped else ():
+            if len(words) < 4 or _cell(heading) in skipped:
                 continue
             seen = Counter(n for word in words for n in places.get(word, ()))
             if max(seen.values(), default=0) < least * len(words):
@@ -758,7 +775,7 @@ def _from_chapter(rows):
     """The rows with links that hold in docs/specification/ instead of docs/."""
     def moved(link):
         begin, target, anchor = link[1], link[2], link[3] or ""
-        if re.match(r"[a-z][a-z+.-]*:|/", target, re.I) or not (target or anchor):
+        if FAR.match(target) or target[:1] == "/" or not (target or anchor):
             return link[0]
         target = target.removeprefix("./")
         return begin + (target.removeprefix("specification/") if target.startswith("specification/") else f"../{target or 'specification.md'}") + anchor
@@ -809,7 +826,7 @@ def _reviews(root):
 def digest(root):
     """What the user reads: the document, its chapters and the pictures in the project that they show."""
     docs = (file(root), *chapters(root))
-    shown = sorted({place for doc in docs for picture in pictures(doc) if "://" not in picture
+    shown = sorted({place for doc in docs for picture in pictures(doc) if not FAR.match(picture)
                     and (place := aim(root, doc, picture.split("#")[0])).is_file() and place.is_relative_to(Path(root).resolve())})
     data = b"".join(doc.read_bytes().replace(b"\r\n", b"\n") for doc in docs) + b"".join(place.read_bytes() for place in shown)
     return hashlib.sha256(data).hexdigest()[:12]

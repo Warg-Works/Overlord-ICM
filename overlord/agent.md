@@ -25,7 +25,7 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 
 ## Specification and style guide
 
-Two documents belong to the project itself, in the same standard form everywhere: `docs/specification.md` (what, why and how, [guide](guides/specification.md)) and `docs/style-guide.md` (what all screens share, [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md)). Both have a level: prototype, standard or technical. `work.py spec` and `work.py style` make them with `--level`, raise the level, list the parts of a document that the user brought with `--file`, and without options name what is still open. The files in `overlord/docs/` are records of the work and repeat none of it.
+Two documents belong to the project itself, in the same standard form everywhere: `docs/specification.md` (what, why and how, [guide](guides/specification.md)) and `docs/style-guide.md` (what all screens share, [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md)). Both have a level: prototype, standard or technical. `work.py spec` and `work.py style` make them with `--level`, raise the level, list the parts of a document that the user brought with `--file`, and without options name what is still open. A file with one of these names but without Overlord's line is the project's own and counts as none. The files in `overlord/docs/` are records of the work and repeat none of it.
 
 ## Guides
 

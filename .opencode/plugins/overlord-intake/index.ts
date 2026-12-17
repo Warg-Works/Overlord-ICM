@@ -58,7 +58,7 @@ const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-sco
 const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
 // `documents` names those of Overlord that the project has or will get.
 const requirementsFile = (state: { documents?: string[] }) => state.documents?.includes("docs/specification.md") ? specification : draft
-// What the Python tools read besides info.md: the records, and the standard documents with their chapters and pictures.
+// What the Python tools read besides info.md: the records, and the standard documents with their chapters and the pictures in docs/.
 const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
   .map((name) => fileURLToPath(new URL("../../../" + name, import.meta.url)))
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))

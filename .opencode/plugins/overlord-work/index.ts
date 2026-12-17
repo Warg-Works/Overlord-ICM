@@ -77,7 +77,7 @@ const releaseApproval = /^approve (?:the )?release[.!]?$/i
 // What the user says when Overlord should go on and sign modules off for them.
 const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
 const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
-// What the Python tools read besides info.md: the records, and the standard documents with their chapters and pictures.
+// What the Python tools read besides info.md: the records, and the standard documents with their chapters and the pictures in docs/.
 const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
   .map((name) => resolve(root, name))
 // A checked file can be a folder or a pattern; permissions and paths use the part before the first wildcard.
@@ -270,7 +270,7 @@ export default Plugin.define({
         if (action === "resume") await assertDoc(phaseDocs.testing)
         const writes = action === "save_design" ? ["docs/style-guide.tokens.json"]
           : action === "approve_design" ? ["overlord/docs/" + scope]
-          : action === "next_release" ? ["docs/specification.md", "docs/specification", "overlord/docs/specification-reviews.md"] : []
+          : action === "next_release" ? ["docs/specification.md", "docs/specification", "overlord/docs/specification-reviews.md", "overlord/docs/specification-sources.md"] : []
         for (const name of writes) await assert("edit", resolve(root, name))
         if (action === "save_design" || action === "approve_design") {
           for (const artifact of ["ui-ux-plan.md", "ui-ux-preview.png"]) {

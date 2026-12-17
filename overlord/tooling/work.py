@@ -463,7 +463,8 @@ def _pending(text, path, *, include_context=False):
                 result["requirements"] = found
             try:
                 if spec.tokens_stale(_root(path)):
-                    result["tokens_note"] = f"The style guide was changed. Bring {spec.TOKENS} up to it before code uses its values: work.py style."
+                    result["tokens_note"] = (
+                        f"docs/style-guide.md and {spec.TOKENS} differ. A value that somebody changed in the second goes into the first. Then run work.py style, before code uses the values.")
             except ValueError as error:
                 result["tokens_note"] = f"docs/style-guide.md cannot be read: {error}"
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
@@ -548,8 +549,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     shown = {}
     if to:
         for name in files:  # before anything is written
-            if not (root / name).resolve().is_file() or not (root / name).resolve().is_relative_to(root.resolve()):
-                raise ValueError(f"Put the document into the project first: {name} is not a file in it.")
+            spec.source(root, kind, name)
         before = spec.read(doc) if doc.is_file() else ""
         made = spec.grown(before, kind, to, _project_fields(text)["name"])
         if early and not before:  # what was drafted before the project had a specification
@@ -558,16 +558,16 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             made = spec.put_off(made, draft.deferred) if draft.deferred else made
         elif kind == spec.SPEC and not before:  # and what was accepted before
             made = _taken_over(made, _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))))
-        if kind == spec.SPEC and not before and not spec.finished(root):  # and what earlier releases finished, and the last one put off
-            now, rows, last = spec.requirements(made)[0], {}, {}
+        if kind == spec.SPEC and not before:  # and what earlier releases finished, and the last one put off
+            known, rows, last = spec.finished(root), {}, {}
+            now = {**known, **spec.requirements(made)[0]}
             for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md"), key=lambda doc: [int(n) for n in re.findall(r"\d+", doc.parent.name)]):
                 last = {i: row for i, row in _scope_rows(spec.read(old)).items() if i not in now}
                 rows.update({i: f"- **{i}**: {words}" + (f"\n  - Check: {check}" if check else "") + f"\n  - Done: {old.parent.name}" for i, (words, check, ready) in last.items() if ready})
             made = _taken_over(made, {i: row for i, row in last.items() if i not in rows})
-            if rows:
+            if rows and not known:
                 _atomic_write(*_finish(root, "\n".join(rows.values())))
-        if kind == spec.SPEC and not before and spec.finished(root):
-            made = spec.with_finished(made)
+            made = spec.with_finished(made) if known or rows else made
         if before and kind == spec.SPEC and spec.level(before) != to:
             spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)

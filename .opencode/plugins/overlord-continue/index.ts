@@ -29,7 +29,7 @@ const python = (args: string[], options: Record<string, unknown> & { input?: str
 }
 const file = (path: string) => fileURLToPath(new URL("../../../overlord/" + path, import.meta.url))
 const info = file("tooling/info.md")
-// What the Python tools read besides info.md: the records, and the standard documents with their chapters and pictures.
+// What the Python tools read besides info.md: the records, and the standard documents with their chapters and the pictures in docs/.
 const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
   .map((name) => file("../" + name))
 const finish = /^(?:please )?(?:finish the approved plan|continue until complete)[.!]?$/i

@@ -147,8 +147,12 @@ class Document(Documents):
             with self.subTest(row=row):
                 self.fill({3: REQUIREMENTS.replace("### 3.2", row + "\n\n### 3.2")}, level="prototype")
                 self.assertIn("FR-5 cannot be read", self.open())
+        (self.root / spec.FINISHED).parent.mkdir()
+        (self.root / spec.FINISHED).write_text("# Finished\n\n- **FR-9**: Open.\n  - Check: By hand.\n  - Done: v0.1\n", encoding="utf-8")
         self.fill({3: REQUIREMENTS.replace("### 3.2", "FR-1 and FR-2 belong together. FR-9 was finished in v0.1.\n\nFR-9 still holds.\n\n### 3.2")})
         self.assertEqual(self.open(), "")
+        (self.root / spec.FINISHED).unlink()
+        self.assertIn("mentions FR-9", self.open())
         for rows in ("- FR-2 and FR-1, since later", "1. **FR-2**–FR-1", "- FR-2, since few\n\nFR-1 waits, since it is late."):
             self.fill({3: REQUIREMENTS.replace("- FR-2, since the first show sells few seats", rows)})
             self.assertEqual((self.open(), [said for said in self.spec()["hints"] if said.startswith("3.3 mentions FR-1")] != []), ("", True), rows)
@@ -208,6 +212,7 @@ class Document(Documents):
 
     def test_headings_that_are_alike(self):
         self.assertEqual(spec._anchors("# A\n## Errors\n## Errors\n## Errors\n"), {"a", "errors", "errors-1", "errors-2"})
+        self.assertEqual(spec._anchors("Title\n=====\n\n<h2 align=\"center\" id='two'>Two</h2>\n"), {"title", "two"})
 
     def test_a_heading_with_only_code_is_a_part(self):
         (self.root / "own.md").write_text("# Own\n\n## Format\n\n```\na;b;c\n```\n", encoding="utf-8")
@@ -257,6 +262,8 @@ class Document(Documents):
     def test_texts_of_other_programs(self):
         (self.root / "old.txt").write_bytes("Die Bühne hat große Plätze für viele Gäste.".encode("cp1252"))
         (self.root / "bom.md").write_bytes(b"\xef\xbb\xbf# Seats\n\nMany.\n")
+        (self.root / "code.md").write_text("## `a.toml` format\n\nRow 37 costs twelve euros every evening.\n\n## `b.toml`\n\nRow 38 costs thirteen euros every evening.\n", encoding="utf-8")
+        (self.root / "titles.txt").write_text("Goals\n=====\n\nRow 39 costs fourteen euros every evening.\n", encoding="utf-8")
         (self.root / "lines.md").write_text("---\ntitle: no heading\n---\n\nGoals\n=====\n\nFew.\n\nMoney\n-----\n\nRow 37 costs twelve euros every evening.\n\n- no heading\n---\n", encoding="utf-8")
         self.spec(level="prototype", files=["old.txt"])
         listed = self.root / "overlord/docs/specification-sources.md"
@@ -272,6 +279,12 @@ class Document(Documents):
         self.spec(files=["lines.md"])
         self.assertEqual([row[1] for row in spec.sources(self.root) if row[0] == "lines.md"], ["Goals", "Money"])
         self.assertEqual(list(spec.lost(self.root)), ["Money"])
+        self.spec(files=["code.md", "titles.txt"])
+        listed.write_text(re.sub(r"(code\.md.*|titles\.txt.*)\|  \|", r"\1| left out: no need |", listed.read_text(encoding="utf-8")), encoding="utf-8")
+        self.assertEqual(list(spec.lost(self.root)), ["Money"])
+        self.doc.parent.joinpath("specification").mkdir(exist_ok=True)
+        (self.root / "docs/specification/mine.md").write_text("# Mine\n\nWords.\n", encoding="utf-8")
+        self.assertIn("let you move it", self.spec(files=["docs/specification/mine.md"])["error"])  # or it would count as a chapter
 
     def test_line_ends_stay(self):
         self.fill(level="prototype")
@@ -284,6 +297,11 @@ class Document(Documents):
         good = self.doc.read_text(encoding="utf-8")
         self.doc.write_text(good.replace("Not in this release", "Later"), encoding="utf-8")
         self.assertIn("needs the heading “### Not in this release”, in exactly these words", self.open())
+        for row in ('<a id="fr-5"></a>**FR-5**: Pay', "**FR\u20115**: Pay", "**FR 5**: Pay", "(FR-5) Pay", "**Pay (FR-5)**: By card"):
+            self.doc.write_text(good.replace("- **FR-1**", f"- {row}\n  - Check: Paid.\n- **FR-1**"), encoding="utf-8")
+            self.assertIn("mentions FR-5, but no row defines it", self.open())
+        self.doc.write_text(good.replace("- **FR-1**", "Such as FR-1, FR-2 and NFR-1.\n\n- **FR-1**").replace("  - Check:", "  - FR-1.1: by card\n  - Check:", 1), encoding="utf-8")
+        self.assertEqual(self.open(), "")  # steps of a requirement, and IDs that are there
         for wrong in ("FR-1.1", "FR-1.2.3"):
             self.doc.write_text(good.replace("**FR-1**", f"**{wrong}**"), encoding="utf-8")
             self.assertIn(f"Write the IDs {wrong} like FR-1", self.open())
@@ -867,6 +885,7 @@ class Late(Documents):
         finished = (self.root / spec.FINISHED).read_bytes()
         self.spec(level="prototype")
         self.assertEqual((self.root / spec.FINISHED).read_bytes(), finished)  # taken over once
+        self.assertIn("FR-7", spec.requirements(self.doc.read_text(encoding="utf-8"))[1])  # and it still waits
 
     def test_a_release_may_have_nothing_in_scope(self):
         self.fill({3: re.sub(r"- \*\*N?FR-1\*\*.*?(?=\n- \*\*|\n\n)", "", REQUIREMENTS, flags=re.S)}, level="prototype")  # FR-2 alone, and put off
@@ -951,6 +970,7 @@ class Tokens(unittest.TestCase):
         said = " ".join(spec._colors(text))
         self.assertIn("muted on canvas (Dark) has a contrast of 5.32, and needs 6", said)
         self.assertNotIn("needs 4.5", said)
+        self.assertIn("needs 5.5", " ".join(spec._colors(text.replace("| canvas | 6 |", "| canvas | 5,5 |"))))
         self.assertIn("shade (Dark) lets through", said)
         for cell in ("#000000 at 60 %", "rgba(0, 0, 0, 0.5)", "black"):
             self.assertIn("write the color as", " ".join(spec.tokens(text.replace("#00000080", cell))[1]))
@@ -1167,6 +1187,7 @@ class Plugins(Documents):
         set_cursor(self.info, "5.3", "", "", status="Complete")
         roadmap = self.root / "overlord/docs/roadmap.md"
         roadmap.write_text(roadmap.read_text(encoding="utf-8").replace("Version: 0.0.0.0", "Version: 0.1.0.0"), encoding="utf-8")
+        spec.add_source(self.root, spec.SPEC, "overlord/docs/design-record.md")
         answer = self.call("overlord-work", "overlord_work", action="next_release")[0]
         self.assertEqual((answer.get("error"), answer["step"]), (None, "1.3"))
 
