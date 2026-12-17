@@ -321,6 +321,24 @@ class Shipped(unittest.TestCase):
             with mock.patch.object(update, "git", return_value=None), self.assertRaisesRegex(ValueError, "git"):
                 update.ship(root)
 
+    def test_merged_branches_edits_and_deleted_files(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root, agent = Path(folder), Path(folder) / "overlord/agent.md"
+            agent.parent.mkdir()
+            (root / "overlord/gone.md").write_text("gone\n", encoding="utf-8")
+            self.git(root, "init", "-q", "-b", "main")
+            for version, branch in (("1", "main"), ("2", "side"), ("3", "side"), ("4", "main")):
+                if branch == "side" and version == "2":
+                    self.git(root, "switch", "-q", "-c", "side")
+                if version == "4":
+                    self.git(root, "switch", "-q", "main")
+                    self.git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "side", "-m", "merge")
+                agent.write_bytes(b"v%s\n" % version.encode())
+                if version != "4":  # the last one is not committed yet
+                    self.save(root)
+            (root / "overlord/gone.md").unlink()  # deleted, and still in git
+            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} <= update.shipped(root))
+
 
 if __name__ == "__main__":
     unittest.main()

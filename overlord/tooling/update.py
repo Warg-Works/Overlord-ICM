@@ -163,7 +163,7 @@ def shipped(root):
         raise ValueError(f"git cannot read the history of {root}.")
     parts = iter(log.replace("\n", "").split("\0"))  # “:<mode> <mode> <id before> <id after> <letter>”, then the name
     pairs = {(change.split()[3], name) for change, name in zip(parts, parts)}
-    pairs |= {(_blob(_text((root / name).read_bytes())), name) for name in names.split("\0") if name}
+    pairs |= {(_blob(_text((root / name).read_bytes())), name) for name in names.split("\0") if (root / name).is_file()}
     return {f"{blob} {name}" for blob, name in pairs if name != SHIPPED and blob.strip("0")}
 
 
