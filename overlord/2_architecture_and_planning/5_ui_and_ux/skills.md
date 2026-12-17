@@ -9,7 +9,7 @@ What all screens of the project share: identity, colors, type, parts and navigat
 
 ## Process
 
-When the accepted scope has no visual screens or changes, set `Interface: nonvisual` in the design record and go on. The line describes this release, not the stack: a release without screens is nonvisual even when the stack names a UI library. For a native interface, also read [native](./native/skills.md).
+The style guide is made in the release that builds the first screens, not before. When this release has no visual screens or changes, set `Interface: nonvisual` in the design record and go on, also when the stack names a UI library. When screens come later, write below that line which milestone needs the style guide. For a native interface, also read [native](./native/skills.md).
 
 **1. Ask once**, unless the project shows it: “Do you have a logo, colors or a style guide?” and “Light, dark or both?”. When they bring a style guide, also ask: “Is it binding, or an example?”. Without any of it, propose two directions that fit the users and the purpose, each with a picture, and let the user choose.
 

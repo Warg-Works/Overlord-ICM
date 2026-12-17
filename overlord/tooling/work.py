@@ -73,7 +73,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-SPEC_STYLE = " With screens, finish the style guide and its picture (2.5)."
+SPEC_STYLE = " When this release builds screens, finish the style guide and its picture (2.5)."
 SPEC_READ = f"Write the open sections of part 2 in docs/specification.md (work.py spec names them).{SPEC_STYLE} Then call overlord_work save_design."
 SECTION_3 = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
 PROPOSE_STACK = (
