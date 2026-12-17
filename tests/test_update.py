@@ -317,6 +317,9 @@ class Shipped(unittest.TestCase):
             listed.write_text(listed.read_text(encoding="utf-8") + gone, encoding="utf-8")  # as if from a deeper clone
             update.ship(root)
             self.assertIn(gone, listed.read_text(encoding="utf-8"))
+            listed.write_text(listed.read_text(encoding="utf-8") + "<<<<<<< HEAD\n=======\n>>>>>>> side\n", encoding="utf-8")  # a merge conflict
+            update.ship(root)
+            self.assertNotIn("=======", listed.read_text(encoding="utf-8"))
             self.assertIn(" overlord/agent.md\n", listed.read_text(encoding="utf-8"))
             with mock.patch.object(update, "git", return_value=None), self.assertRaisesRegex(ValueError, "git"):
                 update.ship(root)

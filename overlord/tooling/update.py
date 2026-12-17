@@ -168,9 +168,9 @@ def shipped(root):
 
 
 def ship(root):
-    """Write the list. It keeps the lines that it had, since a shallow clone knows less history."""
+    """Write the list. It keeps the pairs that it had, since a shallow clone knows less history, and nothing else."""
     listed = root / SHIPPED
-    lines = shipped(root) | set(listed.read_text(encoding="utf-8").splitlines() if listed.is_file() else ())
+    lines = shipped(root) | set(re.findall(r"^[0-9a-f]{40} \S.*$", listed.read_text(encoding="utf-8") if listed.is_file() else "", re.M))
     listed.write_text("".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[::-1])), encoding="utf-8", newline="\n")
 
 
