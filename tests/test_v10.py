@@ -316,7 +316,7 @@ class Intake(Documents):
         self.doc.write_text(good, encoding="utf-8")
         self.assertEqual(self.approve()["step"], "2.1")
         scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
-        self.assertRegex(scope, r"as the user accepted it on \d{4}-\d\d-\d\d \d\d:\d\d\.[^#]*<!-- overlord:accepted FR-1=\w+ NFR-1=\w+ -->")
+        self.assertRegex(scope, r"as it was accepted on \d{4}-\d\d-\d\d \d\d:\d\d\.[^#]*<!-- overlord:accepted FR-1=\w+ NFR-1=\w+ -->")
         for copy in ("scope-and-acceptance.md", "functional-requirements.md", "nonfunctional-requirements.md"):  # the requirements stand in one place
             self.assertNotIn("FR-1:", (self.root / "overlord/docs" / copy).read_text(encoding="utf-8"))
         work.work("propose_stack", path=self.info, stack_needs=["web_ui"])
@@ -868,14 +868,15 @@ class Plugins(Documents):
     """The OpenCode plugins, run in Node.js with a stand-in for OpenCode that notes which files they ask for."""
     RUN = """
         const [, , name, tool, text, input] = process.argv
-        const plugin = (await import(`./.opencode/plugins/${name}/index.ts`)).default, asked = [], tools = {}
+        const plugin = (await import(`./.opencode/plugins/${name}/index.ts`)).default, asked = [], tools = {}, hooks = {}
         await plugin.setup({
           permission: { assert: async ({ action, resources }) => { asked.push(...resources.map((file) => `${action} ${file.replaceAll("\\\\", "/")}`)) } },
-          session: { hook: async () => {}, context: async () => [{ type: "user", text }] },
+          session: { hook: async (name, run) => { hooks[name] = run }, context: async () => [{ type: "user", text }] },
           tool: { transform: async (change) => change({ add: (made) => { tools[made.name] = made } }) },
         })
-        const { content } = await tools[tool].execute(JSON.parse(input), { sessionID: "s", agent: "overlord", messageID: "m", id: "i" })
-        console.log(JSON.stringify([JSON.parse(content), asked]))"""
+        const request = { sessionID: "s", agent: "overlord", messages: [{ role: "user", content: text }], system: [], tools: { ...tools, shell: {} } }
+        const { content } = tool ? await tools[tool].execute(JSON.parse(input), { ...request, messageID: "m", id: "i" }) : await hooks.context(request) ?? {}
+        console.log(JSON.stringify([content ? JSON.parse(content) : { tools: Object.keys(request.tools), told: request.system.map((part) => part.text).join() }, asked]))"""
 
     def setUp(self):
         super().setUp()
@@ -888,42 +889,83 @@ class Plugins(Documents):
         (self.root / "run.mjs").write_text(self.RUN, encoding="utf-8")
 
     def call(self, plugin, tool, text="", **data):
-        """What the tool answers, and the project's files that it asked for."""
+        """What the tool answers, or without a tool what the model is told before it answers, and the project's files that were asked for."""
         done = subprocess.run([NODE, "run.mjs", plugin, tool, text, json.dumps(data)], cwd=self.root, capture_output=True, encoding="utf-8",
                               env={**os.environ, "OVERLORD_BROWSER": "no-browser"})
         self.assertEqual(done.returncode, 0, done.stderr)
         answer, asked = json.loads(done.stdout)
-        return answer, {one.replace(self.root.as_posix() + "/", "") for one in asked}
+        return answer, {one.replace(self.root.as_posix() + "/", "") for one in asked if not one.startswith("shell")}
+
+    def edits(self, asked):
+        return {one[5:] for one in asked if one.startswith("edit ")}
 
     def test_the_requirements_go_into_the_document_that_the_project_uses(self):
-        brief = {"action": "advance", "step": "1.1", "answer": "new", "purpose": "Seats for a theatre", "requirements": ["Visitors can book a seat"], "constraints": []}
-        for older, own, other in ((False, "docs/specification.md", intake.DRAFT_FILE), (True, intake.DRAFT_FILE, "docs/specification.md")):
+        info, scope, lists = "overlord/tooling/info.md", "overlord/docs/scope-and-acceptance.md", {f"overlord/docs/{kind}-requirements.md" for kind in ("functional", "nonfunctional")}
+        before = self.info.read_bytes()
+        for older, own, made in ((False, "docs/specification.md", {"overlord/docs/brief.md", "overlord/docs/specification-sources.md"}), (True, intake.DRAFT_FILE, set())):
             with self.subTest(older=older):
                 if older:
                     self.doc.write_text("# What we want\n", encoding="utf-8")  # a file of the project with the same name
                     self.info.write_bytes(before.replace(spec.REQUIRED.encode(), b""))
-                before = self.info.read_bytes()
-                answer, asked = self.call("overlord-intake", "overlord_intake", "Book a seat", **brief)
-                self.assertNotIn("error", answer)
-                self.assertIn(f"edit {own}", asked)
-                self.assertNotIn(f"edit {other}", asked)
+                asked = self.call("overlord-intake", "overlord_intake", "Book a seat", action="advance", step="1.1", answer="new", purpose="Seats for a theatre",
+                                  requirements=["Visitors can book a seat"], constraints=[])[1]
+                self.assertEqual(self.edits(asked), {info, own, *made})
                 if not older:
                     self.fill(level="prototype")
                     listed = self.root / "overlord/docs/specification-sources.md"
                     listed.write_text(re.sub(r"\|[^|\n]*\|$", "| 3 |", listed.read_text(encoding="utf-8"), flags=re.M), encoding="utf-8")
                     self.spec()
+                told, asked = self.call("overlord-intake", "", "Please change FR-1")
+                self.assertEqual(asked, {f"read {info}", f"read {own}"})
+                self.assertEqual(("shell" in told["tools"], "Edit docs/specification.md itself" in told["told"]), (not older, not older))
+                told, asked = self.call("overlord-intake", "", "approve requirements")
+                self.assertIn("The user approved this draft", told["told"])
+                self.assertIn("Visitors can book a seat" if older else "A visitor can book a seat", told["told"])
+                answer = self.call("overlord-intake", "overlord_intake", "Fine", action="advance", step="1.5", answer="Can it wait?")[0]
+                self.assertIn("isitor", answer["saved_draft"])
+                if not older:
+                    kept = self.doc.read_bytes()
+                    for gone in (self.doc.unlink, lambda: self.doc.write_bytes(kept.replace(spec.MADE.encode(), b""))):
+                        gone()
+                        self.call("overlord-intake", "", "approve requirements")  # goes on
+                        for text, options in (("approve requirements", {"answer": "approve"}), ("Add codes", {"answer": "revise", "requirements": ["Codes"]})):
+                            answer, asked = self.call("overlord-intake", "overlord_intake", text, action="advance", step="1.5", **options)
+                            self.assertIn("Bring docs/specification.md back", answer["error"])
+                            self.assertNotIn(intake.DRAFT_FILE, self.edits(asked))
+                    self.doc.write_bytes(kept)
                 answer, asked = self.call("overlord-intake", "overlord_intake", "approve requirements", action="advance", step="1.5", answer="approve")
                 self.assertEqual((answer.get("error"), answer["step"]), (None, "2.1"))
                 self.assertIn("- FR-1: ", answer["accepted_scope"])
                 self.assertIn("# 2.1", answer["step_instructions"])
+                self.assertEqual(self.edits(asked), {info, scope, *(lists if older else ())})
                 self.assertIn(f"read {own}", asked)
+                answer, asked = self.call("overlord-work", "overlord_work", action="resume")
+                self.assertIn("- FR-1: ", answer["accepted_scope"])
+                self.assertIn("read docs/specification.md", asked)  # also the project's own: Python looks whether it is Overlord's
+
+    def test_an_established_project_has_no_specification_yet(self):
+        asked = self.call("overlord-intake", "overlord_intake", "It exists", action="advance", step="1.1", answer="established")[1]
+        self.assertEqual(self.edits(asked), {"overlord/tooling/info.md"})
+        self.assertEqual(intake.resume(self.info)["documents"], [])
+
+    def test_what_is_wrong_is_said(self):
+        self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Status:", "- State:"), encoding="utf-8")
+        (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
+        answer = self.call("overlord-intake", "overlord_intake", "New", action="advance", step="1.1", answer="new")[0]
+        self.assertIn("Expected one Status field", answer["error"])
+        self.assertIn("while Step 2 design is active", str(self.call("overlord-work", "overlord_ui_preview", path="look.html")[0]))
 
     def test_a_picture_goes_where_the_style_guide_is(self):
-        set_cursor(self.info, "2.5", "overlord/2_architecture_and_planning/5_ui_and_ux/skills.md", "Draw it.")
         (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
         guide = self.root / "docs/style-guide.md"
         guide.parent.mkdir(exist_ok=True)
         guide.write_text("# Our colors\n", encoding="utf-8")  # the project's own
+        for step, status in (("2.7", "Active"), ("2.5", "Blocked")):
+            set_cursor(self.info, step, "overlord/2_architecture_and_planning/5_ui_and_ux/skills.md", "Draw it.", status=status)
+            answer, asked = self.call("overlord-work", "overlord_ui_preview", path="look.html")
+            self.assertIn("while Step 2 design is active", str(answer))
+            self.assertEqual(asked, {"read overlord/tooling/info.md", "read look.html"})
+        set_cursor(self.info, "2.5", "overlord/2_architecture_and_planning/5_ui_and_ux/skills.md", "Draw it.")
         for narrow, old, new in ((False, "ui-ux-preview.png", "style-guide.png"), (True, "ui-ux-preview-narrow.png", "style-guide-narrow.png")):
             self.assertIn(f"edit overlord/docs/{old}", self.call("overlord-work", "overlord_ui_preview", path="look.html", narrow=narrow)[1])
             guide.rename(self.root / "own.md")

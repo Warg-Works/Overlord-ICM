@@ -31,6 +31,7 @@ DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
 )
 SPEC_FILE = "docs/specification.md"
+GONE = f"Bring {SPEC_FILE} back (git), with its first lines. It holds the requirements."
 ASK_LEVEL = (
     "Ask the user how thorough the specification should be (prototype, standard or technical) and whether they have a document already. "
     "Then run work.py spec --level LEVEL [--file THEIR_DOCUMENT], as step 1.2 says."
@@ -168,9 +169,14 @@ def _root(info_path):
     return Path(info_path).resolve().parent.parent.parent
 
 
-def _shown(result, info_path):
+def _has_spec(text, info_path):
+    """Whether the requirements belong into the specification: it is there, or a new project gets it with its first answer."""
+    return spec.exists(_root(info_path)) or (spec.REQUIRED in text.splitlines() and not re.search(r"^- Session type: Established", text, re.M))
+
+
+def _shown(result, info_path, text):
     """Names the specification instead of the draft file in projects that have one."""
-    if "draft_file" in result and spec.exists(_root(info_path)):
+    if "draft_file" in result and _has_spec(text, info_path):
         result.update(draft_file=SPEC_FILE, **{key: result[key].replace(DRAFT_FILE, SPEC_FILE).replace(
             "Edit it or tell me what to change,", "Edit it and tell me, or tell me what to change,") for key in ("next_action", "handoff_prompt")})
     return result
@@ -218,7 +224,7 @@ def _read_cursor(text, info_path):
         and step_file == STEPS[step][0]
         and action == HANDOFFS[step]
     ):
-        return _shown(_intake_result(step, action), info_path)
+        return _shown(_intake_result(step, action), info_path, text)
 
     question = None
     if step in STEPS:
@@ -487,7 +493,7 @@ def _unaccepted(info_path):
     root = _root(info_path)
     accepted = _accepted(root / "overlord/docs/scope-and-acceptance.md")
     if not spec.exists(root):
-        return f"Bring {SPEC_FILE} back (git), with its first lines. It holds the requirements that the user accepted." if accepted is not None else ""
+        return GONE if accepted is not None else ""
     try:
         now = spec.accepted(spec.read(spec.file(root)))
     except ValueError as error:
@@ -505,15 +511,15 @@ def _unaccepted(info_path):
 def _accept(info_path):
     """What the user accepted, as a digest of each requirement: their words stay in the specification alone."""
     marks = " ".join(f"{i}={digest}" for i, digest in spec.accepted(spec.read(spec.file(_root(info_path)))).items())
-    return _scope_section(info_path, [f"The requirements are section 3 of `{SPEC_FILE}`, as the user accepted it on {time.strftime('%Y-%m-%d %H:%M')}. Those of a finished release are in `{spec.FINISHED}`.",
+    return _scope_section(info_path, [f"The requirements are section 3 of `{SPEC_FILE}`, as it was accepted on {time.strftime('%Y-%m-%d %H:%M')}. Those of a finished release are in `{spec.FINISHED}`.",
                                       f"<!-- overlord:accepted {marks} -->"])
 
 
 def resume(info_path=INFO_PATH):
     """Read the current intake question or the saved workflow handoff."""
     path = Path(info_path).resolve()
-    text, root = path.read_bytes().decode("utf-8"), _root(path)
-    documents = [f"docs/{kind}.md" for kind in (spec.SPEC, spec.STYLE) if spec.exists(root, kind) or (kind == spec.SPEC and spec.REQUIRED in text.splitlines())]
+    text = path.read_bytes().decode("utf-8")
+    documents = [name for name, there in ((SPEC_FILE, _has_spec(text, path)), (f"docs/{spec.STYLE}.md", spec.exists(_root(path), spec.STYLE))) if there]
     return assignments.attach({**_read_cursor(text, path), "documents": documents}, path)
 
 
@@ -539,6 +545,8 @@ def advance(
         needs_spec = spec.REQUIRED in text.splitlines()
         if needs_spec and step in ("1.1", BRIEF_STEP, FIRST_REQUIREMENTS_STEP) and (stranger := spec.stranger(root)) and _answer_label(answer, STATUS_ANSWERS) != "Established":
             return {**pending, "error": stranger}
+        if reviewing_draft and pending["draft_file"] == SPEC_FILE and not with_spec:
+            return {**pending, "error": GONE}
         if step == FIRST_REQUIREMENTS_STEP and pending["status"] == "Active" and (with_spec or needs_spec):
             collecting_requirements = True
         start, end = _section(text, "## Resume Cursor")
@@ -698,7 +706,7 @@ def advance(
             if update:
                 _atomic_write(update[0], spec.like(*update))
         _atomic_write(path, text)
-        return _shown(result, path)
+        return _shown(result, path, text)
 
 
 def main():

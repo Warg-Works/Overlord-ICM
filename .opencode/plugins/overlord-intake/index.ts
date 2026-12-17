@@ -56,7 +56,7 @@ const nonfunctional = fileURLToPath(new URL("../../../overlord/docs/nonfunctiona
 const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-scope.md", import.meta.url))
 const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
 // `documents` names those of Overlord that the project has or will get.
-const requirementsFile = (state: { documents: string[] }) => state.documents.includes("docs/specification.md") ? specification : draft
+const requirementsFile = (state: { documents?: string[] }) => state.documents?.includes("docs/specification.md") ? specification : draft
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
 const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
 const stackDefaults = fileURLToPath(new URL("../../../overlord/tooling/stack-defaults.json", import.meta.url))
@@ -91,11 +91,11 @@ export default Plugin.define({
   async setup(ctx) {
     const cursor = async (sessionID: string, agent: string) => {
       await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info] })
-      const { stdout } = await python([script, "resume"], { timeout: 5000 })
+      const { stdout } = await python([script, "resume"], { timeout: 5000 }).catch((error) => error)  // it says what is wrong
       return JSON.parse(stdout)
     }
     const design = async (sessionID: string, agent: string) => {
-      await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info, scope, designFile, stackDefaults] })
+      await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info, scope, designFile, stackDefaults, ...await realpath(specification).then((path) => [path], () => [])] })
       const { stdout } = await python([work, "resume"], { timeout: 5000 })
       return JSON.parse(stdout)
     }
@@ -248,7 +248,7 @@ ${skill}` })
             } else if (state.draft_file && (changeIntent.test(user.text) || scopeIntent.test(user.text) || reviewApproval.test(user.text.trim()))) {
               const current = requirementsFile(state)
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [current] })
-              const savedDraft = await readFile(current, "utf8")
+              const savedDraft = await readFile(current, "utf8").catch(() => "")
               const approved = reviewApproval.test(user.text.trim())
               if (!approved && current === specification) {
                 // The specification is edited as a file, so the tools for files and the shell stay.
@@ -381,8 +381,7 @@ ${skill}` })
             await assert("read", path)
             return readFile(path, { encoding: "utf8", signal: context.signal })
           }
-          await assert("read", info)
-          if (action === "advance") await assert("edit", info)
+          await assert(action === "advance" ? "edit" : "read", info)
 
           const args = [script, action]
           if (action === "advance") {
@@ -406,12 +405,10 @@ ${skill}` })
             if (begins) for (const made of ["overlord/docs/brief.md", "overlord/docs/specification-sources.md"]) {
               await assert("edit", fileURLToPath(new URL(`../../../${made}`, import.meta.url)))
             }
-            if (confirming || qualityAnswer || scopeAnswer) {
-              await assert("read", functional)
-              await assert("read", nonfunctional)
+            if (confirming || qualityAnswer || scopeAnswer) for (const list of [functional, nonfunctional]) {
+              await assert("read", list)
+              if (confirming && current === draft) await assert("edit", list)
             }
-            if (confirming || (qualityAnswer && requirements.length > 0)) await assert("edit", functional)
-            if (confirming || (qualityAnswer && constraints.length > 0)) await assert("edit", nonfunctional)
             if (scopeAnswer && (confirming || scope_all || in_scope.length > 0 || answer)) {
               await assert("read", scope)
               await assert("edit", scope)
@@ -447,11 +444,9 @@ ${skill}` })
             result.user_reply = reviewReply(result.draft_file)
             output = JSON.stringify(result)
           }
-          if (!result.draft_file && (result.handoff_prompt || (result.step === "1.3" && result.status === "Active") || (result.step === "2.1" && result.status === "Active"))) {
+          if (result.status === "Active" && ["1.3", "2.1"].includes(result.step)) {
             result.step_instructions = await readContext(fileURLToPath(new URL(`../../../${result.step_file}`, import.meta.url)))
-            if (result.step === "1.5") {
-              result.saved_requirements = [await readContext(functional), await readContext(nonfunctional)]
-            } else if (result.step === "2.1") {
+            if (result.step === "2.1") {
               result.accepted_scope = (await design(context.sessionID, context.agent)).accepted_scope
               result.architecture_guidance = await readContext(architecture)
               delete result.next_action

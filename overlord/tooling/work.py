@@ -20,7 +20,7 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _section, running_note,
 )
@@ -1636,7 +1636,7 @@ def _next_release(text, path):
     if accepted is None:  # none was made, or a run that was cut short has moved it already
         accepted = _accepted(archive / "scope-and-acceptance.md")
     if spec.exists(root) != (accepted is not None):
-        raise ValueError(_unaccepted(path) or f"Bring {spec.SPEC}.md back to docs/ (git).")
+        raise ValueError(_unaccepted(path) or GONE)
     if accepted is not None:
         now, moved = spec.accepted(spec.read(spec.file(root))), spec.finished(root)
         if changed := [i for i in accepted if now.get(i) != accepted[i] and (i in now or i not in moved)]:
