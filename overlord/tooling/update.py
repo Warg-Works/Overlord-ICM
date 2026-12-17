@@ -31,6 +31,7 @@ TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skil
 # A copy of Overlord without its git history names all earlier files here, one blob ID per line.
 ORIGINALS = "originals.txt"
 ATTRIBUTES = ".gitattributes"
+OUT = ("overlord", ".claude/agents/overlord.md", ".agents/skills/overlord", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
 OUTSIDE = b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release."
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 
@@ -67,6 +68,11 @@ def _originals(source, contents):
         return set()
     if (source / ORIGINALS).is_file():
         return {ids[line] for line in (source / ORIGINALS).read_text(encoding="utf-8").split() if line in ids}
+    top = git(source, "rev-parse", "--show-toplevel")
+    if not top or Path(top.strip()).resolve() != Path(source).resolve():
+        # A copy without a history. The git around it, if any, is that of somebody's project and knows their files.
+        own = {_text((Path(source) / name).read_bytes()) for name in _listed(Path(source), "overlord", *ENTRIES)}
+        return own & set(ids.values())
     done = subprocess.run(["git", "cat-file", "--batch-check"], cwd=source, input="\n".join(ids).encode(), capture_output=True)
     return {ids[line.split()[0]] for line in done.stdout.decode().splitlines() if " blob " in line}
 
@@ -128,26 +134,60 @@ def install(source, folder, *, tools=(), dry=False):
         for name in names:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes((source / name).read_bytes())
-        _keep_out_of_releases(folder.resolve())
+        if write := _keep_out_of_releases(folder.resolve()):
+            write()
     return {"version": _name(version(source)), "added": names, "status": "Preview" if dry else "Installed",
             "next_action": "Start an agent in this folder and describe the project."}
 
 
 def _keep_out_of_releases(project, away=False):
-    """Write into .gitattributes that releases come without Overlord, or take these lines away. Everything else in the file stays."""
+    """What .gitattributes has to say so that releases come without Overlord, or without these lines, as a function that writes it.
+    None when it says so already. Everything else in the file stays."""
     file = project / ATTRIBUTES
     before = file.read_bytes() if file.is_file() else b""
     end = b"\r\n" if b"\r\n" in before else b"\n"
-    every = [b"/" + e.rstrip("/").encode() + b" export-ignore" for e in ("overlord", *ENTRIES)]
-    here = [line for line in every if (project / line.split()[0][1:].decode()).exists()]
+    every = [b"/" + e.encode() + b" export-ignore" for e in OUT]
+    here = [line for line, place in zip(every, OUT) if any(project.glob(place))]
     kept = [line for line in before.splitlines() if line.strip() not in (OUTSIDE, *every)]
     while kept and not kept[-1].strip():
         kept.pop()
     lines = kept if away else [*kept, *([b""] if kept else []), OUTSIDE, *here]
     after = b"".join(line + end for line in lines)
-    if after != before:
-        spec.inside(project, file)
-        file.write_bytes(after) if after else file.unlink()
+    if after == before:
+        return None
+    spec.inside(project, file)
+    return lambda: file.write_bytes(after) if after else file.unlink()
+
+
+def _blob(file, windows=False):
+    """The name that git gives to this content, with the line ends of Linux or as it is."""
+    data = file.read_bytes() if windows else _text(file.read_bytes())
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _saved(project, *places):
+    """{file: its content's name} of what the last commit holds. What is only staged or marked as unchanged does not count."""
+    listed = git(project, "ls-tree", "-r", "-z", "HEAD", "--", *places) or ""
+    return {name: entry.split()[2] for line in listed.split("\0") if line for entry, name in [line.split("\t", 1)]}
+
+
+def _delete(project, names):
+    """Delete files and the folders that this empties. Returns the files that another program holds. Links are never followed."""
+    stuck, folders = [], set()
+    for name in names:
+        try:
+            (project / name).unlink()
+        except OSError:
+            stuck.append(name)
+        folders.update(parent for parent in (project / name).parents if project in parent.parents)
+    for folder in sorted(folders, key=lambda f: -len(f.parts)):
+        for place in (folder / "__pycache__", folder):
+            if place.is_dir() and place.resolve() == place:
+                for cached in place.glob("*.pyc") if place.name == "__pycache__" else ():
+                    cached.unlink()
+                if not any(place.iterdir()):
+                    place.rmdir()
+    return stuck
 
 
 def uninstall(source, project, *, records=False, force=False, dry=False):
@@ -162,40 +202,33 @@ def uninstall(source, project, *, records=False, force=False, dry=False):
     known = _originals(source, set(contents.values()))
     ours = {name for name, data in contents.items() if data in known or name in BROWSER or (source / name).is_file() and _text((source / name).read_bytes()) == data}
     of_project = {name for name in contents if PROJECT.fullmatch(name)} - ours
-    changed = sorted(set(contents) - ours - of_project)
+    rest = set(contents) - ours - of_project
+    changed = sorted(name for name in rest if (source / name).is_file())  # a workflow file that somebody changed
+    own = sorted(rest - set(changed))  # never Overlord's: only named
     gone = sorted(ours | (of_project if records else set()) | (set(changed) if force else set()))
     for name in gone:
         spec.inside(project, project / name)
-    left = sorted(set(contents) - set(gone))
     result = {"version": _name(version(project)) if (project / "overlord/agent.md").is_file() else "", "remove": gone,
-              **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {})}
-    places = ("overlord", *(e.rstrip("/") for e in ENTRIES))
-    asked = lambda *args: set(filter(None, (git(project, *args, "-z", "--", *places) or "").split("\0")))  # noqa: E731
-    tracked = asked("ls-files")
-    unsaved = asked("diff", "--name-only", "--relative", "HEAD") & set(gone)
-    lost = sorted(name for name in gone if name not in tracked and name not in BROWSER and name not in ours or name in unsaved)
-    if not tracked and gone:
-        result["no_way_back"] = "These files are not in git, so they cannot be brought back."
-    elif lost:
-        result["no_way_back"] = f"Not saved in git: {', '.join(lost[:20])}."
+              **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {}),
+              **({"own_files": own} if own else {})}
+    saved = _saved(project, "overlord", *ENTRIES)
+    lost = [name for name in gone if name not in ours and not {_blob(project / name), _blob(project / name, True)} & {saved.get(name)}]
+    if lost:
+        result["no_way_back"] = f"Git has no copy of {', '.join(lost[:20])}{' and others' if len(lost) > 20 else ''}, so nobody could bring this back."
     if dry:
         return {**result, "status": "Preview"}
-    if "no_way_back" in result and not force:
-        return {**result, "status": "Blocked", "error": "Nothing was removed. " + result["no_way_back"] + " Commit them first, or pass --force when the user agrees."}
-    for name in gone:
-        (project / name).unlink()
-    if not (project / "overlord").exists() or not _listed(project, "overlord"):
-        _keep_out_of_releases(project, away=True)
-    for place in (*places, ".opencode", ".claude/agents", ".claude", ".agents/skills", ".agents"):
-        for folder in sorted((project / place).rglob("*"), key=lambda f: -len(f.parts)) if (project / place).is_dir() else []:
-            if folder.name == "__pycache__" and place == "overlord":
-                for file in folder.iterdir():
-                    file.unlink()
-            if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
-                folder.rmdir()
-        if (project / place).is_dir() and not any((project / place).iterdir()):
-            (project / place).rmdir()
-    mentions = git(project, "grep", "-l", "-i", "-I", "overlord", "--", ".", ":!overlord") if tracked else ""
+    if lost and not force:
+        return {**result, "status": "Blocked", "error": "Nothing was removed. " + result["no_way_back"] + " Commit it first, or pass --force when the user agrees."}
+    last = ["overlord/tooling/info.md", "overlord/agent.md"]  # as long as these are there, it can be tried again
+    stuck = _delete(project, [name for name in gone if name not in last])
+    if not stuck:
+        stuck = _delete(project, [name for name in last if name in gone])
+    if stuck:
+        return {**result, "status": "Incomplete", "stuck": stuck, "error": "Another program has these files open. Close it, then run the same command again."}
+    if not _listed(project, "overlord") and (write := _keep_out_of_releases(project, away=True)):
+        write()
+    left = sorted(set(contents) - set(gone))
+    mentions = git(project, "grep", "-l", "-i", "-I", "overlord", "--", ".", ":!overlord")
     return {**result, "status": "Removed", "left": left, **({"still_mentioned_in": mentions.split("\n")[:20]} if (mentions := (mentions or "").strip()) else {}),
             "commit": "Remove Overlord",
             "next_action": "Show the user what was removed and what is left. Their code, docs/, branches and tags were not touched. Commit if they want commits; undoing that commit brings Overlord back."}
@@ -222,7 +255,7 @@ def update(source, project, *, dry=False, replace=False):
         found = plan(source, project)
         if replace:
             found["write"].update(found["replacements"])
-        touched = [*found["write"], *found["remove"], ATTRIBUTES]
+        touched = [*found["write"], *found["remove"], *([ATTRIBUTES] if _keep_out_of_releases(project) else [])]
         result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
                   "replaced": sorted(set(found["write"]) - set(found["added"]))}
         if found["changed_here"] and not replace:
@@ -243,7 +276,8 @@ def update(source, project, *, dry=False, replace=False):
             _atomic_write(file, data.decode("utf-8")) if b"\0" not in data else file.write_bytes(data)
         for name in found["remove"]:
             (project / name).unlink()
-        _keep_out_of_releases(project)
+        if write := _keep_out_of_releases(project):
+            write()
         # Pages for the browser change with every gate. In git they only cause conflicts between branches.
         for name in BROWSER:
             if git(project, "ls-files", "--", name):

@@ -110,6 +110,8 @@ class Document(Documents):
             (3, REQUIREMENTS.replace("- FR-2, since", "- FR-9, since"), "FR-9"),
             (3, REQUIREMENTS.replace("**FR-2**", "**FR-1**"), "FR-1 stands twice"),
             (3, REQUIREMENTS + "\n- **FR-003**: More.", "FR-003"), (3, REQUIREMENTS + "\n- FR-2a: More.", "FR-2a"),
+            (3, REQUIREMENTS.replace("- **FR-2**", "2. **FR-2**"), "FR-2 cannot be read"), (3, REQUIREMENTS.replace("### 3.2", "| ID | What |\n|---|---|\n| FR-7 | Print |\n\n### 3.2"), "FR-7 cannot be read"), (3, REQUIREMENTS + "\n\n| FR-1 | later |", "Write FR-1 under 3.3 as a row"),
+            (3, REQUIREMENTS.replace("### 3.2", "#### FR-8 Seats\n\n### 3.2"), "FR-8 cannot be read"), (3, REQUIREMENTS.replace("### 3.2", "  - **FR-9**: More.\n\n### 3.2"), "FR-9 cannot be read"),
         ):
             with self.subTest(says=says):
                 self.fill({number: body})
@@ -127,6 +129,19 @@ class Document(Documents):
             with self.subTest(body=body):
                 self.fill({number: body})
                 self.assertEqual(self.open(), "")
+
+    def test_every_kind_of_list_puts_off(self):
+        self.fill({3: REQUIREMENTS.replace("- FR-2, since", "* FR-2, since").replace("- **FR-2**", "* **FR-2**")}, level="prototype")
+        self.assertEqual(self.open(), "")
+        self.assertEqual(spec.requirements(self.doc.read_text(encoding="utf-8"))[1], ["FR-2"])
+
+    def test_a_chapter_can_be_open_too(self):
+        self.fill({8: "See [formats](specification/formats.md)."}, level="standard")
+        chapter = self.root / "docs/specification/formats.md"
+        chapter.parent.mkdir()
+        for text, says in (("# Formats\n\nTBD\n", "TBD"), ("# Formats\n\n<!-- write: all of them -->\n", "write"), ("# Formats\n\nOne line each.\n", "")):
+            chapter.write_text(text, encoding="utf-8")
+            (self.assertIn if says else self.assertEqual)(says, self.open())
 
     def test_links_hide_no_other_problem(self):
         self.fill({6: "One page. See [web](https://example.com), [here](#6-system-overview) and [plan](../my plan.md).", 14: "| ID | Requirement |\n|---|---|\n| T1 | FR-1 |"}, level="technical")
@@ -157,6 +172,8 @@ class Document(Documents):
         store.write_text("# Finished\n\n## v0.1\n\n" + moved, encoding="utf-8")
         self.assertEqual([(i, r.done) for i, r in spec.finished(self.root).items()], [("FR-1", "v0.1"), ("FR-2", "v0.1")])
         self.assertEqual(spec.finish(text, ["FR-1", "FR-2"], "v0.1", spec.finished(self.root)), (rest, ""))  # a second try
+        with self.assertRaisesRegex(ValueError, "other words"):
+            spec.finish(text.replace("Reads the file.", "Writes the file."), ["FR-1"], "v0.1", spec.finished(self.root))
 
     def test_headings_that_are_alike(self):
         self.assertEqual(spec._anchors("# A\n## Errors\n## Errors\n## Errors\n"), {"a", "errors", "errors-1", "errors-2"})
@@ -395,6 +412,12 @@ class Design(Documents):
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
             "### 3.2", "- **FR-3**: Visitors can cancel.\n  - Check: The seat is free again.\n\n### 3.2"), encoding="utf-8")
         self.modules(" | covers: FR-1, NFR-1, FR-3")
+        self.assertIn("changed after the user saw it", approve()["error"])
+        kept = self.doc.read_bytes()
+        self.doc.unlink()
+        self.assertIn("any more", approve()["error"])
+        self.doc.write_bytes(kept)
+        self.save()
         self.assertEqual(approve()["step"], "2.7")
         self.assertIn("- FR-3: Visitors can cancel.", (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8"))  # the copy follows
         self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))

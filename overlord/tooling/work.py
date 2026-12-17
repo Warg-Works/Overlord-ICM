@@ -73,6 +73,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
+SHOWN = re.compile(r"^<!-- overlord:shown ([0-9a-f]{16}) -->$", re.M)
 SPEC_HOW = "Write the open sections of part 2 in docs/specification.md (work.py spec names them). The Design Record holds only what concerns this release."
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
@@ -382,6 +383,12 @@ def _design_text(body, proposed):
     return "\n\n".join(parts) + "\n"
 
 
+def _shown_design(root, body):
+    """What the user is asked to approve, in short: the specification and the design record."""
+    bare = SHOWN.sub("", REVIEW_STAMP.sub("", body))
+    return hashlib.sha256((spec.digest(root) + " ".join(bare.split())).encode("utf-8")).hexdigest()[:16]
+
+
 def _project_fields(text):
     start, end = _section(text, "### Project Info")
     return {field: _read_field(text[start:end], label) for field, label in BRIEF_FIELDS.items()}
@@ -623,7 +630,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             text = _edit_section(_complete_substeps(text, *([FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP] if ready else [])), "## Resume Cursor", _field_changes({
                 "Current step and substep": SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP,
                 "Step file": INTAKE_STEPS[SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP][0],
-                "Last confirmed decision": "Part 1 of the specification is ready for review." if ready else "The specification is being written.",
+                "Last confirmed decision": f"Part 1 of the specification is ready for review ({spec.digest(root)})." if ready else "The specification is being written.",
                 "Next action": DRAFT_REVIEW_PROMPT if ready else WRITE_SPEC,
             }))
     return text, shown
@@ -2011,7 +2018,9 @@ def _work(
                 if not proposed:
                     defaults = _stack_defaults(path)
                     return refused("Send stack_needs with the applicable keys: " + ", ".join(defaults) + ".")
-            body = REVIEW_STAMP.sub("", body).strip()
+            body = SHOWN.sub("", REVIEW_STAMP.sub("", body)).strip()
+            if spec.REQUIRED in text.splitlines() and not spec.exists(root):
+                return refused(f"The project has no {spec.SPEC}.md in docs/ any more. Bring it back, or make it with work.py spec --level.")
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
             if visual and spec.exists(root) and not spec.accessible(root):
                 return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md, "
@@ -2026,6 +2035,8 @@ def _work(
                 body += f"\n\n<!-- overlord:ui-review {stamp} -->"
                 if spec.exists(root, spec.STYLE):
                     spec.write_tokens(root)
+            if spec.exists(root):
+                body += f"\n\n<!-- overlord:shown {_shown_design(root, body)} -->"
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
@@ -2057,6 +2068,11 @@ def _work(
                 return refused("The design record is empty. Save it for review.")
             if conflict := _launch_conflict(body):
                 return refused(conflict)
+            root = path.parent.parent.parent
+            if spec.REQUIRED in text.splitlines() and not spec.exists(root):
+                return refused(f"The project has no {spec.SPEC}.md in docs/ any more. Bring it back, or make it with work.py spec --level.")
+            if (seen := SHOWN.search(body)) and spec.exists(root) and seen[1] != _shown_design(root, body):
+                return refused("The specification or the design was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)
             start, end = _section(text, "## Resume Cursor")
             visual_draft = _read_field(text[start:end], "Last confirmed decision") == "Visual design drafted for review."

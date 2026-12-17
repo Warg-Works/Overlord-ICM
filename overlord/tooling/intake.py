@@ -585,6 +585,8 @@ def advance(
                     missing = spec.problems(root, parts=("what",))[0] or list(filter(None, [spec.unread(root, "what")]))
                     if missing:
                         return {**pending, "error": "The specification is not ready for approval: " + " ".join(missing[:8])}
+                    if (seen := re.search(r"is ready for review \((\w+)\)", text)) and seen[1] != spec.digest(root):
+                        return {**pending, "error": "The specification was changed after the user saw it. Run work.py spec, say what changed, and ask for approval again."}
                     updates.extend(_approved_specification(path))
                     text = _complete_substeps(
                         _complete_step(text, 1), FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP,

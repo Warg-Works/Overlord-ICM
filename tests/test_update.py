@@ -1,11 +1,13 @@
 """Updating a project that has an older Overlord."""
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
@@ -164,6 +166,9 @@ class Update(unittest.TestCase):
         self.save(self.project)
         self.run_update()
         self.assertEqual(self.read(".gitattributes"), first)
+        self.put(".gitattributes", first.replace("*.png binary", "*.png binary\r\n*.jpg binary"))
+        self.assertEqual(self.run_update()["status"], "Updated")  # open changes of the user do not matter here
+        self.put(".gitattributes", first)
         with zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=self.project, check=True, capture_output=True).stdout)) as packed:
             self.assertEqual({name for name in packed.namelist() if "verlord" in name}, set())
             self.assertIn("app.py", packed.namelist())
@@ -184,12 +189,12 @@ class Update(unittest.TestCase):
         look = out(dry=True)
         self.assertEqual((look["status"], self.git(self.project, "status", "--porcelain")), ("Preview", before))
         self.put("overlord/docs/roadmap.md", self.read("overlord/docs/roadmap.md") + "\nNew.\n")
-        self.assertIn("Commit them first", out(records=True)["error"])
+        self.assertIn("Commit it first", out(records=True)["error"])
         self.assertTrue((self.project / "overlord/agent.md").is_file())
         self.save(self.project)
         done = out()
         self.assertEqual(done["status"], "Removed", done)
-        self.assertEqual(done["changed_here"], ["overlord/tooling/my_helper.py"])
+        self.assertEqual(done["own_files"], ["overlord/tooling/my_helper.py"])
         self.assertIn("overlord/docs/roadmap.md", done["records_kept"])
         self.assertEqual(done["still_mentioned_in"], ["app.py"])
         for name, there in (("overlord/agent.md", False), ("overlord/tooling/work.py", False), (".claude", False), ("overlord/tooling/__pycache__", False),
@@ -197,21 +202,66 @@ class Update(unittest.TestCase):
             self.assertEqual((self.project / name).exists(), there, name)
         self.git(self.project, "checkout", "--", ".")  # git brings all of it back
         self.assertTrue((self.project / "overlord/tooling/work.py").is_file())
-        self.assertEqual(out(records=True, force=True)["left"], [])
-        self.assertFalse((self.project / "overlord").exists())
+        self.put("overlord/agent.md", "mine\n")
+        self.assertEqual(out(dry=True)["changed_here"], ["overlord/agent.md"])
+        self.assertEqual(out(records=True, force=True)["left"], ["overlord/tooling/my_helper.py"])  # never, also not with force
         self.assertTrue((self.project / "docs/specification.md").is_file())
         with self.assertRaisesRegex(ValueError, "no Overlord"):
             out()
         with self.assertRaisesRegex(ValueError, "another copy"):
             update.uninstall(self.new, self.new)
 
+    def test_a_copy_inside_of_somebodys_repository(self):
+        tools = self.project / "tools/overlord-copy"
+        shutil.copytree(self.new, tools, ignore=shutil.ignore_patterns(".git"))
+        self.put("overlord/tooling/my_helper.py", "mine = 1\n")
+        self.put("overlord/docs/roadmap.md", "# Mine\n")
+        self.save(self.project)
+        looked = update.uninstall(tools, self.project, dry=True)
+        self.assertEqual(looked["own_files"], ["overlord/tooling/my_helper.py", "overlord/tooling/old_tool.py"])
+        self.assertIn("overlord/docs/roadmap.md", looked["records_kept"])
+        self.assertIn("overlord/agent.md", looked["changed_here"])  # an older one, which this copy cannot know
+
+    def test_links_and_open_files(self):
+        outside = self.project.parent / "outside"
+        (outside / "__pycache__").mkdir(parents=True)
+        (outside / "__pycache__/x.pyc").write_text("x", encoding="utf-8")
+        (outside / "empty").mkdir()
+        link = self.project / "overlord/tooling/elsewhere"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(link))
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        real, held = Path.unlink, self.project / "overlord/tooling/work.py"
+
+        def unlink(file, *args, **more):
+            if file == held:
+                raise PermissionError(13, "in use")
+            return real(file, *args, **more)
+        with mock.patch.object(Path, "unlink", unlink):
+            self.assertEqual(update.uninstall(self.new, self.project)["stuck"], ["overlord/tooling/work.py"])
+        self.assertEqual(update.uninstall(self.new, self.project)["status"], "Removed")
+        self.assertFalse(held.exists())
+        self.assertTrue((outside / "__pycache__/x.pyc").is_file() and (outside / "empty").is_dir())
+        link.rmdir() if os.name == "nt" else link.unlink()
+
     def test_without_git_it_asks_first(self):
         folder = self.new.parent / "plain"
         update.install(self.new, folder)
         (folder / "app.py").write_text("print(1)", encoding="utf-8")
-        self.assertEqual(update.uninstall(self.new, folder)["status"], "Blocked")
+        (folder / "overlord/docs/session-notes.md").write_text("mine", encoding="utf-8")
+        self.assertEqual(update.uninstall(self.new, folder, records=True)["status"], "Blocked")
         self.assertTrue((folder / "overlord/agent.md").is_file())
-        self.assertEqual(update.uninstall(self.new, folder, force=True)["status"], "Removed")
+        self.git(folder, "init", "-q")
+        self.git(folder, "add", "-A")  # only staged
+        self.assertEqual(update.uninstall(self.new, folder, records=True)["status"], "Blocked")
+        self.save(folder)
+        self.git(folder, "update-index", "--skip-worktree", "overlord/docs/session-notes.md")
+        (folder / "overlord/docs/session-notes.md").write_text("mine, newer", encoding="utf-8")
+        self.assertIn("session-notes", update.uninstall(self.new, folder, records=True)["error"])
+        shutil.rmtree(folder / ".git", onexc=lambda act, name, _: (os.chmod(name, 0o700), act(name))) if sys.version_info >= (3, 12) else self.skipTest("rmtree of git's files")
+        self.assertEqual(update.uninstall(self.new, folder, records=True, force=True)["status"], "Removed")
         self.assertEqual([f.name for f in folder.iterdir()], ["app.py"])
 
     def test_fetch_from_a_git_address(self):

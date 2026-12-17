@@ -26,9 +26,9 @@ OTHER = re.compile(r"^## (?!\d+\. )", re.M)
 NOTE = re.compile(r"<!-- (prototype|standard|technical): (.*?) -->\n?", re.S)
 MARK = re.compile(r"<!-- write: .*?-->", re.S)  # still open
 COMMENT = re.compile(r"<!--.*?-->", re.S)
-ROW_LIKE = re.compile(r"^-[ \t]+\*{0,2}(N?FR-?\d\w*)", re.I)
-ROW = re.compile(r"^-[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b:?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
-LATER = re.compile(r"^-[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b", re.M)
+ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+|\|[ \t]*)\*{0,2}(N?FR-?\d\w*)|^[ \t]+(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-?\d\w*)\*{0,2}:", re.I)
+ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b:?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
+LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b", re.M)
 UNSAID = re.compile(r"\bTBD\b|\bTODO:|\?\?\?")
 LATE = re.compile(r"\bto be (?:decided|defined|determined)\b", re.I)
 VAGUE = re.compile(r"\b(?:fast|quick(?:ly)?|slow|easy|easily|simple|intuitive|user-friendly|scalable|robust|secure|modern|efficient(?:ly)?|appropriate|as needed|etc)\b", re.I)
@@ -234,7 +234,7 @@ def _requirements_in(body):
     for identifier, numbers in _requirement_lines(body):
         last, part = Requirement(identifier, ROW.match(raw[numbers[0]])[2].strip()), "text"
         for n in numbers[1:]:
-            if extra := re.match(r"[ \t]*-[ \t]+\*{0,2}(Check|Done):\*{0,2}[ \t]*(.*)$", seen[n]):
+            if extra := re.match(r"[ \t]*[-*+][ \t]+\*{0,2}(Check|Done):\*{0,2}[ \t]*(.*)$", seen[n]):
                 part = extra[1].lower()
                 setattr(last, part, raw[n][extra.start(2):].strip())
             else:
@@ -257,10 +257,16 @@ def requirements(text):
             again.discard(requirement.id)
         else:
             raise ValueError(f"{requirement.id} stands twice in section 3.")
-    odd = [m[1] for line in _hidden(section.body).split("\n") if (m := ROW_LIKE.match(line)) and not ROW.match(line)]
-    if odd:
-        raise ValueError(f"Write the IDs {', '.join(odd[:5])} like FR-1 or NFR-12, with no zero in front and nothing behind the number.")
     later = LATER.findall(off)
+    above = section.body.replace(off, "", 1)
+    read_there = {r.id for r in _requirements_in(above)}
+    unread = [i for line in _hidden(above).split("\n") if (m := ROW_LIKE.match(line)) and (i := m[1] or m[2]) not in read_there]
+    if odd := [i for i in unread if not re.fullmatch(r"N?FR-[1-9]\d*", i)]:
+        raise ValueError(f"Write the IDs {', '.join(odd[:5])} like FR-1 or NFR-12, with no zero in front and nothing behind the number.")
+    if unread:
+        raise ValueError(f"{', '.join(unread[:5])} cannot be read. Write each requirement as a row of its own: “- **{unread[0]}**: what it does”, with “  - Check: ...” below it.")
+    if put := [m[1] or m[2] for line in _hidden(off).split("\n") if (m := ROW_LIKE.match(line)) and (m[1] or m[2]) not in later]:
+        raise ValueError(f"Write {', '.join(put[:5])} under 3.3 as a row: “- {put[0]}, since ...”.")
     if unknown := sorted(set(later) - set(found)):
         raise ValueError(f"3.3 names {', '.join(unknown)}, which no list above has.")
     return found, later
@@ -545,6 +551,10 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             found.append(f"{name} says “{word[0]}”. Decide it{', or make it an open question in 15' if kind == SPEC else ''}.")
         elif number != 15 and (word := LATE.search(_hidden(own.body))):
             hints.append(f"{name} says “{word[0]}”. If that is about this project, decide it{' or make it an open question in 15' if kind == SPEC else ''}.")
+    for doc in chapters(root, kind) if "how" in parts else ():
+        seen = read(doc)
+        if doc != Path(root) / FINISHED and (open_mark := MARK.search(seen) or UNSAID.search(_hidden(seen))):
+            found.append(f"The chapter {doc.name} is open: it still says “{open_mark[0][:40]}”.")
     for doc in (file(root, kind), *chapters(root, kind)):
         for link in LINK.findall(CODE.sub("", _hidden(read(doc)))):
             target, anchor = link[0] or link[2], link[1] or link[3]
@@ -687,6 +697,11 @@ def put_off(text, ids):
     return _joined(head, sections, rest)
 
 
+def _bare(text):
+    """A text without its links and spaces, since links change when a row moves."""
+    return " ".join(re.sub(r"\]\([^)]*\)", "]", text).split())
+
+
 def _from_chapter(rows):
     """The rows with links that hold in docs/specification/ instead of docs/."""
     def moved(link):
@@ -716,8 +731,10 @@ def finish(text, ids, version, known=()):
     for identifier, numbers in _requirement_lines(sections[3].body):
         if identifier in ids or identifier in done:
             taken.update(numbers)
-            if identifier in known:
-                continue  # moved before, by a run that was interrupted
+            if identifier in known:  # moved before, by a run that was interrupted
+                if _bare(requirements(text)[0][identifier].text) != _bare(known[identifier].text):
+                    raise ValueError(f"{identifier} stands in {FINISHED} already, with other words. Keep what is true there, and give the other one a new ID.")
+                continue
             mine += [lines[n] for n in numbers] + ([] if identifier in done else [f"  - Done: {version}"])
     if not taken:
         return text, ""
