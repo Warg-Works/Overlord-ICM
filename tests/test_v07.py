@@ -60,6 +60,19 @@ class Names(unittest.TestCase):
         with self.assertRaisesRegex(RoadmapError, "comes last"):
             Roadmap.parse(PLAN.replace("Milestone A", "Milestone Omega").replace("Milestone B", "Milestone A")).check_milestones()
 
+    def test_later_milestones_are_planned_without_modules(self):
+        later = PLAN.rstrip("\n") + "\n\n## Milestone C World\n\nCross a large world.\nAnd come back.\n\n## Milestone Omega Check all\n<!-- not\nthis -->\n{}\n## Backlog\n\nAn idea.\n"
+        rm = Roadmap.parse(later.format("Everything holds.\n"))
+        rm.check_milestones()
+        self.assertEqual(rm.planned(), [("Milestone C World", "Cross a large world. And come back."), ("Milestone Omega Check all", "Everything holds.")])
+        self.assertEqual(len(rm.milestones()), 2)
+        with self.assertRaisesRegex(RoadmapError, "one line below 'Milestone Omega"):
+            Roadmap.parse(later.format("")).check_milestones()
+        with self.assertRaisesRegex(RoadmapError, "starts with 'Milestone C"):
+            Roadmap.parse(later.format("X.\n").replace("Milestone C", "Milestone D")).check_milestones()
+        with self.assertRaisesRegex(RoadmapError, "comes last"):
+            Roadmap.parse(later.format("X.\n").replace("Milestone C World", "Milestone Omega World")).check_milestones()
+
     def test_template_explains_them(self):
         self.assertIn(renumber.EXPLAINED, (REPO / "overlord/docs/roadmap.md").read_text(encoding="utf-8"))
 
