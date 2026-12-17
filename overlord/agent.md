@@ -46,12 +46,12 @@ Steps are assigned in [assignments.md](_config/assignments.md); results carry `a
 - “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
 - Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
-- On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
+- On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first, unless nothing was begun yet: the cursor is at 1.1 and there is no project brief. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
 - A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.
 
 ## Intake
 
-On “resume” or “continue”, use the available resume tool before replying. Use `overlord_intake` through scope approval and `overlord_work` afterward. Follow the saved step. When the brief and saved intake are empty, ask the [1.1 opening question](1_intake/1_determine_project_status/skills.md). For a new goal, call the intake tool with the details provided.
+On “resume” or “continue”, use the available resume tool before replying. Use `overlord_intake` through scope approval and `overlord_work` afterward. Follow the saved step. When it is 1.1 without a project brief, nothing was begun: greet the user and ask the [opening question](1_intake/1_determine_project_status/skills.md), and read no notes. For a new goal, call the intake tool with the details provided.
 
 - New brief: `overlord_intake` with `action:"advance", step:"1.1", answer:"new"`. Send `name`, `audience`, `purpose`, and as `requirements` and `constraints` only what the user said themselves. Include `stack` only for technology explicitly named in the brief. Then follow [1.2](1_intake/2_project_brief/skills.md). For an existing project use `answer:"established"` and follow the returned step.
 - `draft_file` returned: link it, say in at most ten lines what is in it and what you decided, and wait. Read the file before editing it, since the user may have changed it, then ask for review again.

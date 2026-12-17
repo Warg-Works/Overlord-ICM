@@ -54,7 +54,7 @@ When something waits for you, or a milestone is complete, you also get a notific
 ## How it works
 
 1. [Intake](overlord/1_intake/skills.md): an interview, and the first part of the specification: purpose, goals, requirements with their checks, limits and risks.
-2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): the second part: structure, interfaces, data, security and decisions. Then the [roadmap](overlord/docs/roadmap.md) and project setup. Visual projects get a style guide with a picture to review first.
+2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md): the second part: structure, interfaces, data, security and decisions. Then the [roadmap](overlord/docs/roadmap.md) and project setup. The release that builds the first screens gets a style guide with a picture to review first.
 3. [Development loop](overlord/3_development_loop/skills.md): the roadmap, one module at a time.
 4. [Finalization](overlord/4_finalization/skills.md): full test suite, fixes, and every accepted requirement checked against the running project.
 5. [Handoff and deployment](overlord/5_handoff_and_deployment/skills.md): a verified local handoff. Deploying anywhere else needs your explicit go-ahead.

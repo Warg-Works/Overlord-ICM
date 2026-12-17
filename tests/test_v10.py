@@ -1184,6 +1184,7 @@ class Plugins(Documents):
                     seen = json.loads(done.stdout)
                     self.assertEqual(len({tools for turn in seen for tools in turn["tools"]}), 1)
                     self.assertTrue(all(len(set(turn["system"])) == 1 for turn in seen), [turn["system"] for turn in seen])
+                    self.assertTrue(all("your harness is `opencode`" in turn["system"][0] for turn in seen))
                     answers = [answer for turn in seen for answer in turn["answers"]]
                     if len(turns) == 1:
                         refused, answers = answers[:4], answers[4:]
@@ -1192,6 +1193,12 @@ class Plugins(Documents):
                         self.assertIn("lets you approve", answers[0]["next_action"])
                     self.assertEqual([(answer.get("error"), answer["step"]) for answer in answers][:4], [(None, step) for step in (("1.5", "2.1", "2.6", "2.7") if len(turns) == 1 else ("1.5", "2.1", "2.6", "2.6"))])
                     self.assertEqual(answers[-1]["step"], "2.7")
+
+    def test_opencode_names_itself_at_every_step(self):
+        for step, folder in (("1.1", "1_intake/1_determine_project_status"), ("2.5", "2_architecture_and_planning/5_ui_and_ux"), ("3.1", "3_development_loop/1_finalize_module_plan"), ("5.1", "5_handoff_and_deployment/1_prepare_deliverable")):
+            set_cursor(self.info, step, f"overlord/{folder}/skills.md", "Go on.")
+            told = self.call("overlord-work", "", "resume")[0]["told"]
+            self.assertEqual(told.count("your harness is `opencode`"), 1, step)
 
     def test_an_established_project_has_no_specification_yet(self):
         asked = self.call("overlord-intake", "overlord_intake", "It exists", action="advance", step="1.1", answer="established")[1]

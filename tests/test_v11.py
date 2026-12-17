@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from tests import test_v10
-from tests.workspace import set_cursor, spec, work
+from tests.workspace import intake, set_cursor, spec, work
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -97,6 +97,32 @@ class Texts(unittest.TestCase):
         guide = (REPO / "overlord/guides/merging.md").read_text(encoding="utf-8")
         for says in ("Check each finding yourself", "do not ask a third time", "Never get around a rule of the server"):
             self.assertIn(says, guide)
+
+
+class Start(test_v10.Documents):
+    def test_resume_with_nothing_begun_leads_to_the_opening_question(self):
+        state = intake.resume(self.info)
+        self.assertEqual((state["step"], state["next_action"]), ("1.1", "What are you trying to build today?"))
+        self.assertIn("at 1.1 without a project brief, nothing was begun: ask the same question", (self.root / state["step_file"]).read_text(encoding="utf-8"))
+        rules = (self.root / "overlord/agent.md").read_text(encoding="utf-8")
+        self.assertRegex(rules, r"session-notes\.md\) first, unless nothing was begun yet: the cursor is at 1\.1 and there is no project brief")
+        self.assertRegex(rules, r"When it is 1\.1 without a project brief, nothing was begun: greet the user and ask the \[opening question\]")
+
+    def test_the_style_guide_waits_for_the_release_with_the_first_screens(self):
+        self.fill({3: test_v10.REQUIREMENTS.replace("The plan of seats appears quickly.", "The plan of seats meets WCAG 2.2 AA.")}, level="standard")
+        intake._atomic_write(*intake._accept(self.info))
+        set_cursor(self.info, "2.1", "overlord/2_architecture_and_planning/1_user_flows/skills.md", "Map the flows.")
+        self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Tech Stack:", "- Tech Stack: React"), encoding="utf-8")
+        self.assertIn("When this release builds screens, finish the style guide", work.work("resume", path=self.info)["next_action"])
+        self.spec(outcome="passed", markdown="Read.")
+        self.modules(" | covers: FR-1, NFR-1")
+        design = "Interface: {}\n\nMilestone B needs the style guide.\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
+        self.assertIn("Make the style guide first", work.work("save_design", path=self.info, markdown=design.format("visual"))["error"])
+        self.assertNotIn("error", work.work("save_design", path=self.info, markdown=design.format("nonvisual")))
+        self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
+        step = (self.root / "overlord/2_architecture_and_planning/5_ui_and_ux/skills.md").read_text(encoding="utf-8")
+        self.assertIn("A release whose modules build screens is visual and makes the style guide", step)
+        self.assertNotIn("When there is none yet, make it first", (self.root / "overlord/3_development_loop/2_features/ux_and_ui/skills.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
