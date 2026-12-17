@@ -342,6 +342,8 @@ class Intake(Documents):
         (self.root / spec.FINISHED).parent.mkdir()
         (self.root / spec.FINISHED).write_text("# Finished\n\n- **FR-1**: Book a seat.\n  - Check: By hand.\n  - Done: v0.1\n", encoding="utf-8")
         self.assertIn("FR-1 stands in docs/specification/finished.md", " ".join(self.spec()["open"]))  # before anybody approves it
+        (self.root / spec.FINISHED).write_text("# Finished\n\n- **NFR-1**: Fast.\n  - Check: By hand.\n  - Done: v0.1\n", encoding="utf-8")
+        self.assertIn("NFR-1 stands in", " ".join(self.spec()["open"]))
 
     def test_a_prototype_needs_no_second_reader(self):
         self.brief()
@@ -375,6 +377,12 @@ class Intake(Documents):
             self.assertIn("what the user accepted", work.work("next_release", path=self.info)["error"])
             self.assertFalse((self.root / "overlord/docs/releases/v0.1").exists())
         self.doc.write_text(good, encoding="utf-8")
+        def cut(doc, content):  # the run stops right after it reset the scope file
+            intake._atomic_write(doc, content)
+            if doc.name == "scope-and-acceptance.md":
+                raise OSError("locked")
+        with mock.patch.object(work, "_atomic_write", cut), self.assertRaises(OSError):
+            work.work("next_release", path=self.info)
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
         text = self.doc.read_text(encoding="utf-8")
@@ -450,11 +458,13 @@ class Design(Documents):
         before = accepted.read_bytes()
         self.assertIn("what the user accepted", self.spec()["requirements_changed"])
         self.assertIn("what the user accepted", work.work("resume", path=self.info)["requirements_note"])
-        self.assertIn("what the user accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"])
+        for delegated in (False, True):
+            self.assertIn("what the user accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True, delegated=delegated)["error"])
         cursor = self.info.read_text(encoding="utf-8")
         for step, phase, place in (("4.3", "validation", "4_finalization/3*"), ("5.1", "handoff", "5_handoff_and_deployment/1*")):
             folder = next((self.root / "overlord").glob(place))
             set_cursor(self.info, step, (folder / "skills.md").relative_to(self.root).as_posix(), "Go on.")
+            self.assertIn("what the user accepted", work.work("resume", path=self.info)["requirements_note"])
             with mock.patch.object(work, "_requires_checks", return_value=False):
                 self.assertIn("what the user accepted", work.work("checkpoint", path=self.info, phase=phase, outcome="passed", markdown="Fine.", approved=True)["error"])
         self.info.write_text(cursor, encoding="utf-8")
@@ -463,11 +473,32 @@ class Design(Documents):
         self.assertEqual(accepted.read_bytes(), before)
         self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # shown by the call before
         self.assertNotIn("requirements_changed", self.spec())
-        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("### 3.2", "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"), encoding="utf-8")
+        set_cursor(self.info, "5.1", "overlord/5_handoff_and_deployment/1_prepare_deliverable/skills.md", "Hand over.")
+        paying = self.doc.read_text(encoding="utf-8").replace("### 3.2", "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2")
+        self.doc.write_text(paying.replace("  - Check: The money is there.", "  - Check:"), encoding="utf-8")
+        self.spec()
+        self.assertIn("not complete", self.spec(approved=True)["error"])
+        self.doc.write_text(paying, encoding="utf-8")
         self.spec()
         self.assertIn("No module covers FR-4", self.spec(approved=True)["error"])
         self.modules(" | covers: FR-1, NFR-1, FR-4")
-        self.assertTrue(self.spec(approved=True)["requirements_accepted"])
+        self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # in stage 5 too
+        self.assertNotIn("FR-2", work._in_scope(self.info))  # put off
+        self.doc.unlink()
+        self.info.write_text(cursor, encoding="utf-8")
+        self.assertIn("what the user accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"])  # gone is not agreed
+
+    def test_order_and_spacing_are_no_change(self):
+        text = self.doc.read_text(encoding="utf-8")
+        nfr = "- **NFR-1**: The plan of seats appears quickly.\n  - Check: Within 200 ms with 50 visitors at once, measured on the server.\n"
+        moved = text.replace(nfr, "").replace("### 3.1 Functional requirements\n\n", "### 3.1 Functional requirements\n\n" + nfr.replace("NFR-1", "FR-3"))
+        self.assertNotEqual(spec.accepted(moved), spec.accepted(text))
+        self.assertEqual(spec.accepted(moved), spec.accepted(moved.replace("- **FR-1**: A visitor can book a seat that is free.", "- **FR-1**: A visitor can  book a seat that is free.").replace(
+            "- **FR-3**", "- **FR-3**").replace("### 3.2 Quality requirements", "### 3.2 Quality requirements")))
+        swapped = text.replace("- **FR-2**: The theatre can print the list of visitors.\n  - Check: A show with 80 bookings prints 80 names.\n", "").replace(
+            "- **FR-1**", "- **FR-2**: The theatre can print the list of visitors.\n  - Check: A show with 80 bookings prints 80 names.\n- **FR-1**")
+        self.assertEqual(spec.accepted(swapped), spec.accepted(text))
+        self.assertNotEqual(spec.accepted(text.replace("80 names.", "80 names.\n  - Done: v0.1")), spec.accepted(text))
 
     def test_a_design_from_before_the_specification_is_shown_again(self):
         self.spec(outcome="passed", markdown="Read.")

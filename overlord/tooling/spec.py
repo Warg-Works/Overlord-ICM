@@ -288,7 +288,8 @@ def for_everybody(words):
 def accepted(text):
     """A digest of what the user agrees to: the rows of section 3 and what 3.3 leaves out."""
     found, later = requirements(text)
-    return hashlib.sha256(json.dumps([[r.id, r.text, r.check, r.done] for r in found.values()] + [later]).encode()).hexdigest()[:16]
+    rows = sorted([r.id, " ".join(r.text.split()), " ".join(r.check.split()), r.done] for r in found.values())
+    return hashlib.sha256(json.dumps(rows + [sorted(later)]).encode()).hexdigest()[:16]
 
 
 def finished(root):

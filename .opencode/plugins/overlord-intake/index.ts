@@ -469,7 +469,6 @@ ${skill}` })
             if (result.step === "1.5") {
               result.saved_requirements = [await readContext(functional), await readContext(nonfunctional)]
             } else if (result.step === "2.1") {
-              result.confirmed_scope = await readContext(scope)
               result.architecture_guidance = await readContext(architecture)
               delete result.next_action
               const savedStack = /^- Tech Stack:[ \t]*([^\r\n]*)/m.exec(await readContext(info))?.[1].trim()

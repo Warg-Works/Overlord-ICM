@@ -473,9 +473,14 @@ def _was_shown(text, info_path):
 
 
 def _accepted(info_path):
-    """Whether section 3 is still what the user accepted."""
+    """Whether section 3 is still what the user accepted: None in a project without a specification, False when it is gone."""
     try:
         found = ACCEPTED.search(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
+    except (OSError, ValueError):
+        found = None
+    if not found and not spec.exists(_root(info_path)):
+        return None
+    try:
         return bool(found) and found[1] == spec.accepted(spec.read(spec.file(_root(info_path))))
     except (OSError, ValueError):
         return False

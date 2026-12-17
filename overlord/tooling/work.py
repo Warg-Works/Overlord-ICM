@@ -309,7 +309,7 @@ def _in_scope(path):
 
 def _unaccepted(path):
     """Why work that rests on the requirements must wait, or ""."""
-    return UNACCEPTED if spec.exists(path.parent.parent.parent) and not _accepted(path) else ""
+    return UNACCEPTED if _accepted(path) is False else ""
 
 
 def _scope(path):
@@ -463,8 +463,6 @@ def _pending(text, path, *, include_context=False):
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
             if found := _covered(path, rm, rm.module_of(item)):
                 result["requirements"] = found
-            if note := _unaccepted(path):
-                result["requirements_note"] = note
             try:
                 if spec.tokens_stale(path.parent.parent.parent):
                     result["tokens_note"] = f"The style guide was changed. Bring {spec.TOKENS} up to it before code uses its values: work.py style."
@@ -473,6 +471,8 @@ def _pending(text, path, *, include_context=False):
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
+        if include_context and (note := _unaccepted(path)):
+            result["requirements_note"] = note
         if include_context:
             if step == "4.3" and _requires_checks(text):
                 try:
@@ -577,6 +577,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         if missing:
             raise ValueError("First write what is open, then let somebody read it: " + " ".join(missing[:5]))
         spec.record_review(root, part, outcome, markdown)
+    if kind == spec.SPEC and missing and approved and not outcome and step[:1] in "2345":
+        shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
     if kind == spec.SPEC and not missing:
         if step[:1] in "2345" and not _accepted(path):
             if step[0] == "2" and step != SETUP_STEP:
@@ -1622,7 +1624,7 @@ def _next_release(text, path):
     archive = path.parent.parent / "docs" / "releases" / f"v{done}"
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
-    if wait := _unaccepted(path):
+    if not (archive / "scope-and-acceptance.md").is_file() and (wait := _unaccepted(path)):  # a run cut short passed here already
         raise ValueError(wait)
     archive.mkdir(parents=True, exist_ok=True)
     records = []
