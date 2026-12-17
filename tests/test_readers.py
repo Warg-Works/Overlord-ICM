@@ -428,6 +428,15 @@ class LooseTables(Reader):
             self.assertIn(line, page)
 
 
+class MySql(Reader):
+    files = {"db/mysql/1_first.sql": "CREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE b (a_id int REFERENCES a (id));\n"}
+
+    def test_mysql_makes_the_index_of_a_foreign_key_itself(self):
+        self.assertEqual(self.scan()["database"].doubts, [])
+        (self.root / "db/mysql/1_first.sql").rename(self.root / "db/1_first.sql")
+        self.assertIn("has no index", " ".join(self.scan()["database"].doubts))
+
+
 class SqliteInCode(Reader):
     files = {
         "pyproject.toml": '[project]\nname = "notes"\n',
@@ -489,6 +498,10 @@ class Masking(unittest.TestCase):
         self.assertEqual(base.prose("/* Copyright 2026 A.\n * Licensed under MIT.\n */"), "")
         self.assertEqual(base.prose("// eslint-disable-next-line\n// Draws the map."), "Draws the map.")
         self.assertEqual(base.prose("// ---------\n// Draws.\n// ---------"), "Draws.")
+
+    def test_the_shared_folder_ends_at_the_first_difference(self):
+        self.assertEqual(base.common(["a/x/1.py", "b/x/2.py"]), "")
+        self.assertEqual(base.common(["a/x/1.py", "a/y/2.py"]), "a")
 
 
 class Pages(Reader):
