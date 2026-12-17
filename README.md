@@ -126,8 +126,8 @@ Overlord writes these from the source, for Rust, Python, JavaScript, TypeScript 
 
 The browser page switches between:
 
-- **Layers:** the components as a list by layer. Choose one, then a file, to see its types, what they hold and what holds them.
-- **Web:** the components as bubbles, larger with more types, grouped by layer (or by language when there are no layers). Point at one to see only its links. Click it twice or zoom in to open the web of its types. Drag to move around.
+- **Layers:** the components as cards on floors, what uses others above what it uses. Point at a card to see its links. Choose it twice to see its files on floors of their own, with their types.
+- **Web:** each component as a hub with its files around it, larger the more depends on it. The colors show what belongs together: by links, layer or folder. Choose a hub twice or zoom in to open it. In a project of more than 60 components the groups are the hubs.
 
 What counts as a component:
 
