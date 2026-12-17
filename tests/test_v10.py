@@ -76,6 +76,10 @@ class Documents(unittest.TestCase):
             section.body = {**WRITTEN, 3: REQUIREMENTS, **(changes or {})}[number]
         self.doc.write_text(spec._joined(head, sections, rest), encoding="utf-8")
 
+    def modules(self, covers):
+        (self.root / "overlord/docs/roadmap.md").write_text(
+            f"# Roadmap\n\nVersion: 0.0.0.0\n\n## Milestone A First\n\n### [ ] M1 Seats | depends: none{covers}\n\n## Backlog\n", encoding="utf-8")
+
     def open(self):
         return " ".join(spec.problems(self.root)[0])
 
@@ -423,10 +427,6 @@ class Design(Documents):
     def save(self, text="Interface: nonvisual\n\nThe whole specification is new.\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"):
         return work.work("save_design", path=self.info, markdown=text)
 
-    def modules(self, covers):
-        (self.root / "overlord/docs/roadmap.md").write_text(
-            f"# Roadmap\n\nVersion: 0.0.0.0\n\n## Milestone A First\n\n### [ ] M1 Seats | depends: none{covers}\n\n## Backlog\n", encoding="utf-8")
-
     def test_the_whole_document_before_the_design_is_approved(self):
         self.assertIn("fresh eyes", self.save()["error"])
         self.spec(outcome="passed", markdown="Read.")
@@ -498,9 +498,9 @@ class Design(Documents):
         self.assertIn("not complete", self.spec(approved=True)["error"])
         self.doc.write_text(paying, encoding="utf-8")
         self.spec()
-        self.modules(" | covers: FR-1, NFR-1, FR-4 | signoff: 2026-12-01")
-        self.assertIn("No open module covers FR-4.", self.spec(approved=True)["error"])
-        self.modules(" | covers: FR-1, NFR-1 | signoff: 2026-12-01\n\n### [ ] M2 Pay | depends: M1 | covers: FR-4")  # what was accepted before may be built already
+        self.modules(" | covers: FR-1, NFR-1 | signoff: 2026-12-01")
+        self.assertIn("No module covers FR-4.", self.spec(approved=True)["error"])
+        self.modules(" | covers: FR-1, NFR-1 | signoff: 2026-12-01\n\n### [ ] M2 Pay | depends: M1 | covers: FR-4")
         self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # in stage 5 too
         self.assertNotIn("FR-2", work._in_scope(self.info))  # put off
         self.info.write_text(cursor, encoding="utf-8")
@@ -702,23 +702,37 @@ class Late(Documents):
         (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
             "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n\n"
             "## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n\nMy own note.\n", encoding="utf-8")
-        for release, rows in (("v0.1", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n"), ("v0.2", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n")):
+        for release, rows in (("v0.2", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n- FR-9: Pay cash\n"), ("v0.10", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n")):
             old = self.root / "overlord/docs/releases" / release / "scope-and-acceptance.md"
             old.parent.mkdir(parents=True)
             old.write_text(f"# Scope\n\n## In Scope\n\n{rows}", encoding="utf-8")
         set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none\n", encoding="utf-8")
+        with mock.patch.object(work, "_atomic_write", side_effect=OSError("locked")):
+            self.assertIn("locked", self.spec(level="prototype")["error"])
+        self.doc.unlink(missing_ok=True)
         self.spec(level="prototype")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
         self.assertEqual((list(found), later), (["FR-1", "FR-3", "NFR-2"], ["FR-3"]))
-        self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.1"), ("FR-9", "Pay", "", "v0.2")])
+        self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.2"), ("FR-9", "Pay", "", "v0.10")])
+        self.assertTrue((self.root / spec.FINISHED).read_text(encoding="utf-8").startswith("# Finished requirements"))
         self.assertEqual(self.open().count("finished.md"), 0)
         self.assertIn("has not accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"])  # the new document counts from now on
+        self.modules(" | covers: FR-1, NFR-2, FR-8 | signoff: 2026-12-01")  # built before, and FR-8 by an earlier release
+        self.fill({3: REQUIREMENTS.replace("NFR-1", "NFR-2").replace("- **FR-2**", "- **FR-3**").replace("- FR-2, since", "- FR-3, since")})
+        (self.root / "overlord/docs/specification-sources.md").unlink(missing_ok=True)
         for _ in range(2):
-            intake._atomic_write(*intake._accept(self.info))
-        scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
+            self.spec(outcome="passed", markdown="Read.")
+            self.assertTrue(self.spec(approved=True)["requirements_accepted"])
+            accepted = self.root / "overlord/docs/scope-and-acceptance.md"
+            scope = accepted.read_text(encoding="utf-8")
+            accepted.write_text(scope.replace("FR-1=", "FR-1=0"), encoding="utf-8")
         self.assertRegex(scope, r"(?s)^# Scope\n\n<!-- overlord-scope:start -->\n.*<!-- overlord:accepted FR-1=\w+ NFR-2=\w+ -->\n<!-- overlord-scope:end -->\n\nMy own note\.\n$")
         self.assertNotIn("Book a seat", scope)
+        self.doc.unlink()
+        finished = (self.root / spec.FINISHED).read_bytes()
+        self.spec(level="prototype")
+        self.assertEqual((self.root / spec.FINISHED).read_bytes(), finished)  # taken over once
 
     def test_everything_may_be_finished_later_on(self):
         self.fill({3: REQUIREMENTS.replace("is gone.", "is gone.\n  - Done: v0.0.1").replace("on the server.", "on the server.\n  - Done: v0.0.1")}, level="prototype")

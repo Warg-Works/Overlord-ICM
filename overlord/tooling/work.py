@@ -508,17 +508,17 @@ def _covered(path, rm, module):
     return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
 
 
-def _uncovered(path, rm, accepted=()):
-    """Why the modules do not add up to the requirements of this release, or "". One that was accepted before may be built already."""
+def _uncovered(path, rm, still="open "):
+    """Why the modules do not add up to the requirements of this release, or "". With `still=""` a finished module counts too."""
     if not spec.exists(path.parent.parent.parent):
         return ""
     text = spec.read(spec.file(path.parent.parent.parent))
     known, named = {**spec.finished(path.parent.parent.parent), **spec.requirements(text)[0]}, {i: m.id for m in rm.modules() for i in _covers(m)}
     if unknown := [f"{i} in {named[i]}" for i in named if i not in known]:
         return f"The specification does not have {', '.join(unknown)}."
-    planned = {i for m in rm.modules() if "signoff" not in m.fields for i in _covers(m)}
-    if missing := [i for i in spec.in_scope(text) if i not in planned and not (i in accepted and i in named)]:
-        return f"No open module covers {', '.join(missing)}. Add “| covers: {missing[0]}” to the heading of the module that builds it, with commas between several."
+    planned = {i for m in rm.modules() if not (still and "signoff" in m.fields) for i in _covers(m)}
+    if missing := [i for i in spec.in_scope(text) if i not in planned]:
+        return f"No {still}module covers {', '.join(missing)}. Add “| covers: {missing[0]}” to the heading of the module that builds it, with commas between several."
     return ""
 
 
@@ -549,9 +549,9 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 made = spec.add(made, **{group: [(i, row[0]) for i, row in accepted.items() if i.startswith(prefix)]})
             later = [i for i, row in accepted.items() if not row[2]]
             made = spec.put_off(made, later) if later else made
-        if kind == spec.SPEC and not before and not (root / spec.FINISHED).is_file():  # and what earlier releases finished
+        if kind == spec.SPEC and not before and not spec.finished(root):  # and what earlier releases finished
             now, rows = spec.requirements(made)[0], {}
-            for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md")):
+            for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md"), key=lambda doc: [int(n) for n in re.findall(r"\d+", doc.parent.name)]):
                 rows.update({i: f"- **{i}**: {words}\n  - Check: {check}\n  - Done: {old.parent.name}"
                              for i, (words, check, ready) in _scope_rows(spec.read(old)).items() if ready and i not in now})
             if rows:
@@ -582,7 +582,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             if step[0] == "2" and step != SETUP_STEP:
                 shown["requirements_changed"] = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
             elif approved and not outcome and _was_shown(text, path):
-                if gap := _uncovered(path, _roadmap(path)[1], _accepted(_project_doc(path, "scope-and-acceptance.md"))):
+                if gap := _uncovered(path, _roadmap(path)[1], still=""):
                     raise ValueError(gap)
                 _atomic_write(*_accept(path))
                 shown["requirements_accepted"] = True
@@ -1618,8 +1618,8 @@ def _finish(root, rows):
     """finished.md with these rows more."""
     store = root / spec.FINISHED
     spec.inside(root, store).parent.mkdir(parents=True, exist_ok=True)
-    before = spec.read(store) if store.is_file() else "# Finished requirements\n\nOf earlier releases. They still hold.\n"
     store.touch()
+    before = spec.read(store) or "# Finished requirements\n\nOf earlier releases. They still hold.\n"
     return store, f"{before.rstrip()}\n\n{rows}\n"
 
 
