@@ -56,9 +56,15 @@ const nonfunctional = fileURLToPath(new URL("../../../overlord/docs/nonfunctiona
 const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-scope.md", import.meta.url))
 const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
 // A project may have a file of its own with this name. Overlord's has a mark.
-const hasSpecification = () => readFile(specification, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
-// Projects that began with v0.10 get one with the first answer.
-const usesSpecification = async () => await hasSpecification() || (await readFile(info, "utf8")).includes("<!-- overlord:require-specification -->")
+// `mayRead` asks for the permission, and only when there is a file.
+type MayRead = (path: string) => Promise<unknown>
+const hasSpecification = async (mayRead: MayRead) => {
+  if (!await realpath(specification).catch(() => "")) return false
+  await mayRead(specification)
+  return readFile(specification, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
+}
+// Projects that began with v0.10 get one with the first answer. Whoever asks may read info.md already.
+const usesSpecification = async (mayRead: MayRead) => (await readFile(info, "utf8")).includes("<!-- overlord:require-specification -->") || await hasSpecification(mayRead)
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
 const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
 const stackDefaults = fileURLToPath(new URL("../../../overlord/tooling/stack-defaults.json", import.meta.url))
@@ -256,7 +262,7 @@ export default Plugin.define({
               request.system.push({ type: "text", text: `The user supplied a project brief. Your next response is an overlord_intake tool call. Use action advance, step 1.1, answer ${route}, and the user's supplied name, purpose, requirements and constraints. Save the brief before replying. Omit an unspecified stack.
 ${skill}` })
             } else if (state.draft_file && (changeIntent.test(user.text) || scopeIntent.test(user.text) || reviewApproval.test(user.text.trim()))) {
-              const current = await hasSpecification() ? specification : draft
+              const current = await hasSpecification((path) => ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [path] })) ? specification : draft
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [current] })
               const savedDraft = await readFile(current, "utf8")
               const approved = reviewApproval.test(user.text.trim())
@@ -391,6 +397,7 @@ ${skill}` })
             await assert("read", path)
             return readFile(path, { encoding: "utf8", signal: context.signal })
           }
+          const mayRead: MayRead = (path) => assert("read", path)
           await assert("read", info)
           if (action === "advance") await assert("edit", info)
 
@@ -408,9 +415,11 @@ ${skill}` })
             const confirming = scopeAnswer && userApproved
             const writingDraft = requirements.length > 0 || constraints.length > 0 ||
               in_scope.length > 0 || replace_requirements || replace_constraints
-            const current = await usesSpecification() ? specification : draft
-            if (writingDraft || confirming) await assert("read", current)
-            if (writingDraft) await assert("edit", current)
+            const current = await usesSpecification(mayRead) ? specification : draft
+            // The first answers about a new project make the specification, whatever they hold.
+            const begins = current === specification && (step === "1.1" || step === "1.2") && answer?.trim().toLowerCase() !== "established"
+            if (writingDraft || confirming || begins) await assert("read", current)
+            if (writingDraft || begins) await assert("edit", current)
             if (confirming || qualityAnswer || scopeAnswer) {
               await assert("read", functional)
               await assert("read", nonfunctional)
@@ -446,13 +455,13 @@ ${skill}` })
 
           const result = JSON.parse(output)
           if (result.draft_file && step === "1.5" && action === "advance" && !result.error && !userApproved) {
-            result.saved_draft = await readContext(await hasSpecification() ? specification : draft)
+            result.saved_draft = await readContext(await hasSpecification(mayRead) ? specification : draft)
           }
           if (result.draft_file) {
             result.user_reply = reviewReply(result.draft_file)
             output = JSON.stringify(result)
           }
-          const stepFile = workflowSteps[result.step === "1.3" && !(await hasSpecification()) && await usesSpecification() ? "1.2" : result.step]
+          const stepFile = workflowSteps[result.step === "1.3" && !(await hasSpecification(mayRead)) && await usesSpecification(mayRead) ? "1.2" : result.step]
           if (!result.draft_file && stepFile && (result.handoff_prompt || (result.step === "1.3" && result.status === "Active") || (result.step === "2.1" && result.status === "Active"))) {
             result.step_instructions = await readContext(fileURLToPath(stepFile))
             if (result.step === "1.5") {

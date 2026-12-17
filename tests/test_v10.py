@@ -429,6 +429,11 @@ class Design(Documents):
         self.assertIn("any more", approve()["error"])
         self.doc.write_bytes(kept)
         self.save()
+        record = self.root / "overlord/docs/design-record.md"
+        saved = record.read_text(encoding="utf-8")
+        record.write_text(saved.replace("# Design Record\n\n", f"# Design Record\n\n{work.STACK_PREFIX}Cobol\n\n"), encoding="utf-8")
+        self.assertIn("changed after the user saw it", approve()["error"])
+        record.write_text(saved, encoding="utf-8")
         self.assertEqual(approve()["step"], "2.7")
         self.assertIn("- FR-3: Visitors can cancel.", (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8"))  # the copy follows
         self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
@@ -444,7 +449,16 @@ class Design(Documents):
         told = " ".join(work.work("resume", path=self.info)["requirements"])
         self.assertIn("FR-3: Visitors can cancel. Check", told)  # what was accepted, until the user agrees
         self.assertIn("NFR-1", told)
+        shown = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(shown.replace("until noon", "until midnight"), encoding="utf-8")
+        refused = self.spec(approved=True)
+        self.assertIn("not shown yet", refused["error"])
+        self.assertIn("until midnight", refused["scope_changes"][0])
+        self.assertEqual(accepted.read_bytes(), before)
+        self.doc.write_text(shown, encoding="utf-8")
+        self.assertIn("error", self.spec(approved=True))  # these were replaced by the others
         self.assertEqual(self.spec(approved=True)["scope_changed"], result["scope_changes"])
+        self.assertNotIn("shown-changes", self.info.read_text(encoding="utf-8"))
         self.assertIn("- FR-1: A visitor can book", accepted.read_text(encoding="utf-8").partition("## Deferred")[0])  # finished, and still of this release
         self.assertNotIn("scope_changes", self.spec())
         now, kept = self.doc.read_text(encoding="utf-8"), accepted.read_bytes()
@@ -453,8 +467,9 @@ class Design(Documents):
         self.assertIn("No open module covers FR-4", self.spec(approved=True)["error"])
         self.assertEqual(accepted.read_bytes(), kept)
         self.modules(" | covers: FR-1, NFR-1, FR-3, FR-4")
-        self.assertIn("FR-4 is new", self.spec(approved=True)["scope_changed"][0])
+        self.assertIn("FR-4 is new", self.spec(approved=True)["scope_changed"][0])  # shown before, and planned now
         accepted.write_text(re.sub(r"Acceptance check: The money is there\.", "Acceptance check: Verify this in the delivered project: Visitors can pay.", accepted.read_text(encoding="utf-8")), encoding="utf-8")
+        self.spec()
         self.assertEqual(self.spec(approved=True)["scope_changed"], ["A check of its own instead of “Verify this in the delivered project: ...” for FR-4"])
         self.assertIn("The money is there.", accepted.read_text(encoding="utf-8"))
         agreed = self.doc.read_text(encoding="utf-8")
@@ -474,7 +489,8 @@ class Design(Documents):
         self.assertNotIn("scope_changes", self.spec())
         (self.root / spec.FINISHED).unlink()
         self.doc.write_text(good, encoding="utf-8")
-        self.spec(approved=True)
+        self.spec()
+        self.assertIn("scope_changed", self.spec(approved=True))
         self.spec(level="technical")
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
         self.assertEqual(work.work("resume", path=self.info)["requirements"][0],

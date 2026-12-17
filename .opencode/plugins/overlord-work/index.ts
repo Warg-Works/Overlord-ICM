@@ -450,13 +450,15 @@ export default Plugin.define({
           if (await realpath(source).catch(() => null) !== source || !source.startsWith(workspace + sep)) {
             return fail("Write a regular HTML mockup inside the project first.")
           }
-          const standard = await readFile(resolve(workspace, "docs/style-guide.md"), "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
-          const output = standard ? resolve(workspace, "docs", narrow ? "style-guide-narrow.png" : "style-guide.png")
-            : resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
           const permit = (action: "read" | "edit" | "shell", resources: string[]) => ctx.permission.assert({
             sessionID: context.sessionID, agent: context.agent, action, resources,
             source: { type: "tool", messageID: context.messageID, id: context.id },
           })
+          const guide = resolve(workspace, "docs/style-guide.md")
+          if (await lstat(guide).catch(() => null)) await permit("read", [guide])
+          const standard = await readFile(guide, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
+          const output = standard ? resolve(workspace, "docs", narrow ? "style-guide-narrow.png" : "style-guide.png")
+            : resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
           await permit("read", [info, source])
           const cursor = await readFile(info, "utf8")
           if (!/^- Current step and substep: 2\.[1-6]$/m.test(cursor) || !/^- Status: Active$/m.test(cursor)) {

@@ -73,6 +73,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
+SHOWN_CHANGES = re.compile(r"^<!-- overlord:shown-changes [0-9a-f]{16} -->\n?", re.M)
 SHOWN = re.compile(r"^<!-- overlord:shown ([0-9a-f]{16}) -->$", re.M)
 SPEC_HOW = "Write the open sections of part 2 in docs/specification.md (work.py spec names them). The Design Record holds only what concerns this release."
 PROPOSE_STACK = (
@@ -383,9 +384,9 @@ def _design_text(body, proposed):
     return "\n\n".join(parts) + "\n"
 
 
-def _shown_design(root, body):
-    """What the user is asked to approve, in short: the specification and the design record."""
-    bare = SHOWN.sub("", REVIEW_STAMP.sub("", body))
+def _shown_design(root, body, proposed):
+    """What the user is asked to approve, in short: the specification, the design record and the stack."""
+    bare = f"{proposed} {SHOWN.sub('', REVIEW_STAMP.sub('', body))}"
     return hashlib.sha256((spec.digest(root) + " ".join(bare.split())).encode("utf-8")).hexdigest()[:16]
 
 
@@ -607,13 +608,20 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         if step[:1] in ("2", "3", "4", "5") and "<!-- overlord-scope:start -->" in scope and (changes := scope_changes(path)):
             later = step[0] != "2" or step == SETUP_STEP
             unplanned = _unplanned(path, _roadmap(path)[1]) if later else ""
-            if approved and not outcome and later:
+            seen = f"<!-- overlord:shown-changes {hashlib.sha256(chr(10).join(changes).encode('utf-8')).hexdigest()[:16]} -->"
+            known = seen in text.splitlines()
+            text = SHOWN_CHANGES.sub("", text)
+            if approved and not outcome and later and known:
                 if unplanned:
                     raise ValueError(unplanned)
                 _refresh_scope(path)
                 shown["scope_changed"] = changes
             else:
+                if later:
+                    text = text.rstrip("\n") + f"\n{seen}\n"
                 shown["scope_changes"] = changes
+                if approved and not outcome and later:
+                    shown["error"] = "Nothing was accepted: these changes were not shown yet as they are now. Show them to the user, and after their yes run the same command again."
                 shown["scope_note"] = unplanned or ("The design approval accepts these changes. Show them to the user with it." if step[0] == "2" and step != SETUP_STEP else
                                        "The accepted requirements stay as they are until the user agrees. Show them these changes, then run work.py spec --approved.")
         if spec.reviewed(root, part) == ("passed", False):
@@ -2079,7 +2087,7 @@ def _work(
                 if spec.exists(root, spec.STYLE):
                     spec.write_tokens(root)
             if spec.exists(root):
-                body += f"\n\n<!-- overlord:shown {_shown_design(root, body)} -->"
+                body += f"\n\n<!-- overlord:shown {_shown_design(root, body, proposed)} -->"
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
@@ -2114,7 +2122,7 @@ def _work(
             root = path.parent.parent.parent
             if spec.REQUIRED in text.splitlines() and not spec.exists(root):
                 return refused(f"The project has no {spec.SPEC}.md in docs/ any more. Bring it back, or make it with work.py spec --level.")
-            if (seen := SHOWN.search(body)) and spec.exists(root) and seen[1] != _shown_design(root, body):
+            if (seen := SHOWN.search(body)) and spec.exists(root) and seen[1] != _shown_design(root, body, proposed):
                 return refused("The specification or the design was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)
             start, end = _section(text, "## Resume Cursor")

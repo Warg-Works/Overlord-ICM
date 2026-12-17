@@ -78,11 +78,9 @@ def _originals(source, contents):
     if not top or Path(top.strip()).resolve() != Path(source).resolve():
         # A copy without a history. The git around it, if any, is that of somebody's project and knows their files.
         return {name for name in shipped if _text((source / name).read_bytes()) == contents[name]}
-    done = subprocess.run(["git", "cat-file", "--batch-check"], cwd=source, input="\n".join(ids).encode(), capture_output=True)
-    had = {name for line in done.stdout.decode().splitlines() if " blob " in line for name in ids[line.split()[0]]}
-    if had - shipped:  # names that Overlord gave up
-        shipped |= set((git(source, "log", "--all", "--no-renames", "--format=", "--name-only", "-z") or "").replace("\n", "\0").split("\0"))
-    return had & shipped
+    # Each change of each file: “:<mode> <mode> <id before> <id after> <letter>\0<name>\0”, against every parent of a merge.
+    parts = iter((git(source, "-c", "log.showRoot=true", "log", "--all", "-m", "--no-renames", "--no-abbrev", "--raw", "--format=", "-z") or "").replace("\n", "").split("\0"))
+    return {name for change, name in zip(parts, parts) if name in ids.get(change.split()[3], ())}
 
 
 def _with_exceptions(new, old):

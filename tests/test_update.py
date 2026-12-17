@@ -260,6 +260,12 @@ class Update(unittest.TestCase):
         done = self.run_update()
         self.assertEqual((done["own_files"], done["remove"]), (mine, ["overlord/tooling/old_tool.py"]))
 
+    def test_a_file_with_the_words_of_another_one_is_changed(self):
+        self.put("overlord/tooling/lean.py", self.read("overlord/tooling/old_tool.py"))
+        self.save(self.project)
+        self.assertEqual(update.uninstall(self.new, self.project, dry=True)["changed_here"], ["overlord/tooling/lean.py"])
+        self.assertEqual(self.run_update()["changed_here"], ["overlord/tooling/lean.py"])
+
     def test_without_git_it_asks_first(self):
         folder = self.new.parent / "plain"
         update.install(self.new, folder)
