@@ -169,18 +169,18 @@ def _module_logs(path):
     return sorted(logs, key=lambda f: tuple(map(int, f.stem.lstrip("M").split("."))))
 
 
-def _module_log(path, module):
-    """The check log of one module, created on first use."""
+def _module_log(path, module, kind="checks", title="Checks for module"):
+    """The check log of one module, or another of its logs, created on first use."""
     workflow = path.parent.parent
-    folder = workflow / "docs" / "checks"
+    folder = workflow / "docs" / kind
     if folder.is_symlink() or workflow not in folder.resolve().parents:
-        raise ValueError("overlord/docs/checks must be a regular folder inside the project.")
+        raise ValueError(f"overlord/docs/{kind} must be a regular folder inside the project.")
     folder.mkdir(exist_ok=True)
     log = folder / f"{module}.md"
     if log.is_symlink():
-        raise ValueError(f"checks/{module}.md must be a regular file.")
+        raise ValueError(f"{kind}/{module}.md must be a regular file.")
     if not log.exists():
-        log.write_text(f"# Checks for module {module}\n", encoding="utf-8")
+        log.write_text(f"# {title} {module}\n", encoding="utf-8")
     return log
 
 
@@ -1449,16 +1449,8 @@ def _unhunted(root, module):
 
 def _review_log(path, item, heading, markdown):
     """Add an entry to the reviews of a module."""
-    folder = path.parent.parent / "docs" / "reviews"
-    if folder.is_symlink():
-        raise ValueError("overlord/docs/reviews must be a regular folder inside the project.")
-    folder.mkdir(exist_ok=True)
-    log = folder / f"{item}.md"
-    if log.is_symlink():
-        raise ValueError(f"reviews/{item}.md must be a regular file.")
-    old = log.read_text(encoding="utf-8") if log.exists() else f"# Reviews of module {item}\n"
-    log.touch()
-    _atomic_write(log, _record(old, f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
+    log = _module_log(path, item, "reviews", "Reviews of module")
+    _atomic_write(log, _record(log.read_text(encoding="utf-8"), f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
 
 
 def _planned_or_documented(text, path, action, item, outcome, markdown, files):
