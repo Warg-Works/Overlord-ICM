@@ -12,6 +12,8 @@ Show the user what is in the release and what is known not to work, and wait for
 
 The version has moved on by itself: to the next milestone, such as 0.6.0.0, and after Milestone Omega to the full release, such as 1.0.0.0. When the outline has nothing left and Omega is not planned yet, propose it as the next milestone.
 
+Is the project finished, with no next release planned? Then offer once to take Overlord out of it: `python3 OVERLORD/overlord/tooling/update.py --uninstall PROJECT`, run from another copy of Overlord (`git clone https://github.com/Warg-Works/overlord-ICM.git`), first with `--dry-run`. With `--records` the roadmap, reviews and notes go too. Git keeps all of it, so it can come back.
+
 ## Outputs
 
 Completed handoff and closed cursor. For the next release or milestone: [Start the Next Release](../../1_intake/established/next_release/skills.md).

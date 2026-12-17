@@ -199,6 +199,10 @@ Tell the agent to update Overlord, or run `python3 overlord/tooling/work.py upda
 
 Your settings, records, roadmap and the handwritten parts of the graph stay as they are. If a workflow file was changed in your project, the update stops and names it. Nothing is committed, so you can look first. Your own outline or specification is not changed either: the agent offers to make the [standard document](#the-two-standard-documents) from it. From a version before v0.6, run the new one on your project: `python3 path/to/overlord-ICM/overlord/tooling/update.py path/to/project`.
 
+## Removing
+
+`python3 path/to/overlord-ICM/overlord/tooling/update.py --uninstall path/to/project` takes Overlord out of a project. Look first with `--dry-run`. Your code, your documents in `docs/`, branches and tags are not touched. The records of the work in `overlord/` (roadmap, reviews, checks, notes) stay too, unless you add `--records`. It stops when git could not bring something back, and names files that you changed. Nothing is committed. While you are still working on a project, releases already come without Overlord: lines in `.gitattributes` keep it out of `git archive` and of the source downloads on GitHub, and the release step checks other packages. Overlord stores nothing outside of your projects, so when it is out of all of them and this folder is deleted, it is gone from the computer.
+
 ## Local models
 
 OpenCode can let a local Ollama model write files (`overlord_file`) and launch files at setup (`overlord_setup`). From a shell, set `OVERLORD_OLLAMA_MODEL` to the tag of the running model and use the [file writer](overlord/tooling/focus.py) or the [slice planner](overlord/tooling/focus_plan.py), which saves its progress in `overlord/docs/focus-plans/`. Run the project's checks on what they write.

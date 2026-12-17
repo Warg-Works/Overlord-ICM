@@ -1,4 +1,4 @@
-"""Puts this version of Overlord into a folder, or into a project that has an older one. Keeps everything that belongs to the project.
+"""Puts this version of Overlord into a folder, or into a project that has an older one, or takes it out again. Keeps everything that belongs to the project.
 
 The new version does the work: run `python <new Overlord>/overlord/tooling/update.py <project>`, or `work.py update` in the
 project, which fetches the new version and runs it. Nothing is committed.
@@ -30,6 +30,8 @@ TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skil
          "opencode": (".opencode/opencode.jsonc", ".opencode/plugins/")}
 # A copy of Overlord without its git history names all earlier files here, one blob ID per line.
 ORIGINALS = "originals.txt"
+ATTRIBUTES = ".gitattributes"
+OUTSIDE = b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release."
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 
 
@@ -126,8 +128,77 @@ def install(source, folder, *, tools=(), dry=False):
         for name in names:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes((source / name).read_bytes())
+        _keep_out_of_releases(folder.resolve())
     return {"version": _name(version(source)), "added": names, "status": "Preview" if dry else "Installed",
             "next_action": "Start an agent in this folder and describe the project."}
+
+
+def _keep_out_of_releases(project, away=False):
+    """Write into .gitattributes that releases come without Overlord, or take these lines away. Everything else in the file stays."""
+    file = project / ATTRIBUTES
+    before = file.read_bytes() if file.is_file() else b""
+    end = b"\r\n" if b"\r\n" in before else b"\n"
+    every = [b"/" + e.rstrip("/").encode() + b" export-ignore" for e in ("overlord", *ENTRIES)]
+    here = [line for line in every if (project / line.split()[0][1:].decode()).exists()]
+    kept = [line for line in before.splitlines() if line.strip() not in (OUTSIDE, *every)]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    lines = kept if away else [*kept, *([b""] if kept else []), OUTSIDE, *here]
+    after = b"".join(line + end for line in lines)
+    if after != before:
+        spec.inside(project, file)
+        file.write_bytes(after) if after else file.unlink()
+
+
+def uninstall(source, project, *, records=False, force=False, dry=False):
+    """Take Overlord out of a project. What the project made with it stays: its code, its documents in docs/, and its records unless `records`."""
+    info = project / "overlord/tooling/info.md"
+    if not info.is_file() and not (project / "overlord/agent.md").is_file():
+        raise ValueError(f"There is no Overlord in {project}.")
+    if source == project:
+        raise ValueError("Run this from another copy of Overlord, not from the project itself.")
+    names = _listed(project, "overlord", *(e for e in ENTRIES if (project / e).exists()))
+    contents = {name: _text((project / name).read_bytes()) for name in names if "node_modules" not in name}
+    known = _originals(source, set(contents.values()))
+    ours = {name for name, data in contents.items() if data in known or name in BROWSER or (source / name).is_file() and _text((source / name).read_bytes()) == data}
+    of_project = {name for name in contents if PROJECT.fullmatch(name)} - ours
+    changed = sorted(set(contents) - ours - of_project)
+    gone = sorted(ours | (of_project if records else set()) | (set(changed) if force else set()))
+    for name in gone:
+        spec.inside(project, project / name)
+    left = sorted(set(contents) - set(gone))
+    result = {"version": _name(version(project)) if (project / "overlord/agent.md").is_file() else "", "remove": gone,
+              **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {})}
+    places = ("overlord", *(e.rstrip("/") for e in ENTRIES))
+    asked = lambda *args: set(filter(None, (git(project, *args, "-z", "--", *places) or "").split("\0")))  # noqa: E731
+    tracked = asked("ls-files")
+    unsaved = asked("diff", "--name-only", "--relative", "HEAD") & set(gone)
+    lost = sorted(name for name in gone if name not in tracked and name not in BROWSER and name not in ours or name in unsaved)
+    if not tracked and gone:
+        result["no_way_back"] = "These files are not in git, so they cannot be brought back."
+    elif lost:
+        result["no_way_back"] = f"Not saved in git: {', '.join(lost[:20])}."
+    if dry:
+        return {**result, "status": "Preview"}
+    if "no_way_back" in result and not force:
+        return {**result, "status": "Blocked", "error": "Nothing was removed. " + result["no_way_back"] + " Commit them first, or pass --force when the user agrees."}
+    for name in gone:
+        (project / name).unlink()
+    if not (project / "overlord").exists() or not _listed(project, "overlord"):
+        _keep_out_of_releases(project, away=True)
+    for place in (*places, ".opencode", ".claude/agents", ".claude", ".agents/skills", ".agents"):
+        for folder in sorted((project / place).rglob("*"), key=lambda f: -len(f.parts)) if (project / place).is_dir() else []:
+            if folder.name == "__pycache__" and place == "overlord":
+                for file in folder.iterdir():
+                    file.unlink()
+            if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+                folder.rmdir()
+        if (project / place).is_dir() and not any((project / place).iterdir()):
+            (project / place).rmdir()
+    mentions = git(project, "grep", "-l", "-i", "-I", "overlord", "--", ".", ":!overlord") if tracked else ""
+    return {**result, "status": "Removed", "left": left, **({"still_mentioned_in": mentions.split("\n")[:20]} if (mentions := (mentions or "").strip()) else {}),
+            "commit": "Remove Overlord",
+            "next_action": "Show the user what was removed and what is left. Their code, docs/, branches and tags were not touched. Commit if they want commits; undoing that commit brings Overlord back."}
 
 
 def _run_work(project, *args):
@@ -151,7 +222,7 @@ def update(source, project, *, dry=False, replace=False):
         found = plan(source, project)
         if replace:
             found["write"].update(found["replacements"])
-        touched = [*found["write"], *found["remove"]]
+        touched = [*found["write"], *found["remove"], ATTRIBUTES]
         result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
                   "replaced": sorted(set(found["write"]) - set(found["added"]))}
         if found["changed_here"] and not replace:
@@ -172,6 +243,7 @@ def update(source, project, *, dry=False, replace=False):
             _atomic_write(file, data.decode("utf-8")) if b"\0" not in data else file.write_bytes(data)
         for name in found["remove"]:
             (project / name).unlink()
+        _keep_out_of_releases(project)
         # Pages for the browser change with every gate. In git they only cause conflicts between branches.
         for name in BROWSER:
             if git(project, "ls-files", "--", name):
@@ -216,12 +288,16 @@ def main():
     parser.add_argument("project", help="The folder of the project to update.")
     parser.add_argument("--install", action="store_true", help="The folder has no Overlord yet: add it. Nothing is replaced.")
     parser.add_argument("--tool", action="append", default=[], help=f"With --install: {', '.join(TOOLS)}. Repeat for each. Default: all.")
+    parser.add_argument("--uninstall", action="store_true", help="Take Overlord out of the project. Its code, docs/ and the records in overlord/ stay.")
+    parser.add_argument("--records", action="store_true", help="With --uninstall: also remove the project's records (roadmap, reviews, checks, notes, settings).")
+    parser.add_argument("--force", action="store_true", help="With --uninstall: also remove changed workflow files, and files that git cannot bring back.")
     parser.add_argument("--dry-run", action="store_true", help="Only say what would change.")
     parser.add_argument("--replace", action="store_true", help="Also replace workflow files that were changed in the project.")
     args = parser.parse_args()
     try:
         source, project = Path(__file__).resolve().parents[2], Path(args.project).resolve()
-        result = install(source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
+        result = uninstall(source, project, records=args.records, force=args.force, dry=args.dry_run) if args.uninstall else install(
+            source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
             source, project, dry=args.dry_run, replace=args.replace)
     except (OSError, ValueError) as error:
         result = {"status": "Blocked", "error": str(error)}

@@ -1,10 +1,12 @@
 """Updating a project that has an older Overlord."""
+import io
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 import update  # noqa: E402
@@ -151,6 +153,66 @@ class Update(unittest.TestCase):
         self.assertFalse((folder / "overlord").exists())
         with self.assertRaisesRegex(ValueError, "Unknown tool"):
             update.install(REPO, folder, tools=["vim"])
+
+    def test_releases_come_without_it(self):
+        self.put(".gitattributes", "*.png binary\r\n")
+        self.put("app.py", "print(1)\n")
+        self.save(self.project)
+        self.run_update()
+        first = self.read(".gitattributes")
+        self.assertTrue(first.startswith("*.png binary\r\n\r\n# Overlord helps"), first)
+        self.save(self.project)
+        self.run_update()
+        self.assertEqual(self.read(".gitattributes"), first)
+        with zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=self.project, check=True, capture_output=True).stdout)) as packed:
+            self.assertEqual({name for name in packed.namelist() if "verlord" in name}, set())
+            self.assertIn("app.py", packed.namelist())
+        update.uninstall(self.new, self.project, records=True, force=True)
+        self.assertEqual(self.read(".gitattributes"), "*.png binary\r\n")
+
+    def test_take_it_out_again(self):
+        out = lambda **more: update.uninstall(self.new, self.project, **more)  # noqa: E731
+        self.put("overlord/docs/roadmap.md", "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Mine | depends: none\n")
+        self.put("overlord/tooling/my_helper.py", "mine = 1\n")
+        self.put("app.py", "print(1)  # planned with Overlord\n")
+        for folder in ("docs", "overlord/tooling/__pycache__"):
+            (self.project / folder).mkdir(exist_ok=True)
+        self.put("overlord/tooling/__pycache__/work.cpython-314.pyc", "x")
+        self.put("docs/specification.md", "# Mine\n")
+        self.save(self.project)
+        before = self.git(self.project, "status", "--porcelain")
+        look = out(dry=True)
+        self.assertEqual((look["status"], self.git(self.project, "status", "--porcelain")), ("Preview", before))
+        self.put("overlord/docs/roadmap.md", self.read("overlord/docs/roadmap.md") + "\nNew.\n")
+        self.assertIn("Commit them first", out(records=True)["error"])
+        self.assertTrue((self.project / "overlord/agent.md").is_file())
+        self.save(self.project)
+        done = out()
+        self.assertEqual(done["status"], "Removed", done)
+        self.assertEqual(done["changed_here"], ["overlord/tooling/my_helper.py"])
+        self.assertIn("overlord/docs/roadmap.md", done["records_kept"])
+        self.assertEqual(done["still_mentioned_in"], ["app.py"])
+        for name, there in (("overlord/agent.md", False), ("overlord/tooling/work.py", False), (".claude", False), ("overlord/tooling/__pycache__", False),
+                            ("overlord/docs/roadmap.md", True), ("overlord/tooling/my_helper.py", True), ("docs/specification.md", True), ("app.py", True)):
+            self.assertEqual((self.project / name).exists(), there, name)
+        self.git(self.project, "checkout", "--", ".")  # git brings all of it back
+        self.assertTrue((self.project / "overlord/tooling/work.py").is_file())
+        self.assertEqual(out(records=True, force=True)["left"], [])
+        self.assertFalse((self.project / "overlord").exists())
+        self.assertTrue((self.project / "docs/specification.md").is_file())
+        with self.assertRaisesRegex(ValueError, "no Overlord"):
+            out()
+        with self.assertRaisesRegex(ValueError, "another copy"):
+            update.uninstall(self.new, self.new)
+
+    def test_without_git_it_asks_first(self):
+        folder = self.new.parent / "plain"
+        update.install(self.new, folder)
+        (folder / "app.py").write_text("print(1)", encoding="utf-8")
+        self.assertEqual(update.uninstall(self.new, folder)["status"], "Blocked")
+        self.assertTrue((folder / "overlord/agent.md").is_file())
+        self.assertEqual(update.uninstall(self.new, folder, force=True)["status"], "Removed")
+        self.assertEqual([f.name for f in folder.iterdir()], ["app.py"])
 
     def test_fetch_from_a_git_address(self):
         info = self.project / "overlord/tooling/info.md"
