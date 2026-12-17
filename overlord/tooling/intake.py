@@ -458,7 +458,7 @@ def _scope_rows(text):
 
 
 SHOWN = re.compile(r"^<!-- overlord:shown (\w+) -->\n?", re.M)
-ACCEPTED = re.compile(r"<!-- overlord:accepted (.*?) -->")
+ACCEPTED = re.compile(r"<!-- overlord:accepted(.*?)-->")
 
 
 def _shown_digest(info_path, design=None):
@@ -477,9 +477,9 @@ def _was_shown(text, info_path):
 
 
 def _accepted(doc):
-    """What the user accepted, from the mark in a scope-and-acceptance.md: {ID: digest}."""
+    """What the user accepted, from the mark in a scope-and-acceptance.md: {ID: digest}, or None without a mark."""
     found = ACCEPTED.search(spec.read(doc)) if doc.is_file() else None
-    return dict(re.findall(r"(N?FR-\d+)=(\w+)", found[1])) if found else {}
+    return found and dict(re.findall(r"(N?FR-\d+)=(\w+)", found[1]))
 
 
 def _unaccepted(info_path):
@@ -487,16 +487,19 @@ def _unaccepted(info_path):
     root = _root(info_path)
     accepted = _accepted(root / "overlord/docs/scope-and-acceptance.md")
     if not spec.exists(root):
-        return f"Bring {SPEC_FILE} back (git), with its first lines. It holds the requirements that the user accepted." if accepted else ""
+        return f"Bring {SPEC_FILE} back (git), with its first lines. It holds the requirements that the user accepted." if accepted is not None else ""
     try:
         now = spec.accepted(spec.read(spec.file(root)))
     except ValueError as error:
         return str(error)
     if now == accepted:
         return ""
-    changed = sorted({i for i, _ in now.items() ^ accepted.items()})
-    return (f"Section 3 of the specification differs from what the user accepted: {', '.join(changed)}." if accepted else "The user has not accepted section 3 of the specification yet."
-            ) + f" Show it to them (git diff {SPEC_FILE}), and after their yes run work.py spec --approved."
+    if accepted is None:
+        said = "The user has not accepted section 3 of the specification yet. Run work.py spec, show it to them"
+    else:
+        changed = ", ".join(sorted({i for i, _ in now.items() ^ accepted.items()}))
+        said = f"Section 3 of the specification differs from what the user accepted: {changed}. Run work.py spec, show them the old words (from git) and the new ones"
+    return said + ", and after their yes run work.py spec --approved."
 
 
 def _accept(info_path):

@@ -463,7 +463,10 @@ class Design(Documents):
         self.assertEqual(approve()["step"], "2.7")
         scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
         self.assertRegex(scope, r"<!-- overlord:accepted FR-1=\w+ FR-3=\w+ NFR-1=\w+ -->")  # FR-3 came with the design
+        self.assertNotIn("requirements_note", work.work("resume", path=self.info))
         self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
+        self.spec(level="technical")
+        self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
 
     def test_a_change_after_the_approval_waits_for_the_user(self):
         self.spec(outcome="passed", markdown="Read.")
@@ -476,8 +479,8 @@ class Design(Documents):
         self.assertNotIn("requirements_note", work.work("resume", path=self.info))
         self.doc.write_text(good.replace("a seat that is free", "a free seat"), encoding="utf-8")
         before = accepted.read_bytes()
+        self.assertIn("what the user accepted: FR-1. Run work.py spec,", work.work("resume", path=self.info)["requirements_note"])  # which notes what they are shown
         self.assertIn("what the user accepted: FR-1.", self.spec()["requirements_changed"])
-        self.assertIn("what the user accepted: FR-1.", work.work("resume", path=self.info)["requirements_note"])
         for delegated in (False, True):
             self.assertIn("what the user accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True, delegated=delegated)["error"])
         self.assertNotIn("accepted", work.work("gate", path=self.info, item="M1")["error"])  # only the signoff waits
@@ -515,9 +518,10 @@ class Design(Documents):
         self.modules("")
         signoff = lambda: work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"]  # noqa: E731
         marks = accepted.read_bytes()
-        for damaged in ("# Scope and Acceptance\n", "<!-- overlord:accepted 36da97f2c96e5df3 -->\n"):
-            accepted.write_text(damaged, encoding="utf-8")
-            self.assertIn("has not accepted section 3", signoff())
+        accepted.write_text("<!-- overlord:accepted 36da97f2c96e5df3 -->\n", encoding="utf-8")  # damaged
+        self.assertIn("what the user accepted: FR-1, FR-4, NFR-1.", signoff())
+        accepted.write_text("# Scope and Acceptance\n", encoding="utf-8")
+        self.assertIn("has not accepted section 3", signoff())
         accepted.write_bytes(marks)
         self.doc.write_text(paying.replace("- **FR-4**", "- **FR-5**").replace("there.\n", "there.\n  - Done: v0.1\n"), encoding="utf-8")
         self.assertIn("what the user accepted: FR-4, FR-5.", signoff())  # one is gone and one is new, done or not
@@ -740,6 +744,20 @@ class Late(Documents):
         finished = (self.root / spec.FINISHED).read_bytes()
         self.spec(level="prototype")
         self.assertEqual((self.root / spec.FINISHED).read_bytes(), finished)  # taken over once
+
+    def test_a_release_may_have_nothing_in_scope(self):
+        self.fill({3: re.sub(r"- \*\*N?FR-1\*\*.*?(?=\n- \*\*|\n\n)", "", REQUIREMENTS, flags=re.S)}, level="prototype")  # FR-2 alone, and put off
+        (self.root / spec.FINISHED).parent.mkdir()
+        (self.root / spec.FINISHED).write_text("# Finished\n\n- **FR-1**: Book a seat.\n  - Check: By hand.\n  - Done: before\n", encoding="utf-8")
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.1.0.0\n\n### [x] M1 Seats | depends: none | gate: x | signoff: 2026-12-01\n", encoding="utf-8")
+        set_cursor(self.info, "4.3", "overlord/4_finalization/3_validate_against_scope/skills.md", "Validate.")
+        self.assertIn("has not accepted section 3", work.work("resume", path=self.info)["requirements_note"])
+        self.assertIn("requirements_changed", self.spec())
+        self.assertTrue(self.spec(approved=True)["requirements_accepted"])
+        self.assertNotIn("requirements_note", work.work("resume", path=self.info))
+        set_cursor(self.info, "5.3", "", "", status="Complete")
+        result = work.work("next_release", path=self.info)
+        self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
 
     def test_everything_may_be_finished_later_on(self):
         self.fill({3: REQUIREMENTS.replace("is gone.", "is gone.\n  - Done: v0.0.1").replace("on the server.", "on the server.\n  - Done: v0.0.1")}, level="prototype")

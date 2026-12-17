@@ -1632,14 +1632,16 @@ def _next_release(text, path):
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
     root = path.parent.parent.parent
-    accepted = _accepted(_project_doc(path, "scope-and-acceptance.md")) or _accepted(archive / "scope-and-acceptance.md")  # after a run that was cut short
-    if spec.exists(root) != bool(accepted):
+    accepted = _accepted(_project_doc(path, "scope-and-acceptance.md"))
+    if accepted is None:  # none was made, or a run that was cut short has moved it already
+        accepted = _accepted(archive / "scope-and-acceptance.md")
+    if spec.exists(root) != (accepted is not None):
         raise ValueError(_unaccepted(path) or f"Bring {spec.SPEC}.md back to docs/ (git).")
-    if accepted:
+    if accepted is not None:
         now, moved = spec.accepted(spec.read(spec.file(root))), spec.finished(root)
         if changed := [i for i in accepted if now.get(i) != accepted[i] and (i in now or i not in moved)]:
-            raise ValueError(f"Section 3 of the specification differs from what the user accepted: {', '.join(changed)}. The release is finished with those words: "
-                             "bring them back (git), and write what is new as a requirement with an ID of its own.")
+            raise ValueError(f"The release is finished with what the user accepted, and the specification says something else now: {', '.join(changed)}. "
+                             "Bring the old words back (git), and write what is new as a requirement with an ID of its own.")
     archive.mkdir(parents=True, exist_ok=True)
     records = []
     for name, template in RELEASE_DOCS.items():
@@ -1653,7 +1655,7 @@ def _next_release(text, path):
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
         records.append((doc, template))
     document = spec.file(root)
-    if accepted:
+    if accepted is not None:
         spec.read_again(root)
         rest, rows = spec.finish(spec.read(document), accepted, f"v{done}", spec.finished(root))
         if not rows and rest != spec.read(document):
