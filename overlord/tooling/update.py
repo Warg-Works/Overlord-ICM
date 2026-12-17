@@ -1,4 +1,4 @@
-"""Puts this version of Overlord into a folder, or into a project that has an older one. Keeps everything that belongs to the project.
+"""Puts this version of Overlord into a folder, or into a project that has an older one, or takes it out again. Keeps everything that belongs to the project.
 
 The new version does the work: run `python <new Overlord>/overlord/tooling/update.py <project>`, or `work.py update` in the
 project, which fetches the new version and runs it. Nothing is committed.
@@ -16,10 +16,11 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import _atomic_write, _lock
 from project_files import git
+import spec
 
 SOURCE = "https://github.com/Warg-Works/overlord-ICM.git"
 # Everything below these belongs to Overlord. The cursor and the graph hold the project's own state.
-OWNED = re.compile(r"overlord/(?:agent\.md|[1-5]_[^/]+/.+|guides/.+|tooling/(?!info\.md$|graph\.md$).+)")
+OWNED = re.compile(r"overlord/(?:agent\.md|[1-5]_[^/]+/.+|guides/.+|templates/.+|tooling/(?!info\.md$|graph\.md$).+)")
 # Entry points: a project has those of the tools it uses. The skills of OpenCode became overlord/guides in v0.9.
 ENTRIES = (".claude/agents/overlord.md", ".agents/skills/overlord/", ".opencode/opencode.jsonc", ".opencode/plugins/", ".opencode/skills/")
 # Settings and records: added when they are missing, and never changed.
@@ -27,8 +28,12 @@ PROJECT = re.compile(r"overlord/(?:_config|docs)/.+|overlord/tooling/(?:info|gra
 PRINCIPLES, EXCEPTIONS = "overlord/_config/principles.md", "## Project exceptions"
 TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skills/overlord/",),
          "opencode": (".opencode/opencode.jsonc", ".opencode/plugins/")}
-# A copy of Overlord without its git history names all earlier files here, one blob ID per line.
-ORIGINALS = "originals.txt"
+# Every file that any release of Overlord had, as “<blob ID> <path>”. Each release ships it, made with --shipped.
+SHIPPED = "overlord/tooling/shipped.txt"
+PLACES = ("overlord", *ENTRIES)
+ATTRIBUTES = ".gitattributes"
+OUT = ("overlord", ".claude/agents/overlord.md", ".agents/skills/overlord", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
+OUTSIDE = b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release."
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 
 
@@ -57,15 +62,10 @@ def _text(data):
 
 
 def _originals(source, contents):
-    """Which of these contents some version of Overlord had. Its git history knows them all."""
-    ids = {hashlib.sha1(b"blob %d\0" % len(kind) + kind).hexdigest(): data
-           for data in contents for kind in (data, data.replace(b"\n", b"\r\n"))}
-    if not ids:
-        return set()
-    if (source / ORIGINALS).is_file():
-        return {ids[line] for line in (source / ORIGINALS).read_text(encoding="utf-8").split() if line in ids}
-    done = subprocess.run(["git", "cat-file", "--batch-check"], cwd=source, input="\n".join(ids).encode(), capture_output=True)
-    return {ids[line.split()[0]] for line in done.stdout.decode().splitlines() if " blob " in line}
+    """Which of these files ({name: content}) some release of Overlord shipped like this, under this name, and the list itself.
+    The content alone does not do: a helper that somebody copied to a name of their own is theirs."""
+    pairs = set((source / SHIPPED).read_text(encoding="utf-8").splitlines())
+    return {name for name, data in contents.items() if name == SHIPPED or any(f"{_blob(kind)} {name}" in pairs for kind in (data, data.replace(b"\n", b"\r\n")))}
 
 
 def _with_exceptions(new, old):
@@ -98,17 +98,17 @@ def plan(source, project):
             # Compared without the project's section, which is meant to differ.
             differing[PRINCIPLES] = (_with_exceptions(old, new).encode("utf-8"), merged.encode("utf-8"))
     gone = {name: read(project, name) for name in _listed(project, "overlord", *entries) if owned(name) and not (source / name).exists()}
-    known = _originals(source, {old for old, _ in differing.values()} | set(gone.values()))
-    changed = sorted(name for name, (old, _) in differing.items() if old not in known)
+    known = _originals(source, {**{name: old for name, (old, _) in differing.items()}, **gone})
+    changed = sorted(set(differing) - known)
     write.update({name: new for name, (_, new) in differing.items() if name not in changed})
     return {"write": write, "added": added, "changed_here": changed, "replacements": {n: differing[n][1] for n in changed},
-            "remove": sorted(n for n, data in gone.items() if data in known), "own_files": sorted(n for n, data in gone.items() if data not in known)}
+            "remove": sorted(set(gone) & known), "own_files": sorted(set(gone) - known)}
 
 
 def install(source, folder, *, tools=(), dry=False):
     """Add Overlord to a folder that has none, with the entry files of these tools (default: all). Never replaces a file."""
     if (folder / "overlord").exists():
-        raise ValueError(f"{folder} has a folder named overlord already. Update it instead.")
+        raise ValueError(f"{folder} has a folder named overlord already. Update it instead. If it holds only records, move it away, install, and put them back.")
     unknown = sorted(set(tools) - set(TOOLS))
     if unknown:
         raise ValueError(f"Unknown tool {unknown[0]}. Choose from {', '.join(TOOLS)}.")
@@ -125,8 +125,125 @@ def install(source, folder, *, tools=(), dry=False):
         for name in names:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes((source / name).read_bytes())
-    return {"version": _name(version(source)), "added": names, "status": "Preview" if dry else "Installed",
+    if (write := _keep_out_of_releases(folder.resolve())) and not dry:
+        write()
+    return {"version": _name(version(source)), "added": names, **({"also_changed": [ATTRIBUTES]} if write else {}), "status": "Preview" if dry else "Installed",
             "next_action": "Start an agent in this folder and describe the project."}
+
+
+def _keep_out_of_releases(project, away=False):
+    """What .gitattributes has to say so that releases come without Overlord, or without these lines, as a function that writes it.
+    None when it says so already. Everything else in the file stays."""
+    file = project / ATTRIBUTES
+    before = file.read_bytes() if file.is_file() else b""
+    end = b"\r\n" if b"\r\n" in before else b"\n"
+    every = [b"/" + e.encode() + b" export-ignore" for e in OUT]
+    here = [line for line, place in zip(every, OUT) if any(project.glob(place))]
+    kept = [line for line in before.splitlines() if line.strip() not in (OUTSIDE, *every)]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    lines = kept if away else [*kept, *([b""] if kept else []), OUTSIDE, *here]
+    after = b"".join(line + end for line in lines)
+    if after == before:
+        return None
+    spec.inside(project, file)
+    return lambda: file.write_bytes(after) if after else file.unlink()
+
+
+def _blob(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def shipped(root):
+    """The lines of the list: every file of Overlord in the history of this copy, and as it is now. The list names no version of itself."""
+    log = git(root, "-c", "log.showRoot=true", "log", "-m", "--no-renames", "--no-abbrev", "--raw", "--format=", "-z", "HEAD", "--", *PLACES)
+    names = git(root, "ls-files", "-z", "--", *PLACES)  # what git knows: a scratch file ships nowhere
+    if log is None or names is None:
+        raise ValueError(f"git cannot read the history of {root}.")
+    parts = iter(log.replace("\n", "").split("\0"))  # “:<mode> <mode> <id before> <id after> <letter>”, then the name
+    pairs = {(change.split()[3], name) for change, name in zip(parts, parts)}
+    pairs |= {(_blob(_text((root / name).read_bytes())), name) for name in names.split("\0") if (root / name).is_file()}
+    return {f"{blob} {name}" for blob, name in pairs if name != SHIPPED and blob.strip("0")}
+
+
+def ship(root):
+    """Write the list. It keeps the pairs that it had, since a shallow clone knows less history, and nothing else."""
+    listed = root / SHIPPED
+    lines = shipped(root) | set(re.findall(r"^[0-9a-f]{40} \S.*$", listed.read_text(encoding="utf-8") if listed.is_file() else "", re.M))
+    listed.write_text("".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[::-1])), encoding="utf-8", newline="\n")
+    return {"status": "Written", "lines": len(lines)}
+
+
+def _delete(project, names):
+    """Delete files and the folders that this empties. Returns the files that another program holds. Links are never followed."""
+    stuck, folders = [], {folder for entry in ENTRIES if entry.endswith("/") for folder in (project / entry, *(project / entry).parents) if project in folder.parents}
+    for name in names:
+        try:
+            (project / name).unlink()
+        except OSError:
+            stuck.append(name)
+        folders.update(parent for parent in (project / name).parents if project in parent.parents)
+    for folder in sorted(folders, key=lambda f: -len(f.parts)):
+        for place in (folder / "__pycache__", folder):
+            if place.is_dir() and place.resolve() == place:
+                for cached in place.glob("*.pyc") if place.name == "__pycache__" else ():
+                    cached.unlink()
+                if not any(place.iterdir()):
+                    place.rmdir()
+    return stuck
+
+
+def uninstall(source, project, *, records=False, force=False, dry=False):
+    """Take Overlord out of a project. What the project made with it stays: its code, its documents in docs/, and its records unless `records`.
+    No other command of Overlord may write meanwhile, or a record could change between the check and the deletion."""
+    with _lock(project / "overlord/tooling/info.md"):
+        return _uninstall(source, project, records, force, dry)
+
+
+def _uninstall(source, project, records, force, dry):
+    info = project / "overlord/tooling/info.md"
+    if not info.is_file() and not (project / "overlord/agent.md").is_file():
+        raise ValueError(f"There is no Overlord in {project}.")
+    if source == project:
+        raise ValueError("Run this from another copy of Overlord, not from the project itself.")
+    names = _listed(project, "overlord", *(e for e in ENTRIES if (project / e).exists()))
+    contents = {name: _text((project / name).read_bytes()) for name in names if "node_modules" not in name}
+    ours = _originals(source, contents) | (set(BROWSER) & set(contents))
+    of_project = {name for name in contents if PROJECT.fullmatch(name)} - ours
+    rest = set(contents) - ours - of_project
+    changed = sorted(name for name in rest if (source / name).is_file())  # a workflow file that somebody changed
+    own = sorted(rest - set(changed))  # never Overlord's: only named
+    gone = sorted(ours | (of_project if records else set()) | (set(changed) if force else set()))
+    for name in gone:
+        spec.inside(project, project / name)
+    result = {"version": _name(version(project)) if (project / "overlord/agent.md").is_file() else "", "remove": gone,
+              **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {}),
+              **({"own_files": own} if own else {})}
+    clean = not any(name.startswith("overlord/") for name in set(contents) - set(gone))  # then the project's releases need no lines about Overlord
+    if clean and _keep_out_of_releases(project, away=True):
+        result["also_changed"] = [ATTRIBUTES]
+    # What the last commit holds: what is only staged or marked as unchanged does not count.
+    saved = {name: entry.split()[2] for line in (git(project, "ls-tree", "-r", "-z", "HEAD", "--", *PLACES) or "").split("\0") if line for entry, name in [line.split("\t", 1)]}
+    lost = [name for name in gone if name not in ours and not {_blob(_text(data := (project / name).read_bytes())), _blob(data)} & {saved.get(name)}]
+    if lost:
+        result["no_way_back"] = f"Git has no copy of {', '.join(lost[:20])}{' and others' if len(lost) > 20 else ''}, so nobody could bring this back."
+    if dry:
+        return {**result, "status": "Preview"}
+    if lost and not force:
+        return {**result, "status": "Blocked", "error": "Nothing was removed. " + result["no_way_back"] + " Commit it first, or pass --force when the user agrees."}
+    last = ["overlord/tooling/info.md", "overlord/agent.md"]  # as long as these are there, it can be tried again
+    stuck = _delete(project, [name for name in gone if name not in last])
+    if not stuck:
+        stuck = _delete(project, [name for name in last if name in gone])
+    if stuck:
+        return {**result, "status": "Incomplete", "stuck": stuck, "error": "Another program has these files open. Close it, then run the same command again."}
+    if clean and (write := _keep_out_of_releases(project, away=True)):
+        write()
+    left = sorted(set(contents) - set(gone))
+    mentions = git(project, "grep", "-l", "-i", "-I", "overlord", "--", ".", ":!overlord")
+    return {**result, "status": "Removed", "left": left, **({"still_mentioned_in": mentions.split("\n")[:20]} if (mentions := (mentions or "").strip()) else {}),
+            "commit": "Remove Overlord",
+            "next_action": "Show the user what was removed and what is left. Their code, docs/, branches and tags were not touched. Commit if they want commits; undoing that commit brings Overlord back."}
 
 
 def _run_work(project, *args):
@@ -150,9 +267,9 @@ def update(source, project, *, dry=False, replace=False):
         found = plan(source, project)
         if replace:
             found["write"].update(found["replacements"])
-        touched = [*found["write"], *found["remove"]]
+        touched = [*found["write"], *found["remove"], *([ATTRIBUTES] if _keep_out_of_releases(project) else [])]
         result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
-                  "replaced": sorted(set(found["write"]) - set(found["added"]))}
+                  "replaced": sorted(set(found["write"]) - set(found["added"])), **({"also_changed": [ATTRIBUTES]} if _keep_out_of_releases(project) else {})}
         if found["changed_here"] and not replace:
             return {**result, "status": "Blocked", "changed_here": found["changed_here"],
                     "error": "These workflow files were changed in this project. Nothing was written. Show the user what differs. "
@@ -171,6 +288,8 @@ def update(source, project, *, dry=False, replace=False):
             _atomic_write(file, data.decode("utf-8")) if b"\0" not in data else file.write_bytes(data)
         for name in found["remove"]:
             (project / name).unlink()
+        if write := _keep_out_of_releases(project):
+            write()
         # Pages for the browser change with every gate. In git they only cause conflicts between branches.
         for name in BROWSER:
             if git(project, "ls-files", "--", name):
@@ -180,6 +299,10 @@ def update(source, project, *, dry=False, replace=False):
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))
     _run_work(project, "status")
+    if old < (0, 10, 0) and not spec.exists(project):
+        result["offer"] = ("Nothing of the project's own documents was changed. Ask the user once whether to make the standard specification of v0.10 from "
+                           "the outline or specification that they have, and the style guide in the same way when there are screens: "
+                           "overlord/guides/specification.md, “A document that the user brought”. Their document stays as it is. Without it everything goes on as before. After a handoff, make them in the next release.")
     return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}",
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
 
@@ -208,15 +331,20 @@ def fetch(info, source, *, dry=False, replace=False):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("project", help="The folder of the project to update.")
+    parser.add_argument("project", help="The folder of the project to update, or with --shipped this copy of Overlord.")
     parser.add_argument("--install", action="store_true", help="The folder has no Overlord yet: add it. Nothing is replaced.")
     parser.add_argument("--tool", action="append", default=[], help=f"With --install: {', '.join(TOOLS)}. Repeat for each. Default: all.")
+    parser.add_argument("--uninstall", action="store_true", help="Take Overlord out of the project. Its code, docs/ and the records in overlord/ stay.")
+    parser.add_argument("--records", action="store_true", help="With --uninstall: also remove the project's records (roadmap, reviews, checks, notes, settings).")
+    parser.add_argument("--force", action="store_true", help="With --uninstall: also remove changed workflow files, and files that git cannot bring back.")
     parser.add_argument("--dry-run", action="store_true", help="Only say what would change.")
     parser.add_argument("--replace", action="store_true", help="Also replace workflow files that were changed in the project.")
+    parser.add_argument("--shipped", action="store_true", help=f"Write {SHIPPED} of a copy of Overlord, before its release.")
     args = parser.parse_args()
     try:
         source, project = Path(__file__).resolve().parents[2], Path(args.project).resolve()
-        result = install(source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
+        result = ship(project) if args.shipped else uninstall(source, project, records=args.records, force=args.force, dry=args.dry_run) if args.uninstall else install(
+            source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
             source, project, dry=args.dry_run, replace=args.replace)
     except (OSError, ValueError) as error:
         result = {"status": "Blocked", "error": str(error)}

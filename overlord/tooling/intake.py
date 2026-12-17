@@ -15,6 +15,7 @@ import time
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 import assignments
+import spec
 from requirements_draft import parse_draft, render_draft
 
 
@@ -29,6 +30,14 @@ DRAFT_FILE = "overlord/docs/requirements-and-scope.md"
 DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
 )
+SPEC_FILE = "docs/specification.md"
+GONE = f"{SPEC_FILE} is missing, or the line {spec.MADE} near its top is. Bring {SPEC_FILE} back from git: it holds the requirements."
+AGAIN = f"{GONE} Or make it again, with its requirements: work.py spec --level LEVEL."
+ASK_LEVEL = (
+    "Ask the user how thorough the specification should be (prototype, standard or technical) and whether they have a document already. "
+    "Then run work.py spec --level LEVEL [--file THEIR_DOCUMENT], as step 1.2 says."
+)
+WRITE_SPEC = f"Interview the user and write every open section of part 1 in {SPEC_FILE}, then run work.py spec."
 APPROVAL_ANSWERS = {"approve", "approved", "approve requirements", "looks good", "yes"}
 REQUIREMENTS_CLARIFICATION = (
     "What specific actions should people be able to take, such as creating, viewing, or sharing content?"
@@ -157,6 +166,23 @@ def _intake_result(step, action=None):
     return result
 
 
+def _root(info_path):
+    return Path(info_path).resolve().parent.parent.parent
+
+
+def _has_spec(text, info_path):
+    """Whether the requirements belong into the specification: it is there, or the mark says that it should be."""
+    return spec.exists(_root(info_path)) or spec.REQUIRED in text.splitlines()
+
+
+def _shown(result, info_path, text):
+    """Names the specification instead of the draft file in projects that have one."""
+    if "draft_file" in result and _has_spec(text, info_path):
+        result.update(draft_file=SPEC_FILE, **{key: result[key].replace(DRAFT_FILE, SPEC_FILE).replace(
+            "Edit it or tell me what to change,", "Edit it and tell me, or tell me what to change,") for key in ("next_action", "handoff_prompt")})
+    return result
+
+
 def _read_cursor(text, info_path):
     start, end = _section(text, "## Resume Cursor")
     section = text[start:end]
@@ -199,7 +225,7 @@ def _read_cursor(text, info_path):
         and step_file == STEPS[step][0]
         and action == HANDOFFS[step]
     ):
-        return _intake_result(step, action)
+        return _shown(_intake_result(step, action), info_path, text)
 
     question = None
     if step in STEPS:
@@ -345,12 +371,7 @@ def _scope_update(info_path, selected_ids, requirements):
     if unknown:
         raise ValueError("Unknown requirement IDs: " + ", ".join(sorted(unknown)))
 
-    doc = _project_doc(info_path, "scope-and-acceptance.md")
-    text = doc.read_bytes().decode("utf-8")
-    newline = "\r\n" if "\r\n" in text else "\n"
-    start = "<!-- overlord-scope:start -->"
-    end = "<!-- overlord-scope:end -->"
-    lines = [start, "## In Scope", ""]
+    lines = ["## In Scope", ""]
     for identifier, requirement in requirements.items():
         if identifier in selected:
             lines.extend((
@@ -359,8 +380,17 @@ def _scope_update(info_path, selected_ids, requirements):
             ))
     lines.extend(("", "## Deferred", ""))
     lines.extend([f"- {identifier}: {value}" for identifier, value in requirements.items() if identifier not in selected] or ["None."])
-    lines.extend(("", end))
-    section = newline.join(lines)
+    return _scope_section(info_path, [*lines, ""])
+
+
+def _scope_section(info_path, lines):
+    """scope-and-acceptance.md with these lines as Overlord's part of it. What the user wrote around it stays."""
+    doc = _project_doc(info_path, "scope-and-acceptance.md")
+    text = doc.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    start = "<!-- overlord-scope:start -->"
+    end = "<!-- overlord-scope:end -->"
+    section = newline.join((start, *lines, end))
     if start in text or end in text:
         if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
             raise ValueError("The managed scope section is malformed.")
@@ -368,15 +398,15 @@ def _scope_update(info_path, selected_ids, requirements):
     else:
         missing_breaks = 2 if not text.endswith(newline) else int(not text.endswith(newline * 2))
         updated = text + newline * missing_breaks + section + newline
-    return (doc, updated) if updated != text else None
+    return doc, updated
 
 
 def _id_floors(info_path):
     """Highest FR and NFR numbers already recorded, so a later release never reuses an ID."""
-    floors = {}
+    floors, before = {}, " ".join(spec.finished(_root(info_path)))
     for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
         text = _project_doc(info_path, f"{category}-requirements.md").read_text(encoding="utf-8")
-        floors[prefix] = max(map(int, re.findall(rf"\b{prefix}-(\d+)\b", text, re.I)), default=0)
+        floors[prefix] = max(map(int, re.findall(rf"\b{prefix}-(\d+)\b", f"{text} {before}", re.I)), default=0)
     return floors
 
 
@@ -419,10 +449,79 @@ def _approved_draft_updates(info_path):
     )
 
 
+def _added(info_path, functional, quality, text=None):
+    """The specification with new requirements. An ID that any release had is never used again."""
+    return spec.add(spec.read(spec.file(_root(info_path))) if text is None else text, functional, quality, _id_floors(info_path))
+
+
+def _scope_rows(text):
+    """{ID: (text, acceptance check, in scope)} of scope-and-acceptance.md in a project that began without a specification."""
+    rows = {}
+    inside, _, later = text.partition("## In Scope")[2].partition("## Deferred")
+    for part, now in ((inside, True), (later, False)):
+        for identifier, words, check in re.findall(r"^- (N?FR-\d+):[ \t]*(.+?)[ \t]*(?:\n[ \t]+- Acceptance check:[ \t]*(.+?)[ \t]*)?$", part, re.M):
+            rows[identifier] = (words, "" if check.startswith("Verify this in the delivered project") else check, now)  # which says nothing
+    return rows
+
+
+SHOWN = re.compile(r"^<!-- overlord:shown (\w+) -->\n?", re.M)
+ACCEPTED = re.compile(r"<!-- overlord:accepted(.*?)-->")
+
+
+def _shown_digest(info_path, design=None):
+    """A digest of what the user is asked to approve: the specification with its chapters and pictures, and the design (the record, and at 2.6 also the roadmap)."""
+    design = _project_doc(info_path, "design-record.md").read_text(encoding="utf-8") if design is None else design
+    return hashlib.sha256((spec.digest(_root(info_path)) + design.replace("\r\n", "\n")).encode("utf-8")).hexdigest()[:16]
+
+
+def _show(text, info_path, design=None):
+    """info.md with the mark of what the user is shown now. Each approval compares it with the files."""
+    return SHOWN.sub("", text).rstrip("\n") + f"\n\n<!-- overlord:shown {_shown_digest(info_path, design)} -->\n"
+
+
+def _was_shown(text, info_path, design=None):
+    return bool(found := SHOWN.search(text)) and found[1] == _shown_digest(info_path, design)
+
+
+def _accepted(doc):
+    """What the user accepted, from the mark in a scope-and-acceptance.md: {ID: digest}, or None without a mark."""
+    found = ACCEPTED.search(spec.read(doc)) if doc.is_file() else None
+    return found and dict(re.findall(r"(N?FR-\d+)=(\w+)", found[1]))
+
+
+def _unaccepted(info_path):
+    """Why work that rests on the requirements must wait for the user, or ""."""
+    root = _root(info_path)
+    accepted = _accepted(root / "overlord/docs/scope-and-acceptance.md")
+    if not spec.exists(root):
+        return GONE if accepted is not None else ""
+    try:
+        now = spec.accepted(spec.read(spec.file(root)))
+    except ValueError as error:
+        return str(error)
+    if now == accepted:
+        return ""
+    if accepted is None:
+        said = "The user has not accepted section 3 of the specification yet. Run work.py spec, show it to them"
+    else:
+        changed = ", ".join(sorted({i for i, _ in now.items() ^ accepted.items()}))
+        said = f"Section 3 of the specification differs from what the user accepted: {changed}. Run work.py spec, show them the old words (from git) and the new ones"
+    return said + ", and after their yes run work.py spec --approved."
+
+
+def _accept(info_path):
+    """What the user accepted, as a digest of each requirement: their words stay in the specification alone."""
+    marks = " ".join(f"{i}={digest}" for i, digest in spec.accepted(spec.read(spec.file(_root(info_path)))).items())
+    return _scope_section(info_path, [f"The requirements are section 3 of `{SPEC_FILE}`, as it was accepted on {time.strftime('%Y-%m-%d %H:%M')}. Those of a finished release are in `{spec.FINISHED}`.",
+                                      f"<!-- overlord:accepted {marks} -->"])
+
+
 def resume(info_path=INFO_PATH):
     """Read the current intake question or the saved workflow handoff."""
     path = Path(info_path).resolve()
-    return assignments.attach(_read_cursor(path.read_bytes().decode("utf-8"), path), path)
+    text = path.read_bytes().decode("utf-8")
+    documents = [name for name, there in ((SPEC_FILE, _has_spec(text, path)), (f"docs/{spec.STYLE}.md", spec.exists(_root(path), spec.STYLE))) if there]
+    return assignments.attach({**_read_cursor(text, path), "documents": documents}, path)
 
 
 def advance(
@@ -438,10 +537,19 @@ def advance(
     path = path.resolve()
     with _lock(path):
         text = path.read_bytes().decode("utf-8")
-        pending = _read_cursor(text, path)
+        pending = assignments.attach(_read_cursor(text, path), path)
         step = pending["step"]
         collecting_requirements = step == FIRST_REQUIREMENTS_STEP and "handoff_prompt" in pending
         reviewing_draft = "draft_file" in pending
+        root = _root(path)
+        with_spec = spec.exists(root)
+        needs_spec = spec.REQUIRED in text.splitlines()
+        if needs_spec and step in ("1.1", BRIEF_STEP, FIRST_REQUIREMENTS_STEP) and (stranger := spec.stranger(root)) and _answer_label(answer, STATUS_ANSWERS) != "Established":
+            return {**pending, "error": stranger}
+        if reviewing_draft and pending["draft_file"] == SPEC_FILE and not with_spec:
+            return {**pending, "error": AGAIN}
+        if step == FIRST_REQUIREMENTS_STEP and pending["status"] == "Active" and (with_spec or needs_spec):
+            collecting_requirements = True
         start, end = _section(text, "## Resume Cursor")
         later_release = _read_field(text[start:end], "Session type") == NEXT_RELEASE
         floors = _id_floors(path) if later_release else None
@@ -479,7 +587,23 @@ def advance(
         if reviewing_draft:
             approved = approve or normalized_answer in APPROVAL_ANSWERS
             try:
-                if approved:
+                if approved and with_spec:
+                    missing = spec.problems(root, parts=("what",))[0] or list(filter(None, [spec.unread(root, "what")]))
+                    if missing:
+                        return {**pending, "error": "The specification is not ready for approval: " + " ".join(missing[:8])}
+                    if not _was_shown(text, path):
+                        return {**pending, "error": "The specification was changed after the user saw it. Run work.py spec, say what changed, and ask for approval again."}
+                    updates.append(_accept(path))
+                    text = _complete_substeps(
+                        _complete_step(text, 1), FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP,
+                    )
+                    label, next_step = "Approved part 1 of the specification.", DESIGN_ENTRY_STEP
+                elif with_spec and (replace_requirements or replace_constraints or in_scope or include_everything):
+                    return {**pending, "error": f"Change the requirements and “3.3 Not in this release” in {SPEC_FILE}, then ask for approval again."}
+                elif with_spec and (confirmed or quality):
+                    updates.append((spec.file(root), _added(path, confirmed, quality)))
+                    label, next_step, next_action = "Added requirements to the specification.", FIRST_REQUIREMENTS_STEP, WRITE_SPEC
+                elif approved:
                     if replace_requirements or replace_constraints or in_scope:
                         return {**pending, "error": "Save revisions and review them before approving."}
                     updates.extend(_approved_draft_updates(path))
@@ -504,6 +628,14 @@ def advance(
                     return pending
             except ValueError as error:
                 return {**pending, "error": str(error)}
+        elif collecting_requirements and (with_spec or needs_spec):
+            if not with_spec:
+                return {**pending, "next_action": ASK_LEVEL, **({"error": "Make the specification first."} if confirmed or quality else {})}
+            next_action = ASK_LEVEL if pending["next_action"] == ASK_LEVEL else WRITE_SPEC  # until the user has chosen it
+            if not (confirmed or quality):
+                return {**pending, "next_action": next_action}
+            updates.append((spec.file(root), _added(path, confirmed, quality)))
+            label, next_step = "Added requirements to the specification.", FIRST_REQUIREMENTS_STEP
         elif collecting_requirements:
             if not confirmed:
                 return {
@@ -524,6 +656,8 @@ def advance(
             text = _complete_substeps(text, "1.1")
             label = project_status
             next_step = "established"
+            if project_status == "Established" and not with_spec:  # it may get one, when the user wants it
+                text = text.replace(spec.REQUIRED, "").rstrip() + "\n"
             if project_status == "New":
                 text = _complete_substeps(text, "1.2")
                 if profile and not brief:
@@ -543,7 +677,20 @@ def advance(
             text = _complete_substeps(text, BRIEF_STEP)
             label = "Recorded the project brief."
             next_step = FIRST_REQUIREMENTS_STEP
-            if confirmed:
+            if with_spec or needs_spec:
+                # What the user said already is kept, and the level is theirs to choose. It only grows.
+                name = _read_field(text[slice(*_section(text, "### Project Info"))], "Project Name")
+                document = spec.read(spec.file(root)) if with_spec else spec.grown("", spec.SPEC, "prototype", name)
+                if confirmed or quality or not with_spec:
+                    spec.inside(root, spec.file(root)).parent.mkdir(exist_ok=True)
+                    spec.file(root).touch()
+                    updates.append((spec.file(root), _added(path, confirmed, quality, document)))
+                words = root / spec.BRIEF
+                if source_brief and source_brief.strip() and not words.exists():
+                    spec.inside(root, words).write_text(source_brief.strip() + "\n", encoding="utf-8", newline="\n")
+                    spec.add_source(root, spec.SPEC, spec.BRIEF)
+                next_action = WRITE_SPEC if with_spec else ASK_LEVEL
+            elif confirmed:
                 updates.append(_draft_update(path, requirements=confirmed, constraints=quality, source_brief=source_brief))
                 text = _complete_substeps(text, FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP)
                 label = "Recorded the project brief and drafted requirements for review."
@@ -561,9 +708,9 @@ def advance(
         # Recording precedes the cursor write so a retry can deduplicate completed writes.
         for update in updates:
             if update:
-                _atomic_write(*update)
+                _atomic_write(update[0], spec.like(*update))
         _atomic_write(path, text)
-        return result
+        return assignments.attach(_shown(result, path, text), path)
 
 
 def main():

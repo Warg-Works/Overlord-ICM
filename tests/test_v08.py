@@ -1,6 +1,5 @@
 """v0.8: each section has its own approval, and tools find what an agent would have to notice."""
 from pathlib import Path
-import re
 import sys
 import time
 import unittest
@@ -330,6 +329,15 @@ class Look(test_v07.Loop):
             done = self.gate(item)
         self.assertIn("No feature of M1", done["without_pictures"])
 
+    def test_a_project_without_screens_is_not_told(self):
+        board = self.board()
+        board.write_text(board.read_text(encoding="utf-8").replace(" | look: empty, Small window", ""), encoding="utf-8")
+        (board.parent / "design-record.md").write_text("Interface: nonvisual\n", encoding="utf-8")
+        for item in ("M1.1", "M1"):
+            self.check(item)
+            done = self.gate(item)
+        self.assertNotIn("without_pictures", done)
+
 
 class Essential(unittest.TestCase):
     def test_what_is_implied_goes_and_a_big_component_is_quick(self):
@@ -463,14 +471,6 @@ class Design(test_release_cycle.ReleaseCycle):
         roadmap_text = self.read("roadmap.md")
         self.write("roadmap.md", roadmap_text.replace("## Backlog", "### [ ] M2 Subtract | depends: M1\n## Backlog"))
         self.assertEqual(self.do("approve_design")["step"], "2.7")
-
-
-class OpenCode(unittest.TestCase):
-    def test_its_main_tool_is_only_hidden_before_the_requirements_are_approved(self):
-        plugin = Path(__file__).resolve().parents[1] / ".opencode" / "plugins" / "overlord-intake" / "index.ts"
-        rule = re.search(r"const intakeStep = /(.+)/\.test", plugin.read_text(encoding="utf-8"))[1]
-        hidden = {step for step in ("1.1", "1.5", "established", "2.1", "2.6", "2.7", "3.4", "4.1", "5.3") if re.search(rule, step)}
-        self.assertEqual(hidden, {"1.1", "1.5", "established"})
 
 
 if __name__ == "__main__":

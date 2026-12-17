@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **ref**: [principles.md](../../_config/principles.md), [accepted scope](../../docs/scope-and-acceptance.md).
+- **ref**: [principles.md](../../_config/principles.md), `docs/specification.md` (without one: [Scope and Acceptance](../../docs/scope-and-acceptance.md)).
 - **work**: the module's ticked features, [roadmap](../../docs/roadmap.md).
 
 ## Process
@@ -27,6 +27,10 @@ Follow [document](./document/skills.md). It comes before the review, so that the
 Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths, best given as folders such as `crates`; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. List tests that were skipped for a missing device as unverified.
 
 For a module with `platforms:`, run this check on each listed system. Commit `overlord/docs/` and the code before switching machines. Gate once at the end: the gate names any platform still missing. The gate rebuilds the component pages. Check that the data flow and layers in the [architecture graph](../../tooling/graph.md) still hold, and give every file in `undescribed` and component in `without_layer` its line. The gate refuses a module when components use each other in a circle, or use one in a layer above them. Look at `worth_a_look` too: these places are often wrong, not always. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
+
+### Test accessibility
+
+For a module with screens, when the specification asks for accessibility: go through [the list](../../guides/accessibility.md#3-test-it) with the running program. Write under `## Accessibility` in the brief what you saw at each point, and what nobody tested. What fails becomes a task with a test. The review does not begin without this section.
 
 ### Review with fresh eyes
 

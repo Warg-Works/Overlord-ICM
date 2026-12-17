@@ -74,6 +74,7 @@ class Review(Loop):
         self.assertIn("--markdown-file", self.review("passed", " ")["error"])
         r = self.review("passed")
         self.assertEqual((r["step"], r["notify"]), ("3.7", "Module Core is ready for you to try."))
+        self.assertTrue(self.log("reviews/M1.md").startswith("# Reviews of module M1\n"))
         self.assertIn("Nothing.", self.log("reviews/M1.md"))
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
         self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))

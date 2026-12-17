@@ -30,7 +30,6 @@ const info = "overlord/tooling/info.md"
 const references = ["overlord/docs/design-record.md"]
 const journal = "overlord/docs/focus-plans/setup.json"
 const task = "Set up only the smallest runnable entry point for the approved local launch. Defer all features and optional services."
-const start = /^(?:please )?(?:finish the approved plan|continue until complete|approve (?:the )?design)[.!]?$/i
 
 // New targets can have missing parents. Require every existing ancestor to resolve inside the real workspace.
 async function local(name: string) {
@@ -60,31 +59,13 @@ export default Plugin.define({
   id: "overlord-setup",
   async setup(ctx) {
     const selected = new Map<string, string>()
-    await ctx.session.hook("context", async request => {
-      selected.delete(request.sessionID)
-      if (request.agent === "overlord" && request.model.providerID === "ollama" && request.tools.overlord_setup) {
-        const path = await local(info)
-        await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [path] })
-        if (active(await readFile(path, "utf8"))) {
-          selected.set(request.sessionID, request.model.id)
-          const history = await ctx.session.context({ sessionID: request.sessionID })
-          const messages = Array.isArray(history) ? history : history.data
-          const index = messages.findLastIndex(m => m.type === "user")
-          const user = messages[index]
-          if (user?.type !== "user" || !start.test(user.text.trim())) return
-          const actions = messages.slice(index + 1).flatMap(m =>
-            m.type === "assistant" && m.agent === "overlord" ? m.content.filter(p => p.type === "tool") : [])
-          if (actions.every(p => p.name === "overlord_work" && ["approve_design", "resume"].includes(String(p.state.input?.action)))) {
-            const skill = await local("overlord/2_architecture_and_planning/7_set_up_project/skills.md")
-            await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [skill] })
-            request.tools = { overlord_setup: request.tools.overlord_setup }
-            request.system.push({ type: "text", text: (await readFile(skill, "utf8")) +
-              "\nThe design is approved. Setup is pending. Call overlord_setup with {} now, before reporting progress." })
-          }
-          return
-        }
+    await ctx.session.hook("context", request => {
+      if (request.agent === "overlord" && request.model.providerID === "ollama") {
+        selected.set(request.sessionID, request.model.id)
+      } else {
+        selected.delete(request.sessionID)
+        delete request.tools.overlord_setup
       }
-      delete request.tools.overlord_setup
     })
     await ctx.tool.transform(tools => tools.add({
       name: "overlord_setup",

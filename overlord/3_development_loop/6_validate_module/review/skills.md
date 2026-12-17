@@ -4,20 +4,20 @@ For the reviewer: an agent that did not build this module. You report. You chang
 
 ## Inputs
 
-- **ref**: [accepted scope](../../../docs/scope-and-acceptance.md), [principles.md](../../../_config/principles.md).
+- **ref**: `docs/specification.md` (without one: [Scope and Acceptance](../../../docs/scope-and-acceptance.md)), [principles.md](../../../_config/principles.md).
 - **work**: the module brief and the changes you were given. Find other code through the [architecture graph](../../../tooling/graph.md) and the component pages it links.
 
 ## Process
 
 Nobody told you what to expect, on purpose. Read the brief, then every change, and look for:
 
-1. **Promised, but missing or different.** Go through the features and tasks of the brief, the approved design and the accepted criteria one by one. This matters most: another agent has hunted for hidden bugs already, and its report is in `docs/reviews/`.
+1. **Promised, but missing or different.** Go through the features and tasks of the brief, the sections of `docs/specification.md` that the module touches, the approved design and the accepted criteria one by one. Where the code and the specification differ, say which of the two is wrong. This matters most: another agent has hunted for hidden bugs already, and its report is in `docs/reviews/`.
 2. **Another structure than the one that was chosen.** Hold the code against `## Patterns` in the brief and the Design Record: a pattern that is not in the table, a row that the code does not follow, a new part without a reason.
 3. **Wrong behavior** where you meet it on the way.
 4. **What it breaks elsewhere.** Callers of everything that changed. `python3 overlord/tooling/work.py affected --since <base>` names the components.
 5. **Tests that prove nothing.** A test that would still pass if the code were wrong.
 6. **Documentation that is not true.** Follow it as a new user would. Run its commands and examples.
-7. **What the user would stumble over.** Unclear messages, dead ends, missing feedback. Open the pictures in `overlord/docs/pictures/<feature>/` and say what looks wrong, cut off or careless.
+7. **What the user would stumble over.** Unclear messages, dead ends, missing feedback. Open the pictures in `overlord/docs/pictures/<feature>/` and say what looks wrong, cut off, careless, or different from `docs/style-guide.md`. Try two points of `## Accessibility` in the brief yourself.
 
 Try a suspicion before you report it: run the code or a small script in a temporary folder, or follow the code to the exact line. Leave out style, taste and "could be". On a second round, look only at the fixes and at what they touch.
 

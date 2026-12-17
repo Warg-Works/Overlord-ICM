@@ -20,9 +20,9 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    BRIEF_FIELDS, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, _announce, _atomic_write, _complete_step, _complete_substeps,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
-    _lock_path, _section, running_note,
+    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _root, _section, running_note,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -33,10 +33,12 @@ import notify
 import planted
 from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
+from requirements_draft import _draft_parts
 import roadmap
 from roadmap import Roadmap, RoadmapError
+import spec
 import status
-from ui_plan import PLAN, REVIEW_LINK, REVIEW_STAMP, review_digest, visual_interface
+from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, review_digest, review_link, visual_interface
 import update
 
 
@@ -70,6 +72,9 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
+SPEC_STYLE = " With screens, finish the style guide and its picture (2.5)."
+SPEC_READ = f"Write the open sections of part 2 in docs/specification.md (work.py spec names them).{SPEC_STYLE} Then call overlord_work save_design."
+SECTION_3 = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
     "propose_stack and stack_needs, then continue Design."
@@ -163,18 +168,18 @@ def _module_logs(path):
     return sorted(logs, key=lambda f: tuple(map(int, f.stem.lstrip("M").split("."))))
 
 
-def _module_log(path, module):
-    """The check log of one module, created on first use."""
+def _module_log(path, module, kind="checks", title="Checks for module"):
+    """The check log of one module, or another of its logs, created on first use."""
     workflow = path.parent.parent
-    folder = workflow / "docs" / "checks"
+    folder = workflow / "docs" / kind
     if folder.is_symlink() or workflow not in folder.resolve().parents:
-        raise ValueError("overlord/docs/checks must be a regular folder inside the project.")
+        raise ValueError(f"overlord/docs/{kind} must be a regular folder inside the project.")
     folder.mkdir(exist_ok=True)
     log = folder / f"{module}.md"
     if log.is_symlink():
-        raise ValueError(f"checks/{module}.md must be a regular file.")
+        raise ValueError(f"{kind}/{module}.md must be a regular file.")
     if not log.exists():
-        log.write_text(f"# Checks for module {module}\n", encoding="utf-8")
+        log.write_text(f"# {title} {module}\n", encoding="utf-8")
     return log
 
 
@@ -295,10 +300,16 @@ def _phase(step):
     return step if step == "4.3" else step.split(".")[0]
 
 
+def _in_scope(path):
+    """The requirements of this release, a row each: section 3 of the specification, or the accepted scope of a project without one."""
+    if spec.exists(_root(path)):
+        return "\n".join(f"- {i}: {r.text}\n  - Check: {r.check}" for i, r in spec.in_scope(spec.read(spec.file(_root(path)))).items())
+    return _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8").partition("## In Scope")[2].partition("## Deferred")[0].strip()
+
+
 def _scope(path):
-    text = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
-    selected = text.partition("## In Scope")[2].partition("## Deferred")[0].strip()
-    if not selected or not re.search(r"^- [A-Z]+-\d+:", selected, re.M):
+    selected = _in_scope(path)
+    if not re.search(r"^- [A-Z]+-\d+:", selected, re.M):
         raise ValueError("Approve requirements and first-version scope before starting design.")
     return selected
 
@@ -394,16 +405,20 @@ def _pending(text, path, *, include_context=False):
         result["next_action"] = result["next_action"].replace("overlord_work check", "overlord_check")
     if step == DESIGN_REVIEW_STEP and result["next_action"] == DESIGN_REVIEW:
         result["design_file"] = "overlord/docs/design-record.md"
+        if spec.exists(_root(path)):
+            result["specification"] = spec.file("").as_posix()
+            result["next_action"] = DESIGN_REVIEW.replace("overlord/", "docs/specification.md, overlord/docs/roadmap.md and overlord/", 1)
         if include_context:
             body, stack = _design_parts(_design(path).read_text(encoding="utf-8"))
             if REVIEW_STAMP.search(body):
-                result["ui_plan_file"] = f"overlord/docs/{PLAN}"
+                result["ui_plan_file"] = "docs/style-guide.md" if STYLE_LINK in body else f"overlord/docs/{PLAN}"
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
-        result["next_action"] = DESIGN_READ if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
+        read, goes_on = (SPEC_READ, SPEC_READ) if spec.exists(_root(path)) else (DESIGN_READ, DESIGN_GOES_ON + " Then call overlord_work save_design.")
+        result["next_action"] = read if step == "2.1" else goes_on
         if following := _next_owner(path, step):
-            result["next_action"] = (DESIGN_READ.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
+            result["next_action"] = result["next_action"].rpartition(" Then ")[0].replace(SPEC_STYLE, "" if following <= "2.5" else SPEC_STYLE) + (
                 f" Step {following} belongs to another model: finish what comes before it, save it with "
                 f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.")
         if include_context:
@@ -415,7 +430,6 @@ def _pending(text, path, *, include_context=False):
                 else:
                     result["stack_defaults"] = _stack_defaults(path)
                     result["next_action"] = PROPOSE_STACK
-            result["confirmed_scope"] = _scope(path)
     elif step == SETUP_STEP and result["status"] == "Active":
         stack = _project_fields(text)["stack"]
         if stack:
@@ -423,9 +437,11 @@ def _pending(text, path, *, include_context=False):
         if include_context and _requires_checks(text):
             result["project_brief"] = _project_fields(text)
             result["design_record"] = _design_parts(_design(path).read_text(encoding="utf-8"))[0]
-            scope_text = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
-            accepted = scope_text.partition("## In Scope")[2].partition("## Deferred")[0]
-            result["accepted_criteria"] = re.findall(r"^- ([A-Z]+-\d+: [^\n]+)", accepted, re.M)
+    if include_context and result["status"] == "Active" and step in (*DESIGN_STEPS, SETUP_STEP, "4.3"):
+        try:
+            result["accepted_scope"] = _in_scope(path)
+        except (OSError, ValueError) as error:
+            result["accepted_scope"] = str(error)
     if step and step[0] in "45" and result["status"] == "Active":
         # A repair that was added to a finished module comes before the rest of the release.
         try:
@@ -443,15 +459,20 @@ def _pending(text, path, *, include_context=False):
         if include_context:
             # The current module in full and one line per other module: enough to work from.
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
+            if found := _covered(path, rm, rm.module_of(item)):
+                result["requirements"] = found
+            try:
+                if spec.tokens_stale(_root(path)):
+                    result["tokens_note"] = (
+                        f"docs/style-guide.md and {spec.TOKENS} differ. A value that somebody changed in the second goes into the first. Then run work.py style, before code uses the values.")
+            except ValueError as error:
+                result["tokens_note"] = f"docs/style-guide.md cannot be read: {error}"
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
+        if include_context and (note := _unaccepted(path)):
+            result["requirements_note"] = note
         if include_context:
-            if step == "4.3" and _requires_checks(text):
-                try:
-                    result["accepted_scope"] = _scope(path)
-                except (FileNotFoundError, ValueError):
-                    result["scope_file"] = "overlord/docs/scope-and-acceptance.md"
             latest = _latest_check(path, step)
             if latest:
                 result["latest_check"] = {
@@ -473,6 +494,155 @@ def _pending(text, path, *, include_context=False):
                     }
     result.pop("question", None)
     return assignments.attach(result, path)
+
+
+def _covers(module):
+    return [i.strip().upper() for i in module.fields.get("covers", "").split(",") if i.strip() and i.strip().lower() != "none"]
+
+
+def _covered(path, rm, module):
+    """The requirements that a module has to meet, with their checks, from the specification."""
+    root = _root(path)
+    if not module or not spec.exists(root):
+        return []
+    try:
+        now, later = spec.requirements(spec.read(spec.file(root)))
+    except ValueError as error:
+        return [str(error)]
+    known = {i: r for i, r in {**spec.finished(root), **now}.items() if i not in later}
+    return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
+
+
+def _uncovered(path, rm, still="open "):
+    """Why the modules do not add up to the requirements of this release, or "". With `still=""` a finished module counts too."""
+    if not spec.exists(_root(path)):
+        return ""
+    text = spec.read(spec.file(_root(path)))
+    known, named = {**spec.finished(_root(path)), **spec.requirements(text)[0]}, {i: m.id for m in rm.modules() for i in _covers(m)}
+    if unknown := [f"{i} in {named[i]}" for i in named if i not in known]:
+        return f"The specification does not have {', '.join(unknown)}."
+    planned = {i for m in rm.modules() if not (still and "signoff" in m.fields) for i in _covers(m)}
+    if missing := [i for i in spec.in_scope(text) if i not in planned]:
+        return f"No {still}module covers {', '.join(missing)}. Add “| covers: {missing[0]}” to the heading of the module that builds it, with commas between several."
+    return ""
+
+
+def _taken_over(made, rows):
+    """The specification with the rows of an older scope-and-acceptance.md."""
+    for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
+        made = spec.add(made, **{group: [(i, words, check) for i, (words, check, _) in rows.items() if i.startswith(prefix)]})
+    later = [i for i, row in rows.items() if not row[2] and i in spec.requirements(made)[0]]
+    return spec.put_off(made, later) if later else made
+
+
+def _documents(text, path, kind, to, files, outcome, markdown, approved):
+    """Make, grow, check or record the reading of the specification or the style guide. Returns the new info.md and what to show."""
+    root, step = _root(path), _read_cursor(text, path)["step"] or ""
+    doc = spec.file(root, kind)
+    early = kind == spec.SPEC and step.startswith("1.")
+    if stranger := spec.stranger(root, kind):
+        raise ValueError(stranger)
+    spec.inside(root, doc)
+    if not doc.is_file() and not to:
+        ask = "" if kind == spec.STYLE or spec.REQUIRED in text.splitlines() else "Ask the user whether they want one. If not, go on without it. If they do: "
+        raise ValueError(f"There is no {doc.relative_to(root).as_posix()} yet. {ask}Choose its level: --level {', '.join(spec.LEVELS)}.")
+    shown = {}
+    if to:
+        for name in files:  # before anything is written
+            spec.source(root, kind, name)
+        before = spec.read(doc) if doc.is_file() else ""
+        made = spec.grown(before, kind, to, _project_fields(text)["name"])
+        if early and not before:  # what was drafted before the project had a specification
+            draft = _draft_parts(_project_doc(path, "requirements-and-scope.md").read_text(encoding="utf-8"))
+            made = spec.add(made, *([(i, words, "") for i, words in rows.items()] for rows in (draft.functional, draft.nonfunctional)))
+            made = spec.put_off(made, draft.deferred) if draft.deferred else made
+        elif kind == spec.SPEC and not before:  # and what was accepted before
+            made = _taken_over(made, _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))))
+        if kind == spec.SPEC and not before:  # and what earlier releases finished, and the last one put off
+            known, rows, last = spec.finished(root), {}, {}
+            now = {**known, **spec.requirements(made)[0]}
+            for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md"), key=lambda doc: [int(n) for n in re.findall(r"\d+", doc.parent.name)]):
+                last = {i: row for i, row in _scope_rows(spec.read(old)).items() if i not in now}
+                rows.update({i: f"- **{i}**: {words}" + (f"\n  - Check: {check}" if check else "") + f"\n  - Done: {old.parent.name}" for i, (words, check, ready) in last.items() if ready})
+            made = _taken_over(made, {i: row for i, row in last.items() if i not in rows})
+            if rows and not known:
+                _atomic_write(*_finish(root, "\n".join(rows.values())))
+            made = spec.with_finished(made) if known or rows else made
+        if before and kind == spec.SPEC and spec.level(before) != to:
+            spec.read_again(root)
+        doc.parent.mkdir(exist_ok=True)
+        doc.touch()
+        _atomic_write(doc, spec.like(doc, made) if before else made)
+        if kind == spec.SPEC and spec.REQUIRED not in text.splitlines():
+            text = text.rstrip() + f"\n\n{spec.REQUIRED}\n"
+    for name in files:
+        spec.add_source(root, kind, name)
+    part = "what" if early else "how"
+    missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
+    if outcome:
+        if kind != spec.SPEC:
+            raise ValueError("Only the specification has a second reader. The user looks at the style guide.")
+        if outcome == "skipped" and not approved:
+            raise ValueError("Only the user can leave the second reader out: --approved.")
+        if not markdown.strip():
+            raise ValueError("Pass what the reader found and what you did about it, or why there was no reader, with --markdown or --markdown-file.")
+        if missing:
+            raise ValueError("First write what is open, then let somebody read it: " + " ".join(missing[:5]))
+        spec.record_review(root, part, outcome, markdown)
+    if kind == spec.SPEC and missing and approved and not outcome and not early:
+        shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
+    if kind == spec.SPEC and not missing:
+        if step == "established" and (gap := _uncovered(path, _roadmap(path)[1], still="")):  # its modules come with the route that the user chooses
+            if approved and not outcome:
+                raise ValueError(gap)
+        elif not early and (wait := _unaccepted(path)):
+            if step[:1] == "2" and step != SETUP_STEP:
+                shown["requirements_changed"] = SECTION_3
+            elif approved and not outcome and _was_shown(text, path):
+                rm = _roadmap(path)[1]
+                if gap := spec.unread(root, part) or _uncovered(path, rm, still=""):
+                    raise ValueError(gap)
+                _atomic_write(*_accept(path))
+                shown["requirements_accepted"] = True
+                if step[:1] in ("4", "5"):  # what changed is built and checked before the release goes on
+                    at, _, action = roadmap.position(rm, _checks(path))
+                    text = _move(text, at, "The user accepted changed requirements.", action if at != "4.1" else None)
+            else:
+                text, shown["requirements_changed"] = _show(text, path), wait
+                if approved and not outcome:
+                    shown["error"] = "Nothing was accepted: the user was not shown section 3 as it is now. Show it, and after their yes run the same command again."
+        if spec.reviewed(root, part) == ("passed", False):
+            hints.append("The text was changed after the second reader read it. Let them read larger changes again.")
+        if not spec.accessible(root) and not re.search(r"^Interface:[ \t]*nonvisual", _design(path).read_text(encoding="utf-8"), re.M | re.I):
+            hints.append("No requirement names a standard for accessibility. When people see a screen, propose the one in overlord/guides/accessibility.md.")
+    unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
+    shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
+    if hints:
+        shown["hints"] = hints
+    if kind == spec.STYLE and not missing:
+        spec.write_tokens(root)
+        shown["tokens"] = spec.TOKENS
+    if spec.sources(root, kind) and not missing and (gone := spec.lost(root, kind)):
+        shown["not_found_again"] = {heading: [part[:160] for part in parts[:6]] + ([f"... and {len(parts) - 6} more"] if len(parts) > 6 else [])
+                                    for heading, parts in list(gone.items())[:25]}
+        if len(gone) > 25:
+            shown["not_found_again"]["..."] = [f"{len(gone) - 25} more headings: {', '.join(list(gone)[25:])}"]
+    if spec.sources(root, kind):
+        now, before = spec.words(root, kind)
+        shown["words"] = {"now": now, "before": before}
+        if before and not missing and now > max(1.4 * before, before + 1000):
+            shown["words"]["note"] = "Much longer than what it was made from. Look for what stands in two places, and leave one."
+    if kind == spec.SPEC and step in (BRIEF_STEP, FIRST_REQUIREMENTS_STEP, SCOPE_STEP):
+        ask = not to and _read_cursor(text, path)["next_action"] == ASK_LEVEL  # only the user chooses the level
+        ready = not shown["open"] and step != BRIEF_STEP and not ask
+        if step != BRIEF_STEP:
+            text = _edit_section(_complete_substeps(_show(text, path) if ready else text, *([FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP] if ready else [])), "## Resume Cursor", _field_changes({
+                "Current step and substep": SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP,
+                "Step file": INTAKE_STEPS[SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP][0],
+                "Last confirmed decision": "Part 1 of the specification is ready for review." if ready else "The specification is being written.",
+                "Next action": DRAFT_REVIEW_PROMPT if ready else ASK_LEVEL if ask else WRITE_SPEC,
+            }))
+    return text, shown
 
 
 def _next_owner(path, step, nonvisual=False):
@@ -977,9 +1147,7 @@ def _handoff_details(path, note, evidence):
 
 
 def _reviewed_criteria(path, markdown, check_id):
-    scope = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
-    accepted = scope.partition("## In Scope")[2].partition("## Deferred")[0]
-    rows = re.findall(r"^- ([A-Z]+-\d+):[ \t]*(.+)$", accepted, re.M)
+    rows = re.findall(r"^- ([A-Z]+-\d+):[ \t]*(.+)$", _in_scope(path), re.M)
     review = _project_doc(path, "validation-results.md").read_text(encoding="utf-8")
     evidence = markdown + ("\n" + review if check_id and check_id in review else "")
     cited = set(re.findall(r"\b[A-Z]+-\d+\b", evidence))
@@ -1021,13 +1189,6 @@ def _refresh_map(path, text):
     except Exception as error:  # noqa: BLE001
         return {"map": {"error": f"{error} Fix it, then run work.py map."}}
     return {"map": {key: made[key] for key in ("changed", "undescribed", "without_layer", "broken_rules", "worth_a_look") if key in made}} if made.keys() & {"changed", "broken_rules"} else {}
-
-
-def _shows_something(path, text):
-    try:
-        return visual_interface(_design_parts(_design(path).read_text(encoding="utf-8"))[0], _project_fields(text)["stack"])
-    except (OSError, ValueError):
-        return False
 
 
 def _bare_report(path, name):
@@ -1228,7 +1389,7 @@ def _commit(path, message, inputs, trailers=()):
     prefix = (_git(root, "rev-parse", "--show-prefix") or "").strip()
     dirty = [entry[3:].removeprefix(prefix) for entry in listed.split("\0") if entry]
     patterns = [_pattern(i) if re.search(r"[*?[]", i) else re.compile(re.escape(i.rstrip("/")) + r"(?:/.*)?\Z") for i in inputs]
-    ours = [n for n in dirty if n.startswith("overlord/") or any(p.match(n) for p in patterns)]
+    ours = [n for n in dirty if n.startswith("overlord/") or spec.belongs(root, n) or any(p.match(n) for p in patterns)]
     left = sorted(set(dirty) - set(ours))
     if not ours:
         return {"commit_error": "Nothing to commit."}
@@ -1267,16 +1428,8 @@ def _unhunted(root, module):
 
 def _review_log(path, item, heading, markdown):
     """Add an entry to the reviews of a module."""
-    folder = path.parent.parent / "docs" / "reviews"
-    if folder.is_symlink():
-        raise ValueError("overlord/docs/reviews must be a regular folder inside the project.")
-    folder.mkdir(exist_ok=True)
-    log = folder / f"{item}.md"
-    if log.is_symlink():
-        raise ValueError(f"reviews/{item}.md must be a regular file.")
-    old = log.read_text(encoding="utf-8") if log.exists() else f"# Reviews of module {item}\n"
-    log.touch()
-    _atomic_write(log, _record(old, f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
+    log = _module_log(path, item, "reviews", "Reviews of module")
+    _atomic_write(log, _record(log.read_text(encoding="utf-8"), f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
 
 
 def _planned_or_documented(text, path, action, item, outcome, markdown, files):
@@ -1389,9 +1542,24 @@ def _tidy(text, path, item, outcome, markdown, approved):
     }}
 
 
+def _tried_by_hand(path, module):
+    """A module with screens says how it was tried without a mouse, with a screen reader and with large text, when the project asks for it."""
+    root, brief = _root(path), path.parent.parent / "docs" / "modules" / f"{module.id}.md"
+    if module.fields.get("ui") != "planned" or not spec.exists(root) or spec.accessible(root) != "yes":
+        return
+    if not (brief.is_file() and (said := re.search(r"^## Accessibility[ \t]*\n(.*?)(?=^## |\Z)", spec.read(brief), re.M | re.S)) and spec._written(said[1])
+            and not spec.UNSAID.search(said[1])):
+        raise ValueError(f"Try the screens of {module.id} as “Test it” in overlord/guides/accessibility.md says, and write what you saw and what nobody tested "
+                         f"under ## Accessibility in overlord/docs/modules/{module.id}.md.")
+
+
 def _review(text, path, item, outcome, markdown, approved, hunting=False):
     """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
+    if not hunting and not outcome and (wait := _unaccepted(path)):
+        raise ValueError(wait)
+    if not hunting and outcome in (None, "", "passed") and item in rm.items:
+        _tried_by_hand(path, rm.items[item])
     if not outcome:
         if item not in rm.items or rm.items[item].kind != "module":
             raise ValueError("Pass --id with a module.")
@@ -1468,6 +1636,15 @@ def _review_pending(rm):
     return {"review_pending": waiting} if waiting else {}
 
 
+def _finish(root, rows):
+    """finished.md with these rows more."""
+    store = root / spec.FINISHED
+    spec.inside(root, store).parent.mkdir(parents=True, exist_ok=True)
+    store.touch()
+    before = spec.read(store) or "# Finished requirements\n\nOf earlier releases. They still hold.\n"
+    return store, f"{before.rstrip()}\n\n{rows}\n"
+
+
 def _next_release(text, path):
     """Archive the finished milestone's scope, design and results, then reopen intake at requirements."""
     done = _roadmap(path)[1].milestone()
@@ -1476,6 +1653,17 @@ def _next_release(text, path):
     archive = path.parent.parent / "docs" / "releases" / f"v{done}"
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
+    root = _root(path)
+    accepted = _accepted(_project_doc(path, "scope-and-acceptance.md"))
+    if accepted is None:  # none was made, or a run that was cut short has moved it already
+        accepted = _accepted(archive / "scope-and-acceptance.md")
+    if spec.exists(root) != (accepted is not None):
+        raise ValueError(_unaccepted(path) or GONE)
+    if accepted is not None:
+        now, moved = spec.accepted(spec.read(spec.file(root))), spec.finished(root)
+        if changed := [i for i in accepted if now.get(i) != accepted[i] and (i in now or i not in moved)]:
+            raise ValueError(f"The release is finished with what the user accepted, and the specification says something else now: {', '.join(changed)}. "
+                             "Bring the old words back (git), and write what is new as a requirement with an ID of its own.")
     archive.mkdir(parents=True, exist_ok=True)
     records = []
     for name, template in RELEASE_DOCS.items():
@@ -1488,6 +1676,16 @@ def _next_release(text, path):
             raise ValueError(f"{name} differs from the one in overlord/docs/releases/v{done}/, which belongs to an earlier release. "
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
         records.append((doc, template))
+    document, listed = spec.file(root), spec.sources_file(root, spec.SPEC)
+    if listed.is_file():  # it goes on naming what the specification was made from
+        records.append((listed, re.sub(rf"^\| overlord/docs/(?=(?:{'|'.join(RELEASE_DOCS)}) \|)", f"| overlord/docs/releases/v{done}/", spec.read(listed), flags=re.M)))
+    if accepted is not None:
+        spec.read_again(root)
+        rest, rows = spec.finish(spec.read(document), accepted, f"v{done}", spec.finished(root))
+        if not rows and rest != spec.read(document):
+            records.append((document, spec.like(document, rest)))
+        if rows:
+            records += [_finish(root, rows), (document, spec.like(document, rest))]
     results = _project_doc(path, "test-results.md")
     # Checks before this mark belong to the finished release and cannot back a new checkpoint.
     records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {done} -->")))
@@ -1499,7 +1697,7 @@ def _next_release(text, path):
         "Current step and substep": FIRST_REQUIREMENTS_STEP,
         "Step file": INTAKE_STEPS[FIRST_REQUIREMENTS_STEP][0],
         "Status": "Active",
-        "Last confirmed decision": f"v{done} handed off; its scope is in overlord/docs/releases/v{done}/.",
+        "Last confirmed decision": f"v{done} handed off; its records are in overlord/docs/releases/v{done}/.",
         "Next action": HANDOFFS[FIRST_REQUIREMENTS_STEP],
     }))
     return text, records
@@ -1570,7 +1768,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "look", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update")
 
 
 def work(action, **options):
@@ -1587,7 +1785,7 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="",
+    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1759,6 +1957,16 @@ def _work(
             _show_status(path, updated)
             return _pending(updated, path)
 
+        if action in ("spec", "style"):
+            try:
+                updated, shown = _documents(text, path, spec.SPEC if action == "spec" else spec.STYLE, level, files, outcome, markdown, approved)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            if updated != text:
+                _atomic_write(path, updated)
+            _show_status(path, updated)
+            return {**_pending(updated, path), **shown}
+
         if action == "lean":
             return {**saved, "lean": _lean(path.parent.parent.parent, since)}
 
@@ -1773,6 +1981,8 @@ def _work(
             _show_status(path, updated)
             return {**_pending(updated, path), **extra}
 
+        if action in ("propose_stack", "design_step", "save_design", "approve_design") and str(step).startswith("2.") and spec.REQUIRED in text.splitlines() and not spec.exists(_root(path)):
+            return refused(AGAIN)
         if action == "propose_stack":
             if not step or not re.fullmatch(r"2\.[1-6]", step) or saved.get("design_file"):
                 return refused("Propose a stack during Design before saving it for review.")
@@ -1799,6 +2009,11 @@ def _work(
             body, _ = _design_parts(markdown)
             if not body:
                 return refused("Pass the full design Markdown as markdown.")
+            root = _root(path)
+            if spec.exists(root):
+                missing = spec.problems(root)[0] or list(filter(None, [spec.unread(root, "how")]))
+                if missing:
+                    return refused("The specification is not ready for review: " + " ".join(missing[:8]))
             if conflict := _launch_conflict(body):
                 return refused(conflict)
             nonvisual = bool(re.search(r"^Interface:[ \t]*nonvisual[ \t]*$", body, re.M | re.I))
@@ -1818,15 +2033,29 @@ def _work(
                     return refused("Send stack_needs with the applicable keys: " + ", ".join(defaults) + ".")
             body = REVIEW_STAMP.sub("", body).strip()
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
+            if visual and spec.exists(root) and not spec.accessible(root):
+                return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md "
+                               "to the user. When they leave it out, its ID stands under 3.3 of the specification with the reason.")
             if visual:
                 try:
                     stamp = review_digest(doc.parent)
                 except (OSError, ValueError) as error:
                     return refused(str(error))
-                if REVIEW_LINK not in body:
-                    body += f"\n\n{REVIEW_LINK}"
+                if review_link(doc.parent) not in body:
+                    body += f"\n\n{review_link(doc.parent)}"
                 body += f"\n\n<!-- overlord:ui-review {stamp} -->"
+                if spec.exists(root, spec.STYLE):
+                    spec.write_tokens(root)
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
+            if spec.exists(root):
+                try:
+                    plan, rm = _roadmap(path)
+                    missing = _uncovered(path, rm)
+                except (OSError, ValueError) as error:
+                    missing = str(error)
+                if missing:
+                    return refused(missing)
+                text = _show(text, path, _design_text(body, proposed) + plan.read_text(encoding="utf-8"))
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
         elif action == "design_step":
@@ -1847,16 +2076,21 @@ def _work(
                 return refused("Pass the design so far with --markdown-file.")
             updated, records = _move(text, to_step, f"The design goes on at {to_step}.", DESIGN_GOES_ON), [(doc, _design_text(body or before, proposed))]
         elif action == "approve_design":
-            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2.6"]):
+            if step != DESIGN_REVIEW_STEP or "design_file" not in saved and saved["next_action"] != assignments.AUTO["2.6"]:
                 return refused("Save the design before seeking approval.")
             if not approved and waits["2.6"] == "user":
                 return refused("Wait for the user's explicit 'approve design' reply.")
+            if not approved and waits["1"] == "user" and _unaccepted(path):
+                return refused(f"{SECTION_3} Wait for the user's explicit 'approve design' reply.")
             doc = _design(path)
             body, proposed = _design_parts(doc.read_text(encoding="utf-8"))
             if not body:
                 return refused("The design record is empty. Save it for review.")
             if conflict := _launch_conflict(body):
                 return refused(conflict)
+            root = _root(path)
+            if spec.exists(root) and not _was_shown(text, path, doc.read_text(encoding="utf-8") + _project_doc(path, "roadmap.md").read_text(encoding="utf-8")):
+                return refused("The specification, the design or the roadmap was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)
             start, end = _section(text, "## Resume Cursor")
             visual_draft = _read_field(text[start:end], "Last confirmed decision") == "Visual design drafted for review."
@@ -1865,7 +2099,7 @@ def _work(
                     current = review_digest(doc.parent)
                 except (OSError, ValueError) as error:
                     return refused(str(error))
-                if not stamp or stamp[1] != current or REVIEW_LINK not in body:
+                if not stamp or stamp[1] != current or review_link(doc.parent) not in body:
                     return refused("The UI/UX review files changed. Save the design again and ask for fresh approval.")
             _scope(path)
             try:
@@ -1873,6 +2107,8 @@ def _work(
                 if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
                 rm.check_milestones()
+                if spec.exists(root) and (missing := spec.unread(root, "how")):
+                    raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):
                         raise RoadmapError("Add this milestone's modules to the roadmap before approval.")
@@ -1884,7 +2120,8 @@ def _work(
                 }))
             if _session(text) in CHECKED_SESSIONS and CHECK_GATE not in text.splitlines():
                 text = _record(text, CHECK_GATE)
-            updated, records = _move(text, SETUP_STEP, f"{'User' if approved else 'Agent, as the user allows,'} approved the design and plan."), []
+            updated = _move(text, SETUP_STEP, f"{'User' if approved else 'Agent, as the user allows,'} approved the design and plan.")
+            records = [_accept(path)] if spec.exists(root) else []
         elif action == "checkpoint":
             if phase not in PHASES:
                 return refused("Choose testing, validation, or handoff.")
@@ -1904,6 +2141,8 @@ def _work(
                     if passed or pin_evidence:
                         evidence = _verified_check(path, check_id, step, covered,
                                                    behavior=passed and phase != "handoff", passed=passed)
+                if phase != "testing" and outcome != "failed" and (wait := _unaccepted(path)):
+                    raise ValueError(wait)
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)
                 note = markdown.strip().replace("<!-- overlord-check ", "&lt;!-- overlord-check ")
@@ -1949,6 +2188,8 @@ def _work(
                     return refused(f"{item} is outside the current module {module or '(all signed off)'}.")
                 if module and roadmap.unplanned(rm, rm.items[module]):
                     return refused(f"The user has to approve the plan of module {module} first: approve plan {module}")
+                if signoff and (wait := _unaccepted(path)):
+                    return refused(wait)
                 if signoff and item in rm.items:
                     bad = roadmap.verify(rm, checks, [rm.items[item]] + rm.descendants(item))
                     if bad:
@@ -1986,7 +2227,7 @@ def _work(
         result = _pending(updated, path, include_context=action in {"save_design", "approve_design"})
         if action == "gate":
             notes = _commit_notes(path, rm, item)
-            if rm.items[item].kind == "module" and not (signoff or reopen) and _shows_something(path, text) and not any(f.states for f in rm.children(item)):
+            if rm.items[item].kind == "module" and not (signoff or reopen) and rm.visual and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
             result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
@@ -2000,6 +2241,8 @@ def _work(
             missing = [name for name in ("Patterns", "Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
             if missing:
                 result["missing_headings"] = f"Add {' and '.join(missing)} to the design, with “None” where there is nothing, and save it again."
+            if _unaccepted(path):
+                result["requirements_changed"] = SECTION_3
             result.update(_tell(path, updated, "The design is ready for you to read."))
         elif action == "checkpoint" and result["status"] == "Complete":
             result.update(_tell(path, updated, "The release is finished and handed over."))
@@ -2038,7 +2281,7 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[], help="A file, a folder (every project file below it) "
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
-    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review or hunt, with --approved, and for document and module_ui, with the reason.")
+    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review, a hunt or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
@@ -2055,8 +2298,8 @@ def main():
     parser.add_argument("--reopen", action="store_true", help="With gate: reopen a gated module after feedback.")
     parser.add_argument("--verify", action="store_true", help="With gate: report ticked items whose evidence fails.")
     parser.add_argument("--gate", action="store_true", help="With check: gate the item when the check passes.")
-    parser.add_argument("--commit", action="store_true", help="With gate, or check --gate: commit the checked files and "
-                        "Overlord's records. Other changes stay as they are.")
+    parser.add_argument("--commit", action="store_true", help="With gate, or check --gate: commit the checked files, the "
+                        "standard documents and Overlord's records. Other changes stay as they are.")
     parser.add_argument("--trailer", action="append", default=[], help="With --commit: a last line of the message, such as "
                         "'Co-Authored-By: ...'. Repeat for each.")
     parser.add_argument("--since", default="", help="With affected: compare with this commit, tag or branch.")
@@ -2071,6 +2314,8 @@ def main():
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
     parser.add_argument("--step", default="", help="With design_step: the step of the design that comes next, such as 2.5.")
+    parser.add_argument("--level", default="", choices=("", *spec.LEVELS), help="With spec and style: how thorough the document is. It can be raised later. "
+                        "--file names a document that the user brought.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
@@ -2090,7 +2335,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
-            dry=args.dry_run, to_step=args.step,
+            dry=args.dry_run, to_step=args.step, level=args.level,
         )
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())

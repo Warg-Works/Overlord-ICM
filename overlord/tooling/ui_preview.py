@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import spec
 from ui_plan import NARROW_PREVIEW, PREVIEW, preview_size
 
 
@@ -47,6 +48,9 @@ def capture(root, page, width, height, narrow, name=""):
         raise ValueError("Chromium was not found. Set OVERLORD_BROWSER to its executable or capture the preview manually.")
     docs = root / "overlord" / "docs"
     output = docs / (name or (NARROW_PREVIEW if narrow else PREVIEW))
+    if not name and spec.exists(root, spec.STYLE):
+        docs = root / "docs"
+        output = root / (spec.NARROW if narrow else spec.PICTURE)
     if name and (not output.resolve().is_relative_to(docs.resolve()) or output.suffix != ".png"):
         raise ValueError("Pass --output as a .png below overlord/docs/, such as modules/M1-ui.png.")
     if name and docs.is_dir():

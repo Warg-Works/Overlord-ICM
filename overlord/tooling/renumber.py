@@ -13,6 +13,7 @@ Feature: - [ ] M<N>.F F <title>
 Task:      - [ ] M<N>.F.K T <title> | test: <path>
 Evaluation:  - [ ] M<N>.F.K E <title> | report: <path>   (a comparison ending in a decision the user approves; no test:)
 Optional feature field: look: empty, filled, dark, small window   (what the user sees; the check saves one picture of each, and the agent looks at them)
+Module field, with a specification: covers: FR-1, NFR-2   (the requirements that it builds)
 Optional module field: platforms: win32, linux   (sys.platform names; the module needs a passing check from each)
 Modules tested together stand under one heading `## Milestone <letters> <title>`. The last milestone before a full release is `## Milestone Omega <title>`.
 N goes on over milestones. A defect in a module that is signed off becomes a feature of that module, titled `F Fix: <problem>`.

@@ -43,10 +43,10 @@ Use Active, Blocked, or Complete. Record one next action and the workspace-relat
 
 - [ ] [Stage 1: Intake](../1_intake/skills.md)
   - [ ] [1.1 Determine project status](../1_intake/1_determine_project_status/skills.md)
-  - [ ] [1.2 Capture the project brief](../1_intake/2_project_brief/skills.md)
-  - [ ] [1.3 Define functional requirements](../1_intake/3_functional_requirements/skills.md)
-  - [ ] [1.4 Define nonfunctional requirements](../1_intake/4_nonfunctional_requirements/skills.md)
-  - [ ] [1.5 Confirm scope](../1_intake/5_confirm_scope/skills.md)
+  - [ ] [1.2 Project brief and level of the specification](../1_intake/2_project_brief/skills.md)
+  - [ ] [1.3 Interview, purpose and functional requirements](../1_intake/3_functional_requirements/skills.md)
+  - [ ] [1.4 Quality requirements, limits and risks](../1_intake/4_nonfunctional_requirements/skills.md)
+  - [ ] [1.5 Confirm requirements](../1_intake/5_confirm_scope/skills.md)
 - [ ] [Stage 2: Architecture and Planning](../2_architecture_and_planning/skills.md)
   - [ ] [2.1 Map the main user flows](../2_architecture_and_planning/1_user_flows/skills.md)
   - [ ] [2.2 Define high-level architecture](../2_architecture_and_planning/2_high_level_architecture/skills.md)
@@ -68,6 +68,7 @@ Use Active, Blocked, or Complete. Record one next action and the workspace-relat
 ## Workflow Records
 
 - [Established Session Notes](../docs/established-session-notes.md)
+- Specification: `docs/specification.md`, and style guide: `docs/style-guide.md`, in the project's own folder
 - [Requirements and Scope](../docs/requirements-and-scope.md)
 - [Design Record](../docs/design-record.md)
 - [Test Results](../docs/test-results.md)
@@ -85,3 +86,5 @@ For changes outside the development loop. Check logs and commits already record 
 Date | Step | Files or modules | Change and reason | Checks | References
 
 ## Log
+
+<!-- overlord:require-specification -->

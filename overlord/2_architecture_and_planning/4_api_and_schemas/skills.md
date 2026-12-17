@@ -2,9 +2,11 @@
 
 ## Inputs
 
-- **work**: modules and interfaces in the [Design Record](../../docs/design-record.md).
+- **work**: `docs/specification.md` (without one: the [Design Record](../../docs/design-record.md)).
 
 ## Process
+
+From `standard` on, add the calls to section 7 and write section 8; for `technical` also 12 and 14. What others depend on is written so exactly that two teams could build the two sides apart.
 
 Record affected interfaces, callers, inputs, results, and errors. Include authorization and compatibility as needed, or record a skip when there are no affected APIs.
 
@@ -12,4 +14,4 @@ Document relevant data shapes, ownership, validation, compatibility, and migrati
 
 ## Outputs
 
-Interfaces and data shapes in the [Design Record](../../docs/design-record.md). Next: [2.5](../5_ui_and_ux/skills.md).
+Interfaces and data shapes in the specification. Next: [2.5](../5_ui_and_ux/skills.md).

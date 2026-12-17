@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **ref**: [principles.md](../../_config/principles.md). Only when the task needs it: the interface in the [Design Record](../../docs/design-record.md), the criterion in the [accepted scope](../../docs/scope-and-acceptance.md).
+- **ref**: [principles.md](../../_config/principles.md). Only when the task needs it: the interface and the criterion in `docs/specification.md` (without one: [Design Record](../../docs/design-record.md) and [Scope and Acceptance](../../docs/scope-and-acceptance.md)).
 - **work**: the next unticked task in the `roadmap_slice`, its feature in `docs/modules/M<n>.md`, the page of each component it changes (`docs/map/<component>.md`), and the current check result when resuming.
 
 ## Process
@@ -39,7 +39,7 @@ Build one behavior through the real app. Write a finite test that reads the chan
 
 Start every source file with one line that says what it does, and describe each main type or table in a comment right above it. The component pages show both, so the next reader can skip the file. Use the usual form of the language: a docstring in Python, `/** */` in JavaScript, TypeScript and Java, `// Package x ...` in Go, `//!` and `///` in Rust, `/* */` or `//` in C and C++, `--` in SQL.
 
-For visual work, follow the approved UI/UX plan and preview linked in the design record. Keep the planned states and keyboard paths with each screen.
+For visual work, follow the style guide (`docs/style-guide.md`, before v0.10 `overlord/docs/ui-ux-plan.md`) and `## User interface` in the brief. Keep the planned states and keyboard paths with each screen.
 
 On failure, read the first relevant error and the full enclosing function or block. Edit that block in one change. Rerun the failing test, then earlier checks for the flow before gating.
 

@@ -13,7 +13,7 @@ class LinkTests(unittest.TestCase):
         broken = []
         for md in sorted(p for place in (OVERLORD, REPO / ".opencode", REPO / ".agents", REPO / ".claude", REPO / "README.md")
                          for p in ([place] if place.is_file() else place.rglob("*.md"))):
-            if (OVERLORD / "docs") in md.parents:
+            if {OVERLORD / "docs", OVERLORD / "templates"} & set(md.parents):  # links of a template count where it is copied to
                 continue
             for raw in LINK.findall(md.read_text(encoding="utf-8")):
                 if raw.startswith(("http", "#", "mailto:")):

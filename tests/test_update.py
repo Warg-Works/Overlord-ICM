@@ -1,10 +1,14 @@
 """Updating a project that has an older Overlord."""
+import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 import update  # noqa: E402
@@ -37,6 +41,8 @@ class Update(unittest.TestCase):
         agent.write_text(text, encoding="utf-8")
         (self.new / "overlord/tooling/old_tool.py").unlink()
         notify.write_bytes(code)
+        self.save(self.new)
+        (self.new / update.SHIPPED).write_text("\n".join(update.shipped(self.new)) + "\n", encoding="utf-8")
         self.save(self.new)
 
     def git(self, where, *args):
@@ -81,6 +87,7 @@ class Update(unittest.TestCase):
         r = self.run_update()
         self.assertEqual((r["status"], r["problems"]), ("Updated", []), r)
         self.assertIn(self.version, self.read("overlord/agent.md"))
+        self.assertIn("standard specification", r["offer"])
         self.assertEqual(r["remove"], ["overlord/tooling/old_tool.py"])
         self.assertFalse((self.project / "overlord/tooling/old_tool.py").exists())
         self.assertEqual(r["own_files"], ["overlord/tooling/agent_helper.py"])
@@ -116,22 +123,24 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not from the project"):
             update.update(self.new, self.new)
 
-    def test_a_copy_without_history_knows_the_old_files(self):
-        ids = {line.split()[0] for line in self.git(self.new, "cat-file", "--batch-all-objects", "--batch-check").splitlines() if " blob " in line}
-        copy = self.new.parent / "copy"
+    def test_only_the_list_knows_overlords_files(self):
+        copy = self.new.parent / "copy"  # as Overlord Desktop bundles it: no history, and an originals.txt that is no longer read
         shutil.copytree(self.new, copy, ignore=shutil.ignore_patterns(".git"))
-        (copy / "originals.txt").write_text("\n".join(sorted(ids)), encoding="utf-8")
-        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
         (copy / "originals.txt").write_text("", encoding="utf-8")
-        self.assertEqual(update.update(copy, self.project, dry=True)["status"], "Blocked")
+        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
+        listed = self.new / update.SHIPPED
+        listed.write_text("".join(line for line in listed.read_text(encoding="utf-8").splitlines(True) if "old_tool" not in line), encoding="utf-8")
+        self.assertEqual(self.run_update(dry=True)["own_files"], ["overlord/tooling/old_tool.py"])
 
     def test_install_into_a_folder(self):
         folder = self.new.parent / "fresh project"
         folder.mkdir()
         (folder / "main.py").write_text("mine", encoding="utf-8")
         preview = update.install(REPO, folder, tools=["codex"], dry=True)
+        self.assertEqual(preview["also_changed"], [".gitattributes"])
         self.assertEqual([f.name for f in folder.iterdir()], ["main.py"])
         done = update.install(REPO, folder, tools=["codex"])
+        self.assertEqual(done["also_changed"], [".gitattributes"])
         self.assertEqual((done["added"], done["status"]), (preview["added"], "Installed"))
         self.assertTrue((folder / ".agents/skills/overlord/SKILL.md").is_file())
         self.assertFalse((folder / ".claude").exists() or (folder / ".opencode").exists())
@@ -151,12 +160,196 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown tool"):
             update.install(REPO, folder, tools=["vim"])
 
+    def test_releases_come_without_it(self):
+        self.put(".gitattributes", "*.png binary\r\n")
+        self.put("app.py", "print(1)\n")
+        self.save(self.project)
+        self.assertEqual([self.run_update(dry=True)["also_changed"], self.run_update()["also_changed"]], 2 * [[".gitattributes"]])
+        first = self.read(".gitattributes")
+        self.assertTrue(first.startswith("*.png binary\r\n\r\n# Overlord helps"), first)
+        self.save(self.project)
+        self.run_update()
+        self.assertEqual(self.read(".gitattributes"), first)
+        self.put(".gitattributes", first.replace("*.png binary", "*.png binary\r\n*.jpg binary"))
+        self.assertEqual(self.run_update()["status"], "Updated")  # open changes of the user do not matter here
+        self.put(".gitattributes", first)
+        with zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=self.project, check=True, capture_output=True).stdout)) as packed:
+            self.assertEqual({name for name in packed.namelist() if "verlord" in name}, set())
+            self.assertIn("app.py", packed.namelist())
+        self.assertNotIn("also_changed", update.uninstall(self.new, self.project, force=True, dry=True))  # the records stay, and so do the lines
+        for dry in (True, False):
+            self.assertEqual(update.uninstall(self.new, self.project, records=True, force=True, dry=dry)["also_changed"], [".gitattributes"])
+        self.assertEqual(self.read(".gitattributes"), "*.png binary\r\n")
+
+    def test_take_it_out_again(self):
+        out = lambda **more: update.uninstall(self.new, self.project, **more)  # noqa: E731
+        self.put("overlord/docs/roadmap.md", "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Mine | depends: none\n")
+        self.put("overlord/tooling/my_helper.py", "mine = 1\n")
+        self.put("app.py", "print(1)  # planned with Overlord\n")
+        for folder in ("docs", "overlord/tooling/__pycache__", ".opencode/skills"):  # the last one stays empty after an update from v0.8
+            (self.project / folder).mkdir(exist_ok=True, parents=True)
+        self.put("overlord/tooling/__pycache__/work.cpython-314.pyc", "x")
+        self.put("docs/specification.md", "# Mine\n")
+        self.save(self.project)
+        before = self.git(self.project, "status", "--porcelain")
+        look = out(dry=True)
+        self.assertEqual((look["status"], self.git(self.project, "status", "--porcelain")), ("Preview", before))
+        self.put("overlord/docs/roadmap.md", self.read("overlord/docs/roadmap.md") + "\nNew.\n")
+        self.assertIn("Commit it first", out(records=True)["error"])
+        self.assertTrue((self.project / "overlord/agent.md").is_file())
+        self.save(self.project)
+        done = out()
+        self.assertEqual(done["status"], "Removed", done)
+        self.assertEqual(done["own_files"], ["overlord/tooling/my_helper.py"])
+        self.assertIn("overlord/docs/roadmap.md", done["records_kept"])
+        self.assertEqual(done["still_mentioned_in"], ["app.py"])
+        for name, there in (("overlord/agent.md", False), ("overlord/tooling/work.py", False), (".claude", False), (".opencode", False), ("overlord/tooling/__pycache__", False),
+                            ("overlord/docs/roadmap.md", True), ("overlord/tooling/my_helper.py", True), ("docs/specification.md", True), ("app.py", True)):
+            self.assertEqual((self.project / name).exists(), there, name)
+        self.git(self.project, "checkout", "--", ".")  # git brings all of it back
+        self.assertTrue((self.project / "overlord/tooling/work.py").is_file())
+        self.put("overlord/agent.md", "mine\n")
+        self.assertEqual(out(dry=True)["changed_here"], ["overlord/agent.md"])
+        self.assertEqual(out(records=True, force=True)["left"], ["overlord/tooling/my_helper.py"])  # never, also not with force
+        self.assertTrue((self.project / "docs/specification.md").is_file())
+        with self.assertRaisesRegex(ValueError, "no Overlord"):
+            out()
+        with self.assertRaisesRegex(ValueError, "another copy"):
+            update.uninstall(self.new, self.new)
+
+    def test_a_copy_inside_of_somebodys_repository(self):
+        tools = self.project / "tools/overlord-copy"
+        shutil.copytree(self.new, tools, ignore=shutil.ignore_patterns(".git"))
+        self.put("overlord/tooling/my_helper.py", "mine = 1\n")
+        self.put("overlord/docs/roadmap.md", "# Mine\n")
+        self.save(self.project)
+        looked = update.uninstall(tools, self.project, dry=True)
+        self.assertEqual(looked["own_files"], ["overlord/tooling/my_helper.py"])
+        self.assertIn("overlord/docs/roadmap.md", looked["records_kept"])
+        self.assertTrue({"overlord/agent.md", "overlord/tooling/old_tool.py"} <= set(looked["remove"]))  # older files: the copy has the list
+
+    def test_links_and_open_files(self):
+        outside = self.project.parent / "outside"
+        (outside / "__pycache__").mkdir(parents=True)
+        (outside / "__pycache__/x.pyc").write_text("x", encoding="utf-8")
+        (outside / "empty").mkdir()
+        link = self.project / "overlord/tooling/elsewhere"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(link))
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        real, held = Path.unlink, self.project / "overlord/tooling/work.py"
+
+        def unlink(file, *args, **more):
+            if file == held:
+                raise PermissionError(13, "in use")
+            return real(file, *args, **more)
+        with mock.patch.object(Path, "unlink", unlink):
+            self.assertEqual(update.uninstall(self.new, self.project)["stuck"], ["overlord/tooling/work.py"])
+        self.assertEqual(update.uninstall(self.new, self.project)["status"], "Removed")
+        self.assertFalse(held.exists())
+        self.assertTrue((outside / "__pycache__/x.pyc").is_file() and (outside / "empty").is_dir())
+        link.rmdir() if os.name == "nt" else link.unlink()
+
+    def test_a_copied_helper_under_another_name_is_the_users(self):
+        for name in ("my_lean.py", "my_old.py"):
+            self.put(f"overlord/tooling/{name}", self.read("overlord/tooling/lean.py" if name == "my_lean.py" else "overlord/tooling/old_tool.py"))
+        mine = ["overlord/tooling/my_lean.py", "overlord/tooling/my_old.py"]
+        looked = update.uninstall(self.new, self.project, dry=True)
+        self.assertEqual(looked["own_files"], mine)
+        self.assertIn("overlord/tooling/old_tool.py", looked["remove"])  # a name that Overlord gave up
+        self.save(self.project)
+        done = self.run_update()
+        self.assertEqual((done["own_files"], done["remove"]), (mine, ["overlord/tooling/old_tool.py"]))
+
+    def test_no_other_command_writes_while_it_removes(self):
+        from intake import _lock
+        with _lock(self.project / "overlord/tooling/info.md"):
+            with self.assertRaises(BlockingIOError):
+                update.uninstall(self.new, self.project, dry=True)
+
+    def test_a_file_with_the_words_of_another_one_is_changed(self):
+        self.put("overlord/tooling/lean.py", self.read("overlord/tooling/old_tool.py"))
+        self.save(self.project)
+        self.assertEqual(update.uninstall(self.new, self.project, dry=True)["changed_here"], ["overlord/tooling/lean.py"])
+        self.assertEqual(self.run_update()["changed_here"], ["overlord/tooling/lean.py"])
+
+    def test_without_git_it_asks_first(self):
+        folder = self.new.parent / "plain"
+        update.install(self.new, folder)
+        (folder / "app.py").write_text("print(1)", encoding="utf-8")
+        (folder / "overlord/docs/session-notes.md").write_text("mine", encoding="utf-8")
+        self.assertEqual(update.uninstall(self.new, folder, records=True)["status"], "Blocked")
+        self.assertTrue((folder / "overlord/agent.md").is_file())
+        self.git(folder, "init", "-q")
+        self.git(folder, "add", "-A")  # only staged
+        self.assertEqual(update.uninstall(self.new, folder, records=True)["status"], "Blocked")
+        self.save(folder)
+        self.git(folder, "update-index", "--skip-worktree", "overlord/docs/session-notes.md")
+        (folder / "overlord/docs/session-notes.md").write_text("mine, newer", encoding="utf-8")
+        self.assertIn("session-notes", update.uninstall(self.new, folder, records=True)["error"])
+        shutil.rmtree(folder / ".git", onexc=lambda act, name, _: (os.chmod(name, 0o700), act(name))) if sys.version_info >= (3, 12) else self.skipTest("rmtree of git's files")
+        self.assertEqual(update.uninstall(self.new, folder, records=True, force=True)["status"], "Removed")
+        self.assertEqual([f.name for f in folder.iterdir()], ["app.py"])
+
     def test_fetch_from_a_git_address(self):
         info = self.project / "overlord/tooling/info.md"
         r = update.fetch(info, self.new.as_uri(), dry=True)
         self.assertEqual(r["status"], "Preview", r)
         self.assertIn("Cannot get", update.fetch(info, (self.new / "none").as_uri())["error"])
         self.assertIn("needs v0.6", update.fetch(info, str(self.new / "overlord"))["error"])
+
+
+class Shipped(unittest.TestCase):
+    git, save = Update.git, Update.save
+
+    def test_the_list_holds_every_file_of_this_release(self):
+        listed = set((REPO / update.SHIPPED).read_text(encoding="utf-8").splitlines())
+        self.assertEqual([line for line in update.shipped(REPO) if line not in listed], [], "Run python overlord/tooling/update.py --shipped .")
+
+    def test_writing_the_list_keeps_every_line_and_needs_git(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root = Path(folder)
+            (root / "overlord/tooling").mkdir(parents=True)
+            (root / "overlord/agent.md").write_bytes(b"# Agent\n")
+            self.git(root, "init", "-q")
+            self.save(root)
+            listed = root / update.SHIPPED
+            self.assertEqual(update.ship(root), {"status": "Written", "lines": 1})
+            gone = "f" * 40 + " overlord/old.md\n"
+            listed.write_text(listed.read_text(encoding="utf-8") + gone, encoding="utf-8")  # as if from a deeper clone
+            update.ship(root)
+            self.assertIn(gone, listed.read_text(encoding="utf-8"))
+            listed.write_text(listed.read_text(encoding="utf-8") + "<<<<<<< HEAD\n=======\n>>>>>>> side\n", encoding="utf-8")  # a merge conflict
+            update.ship(root)
+            self.assertNotIn("=======", listed.read_text(encoding="utf-8"))
+            self.assertIn(" overlord/agent.md\n", listed.read_text(encoding="utf-8"))
+            with mock.patch.object(update, "git", return_value=None), self.assertRaisesRegex(ValueError, "git"):
+                update.ship(root)
+
+    def test_merged_branches_edits_and_deleted_files(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root, agent = Path(folder), Path(folder) / "overlord/agent.md"
+            agent.parent.mkdir()
+            (root / "overlord/gone.md").write_text("gone\n", encoding="utf-8")
+            self.git(root, "init", "-q", "-b", "main")
+            for version, branch in (("1", "main"), ("2", "side"), ("3", "side"), ("4", "main")):
+                if branch == "side" and version == "2":
+                    self.git(root, "switch", "-q", "-c", "side")
+                if version == "4":
+                    self.git(root, "switch", "-q", "main")
+                    self.git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "side", "-m", "merge")
+                agent.write_bytes(b"v%s\n" % version.encode())
+                if version != "4":  # the last one is not committed yet
+                    self.save(root)
+            (root / "overlord/gone.md").unlink()  # deleted, and still in git
+            (root / "overlord/new.md").write_bytes(b"new\n")
+            self.git(root, "add", "overlord/new.md")  # staged, not committed
+            (root / "overlord/scratch.md").write_bytes(b"mine\n")  # unknown to git: no release has it
+            listed = update.shipped(root)
+            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} | {update._blob(b"new\n") + " overlord/new.md"} <= listed)
+            self.assertNotIn("scratch", " ".join(listed))
 
 
 if __name__ == "__main__":

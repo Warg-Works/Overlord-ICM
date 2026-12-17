@@ -7,7 +7,7 @@
 
 ## Process
 
-Prepare the agreed source or package using its documented commands. What users get holds neither tests nor `overlord/`: leave them out with the settings of the package, or with `export-ignore` in `.gitattributes` for a source archive. In git they stay on every branch. Record setup, configuration names, and where to find the deliverable in [Handoff](../../docs/handoff.md). For a native project also read [native](./native/skills.md).
+Prepare the agreed source or package using its documented commands. What users get holds neither tests nor Overlord. `.gitattributes` keeps Overlord out of `git archive` and of the source downloads of a release on GitHub; add the tests there the same way, and Overlord's lines if somebody copied it by hand and they are missing. Every other package has its own settings. List what is in each one, such as with `git archive HEAD | tar -t`, `npm pack --dry-run`, `cargo package --list`, or the files of an installer or an image: no `overlord/`, `.claude/agents/overlord.md`, `.agents/skills/overlord/` or `.opencode/`. In git, tests and Overlord stay on every branch. Record setup, configuration names, and where to find the deliverable in [Handoff](../../docs/handoff.md). For a native project also read [native](./native/skills.md).
 
 ## Outputs
 
