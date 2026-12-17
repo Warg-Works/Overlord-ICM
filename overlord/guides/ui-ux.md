@@ -2,6 +2,15 @@
 
 For the [style guide](../2_architecture_and_planning/5_ui_and_ux/skills.md) and the [screens of a module](../3_development_loop/2_features/ux_and_ui/skills.md). Base the preview on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
 
+## Before you show a screen
+
+Go over every text and every control on it:
+
+1. **Once.** Is it said or offered somewhere else already, also in the title, in a neighbour such as a terminal, or on the next screen? Keep the one place where it is needed.
+2. **Needed.** Does it change what the user decides or does next? If not, it goes.
+3. **Together and alike.** Settings of one kind stand side by side, with the same kind of control and the same words for the same choices. Two approvals are never a button here and a list there.
+4. **Short.** A label has one to three words, the usual ones: “Agent handoff: Auto, Need approval”, not “Passing the work on: Ask me with one click, By itself”. A sentence only where a word could be misunderstood.
+
 ## Do not
 
 - Add tags, pills, or eyebrow labels that give users no information or control.
