@@ -184,6 +184,12 @@ class Document(Documents):
         self.spec(level="prototype", files=["own.md"])
         self.assertEqual([row[1] for row in spec.sources(self.root)], ["Format"])
 
+    def test_a_level_line_alone_makes_no_standard_document(self):
+        self.doc.parent.mkdir(exist_ok=True)
+        self.doc.write_text("# Ours\n\nLevel: standard\n\n## 1. Goals\n\nMany.\n", encoding="utf-8")
+        self.assertFalse(spec.exists(self.root))
+        self.assertIn("of its own", spec.stranger(self.root))
+
     def test_a_file_of_the_project_with_the_same_name_is_left_alone(self):
         self.doc.parent.mkdir()
         self.doc.write_text("# My own\n\n## 1. Mine\n", encoding="utf-8")
@@ -464,13 +470,14 @@ class Design(Documents):
         now, kept = self.doc.read_text(encoding="utf-8"), accepted.read_bytes()
         self.doc.write_text(now.replace("### 3.2", "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"), encoding="utf-8")
         self.assertIn("No open module covers FR-4", self.spec()["scope_note"])
+        self.assertIn("Check: The money is there.", self.spec()["scope_changes"][0])
         self.assertIn("No open module covers FR-4", self.spec(approved=True)["error"])
         self.assertEqual(accepted.read_bytes(), kept)
         self.modules(" | covers: FR-1, NFR-1, FR-3, FR-4")
         self.assertIn("FR-4 is new", self.spec(approved=True)["scope_changed"][0])  # shown before, and planned now
         accepted.write_text(re.sub(r"Acceptance check: The money is there\.", "Acceptance check: Verify this in the delivered project: Visitors can pay.", accepted.read_text(encoding="utf-8")), encoding="utf-8")
         self.spec()
-        self.assertEqual(self.spec(approved=True)["scope_changed"], ["A check of its own instead of “Verify this in the delivered project: ...” for FR-4"])
+        self.assertEqual(self.spec(approved=True)["scope_changed"], ["FR-4 gets the check “The money is there.” instead of the general one"])
         self.assertIn("The money is there.", accepted.read_text(encoding="utf-8"))
         agreed = self.doc.read_text(encoding="utf-8")
         self.doc.write_text(agreed.replace("Visitors can pay.", "Visitors can pay by card."), encoding="utf-8")
@@ -495,6 +502,27 @@ class Design(Documents):
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
         self.assertEqual(work.work("resume", path=self.info)["requirements"][0],
                          "FR-1: A visitor can book a seat that is free. Check: With one seat left, two visitors book at once. One gets it, the other reads that it is gone.")
+
+    def test_a_design_from_before_the_specification_is_shown_again(self):
+        self.spec(outcome="passed", markdown="Read.")
+        self.save()
+        self.modules(" | covers: FR-1, NFR-1")
+        record = self.root / "overlord/docs/design-record.md"
+        record.write_text(work.SHOWN.sub("", record.read_text(encoding="utf-8")), encoding="utf-8")
+        self.assertIn("changed after the user saw it", work.work("approve_design", path=self.info, approved=True)["error"])
+
+    def test_a_changed_picture_is_a_changed_document(self):
+        self.fill({8: "![Plan](plan.png) ![Far](https://example.com/x.png)"}, level="standard")
+        (self.root / "docs/plan.png").write_bytes(png())
+        before = spec.digest(self.root)
+        (self.root / "docs/plan.png").write_bytes(png(5))
+        self.assertNotEqual(spec.digest(self.root), before)
+
+    def test_a_source_outside_of_the_project_changes_nothing(self):
+        (self.root.parent / "outside.md").write_text("# Mine\n", encoding="utf-8")
+        before = self.doc.read_bytes()
+        self.assertIn("not a file in it", self.spec(level="technical", files=["../outside.md"])["error"])
+        self.assertEqual(self.doc.read_bytes(), before)
 
     def test_a_visual_project_needs_the_style_guide(self):
         self.spec(outcome="passed", markdown="Read.")

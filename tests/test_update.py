@@ -260,6 +260,12 @@ class Update(unittest.TestCase):
         done = self.run_update()
         self.assertEqual((done["own_files"], done["remove"]), (mine, ["overlord/tooling/old_tool.py"]))
 
+    def test_no_other_command_writes_while_it_removes(self):
+        from intake import _lock
+        with _lock(self.project / "overlord/tooling/info.md"):
+            with self.assertRaises(BlockingIOError):
+                update.uninstall(self.new, self.project, dry=True)
+
     def test_a_file_with_the_words_of_another_one_is_changed(self):
         self.put("overlord/tooling/lean.py", self.read("overlord/tooling/old_tool.py"))
         self.save(self.project)

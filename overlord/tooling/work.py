@@ -20,8 +20,8 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
-    _announce, _approved_specification, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _shown,
+    BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    _announce, _approved_specification, _atomic_write, _complete_step, _complete_substeps, _scope_rows,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
     GENERAL_CHECK, _lock_path, _section, running_note, scope_changes,
 )
@@ -546,8 +546,6 @@ def _uncovered(path, rm):
     return ""
 
 
-
-
 def _unplanned(path, rm):
     """Why the specification cannot be accepted during development: new work that no open module has, or ""."""
     accepted = {i for i, row in _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))).items() if row[2]}
@@ -570,7 +568,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     shown = {}
     if to:
         for name in files:  # before anything is written
-            if not (root / name).resolve().is_file():
+            if not (root / name).resolve().is_file() or not (root / name).resolve().is_relative_to(root.resolve()):
                 raise ValueError(f"Put the document into the project first: {name} is not a file in it.")
         before = spec.read(doc) if doc.is_file() else ""
         made = spec.grown(before, kind, to, _project_fields(text)["name"])
@@ -608,7 +606,9 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         if step[:1] in ("2", "3", "4", "5") and "<!-- overlord-scope:start -->" in scope and (changes := scope_changes(path)):
             later = step[0] != "2" or step == SETUP_STEP
             unplanned = _unplanned(path, _roadmap(path)[1]) if later else ""
-            seen = f"<!-- overlord:shown-changes {hashlib.sha256(chr(10).join(changes).encode('utf-8')).hexdigest()[:16]} -->"
+            # Everything that the approval would write, not only the lines that describe it.
+            proposal = (_approved_specification(path)[-1] or ("", ""))[1].replace("\r\n", "\n")
+            seen = f"<!-- overlord:shown-changes {hashlib.sha256((chr(10).join(changes) + proposal).encode('utf-8')).hexdigest()[:16]} -->"
             known = seen in text.splitlines()
             text = SHOWN_CHANGES.sub("", text)
             if approved and not outcome and later and known:
@@ -2122,7 +2122,7 @@ def _work(
             root = path.parent.parent.parent
             if spec.REQUIRED in text.splitlines() and not spec.exists(root):
                 return refused(f"The project has no {spec.SPEC}.md in docs/ any more. Bring it back, or make it with work.py spec --level.")
-            if (seen := SHOWN.search(body)) and spec.exists(root) and seen[1] != _shown_design(root, body, proposed):
+            if spec.exists(root) and (not (seen := SHOWN.search(body)) or seen[1] != _shown_design(root, body, proposed)):
                 return refused("The specification or the design was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)
             start, end = _section(text, "## Resume Cursor")

@@ -90,7 +90,7 @@ def exists(root, kind=SPEC):
     if not file(root, kind).is_file():
         return False
     text = read(file(root, kind))
-    return MADE in text or bool(re.search(r"^Level:[ \t]*(?:prototype|standard|technical)[ \t]*$", text, re.M | re.I) and HEADING.search(text))
+    return MADE in text  # a file of the project's own may well have a Level line and numbered headings
 
 
 def stranger(root, kind=SPEC):
@@ -769,7 +769,11 @@ def _reviews(root):
 
 
 def digest(root):
-    data = b"".join(doc.read_bytes().replace(b"\r\n", b"\n") for doc in (file(root), *chapters(root)))
+    """What the user reads: the document, its chapters and the pictures in the project that they show."""
+    docs = (file(root), *chapters(root))
+    shown = sorted({place for doc in docs for picture in pictures(doc) if "://" not in picture
+                    and (place := (doc.parent / unquote(picture.split("#")[0])).resolve()).is_file() and place.is_relative_to(Path(root).resolve())})
+    data = b"".join(doc.read_bytes().replace(b"\r\n", b"\n") for doc in docs) + b"".join(place.read_bytes() for place in shown)
     return hashlib.sha256(data).hexdigest()[:12]
 
 

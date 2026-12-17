@@ -61,7 +61,7 @@ type MayRead = (path: string) => Promise<unknown>
 const hasSpecification = async (mayRead: MayRead) => {
   if (!await realpath(specification).catch(() => "")) return false
   await mayRead(specification)
-  return readFile(specification, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
+  return readFile(specification, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->"), () => false)
 }
 // Projects that began with v0.10 get one with the first answer. Whoever asks may read info.md already.
 const usesSpecification = async (mayRead: MayRead) => (await readFile(info, "utf8")).includes("<!-- overlord:require-specification -->") || await hasSpecification(mayRead)
@@ -420,6 +420,9 @@ ${skill}` })
             const begins = current === specification && (step === "1.1" || step === "1.2") && answer?.trim().toLowerCase() !== "established"
             if (writingDraft || confirming || begins) await assert("read", current)
             if (writingDraft || begins) await assert("edit", current)
+            if (begins) for (const made of ["overlord/docs/brief.md", "overlord/docs/specification-sources.md"]) {
+              await assert("edit", fileURLToPath(new URL(`../../../${made}`, import.meta.url)))
+            }
             if (confirming || qualityAnswer || scopeAnswer) {
               await assert("read", functional)
               await assert("read", nonfunctional)

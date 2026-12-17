@@ -197,7 +197,13 @@ def _delete(project, names):
 
 
 def uninstall(source, project, *, records=False, force=False, dry=False):
-    """Take Overlord out of a project. What the project made with it stays: its code, its documents in docs/, and its records unless `records`."""
+    """Take Overlord out of a project. What the project made with it stays: its code, its documents in docs/, and its records unless `records`.
+    No other command of Overlord may write meanwhile, or a record could change between the check and the deletion."""
+    with _lock(project / "overlord/tooling/info.md"):
+        return _uninstall(source, project, records, force, dry)
+
+
+def _uninstall(source, project, records, force, dry):
     info = project / "overlord/tooling/info.md"
     if not info.is_file() and not (project / "overlord/agent.md").is_file():
         raise ValueError(f"There is no Overlord in {project}.")

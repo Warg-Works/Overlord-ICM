@@ -270,6 +270,15 @@ export default Plugin.define({
           await assertDoc(design, action === "save_design" || action === "propose_stack")
         }
         if (action === "resume") await assertDoc(phaseDocs.testing)
+        // The standard documents and Overlord's copies of the accepted requirements. Missing ones are asked for too, since they may be made.
+        if (["save_design", "approve_design", "next_release"].includes(action)) {
+          for (const name of ["docs/specification.md", "docs/specification", "docs/style-guide.md", "docs/style-guide", "docs/style-guide.tokens.json",
+            "overlord/docs/specification-reviews.md", "overlord/docs/functional-requirements.md", "overlord/docs/nonfunctional-requirements.md"]) {
+            await assert("read", resolve(root, name))
+            await assert("edit", resolve(root, name))
+          }
+          await assertDoc(scope, true)
+        }
         if (action === "save_design" || action === "approve_design") {
           for (const artifact of ["ui-ux-plan.md", "ui-ux-preview.png"]) {
             const path = resolve(root, "overlord/docs", artifact)
@@ -456,7 +465,7 @@ export default Plugin.define({
           })
           const guide = resolve(workspace, "docs/style-guide.md")
           if (await lstat(guide).catch(() => null)) await permit("read", [guide])
-          const standard = await readFile(guide, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
+          const standard = await readFile(guide, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->"), () => false)
           const output = standard ? resolve(workspace, "docs", narrow ? "style-guide-narrow.png" : "style-guide.png")
             : resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
           await permit("read", [info, source])

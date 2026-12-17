@@ -510,7 +510,7 @@ def scope_changes(info_path):
         if not new:
             said.append(f"{i} is gone: {old[0]}")
         elif not old:
-            said.append(f"{i} is new{'' if new[2] else ', not in this release'}: {new[0]}")
+            said.append(f"{i} is new{'' if new[2] else ', not in this release'}: {new[0]}" + (f" Check: {new[1]}" if new[2] and new[1] else ""))
         else:
             said += [f"{i} {'comes into' if new[2] else 'leaves'} this release: {new[0]}"] if old[2] != new[2] else []
             said += [f"{i} says “{new[0]}” instead of “{old[0]}”"] if old[0] != new[0] else []
@@ -519,7 +519,7 @@ def scope_changes(info_path):
                     general.append(i)
                 else:
                     said.append(f"{i} has another check: “{new[1]}” instead of “{old[1]}”")
-    return said + ([f"A check of its own instead of “{GENERAL_CHECK} ...” for {', '.join(general)}"] if general else [])
+    return said + [f"{i} gets the check “{after[i][1]}” instead of the general one" for i in general]
 
 
 def resume(info_path=INFO_PATH):
