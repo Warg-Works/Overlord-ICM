@@ -20,7 +20,7 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    AGAIN, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _root, _section, running_note,
 )
@@ -72,10 +72,9 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-SPEC_READ = (
-    "Write the open sections of part 2 in docs/specification.md (work.py spec names them). With screens, finish the style guide and its picture (2.5). "
-    "Then call overlord_work save_design."
-)
+SPEC_STYLE = " With screens, finish the style guide and its picture (2.5)."
+SPEC_READ = f"Write the open sections of part 2 in docs/specification.md (work.py spec names them).{SPEC_STYLE} Then call overlord_work save_design."
+SECTION_3 = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
     "propose_stack and stack_needs, then continue Design."
@@ -415,10 +414,10 @@ def _pending(text, path, *, include_context=False):
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
-        read = SPEC_READ if spec.exists(_root(path)) else DESIGN_READ
-        result["next_action"] = read if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
+        read, goes_on = (SPEC_READ, SPEC_READ) if spec.exists(_root(path)) else (DESIGN_READ, DESIGN_GOES_ON + " Then call overlord_work save_design.")
+        result["next_action"] = read if step == "2.1" else goes_on
         if following := _next_owner(path, step):
-            result["next_action"] = (read.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
+            result["next_action"] = result["next_action"].rpartition(" Then ")[0].replace(SPEC_STYLE, "" if following <= "2.5" else SPEC_STYLE) + (
                 f" Step {following} belongs to another model: finish what comes before it, save it with "
                 f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.")
         if include_context:
@@ -530,7 +529,7 @@ def _taken_over(made, rows):
     for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
         made = spec.add(made, **{group: [(i, words, "" if check.startswith("Verify this in the delivered project") else check)
                                          for i, (words, check, _) in rows.items() if i.startswith(prefix)]})
-    later = [i for i, row in rows.items() if not row[2]]
+    later = [i for i, row in rows.items() if not row[2] and i in spec.requirements(made)[0]]
     return spec.put_off(made, later) if later else made
 
 
@@ -591,7 +590,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and not missing:
         if step[:1] in "2345" and (wait := _unaccepted(path)):
             if step[0] == "2" and step != SETUP_STEP:
-                shown["requirements_changed"] = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
+                shown["requirements_changed"] = SECTION_3
             elif approved and not outcome and _was_shown(text, path):
                 if gap := _uncovered(path, _roadmap(path)[1], still=""):
                     raise ValueError(gap)
@@ -620,16 +619,17 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if spec.sources(root, kind):
         now, before = spec.words(root, kind)
         shown["words"] = {"now": now, "before": before}
-        if before and now > 1.4 * before:
+        if not missing and now > max(1.4 * before, before + 1000):
             shown["words"]["note"] = "Much longer than what it was made from. Look for what stands in two places, and leave one."
     if kind == spec.SPEC and step in (BRIEF_STEP, FIRST_REQUIREMENTS_STEP, SCOPE_STEP):
-        ready = not shown["open"] and step != BRIEF_STEP
+        ask = not to and _read_cursor(text, path)["next_action"] == ASK_LEVEL  # only the user chooses the level
+        ready = not shown["open"] and step != BRIEF_STEP and not ask
         if step != BRIEF_STEP:
             text = _edit_section(_complete_substeps(_show(text, path) if ready else text, *([FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP] if ready else [])), "## Resume Cursor", _field_changes({
                 "Current step and substep": SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP,
                 "Step file": INTAKE_STEPS[SCOPE_STEP if ready else FIRST_REQUIREMENTS_STEP][0],
                 "Last confirmed decision": "Part 1 of the specification is ready for review." if ready else "The specification is being written.",
-                "Next action": DRAFT_REVIEW_PROMPT if ready else WRITE_SPEC,
+                "Next action": DRAFT_REVIEW_PROMPT if ready else ASK_LEVEL if ask else WRITE_SPEC,
             }))
     return text, shown
 
@@ -1997,7 +1997,7 @@ def _work(
             if not body:
                 return refused("Pass the full design Markdown as markdown.")
             root = _root(path)
-            if spec.exists(root) and not saved.get("design_file"):
+            if spec.exists(root):
                 missing = spec.problems(root)[0] or list(filter(None, [spec.unread(root, "how")]))
                 if missing:
                     return refused("The specification is not ready for review: " + " ".join(missing[:8]))
@@ -2034,7 +2034,16 @@ def _work(
                 if spec.exists(root, spec.STYLE):
                     spec.write_tokens(root)
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
-            updated = _move(_show(text, path, _design_text(body, proposed)) if spec.exists(root) else text, DESIGN_REVIEW_STEP, decision)
+            if spec.exists(root):
+                try:
+                    plan, rm = _roadmap(path)
+                    missing = _uncovered(path, rm)
+                except (OSError, ValueError) as error:
+                    missing = str(error)
+                if missing:
+                    return refused(missing)
+                text = _show(text, path, _design_text(body, proposed) + plan.read_text(encoding="utf-8"))
+            updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]
         elif action == "design_step":
             if step not in DESIGN_STEPS or saved.get("design_file"):
@@ -2065,8 +2074,8 @@ def _work(
             if conflict := _launch_conflict(body):
                 return refused(conflict)
             root = _root(path)
-            if spec.exists(root) and not _was_shown(text, path):
-                return refused("The specification or the design was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
+            if spec.exists(root) and not _was_shown(text, path, doc.read_text(encoding="utf-8") + _project_doc(path, "roadmap.md").read_text(encoding="utf-8")):
+                return refused("The specification, the design or the roadmap was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)
             start, end = _section(text, "## Resume Cursor")
             visual_draft = _read_field(text[start:end], "Last confirmed decision") == "Visual design drafted for review."
@@ -2083,11 +2092,8 @@ def _work(
                 if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
                 rm.check_milestones()
-                if spec.exists(_root(path)):
-                    if missing := spec.problems(_root(path))[0]:
-                        raise ValueError("The specification is not complete any more: " + " ".join(missing[:8]))
-                    if missing := spec.unread(_root(path), "how") or _uncovered(path, rm):
-                        raise ValueError(missing)
+                if spec.exists(root) and (missing := spec.unread(root, "how")):
+                    raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):
                         raise RoadmapError("Add this milestone's modules to the roadmap before approval.")
@@ -2220,6 +2226,8 @@ def _work(
             missing = [name for name in ("Patterns", "Decisions", "Assumptions") if not re.search(rf"^#+ {name}\b", markdown, re.M | re.I)]
             if missing:
                 result["missing_headings"] = f"Add {' and '.join(missing)} to the design, with “None” where there is nothing, and save it again."
+            if _unaccepted(path):
+                result["requirements_changed"] = SECTION_3
             result.update(_tell(path, updated, "The design is ready for you to read."))
         elif action == "checkpoint" and result["status"] == "Complete":
             result.update(_tell(path, updated, "The release is finished and handed over."))

@@ -69,7 +69,7 @@ def review_digest(docs):
     root = docs.parent.parent
     if spec.exists(root, spec.STYLE):
         return _style_digest(root)
-    if spec.exists(root) and not (docs / PLAN).is_file():  # the plan of an older project stays until the user wants the standard document
+    if not (docs / PLAN).is_file():  # the plan of an older project stays until the user wants the standard document
         raise ValueError("Make the style guide first: work.py style --level LEVEL [--file THEIR_GUIDE], as step 2.5 says.")
     plan = _read_file(docs, PLAN)
     markdown = plan.decode("utf-8").replace("\r\n", "\n")

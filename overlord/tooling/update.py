@@ -219,6 +219,9 @@ def _uninstall(source, project, records, force, dry):
     result = {"version": _name(version(project)) if (project / "overlord/agent.md").is_file() else "", "remove": gone,
               **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {}),
               **({"own_files": own} if own else {})}
+    clean = not any(name.startswith("overlord/") for name in set(contents) - set(gone))  # then the project's releases need no lines about Overlord
+    if clean and _keep_out_of_releases(project, away=True):
+        result["also_changed"] = [ATTRIBUTES]
     # What the last commit holds: what is only staged or marked as unchanged does not count.
     saved = {name: entry.split()[2] for line in (git(project, "ls-tree", "-r", "-z", "HEAD", "--", *PLACES) or "").split("\0") if line for entry, name in [line.split("\t", 1)]}
     lost = [name for name in gone if name not in ours and not {_blob(_text(data := (project / name).read_bytes())), _blob(data)} & {saved.get(name)}]
@@ -234,7 +237,7 @@ def _uninstall(source, project, records, force, dry):
         stuck = _delete(project, [name for name in last if name in gone])
     if stuck:
         return {**result, "status": "Incomplete", "stuck": stuck, "error": "Another program has these files open. Close it, then run the same command again."}
-    if not _listed(project, "overlord") and (write := _keep_out_of_releases(project, away=True)):
+    if clean and (write := _keep_out_of_releases(project, away=True)):
         write()
     left = sorted(set(contents) - set(gone))
     mentions = git(project, "grep", "-l", "-i", "-I", "overlord", "--", ".", ":!overlord")
@@ -266,7 +269,7 @@ def update(source, project, *, dry=False, replace=False):
             found["write"].update(found["replacements"])
         touched = [*found["write"], *found["remove"], *([ATTRIBUTES] if _keep_out_of_releases(project) else [])]
         result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
-                  "replaced": sorted(set(found["write"]) - set(found["added"]))}
+                  "replaced": sorted(set(found["write"]) - set(found["added"])), **({"also_changed": [ATTRIBUTES]} if _keep_out_of_releases(project) else {})}
         if found["changed_here"] and not replace:
             return {**result, "status": "Blocked", "changed_here": found["changed_here"],
                     "error": "These workflow files were changed in this project. Nothing was written. Show the user what differs. "

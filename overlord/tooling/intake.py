@@ -469,7 +469,7 @@ ACCEPTED = re.compile(r"<!-- overlord:accepted(.*?)-->")
 
 
 def _shown_digest(info_path, design=None):
-    """A digest of what the user is asked to approve: the specification with its chapters and pictures, and the design record."""
+    """A digest of what the user is asked to approve: the specification with its chapters and pictures, and the design (the record, and at 2.6 also the roadmap)."""
     design = _project_doc(info_path, "design-record.md").read_text(encoding="utf-8") if design is None else design
     return hashlib.sha256((spec.digest(_root(info_path)) + design.replace("\r\n", "\n")).encode("utf-8")).hexdigest()[:16]
 
@@ -479,8 +479,8 @@ def _show(text, info_path, design=None):
     return SHOWN.sub("", text).rstrip("\n") + f"\n\n<!-- overlord:shown {_shown_digest(info_path, design)} -->\n"
 
 
-def _was_shown(text, info_path):
-    return bool(found := SHOWN.search(text)) and found[1] == _shown_digest(info_path)
+def _was_shown(text, info_path, design=None):
+    return bool(found := SHOWN.search(text)) and found[1] == _shown_digest(info_path, design)
 
 
 def _accepted(doc):
@@ -631,10 +631,11 @@ def advance(
         elif collecting_requirements and (with_spec or needs_spec):
             if not with_spec:
                 return {**pending, "next_action": ASK_LEVEL, **({"error": "Make the specification first."} if confirmed or quality else {})}
+            next_action = ASK_LEVEL if pending["next_action"] == ASK_LEVEL else WRITE_SPEC  # until the user has chosen it
             if not (confirmed or quality):
-                return {**pending, "next_action": WRITE_SPEC}
+                return {**pending, "next_action": next_action}
             updates.append((spec.file(root), _added(path, confirmed, quality)))
-            label, next_step, next_action = "Added requirements to the specification.", FIRST_REQUIREMENTS_STEP, WRITE_SPEC
+            label, next_step = "Added requirements to the specification.", FIRST_REQUIREMENTS_STEP
         elif collecting_requirements:
             if not confirmed:
                 return {

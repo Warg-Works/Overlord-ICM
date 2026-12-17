@@ -162,7 +162,7 @@ class Update(unittest.TestCase):
         self.put(".gitattributes", "*.png binary\r\n")
         self.put("app.py", "print(1)\n")
         self.save(self.project)
-        self.run_update()
+        self.assertEqual([self.run_update(dry=True)["also_changed"], self.run_update()["also_changed"]], 2 * [".gitattributes"])
         first = self.read(".gitattributes")
         self.assertTrue(first.startswith("*.png binary\r\n\r\n# Overlord helps"), first)
         self.save(self.project)
@@ -174,7 +174,8 @@ class Update(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=self.project, check=True, capture_output=True).stdout)) as packed:
             self.assertEqual({name for name in packed.namelist() if "verlord" in name}, set())
             self.assertIn("app.py", packed.namelist())
-        update.uninstall(self.new, self.project, records=True, force=True)
+        for dry in (True, False):
+            self.assertEqual(update.uninstall(self.new, self.project, records=True, force=True, dry=dry)["also_changed"], [".gitattributes"])
         self.assertEqual(self.read(".gitattributes"), "*.png binary\r\n")
 
     def test_take_it_out_again(self):

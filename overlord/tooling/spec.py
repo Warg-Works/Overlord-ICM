@@ -275,8 +275,7 @@ def requirements(text):
         raise ValueError(f"Write the IDs {', '.join(odd[:5])} like FR-1 or NFR-12, with no zero in front and nothing behind the number.")
     if unread:
         raise ValueError(f"{', '.join(unread[:5])} cannot be read. Write each requirement as a row of its own: “- **{unread[0]}**: what it does”, with “  - Check: ...” below it. One that an earlier release finished is named in a sentence, not in a row.")
-    begins = r"(?!\s)\W*((?:\d+[.)]\W+)?N?FR-?\d[^\W_]*(?:\W*(?:,|&|/|\band\b)\W*(N?FR-\d+))?)"
-    if put := [m[2] or m[1] for line in _hidden(off).split("\n") if (m := re.match(begins, line, re.I)) and (m[2] or m[1].split()[-1] not in later)]:
+    if put := [m[1] or m[2] for line in _hidden(off).split("\n") if (m := ROW_LIKE.match(line)) and (m[1] or m[2]) not in later]:
         raise ValueError(f"Write {', '.join(put[:5])} under 3.3 as a row of its own: “- {put[0]}, since ...”. Or name it inside a sentence.")
     if unknown := sorted(set(later) - set(found)):
         raise ValueError(f"3.3 names {', '.join(unknown)}, which no list above has.")
@@ -326,10 +325,12 @@ def _quality(text, at, early, before=()):
     """What a machine can see is missing in the requirements and what hangs on them."""
     problems, hints = [], []
     try:
-        found, _ = requirements(text)
+        found, later = requirements(text)
         now = in_scope(text)
     except ValueError as error:
         return [str(error)], []
+    if said := sorted((set(re.findall(r"N?FR-\d+", _hidden(_sub(_split(text)[1][3].body, "Not in this release")))) & set(now)) - set(later)):
+        hints.append(f"3.3 mentions {', '.join(said)} without a row of its own, so this stays in the release. When it has to wait, add “- {said[0]}, since ...”.")
     if clash := [i for i, r in found.items() if not r.done and i in before]:
         problems.append(f"{clash[0]} stands in {FINISHED} already, from an earlier release. Give the new requirement an ID of its own.")
     if not any(i.startswith("FR-") for i in (now if early else found)):  # later all of them may be finished

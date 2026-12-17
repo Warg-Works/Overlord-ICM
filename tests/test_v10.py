@@ -149,9 +149,9 @@ class Document(Documents):
                 self.assertIn("FR-5 cannot be read", self.open())
         self.fill({3: REQUIREMENTS.replace("### 3.2", "FR-1 and FR-2 belong together. FR-9 was finished in v0.1.\n\nFR-9 still holds.\n\n### 3.2")})
         self.assertEqual(self.open(), "")
-        for row in ("- FR-2 and FR-1, since later", "- **FR-2**, NFR-1: later", "FR-1 waits, since it is late."):
-            self.fill({3: REQUIREMENTS.replace("- FR-2, since the first show sells few seats", ("" if "FR-2" in row else "- FR-2, since few\n\n") + row)})
-            self.assertIn("under 3.3 as a row of its own", self.open(), row)
+        for rows in ("- FR-2 and FR-1, since later", "1. **FR-2**–FR-1", "- FR-2, since few\n\nFR-1 waits, since it is late."):
+            self.fill({3: REQUIREMENTS.replace("- FR-2, since the first show sells few seats", rows)})
+            self.assertEqual((self.open(), [said for said in self.spec()["hints"] if said.startswith("3.3 mentions FR-1")] != []), ("", True), rows)
 
     def test_a_comment_in_code_hides_nothing(self):
         self.fill({9: "A comment begins with `<!--`.", 16: WRITTEN[16] + "\n\n<!-- checked -->"}, level="standard")
@@ -294,7 +294,9 @@ class Document(Documents):
         result = self.spec()
         self.assertEqual(result["open"], [])
         self.assertEqual(result["not_found_again"], {"Seats": ["Row 37 has `broken_seat` chairs near the pillar of the hall."]})
-        self.assertIn("Much longer", result["words"]["note"])
+        self.assertNotIn("note", result["words"])  # a short outline always grows
+        self.fill({4: "Row 37 has broken chairs. " * 300})
+        self.assertIn("Much longer", self.spec()["words"]["note"])
         self.fill({4: "Row 37, near the pillar of the hall, has broken chairs (`broken_seat`)."})
         self.assertNotIn("not_found_again", self.spec())
         self.spec(level="prototype", files=["docs/outline.md"])  # a second time changes nothing
@@ -319,11 +321,17 @@ class Intake(Documents):
         self.assertEqual((result["step"], result["next_action"]), ("1.3", intake.ASK_LEVEL))
         self.assertIn("**FR-1**: Visitors can book a seat", self.doc.read_text(encoding="utf-8"))
         self.assertIn("# Seats: Specification", self.doc.read_text(encoding="utf-8"))
+        self.assertEqual(intake.advance("", self.info, "1.3", ["Visitors can pay"])["next_action"], intake.ASK_LEVEL)
+        self.fill()
+        self.assertEqual((self.spec()["step"], self.spec()["next_action"]), ("1.3", intake.ASK_LEVEL))  # also when it is complete
+        self.doc.unlink()
         result = self.spec(level="standard")
         self.assertEqual((result["step"], result["next_action"]), ("1.3", intake.WRITE_SPEC))
+        self.spec()
+        self.assertEqual(intake.advance("", self.info, "1.3", ["Visitors can book a seat"])["next_action"], intake.WRITE_SPEC)
         self.assertIn("**FR-1**: Visitors can book a seat", self.doc.read_text(encoding="utf-8"))
         result = intake.advance("", self.info, "1.3", ["Visitors can cancel"])
-        self.assertIn("**FR-2**: Visitors can cancel", self.doc.read_text(encoding="utf-8"))
+        self.assertIn(": Visitors can cancel", self.doc.read_text(encoding="utf-8"))
         self.assertEqual(result["step"], "1.3")
 
     def approve(self):
@@ -474,24 +482,27 @@ class Design(Documents):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Tech Stack:", "- Tech Stack: Python"), encoding="utf-8")
 
     def save(self, text="Interface: nonvisual\n\nThe whole specification is new.\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"):
+        if "## Milestone A First" not in (self.root / "overlord/docs/roadmap.md").read_text(encoding="utf-8"):
+            self.modules(" | covers: FR-1, NFR-1")
         return work.work("save_design", path=self.info, markdown=text)
 
     def test_the_whole_document_before_the_design_is_approved(self):
         self.assertIn("second reader", self.save()["error"])
         self.spec(outcome="passed", markdown="Read.")
-        result = self.save()
-        self.assertEqual((result["step"], result["specification"]), ("2.6", "docs/specification.md"))
         approve = lambda: work.work("approve_design", path=self.info, approved=True)  # noqa: E731
-        self.modules("")
-        self.assertIn("No open module covers FR-1, NFR-1", approve()["error"])
-        self.modules(" | covers: FR-1, NFR-1, FR-7")
-        self.assertIn("does not have FR-7 in M1", approve()["error"])
-        self.modules(" | covers: FR-1, NFR-1 | signoff: 2026-12-01\n\n### [ ] M2 Print | depends: M1 | covers: NFR-1")
-        self.assertIn("No open module covers FR-1.", approve()["error"])  # nobody would build it
-        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
-            "### 3.2", "- **FR-3**: Visitors can cancel.\n  - Check: The seat is free again.\n\n### 3.2"), encoding="utf-8")
+        for covers, says in (("", "No open module covers FR-1, NFR-1"), (" | covers: FR-1, NFR-1, FR-7", "does not have FR-7 in M1"),
+                             (" | covers: FR-1, NFR-1 | signoff: 2026-12-01\n\n### [ ] M2 Print | depends: M1 | covers: NFR-1", "No open module covers FR-1.")):  # nobody would build it
+            self.modules(covers)
+            self.assertIn(says, self.save()["error"])
+        self.modules(" | covers: FR-1, NFR-1")
+        result = self.save()
+        self.assertEqual((result["step"], result["specification"], "requirements_changed" in result), ("2.6", "docs/specification.md", False))
         self.modules(" | covers: FR-1, NFR-1, FR-3")
-        self.assertIn("changed after the user saw it", approve()["error"])
+        self.assertIn("changed after the user saw it", approve()["error"])  # the plan is a part of it
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("### 3.2", "- **FR-3**: Visitors can cancel.\n\n### 3.2"), encoding="utf-8")
+        self.assertIn("FR-3 has no “Check:” line", self.save()["error"])  # also when it is saved again
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("can cancel.", "can cancel.\n  - Check: The seat is free again."), encoding="utf-8")
+        self.assertIn("Section 3 differs", self.save()["requirements_changed"])
         kept = self.doc.read_bytes()
         self.doc.unlink()
         self.assertIn("work.py spec --level", approve()["error"])
@@ -512,6 +523,13 @@ class Design(Documents):
         self.assertIn("changed after the second reader", " ".join(self.spec()["hints"]))
         self.spec(level="technical")
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
+
+    def test_the_next_model_is_sent_to_the_specification(self):
+        self.assertIn("finish the style guide", work.work("resume", path=self.info)["next_action"])
+        work.work("assign", path=self.info, owners=["2.5=codex"])
+        self.assertNotIn("finish the style guide", work.work("resume", path=self.info)["next_action"])  # another model does that
+        self.assertNotIn("error", work.work("design_step", path=self.info, to_step="2.5", markdown="Flows."))
+        self.assertIn("docs/specification.md", work.work("resume", path=self.info)["next_action"])
 
     def test_a_change_after_the_approval_waits_for_the_user(self):
         self.spec(outcome="passed", markdown="Read.")
@@ -687,11 +705,12 @@ class Design(Documents):
         (self.root / "assets").mkdir()
         (self.root / "assets" / "my logo.svg").write_text("<svg/>", encoding="utf-8")
         sections[1].body = "The logo: ![Logo](<../assets/my logo.svg>), never `![x](no.png)`."
-        sections[12].body = "![Palette and main screen](style-guide.png)"
+        sections[12].body = "![Palette and main screen](/docs/style-guide.png)"
         sections[2].body = sections[2].body.replace("#8A8A8A", "#12101D")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
         self.assertIn("leads nowhere", self.save(visual)["error"])
         (self.root / "docs" / "style-guide.png").write_bytes(png())
+        self.modules(" | covers: FR-1, NFR-1, NFR-2")
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
         made = json.loads((self.root / spec.TOKENS).read_text(encoding="utf-8"))
@@ -724,7 +743,6 @@ class Design(Documents):
         (self.root / spec.TOKENS).unlink()
         self.assertEqual(self.spec("style")["tokens"], spec.TOKENS)
         self.assertTrue((self.root / spec.TOKENS).is_file())
-        self.modules(" | covers: FR-1, NFR-1, NFR-2")
         for shown in (self.root / "docs" / "style-guide.png", self.root / "assets" / "my logo.svg"):  # also a picture within a line
             shown.write_bytes(png(5) if shown.suffix == ".png" else b"<svg><path/></svg>")
             self.assertIn("changed", work.work("approve_design", path=self.info, approved=True)["error"])
@@ -764,7 +782,7 @@ class Late(Documents):
         (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
             "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n"
             "  - Acceptance check: Verify this in the delivered project: Works on phones\n\n## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n\nMy own note.\n", encoding="utf-8")
-        for release, rows in (("v0.2", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n- FR-9: Pay cash\n"), ("v0.10", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n")):
+        for release, rows in (("v0.2", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n- FR-9: Pay cash\n"), ("v0.10", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n- FR-6: Book a seat\n")):
             old = self.root / "overlord/docs/releases" / release / "scope-and-acceptance.md"
             old.parent.mkdir(parents=True)
             old.write_text(f"# Scope\n\n## In Scope\n\n{rows}", encoding="utf-8")
@@ -775,7 +793,7 @@ class Late(Documents):
         self.doc.unlink(missing_ok=True)
         self.spec(level="prototype")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
-        self.assertEqual((list(found), later), (["FR-1", "FR-3", "FR-7", "NFR-2"], ["FR-3", "FR-7"]))  # FR-7 waited since the last release
+        self.assertEqual((list(found), later), (["FR-1", "FR-3", "FR-7", "NFR-2"], ["FR-3", "FR-7"]))  # FR-7 waited since the last release, and FR-6 is FR-1 now
         self.assertEqual((found["FR-1"].check, found["NFR-2"].check), ("By hand.", ""))  # the second one says nothing
         self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.2"), ("FR-9", "Pay", "", "v0.10")])
         self.assertTrue((self.root / spec.FINISHED).read_text(encoding="utf-8").startswith("# Finished requirements"))
@@ -1065,11 +1083,11 @@ class Plugins(Documents):
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("on the server.", "on the server.\n\n![The seats](seats.png)"), encoding="utf-8")
         set_cursor(self.info, "2.1", "overlord/2_architecture_and_planning/1_user_flows/skills.md", "Go on.")
         self.spec(outcome="passed", markdown="Read.")
+        self.modules(" | covers: FR-1, NFR-1")
         design = "Interface: nonvisual\n\nNew.\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
         answer, asked = self.call("overlord-work", "overlord_work", action="save_design", markdown=design, stack_needs=["script"])
         self.assertNotIn("edit docs/specification.md", asked)
         self.assertEqual((answer.get("error"), answer.get("step")), (None, "2.6"))
-        self.modules(" | covers: FR-1, NFR-1")
         self.assertEqual(self.call("overlord-work", "overlord_work", "approve design", action="approve_design")[0]["step"], "2.7")
 
     def test_the_validation_that_the_plugin_saves_is_asked_for(self):
