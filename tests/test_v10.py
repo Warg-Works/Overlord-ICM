@@ -459,6 +459,9 @@ class Design(Documents):
         kept = self.doc.read_bytes()
         self.doc.unlink()
         self.assertIn("work.py spec --level", approve()["error"])
+        set_cursor(self.info, "2.1", "overlord/2_architecture_and_planning/1_user_flows/skills.md", "Go on.")
+        for action, options in (("propose_stack", {"stack_needs": ["web_ui"]}), ("design_step", {"to_step": "2.2", "markdown": "Flows"}), ("save_design", {"markdown": "Design"})):
+            self.assertIn("work.py spec --level", work.work(action, path=self.info, **options)["error"])
         self.doc.write_bytes(kept)
         self.save()
         record = self.root / "overlord/docs/design-record.md"
@@ -1001,6 +1004,18 @@ class Plugins(Documents):
             self.assertEqual((answer.get("error"), answer["step"]), (None, "2.1"))
             self.assertIn("overlord/docs/functional-requirements.md", self.edits(asked))
             set_cursor(self.info, "1.5", intake.STEPS["1.5"][0], intake.HANDOFFS["1.5"])
+
+    def test_the_design_with_its_pictures_is_asked_for(self):
+        self.fill(level="prototype")
+        (self.root / "docs/seats.png").write_bytes(b"A picture")
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("on the server.", "on the server.\n\n![The seats](seats.png)"), encoding="utf-8")
+        set_cursor(self.info, "2.1", "overlord/2_architecture_and_planning/1_user_flows/skills.md", "Go on.")
+        self.spec(outcome="passed", markdown="Read.")
+        design = "Interface: nonvisual\n\nNew.\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
+        answer = self.call("overlord-work", "overlord_work", action="save_design", markdown=design, stack_needs=["script"])[0]
+        self.assertEqual((answer.get("error"), answer.get("step")), (None, "2.6"))
+        self.modules(" | covers: FR-1, NFR-1")
+        self.assertEqual(self.call("overlord-work", "overlord_work", "approve design", action="approve_design")[0]["step"], "2.7")
 
     def test_a_picture_goes_where_the_style_guide_is(self):
         (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")

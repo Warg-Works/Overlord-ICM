@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 from intake import (
     AGAIN, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _section, running_note,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _root, _section, running_note,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -300,8 +300,8 @@ def _phase(step):
 
 def _in_scope(path):
     """The requirements of this release, a row each: section 3 of the specification, or the accepted scope of a project without one."""
-    if spec.exists(path.parent.parent.parent):
-        return "\n".join(f"- {i}: {r.text}\n  - Check: {r.check}" for i, r in spec.in_scope(spec.read(spec.file(path.parent.parent.parent))).items())
+    if spec.exists(_root(path)):
+        return "\n".join(f"- {i}: {r.text}\n  - Check: {r.check}" for i, r in spec.in_scope(spec.read(spec.file(_root(path)))).items())
     return _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8").partition("## In Scope")[2].partition("## Deferred")[0].strip()
 
 
@@ -403,7 +403,7 @@ def _pending(text, path, *, include_context=False):
         result["next_action"] = result["next_action"].replace("overlord_work check", "overlord_check")
     if step == DESIGN_REVIEW_STEP and result["next_action"] == DESIGN_REVIEW:
         result["design_file"] = "overlord/docs/design-record.md"
-        if spec.exists(path.parent.parent.parent):
+        if spec.exists(_root(path)):
             result["specification"] = spec.file("").as_posix()
         if include_context:
             body, stack = _design_parts(_design(path).read_text(encoding="utf-8"))
@@ -412,7 +412,7 @@ def _pending(text, path, *, include_context=False):
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
-        read = f"{SPEC_HOW} {DESIGN_READ}" if spec.exists(path.parent.parent.parent) else DESIGN_READ
+        read = f"{SPEC_HOW} {DESIGN_READ}" if spec.exists(_root(path)) else DESIGN_READ
         result["next_action"] = read if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
         if following := _next_owner(path, step):
             result["next_action"] = (read.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
@@ -459,7 +459,7 @@ def _pending(text, path, *, include_context=False):
             if found := _covered(path, rm, rm.module_of(item)):
                 result["requirements"] = found
             try:
-                if spec.tokens_stale(path.parent.parent.parent):
+                if spec.tokens_stale(_root(path)):
                     result["tokens_note"] = f"The style guide was changed. Bring {spec.TOKENS} up to it before code uses its values: work.py style."
             except ValueError as error:
                 result["tokens_note"] = f"docs/style-guide.md cannot be read: {error}"
@@ -498,7 +498,7 @@ def _covers(module):
 
 def _covered(path, rm, module):
     """The requirements that a module has to meet, with their checks, from the specification."""
-    root = path.parent.parent.parent
+    root = _root(path)
     if not module or not spec.exists(root):
         return []
     try:
@@ -510,10 +510,10 @@ def _covered(path, rm, module):
 
 def _uncovered(path, rm, still="open "):
     """Why the modules do not add up to the requirements of this release, or "". With `still=""` a finished module counts too."""
-    if not spec.exists(path.parent.parent.parent):
+    if not spec.exists(_root(path)):
         return ""
-    text = spec.read(spec.file(path.parent.parent.parent))
-    known, named = {**spec.finished(path.parent.parent.parent), **spec.requirements(text)[0]}, {i: m.id for m in rm.modules() for i in _covers(m)}
+    text = spec.read(spec.file(_root(path)))
+    known, named = {**spec.finished(_root(path)), **spec.requirements(text)[0]}, {i: m.id for m in rm.modules() for i in _covers(m)}
     if unknown := [f"{i} in {named[i]}" for i in named if i not in known]:
         return f"The specification does not have {', '.join(unknown)}."
     planned = {i for m in rm.modules() if not (still and "signoff" in m.fields) for i in _covers(m)}
@@ -524,7 +524,7 @@ def _uncovered(path, rm, still="open "):
 
 def _documents(text, path, kind, to, files, outcome, markdown, approved):
     """Make, grow, check or record the reading of the specification or the style guide. Returns the new info.md and what to show."""
-    root, step = path.parent.parent.parent, _read_cursor(text, path)["step"] or ""
+    root, step = _root(path), _read_cursor(text, path)["step"] or ""
     doc = spec.file(root, kind)
     early = kind == spec.SPEC and step.startswith("1.")
     if stranger := spec.stranger(root, kind):
@@ -1524,7 +1524,7 @@ def _tidy(text, path, item, outcome, markdown, approved):
 
 def _tried_by_hand(path, module):
     """A module with screens says how it was tried without a mouse, with a screen reader and with large text, when the project asks for it."""
-    root, brief = path.parent.parent.parent, path.parent.parent / "docs" / "modules" / f"{module.id}.md"
+    root, brief = _root(path), path.parent.parent / "docs" / "modules" / f"{module.id}.md"
     if module.fields.get("ui") != "planned" or not spec.exists(root) or spec.accessible(root) != "yes":
         return
     if not (brief.is_file() and (said := re.search(r"^## Accessibility[ \t]*\n(.*?)(?=^## |\Z)", spec.read(brief), re.M | re.S)) and spec._written(said[1])
@@ -1633,7 +1633,7 @@ def _next_release(text, path):
     archive = path.parent.parent / "docs" / "releases" / f"v{done}"
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
-    root = path.parent.parent.parent
+    root = _root(path)
     accepted = _accepted(_project_doc(path, "scope-and-acceptance.md"))
     if accepted is None:  # none was made, or a run that was cut short has moved it already
         accepted = _accepted(archive / "scope-and-acceptance.md")
@@ -1959,6 +1959,8 @@ def _work(
             _show_status(path, updated)
             return {**_pending(updated, path), **extra}
 
+        if action in ("propose_stack", "design_step", "save_design", "approve_design") and str(step).startswith("2.") and spec.REQUIRED in text.splitlines() and not spec.exists(_root(path)):
+            return refused(AGAIN)
         if action == "propose_stack":
             if not step or not re.fullmatch(r"2\.[1-6]", step) or saved.get("design_file"):
                 return refused("Propose a stack during Design before saving it for review.")
@@ -1985,7 +1987,7 @@ def _work(
             body, _ = _design_parts(markdown)
             if not body:
                 return refused("Pass the full design Markdown as markdown.")
-            root = path.parent.parent.parent
+            root = _root(path)
             if spec.exists(root) and not saved.get("design_file"):
                 missing = spec.problems(root)[0] or list(filter(None, [spec.unread(root, "how")]))
                 if missing:
@@ -2008,8 +2010,6 @@ def _work(
                     defaults = _stack_defaults(path)
                     return refused("Send stack_needs with the applicable keys: " + ", ".join(defaults) + ".")
             body = REVIEW_STAMP.sub("", body).strip()
-            if spec.REQUIRED in text.splitlines() and not spec.exists(root):
-                return refused(AGAIN)
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
             if visual and spec.exists(root) and not spec.accessible(root):
                 return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md, "
@@ -2055,9 +2055,7 @@ def _work(
                 return refused("The design record is empty. Save it for review.")
             if conflict := _launch_conflict(body):
                 return refused(conflict)
-            root = path.parent.parent.parent
-            if spec.REQUIRED in text.splitlines() and not spec.exists(root):
-                return refused(AGAIN)
+            root = _root(path)
             if spec.exists(root) and not _was_shown(text, path):
                 return refused("The specification or the design was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)
@@ -2076,10 +2074,10 @@ def _work(
                 if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
                 rm.check_milestones()
-                if spec.exists(path.parent.parent.parent):
-                    if missing := spec.problems(path.parent.parent.parent)[0]:
+                if spec.exists(_root(path)):
+                    if missing := spec.problems(_root(path))[0]:
                         raise ValueError("The specification is not complete any more: " + " ".join(missing[:8]))
-                    if missing := spec.unread(path.parent.parent.parent, "how") or _uncovered(path, rm):
+                    if missing := spec.unread(_root(path), "how") or _uncovered(path, rm):
                         raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):

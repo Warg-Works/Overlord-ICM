@@ -77,8 +77,8 @@ const releaseApproval = /^approve (?:the )?release[.!]?$/i
 // What the user says when Overlord should go on and sign modules off for them.
 const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
 const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
-// What the Python tools read besides info.md: the records, the standard documents and their chapters.
-const documents = "overlord/docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json docs/style-guide.png".split(" ")
+// What the Python tools read besides info.md: the records, and the standard documents with their chapters and pictures.
+const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
   .map((name) => resolve(root, name))
 // A checked file can be a folder or a pattern; permissions and paths use the part before the first wildcard.
 const fixedPart = (name: string) => name.split("/").slice(0, (name.split("/").findIndex(part => /[*?]/.test(part)) + 1 || Infinity) - 1).join("/") || "."
@@ -261,6 +261,7 @@ export default Plugin.define({
         await assert("read", info)
         if (action !== "resume" && action !== "propose_stack" && action !== "roadmap" && action !== "map" && action !== "compact") await assert("edit", info)
         for (const path of documents) await assert("read", path)
+        if (action !== "resume" && action !== "roadmap") await assert("edit", resolve(root, "overlord/docs/status.html"))
         const args = [script, action]
         if (!["checkpoint", "check", "gate", "map", "compact"].includes(action)) {
           await assertDoc(scope)
@@ -373,7 +374,7 @@ export default Plugin.define({
           const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 10) * 1000 : 30000, input: markdown || undefined })
           result = JSON.parse(stdout)
         } catch (error) {
-          return fail(`Could not run the Overlord work helper: ${(error as Error).message.slice(0, 200)}`)
+          return fail(`Could not run the Overlord work helper: ${(error as Error).message.trim().slice(-200)}`)
         }
 
         if (action === "resume" && result.project) {

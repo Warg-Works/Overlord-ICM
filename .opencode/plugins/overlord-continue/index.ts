@@ -29,8 +29,8 @@ const python = (args: string[], options: Record<string, unknown> & { input?: str
 }
 const file = (path: string) => fileURLToPath(new URL("../../../overlord/" + path, import.meta.url))
 const info = file("tooling/info.md")
-// What the Python tools read besides info.md: the records, the standard documents and their chapters.
-const documents = "overlord/docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json docs/style-guide.png".split(" ")
+// What the Python tools read besides info.md: the records, and the standard documents with their chapters and pictures.
+const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
   .map((name) => file("../" + name))
 const finish = /^(?:please )?(?:finish the approved plan|continue until complete)[.!]?$/i
 const checkpointRequest = /(?:^(?:please )?|\b(?:and|then) |[.;]\s*(?:please )?)checkpoint\b|\b(?:call|use) overlord_work (?:to )?checkpoint\b/i

@@ -57,8 +57,8 @@ const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-sco
 const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
 // `documents` names those of Overlord that the project has or will get.
 const requirementsFile = (state: { documents?: string[] }) => state.documents?.includes("docs/specification.md") ? specification : draft
-// What the Python tools read besides info.md: the records, the standard documents and their chapters.
-const documents = "overlord/docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json docs/style-guide.png".split(" ")
+// What the Python tools read besides info.md: the records, and the standard documents with their chapters and pictures.
+const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
   .map((name) => fileURLToPath(new URL("../../../" + name, import.meta.url)))
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
 const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
@@ -432,7 +432,7 @@ ${skill}` })
             output = stdout.trim()
           } catch (error) {
             const stdout = (error as { stdout?: string }).stdout?.trim()
-            return { content: stdout || JSON.stringify({ error: `Could not run the Overlord intake helper: ${(error as Error).message.slice(0, 200)}` }) }
+            return { content: stdout || JSON.stringify({ error: `Could not run the Overlord intake helper: ${(error as Error).message.trim().slice(-200)}` }) }
           }
 
           const result = JSON.parse(output)
