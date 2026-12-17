@@ -7,6 +7,7 @@ import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zlib
 
 from tests.workspace import intake, make_workspace, set_cursor, spec, work
@@ -361,6 +362,13 @@ class Intake(Documents):
         filled = self.doc.read_text(encoding="utf-8").replace("\n## 6.", "\n- **FR-1**: the visitor gets a code\n\n## 6.")
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.1.0.0\n\n### [x] M1 Seats | depends: none | gate: x | signoff: 2026-12-01\n", encoding="utf-8")
         set_cursor(self.info, "5.3", "", "", status="Complete")
+        good = self.doc.read_text(encoding="utf-8")
+        for old, new, says in (("a seat that is free", "two seats", "FR-1 said “A visitor can book a seat that is free.”"), ("Within 200 ms", "Within 2 s", "NFR-1 had the check"),
+                               ("- FR-2, since", "- NFR-1, since it is hard\n- FR-2, since", "NFR-1 is left out")):
+            self.doc.write_text(good.replace(old, new), encoding="utf-8")
+            self.assertIn(says, work.work("next_release", path=self.info)["error"])
+            self.assertFalse((self.root / "overlord/docs/releases/v0.1").exists())
+        self.doc.write_text(good, encoding="utf-8")
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
         text = self.doc.read_text(encoding="utf-8")
@@ -380,6 +388,9 @@ class Intake(Documents):
         listed = (self.root / "overlord/docs/functional-requirements.md").read_text(encoding="utf-8")
         self.assertIn("- FR-2: The theatre can print a list of visitors.", listed)  # new words for what nobody built yet
         self.assertEqual(listed.count("FR-1:"), 1)
+        store = self.root / spec.FINISHED
+        store.write_text(store.read_text(encoding="utf-8") + "- **FR-9**: Of long ago.\n  - Check: Yes.\n  - Done: before\n", encoding="utf-8")
+        self.assertEqual(intake._id_floors(self.info)["FR"], 9)
 
 
 class Design(Documents):
@@ -436,6 +447,32 @@ class Design(Documents):
         self.assertEqual(self.spec(approved=True)["scope_changed"], result["scope_changes"])
         self.assertIn("- FR-1: A visitor can book", accepted.read_text(encoding="utf-8").partition("## Deferred")[0])  # finished, and still of this release
         self.assertNotIn("scope_changes", self.spec())
+        now, kept = self.doc.read_text(encoding="utf-8"), accepted.read_bytes()
+        self.doc.write_text(now.replace("### 3.2", "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"), encoding="utf-8")
+        self.assertIn("No open module covers FR-4", self.spec()["scope_note"])
+        self.assertIn("No open module covers FR-4", self.spec(approved=True)["error"])
+        self.assertEqual(accepted.read_bytes(), kept)
+        self.modules(" | covers: FR-1, NFR-1, FR-3, FR-4")
+        self.assertIn("FR-4 is new", self.spec(approved=True)["scope_changed"][0])
+        accepted.write_text(re.sub(r"Acceptance check: The money is there\.", "Acceptance check: Verify this in the delivered project: Visitors can pay.", accepted.read_text(encoding="utf-8")), encoding="utf-8")
+        self.assertEqual(self.spec(approved=True)["scope_changed"], ["A check of its own instead of “Verify this in the delivered project: ...” for FR-4"])
+        self.assertIn("The money is there.", accepted.read_text(encoding="utf-8"))
+        agreed = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(agreed.replace("Visitors can pay.", "Visitors can pay by card."), encoding="utf-8")
+        cursor = self.info.read_text(encoding="utf-8")
+        for step, phase, place in (("4.3", "validation", "4_finalization/3*"), ("5.1", "handoff", "5_handoff_and_deployment/1*")):
+            folder = next((self.root / "overlord").glob(place))
+            set_cursor(self.info, step, (folder / "skills.md").relative_to(self.root).as_posix(), "Go on.")
+            with mock.patch.object(work, "_requires_checks", return_value=False):
+                said = work.work("checkpoint", path=self.info, phase=phase, outcome="passed", markdown="Fine.", approved=True)["error"]
+            self.assertIn("FR-4 says “Visitors can pay by card.”", said)
+        self.info.write_text(cursor, encoding="utf-8")
+        rest, moved = spec.finish(agreed, ["FR-4"], "v0.0.1")  # finished halfway through a release that began before the document
+        (self.root / spec.FINISHED).parent.mkdir(exist_ok=True)
+        (self.root / spec.FINISHED).write_text("# Finished\n\n" + moved + "\n", encoding="utf-8")
+        self.doc.write_text(rest, encoding="utf-8")
+        self.assertNotIn("scope_changes", self.spec())
+        (self.root / spec.FINISHED).unlink()
         self.doc.write_text(good, encoding="utf-8")
         self.spec(approved=True)
         self.spec(level="technical")
@@ -455,6 +492,8 @@ class Design(Documents):
         self.doc.write_text(seen.replace("- FR-2, since", "- NFR-2, since only we use it\n- FR-2, since"), encoding="utf-8")
         self.assertEqual(spec.accessible(self.root), "later")  # the user may leave it out
         self.assertIn("Make the style guide", self.save(visual)["error"])
+        self.doc.write_text(seen.replace("### 3.3", "- **NFR-3**: Section 508 holds.\n  - Check: By its list.\n\n### 3.3").replace("- FR-2, since", "- NFR-3, since no office uses it\n- FR-2, since"), encoding="utf-8")
+        self.assertEqual(spec.accessible(self.root), "yes")  # one standard is left out, the other one stays
         self.doc.write_text(seen, encoding="utf-8")
         self.assertEqual(spec.accessible(self.root), "yes")
         self.assertIn("Make the style guide", self.save(visual)["error"])
@@ -514,9 +553,14 @@ class Design(Documents):
         self.assertEqual(self.spec("style")["open"], [])
         self.assertIn("heading-l", (self.root / spec.TOKENS).read_text(encoding="utf-8"))
         self.assertFalse(spec.tokens_stale(self.root))
+        chapter.rename(chapter.with_name("type scale.md"))
+        guide.write_text(linked.replace("style-guide/type.md", "style-guide/type%20scale.md"), encoding="utf-8")
+        self.assertEqual(self.spec("style")["open"], [])
         guide.write_text(whole, encoding="utf-8")
-        (self.root / spec.TOKENS).write_text("{}", encoding="utf-8")
-        self.assertIn("project's own", self.spec("style")["error"])
+        for text in ("{}", '{"madeFrom": "figma"}', '{"$extensions": []}', "no json, but madeFrom"):
+            (self.root / spec.TOKENS).write_text(text, encoding="utf-8")
+            self.assertIn("project's own", self.spec("style")["error"])
+            self.assertEqual((self.root / spec.TOKENS).read_text(encoding="utf-8"), text)
         (self.root / spec.TOKENS).unlink()
         self.assertEqual(self.spec("style")["tokens"], spec.TOKENS)
         self.assertTrue((self.root / spec.TOKENS).is_file())
@@ -549,7 +593,7 @@ class Late(Documents):
         self.spec("style", level="prototype")
         guide = self.root / "docs/style-guide.md"
         guide.write_text(guide.read_text(encoding="utf-8") + "\n## 2. Color\n\nAgain.\n", encoding="utf-8")
-        (self.root / spec.TOKENS).write_text('{"madeFrom": ""}', encoding="utf-8")
+        (self.root / spec.TOKENS).write_text('{"$extensions": {"overlord": {"madeFrom": ""}}}', encoding="utf-8")
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none\n", encoding="utf-8")
         set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
         result = work.work("resume", path=self.info)
@@ -576,6 +620,8 @@ class Everybody(Documents):
     def test_a_module_with_screens_is_tried_before_its_review(self):
         self.fill({3: REQUIREMENTS.replace("### 3.3", "- **NFR-2**: WCAG 2.2, level AA.\n  - Check: Nothing found.\n\n### 3.3")}, level="prototype")
         module = lambda ui: SimpleNamespace(id="M1", fields={"ui": ui})  # noqa: E731
+        work._tried_by_hand(self.info, module("planned"))  # nobody accepted it yet
+        work._refresh_scope(self.info)
         brief = self.root / "overlord/docs/modules/M1.md"
         brief.parent.mkdir(exist_ok=True)
         work._tried_by_hand(self.info, module("none"))
@@ -590,7 +636,23 @@ class Everybody(Documents):
         set_cursor(self.info, "3.6", "overlord/3_development_loop/6_validate_module/skills.md", "Review.")
         self.assertIn("what nobody tested", work.work("review", path=self.info, item="M1")["error"])  # before the reviewer begins
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("- FR-2, since", "- NFR-2, only we use it\n- FR-2, since"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "what nobody tested"):  # until the user agrees
+            work._tried_by_hand(self.info, module("planned"))
+        work._refresh_scope(self.info)
         work._tried_by_hand(self.info, module("planned"))
+
+    def test_only_the_standard_documents_are_committed_by_themselves(self):
+        docs = self.root / "docs"
+        docs.mkdir(exist_ok=True)
+        self.doc.write_text("# What we want\n", encoding="utf-8")
+        mine = ["docs/specification.md", "docs/specification-original.md", "docs/specification/notes.md", "docs/style-guide.tokens.json", "docs/style-guide.md"]
+        self.assertEqual([name for name in mine if spec.belongs(self.root, name)], [])
+        self.doc.unlink()
+        self.fill({8: "![Plan](specification/plan%201.png) ![Look](look.png)"}, level="standard")
+        (docs / "specification").mkdir()
+        (docs / "specification/plan 1.png").write_bytes(png())
+        self.assertEqual([name for name in (*mine, spec.FINISHED, "docs/specification/plan 1.png", "docs/specification/other.png", "docs/look.png", "docs/other.png", "src/look.png") if spec.belongs(self.root, name)],
+                         ["docs/specification.md", "docs/specification/notes.md", spec.FINISHED, "docs/specification/plan 1.png", "docs/look.png"])
 
 
 class Tokens(unittest.TestCase):

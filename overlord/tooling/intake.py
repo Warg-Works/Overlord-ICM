@@ -355,6 +355,9 @@ def _recorded_requirements(text, prefix):
     return requirements
 
 
+GENERAL_CHECK = "Verify this in the delivered project:"  # what a requirement had before it had a check
+
+
 def _scope_update(info_path, selected_ids, requirements, checks=None):
     if not requirements:
         raise ValueError("Record at least one requirement before confirming scope.")
@@ -374,7 +377,7 @@ def _scope_update(info_path, selected_ids, requirements, checks=None):
         if identifier in selected:
             lines.extend((
                 f"- {identifier}: {requirement}",
-                f"  - Acceptance check: {(checks or {}).get(identifier) or 'Verify this in the delivered project: ' + requirement}",
+                f"  - Acceptance check: {(checks or {}).get(identifier) or f'{GENERAL_CHECK} {requirement}'}",
             ))
     lines.extend(("", "## Deferred", ""))
     lines.extend([f"- {identifier}: {value}" for identifier, value in requirements.items() if identifier not in selected] or ["None."])
@@ -392,10 +395,10 @@ def _scope_update(info_path, selected_ids, requirements, checks=None):
 
 def _id_floors(info_path):
     """Highest FR and NFR numbers already recorded, so a later release never reuses an ID."""
-    floors = {}
+    floors, before = {}, " ".join(_finished_before(_root(info_path)))
     for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
         text = _project_doc(info_path, f"{category}-requirements.md").read_text(encoding="utf-8")
-        floors[prefix] = max(map(int, re.findall(rf"\b{prefix}-(\d+)\b", text, re.I)), default=0)
+        floors[prefix] = max(map(int, re.findall(rf"\b{prefix}-(\d+)\b", f"{text} {before}", re.I)), default=0)
     return floors
 
 
@@ -465,7 +468,7 @@ def _approved_specification(info_path):
     open_ones = {i: r.text for i, r in found.items() if not r.done}
     accepted = _scope_rows(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
     # What this release finished already belongs to it until its handoff, in the words that were accepted.
-    ready = {i: row for i, row in accepted.items() if row[2] and i not in old and i in found and found[i].done}
+    ready = {i: row for i, row in accepted.items() if row[2] and (i not in old and found[i].done if i in found else i in spec.finished(root))}
     updates = []
     for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
         doc = _project_doc(info_path, f"{category}-requirements.md")
@@ -501,7 +504,7 @@ def scope_changes(info_path):
     if not update:
         return []
     before, after = _scope_rows(spec.read(doc)), _scope_rows(update[1].replace("\r\n", "\n"))
-    said = []
+    said, general = [], []
     for i in {**before, **after}:
         old, new = before.get(i), after.get(i)
         if not new:
@@ -511,8 +514,12 @@ def scope_changes(info_path):
         else:
             said += [f"{i} {'comes into' if new[2] else 'leaves'} this release: {new[0]}"] if old[2] != new[2] else []
             said += [f"{i} says “{new[0]}” instead of “{old[0]}”"] if old[0] != new[0] else []
-            said += [f"{i} has another check: “{new[1]}” instead of “{old[1]}”"] if old[2] and new[2] and old[1] != new[1] and not old[1].startswith("Verify this in the delivered project:") else []
-    return said
+            if old[2] and new[2] and old[1] != new[1]:
+                if old[1].startswith(GENERAL_CHECK):
+                    general.append(i)
+                else:
+                    said.append(f"{i} has another check: “{new[1]}” instead of “{old[1]}”")
+    return said + ([f"A check of its own instead of “{GENERAL_CHECK} ...” for {', '.join(general)}"] if general else [])
 
 
 def resume(info_path=INFO_PATH):

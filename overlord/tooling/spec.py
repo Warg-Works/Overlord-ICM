@@ -276,8 +276,13 @@ def accessible(root):
     """Whether a requirement names a standard for accessibility: "yes", "later" when the user left it out of this release, or "".
     One that an earlier release finished goes on counting, since new screens must not break it."""
     found, later = requirements(read(file(root)))
-    own = [i for i, r in {**finished(root), **found}.items() if re.search(r"\bWCAG\b|\bEN 301 549\b|\bSection 508\b|accessibility\.md", f"{r.text} {r.check}", re.I)]
-    return "later" if any(i in later for i in own) else "yes" if own else ""
+    own = [i for i, r in {**finished(root), **found}.items() if for_everybody(f"{r.text} {r.check}")]
+    return "yes" if any(i not in later for i in own) else "later" if own else ""
+
+
+def for_everybody(words):
+    """Whether a requirement names a standard for accessibility."""
+    return bool(re.search(r"\bWCAG\b|\bEN 301 549\b|\bSection 508\b|accessibility\.md", words, re.I))
 
 
 def finished(root):
@@ -423,15 +428,23 @@ def _token_file(root):
     return json.dumps(made, indent=2, ensure_ascii=False) + "\n"
 
 
+def own_tokens(root):
+    """Whether the token file was made here. Programs for design write files with the same name."""
+    try:
+        return isinstance(json.loads(read(Path(root) / TOKENS))["$extensions"]["overlord"]["madeFrom"], str)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def tokens_stale(root):
     """Whether the style guide says something else than the file that code takes its values from."""
     path = Path(root) / TOKENS
-    return exists(root, STYLE) and path.is_file() and '"madeFrom"' in read(path) and read(path) != _token_file(root)
+    return exists(root, STYLE) and own_tokens(root) and read(path) != _token_file(root)
 
 
 def write_tokens(root):
     path = inside(root, Path(root) / TOKENS)
-    if path.is_file() and '"madeFrom"' not in read(path):
+    if path.is_file() and not own_tokens(root):
         raise ValueError(f"{TOKENS} is a file of the project's own. Ask the user to let you give it another name; this one is made from the style guide.")
     path.write_text(_token_file(root), encoding="utf-8", newline="\n")
 
@@ -443,7 +456,7 @@ def _whole(root):
     for number in (2, 3, 4, 9, 11, *sections):  # the sections with tables of tokens first, each chapter once
         section = sections.get(number)
         for chapter in list(left) if section else ():
-            if f"{STYLE}/{chapter.relative_to(file(root, STYLE).with_suffix('')).as_posix()}" in section.body:
+            if f"{STYLE}/{chapter.relative_to(file(root, STYLE).with_suffix('')).as_posix()}" in unquote(section.body):
                 left.remove(chapter)
                 section.body += "\n\n" + "\n".join(line for line in _hidden(read(chapter)).split("\n") if not re.match(r"##? ", line))
     return _joined(head, sections, rest)
@@ -514,6 +527,15 @@ def _anchors(text):
         names.add(f"{name}-{count[name]}" if count[name] else name)
         count[name] += 1
     return {*names, *re.findall(r"<a (?:id|name)=\"([^\"]+)\"", text)}
+
+
+def belongs(root, name):
+    """Whether a file is a part of the standard documents: the document, its chapters, the pictures in docs/ that they show, or the tokens."""
+    if name == TOKENS:
+        return own_tokens(root)
+    here, kinds = (Path(root) / name).resolve(), [kind for kind in (SPEC, STYLE) if name.startswith("docs/") and exists(root, kind)]
+    return any(name == f"docs/{kind}.md" or name.startswith(f"docs/{kind}/") and name.endswith(".md")
+               or any((doc.parent / unquote(picture)).resolve() == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)) for kind in kinds)
 
 
 def pictures(doc):
