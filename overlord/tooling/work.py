@@ -411,7 +411,6 @@ def _pending(text, path, *, include_context=False):
                 result["ui_plan_file"] = "docs/style-guide.md" if STYLE_LINK in body else f"overlord/docs/{PLAN}"
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
-            result["confirmed_scope"] = _scope(path)
     elif step in DESIGN_STEPS and result["status"] == "Active":
         read = f"{SPEC_HOW} {DESIGN_READ}" if spec.exists(path.parent.parent.parent) else DESIGN_READ
         result["next_action"] = read if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
@@ -428,7 +427,6 @@ def _pending(text, path, *, include_context=False):
                 else:
                     result["stack_defaults"] = _stack_defaults(path)
                     result["next_action"] = PROPOSE_STACK
-            result["confirmed_scope"] = _scope(path)
     elif step == SETUP_STEP and result["status"] == "Active":
         stack = _project_fields(text)["stack"]
         if stack:
@@ -436,7 +434,11 @@ def _pending(text, path, *, include_context=False):
         if include_context and _requires_checks(text):
             result["project_brief"] = _project_fields(text)
             result["design_record"] = _design_parts(_design(path).read_text(encoding="utf-8"))[0]
-            result["accepted_criteria"] = re.findall(r"^- ([A-Z]+-\d+: [^\n]+)", _in_scope(path), re.M)
+    if include_context and result["status"] == "Active" and step in (*DESIGN_STEPS, SETUP_STEP, "4.3"):
+        try:
+            result["accepted_scope"] = _in_scope(path)
+        except (OSError, ValueError) as error:
+            result["accepted_scope"] = str(error)
     if step and step[0] in "45" and result["status"] == "Active":
         # A repair that was added to a finished module comes before the rest of the release.
         try:
@@ -467,11 +469,6 @@ def _pending(text, path, *, include_context=False):
         if include_context and (note := _unaccepted(path)):
             result["requirements_note"] = note
         if include_context:
-            if step == "4.3" and _requires_checks(text):
-                try:
-                    result["accepted_scope"] = _scope(path)
-                except (FileNotFoundError, ValueError):
-                    result["scope_file"] = "overlord/docs/scope-and-acceptance.md"
             latest = _latest_check(path, step)
             if latest:
                 result["latest_check"] = {

@@ -503,6 +503,34 @@ class Design(Documents):
         self.doc.unlink()
         self.assertIn("Bring docs/specification.md back", signoff())
 
+    def test_resume_gives_the_step_and_the_requirements_whatever_section_3_says(self):
+        good = self.doc.read_text(encoding="utf-8")
+        resume = lambda: work.work("resume", path=self.info)  # noqa: E731
+        def look(step, note):
+            result = resume()
+            self.assertIn("- FR-1: A visitor can book a seat", result["accepted_scope"])
+            self.assertNotIn("FR-2", result["accepted_scope"])  # put off
+            for text, said in ((good.replace("**FR-2**", "**FR-1**"), "FR-1 stands twice"), (good.replace("- FR-2, since", "- FR-1, later\n- NFR-1, later\n- FR-2, since"), "")):
+                self.doc.write_text(text, encoding="utf-8")
+                result = resume()
+                self.assertEqual((result["step"], result.get("error")), (step, None))
+                self.assertIn(said, result["accepted_scope"])
+                self.assertEqual("requirements_note" in result, note)
+            self.doc.write_text(good, encoding="utf-8")
+        look("2.1", False)
+        self.spec(outcome="passed", markdown="Read.")
+        self.save()
+        look("2.6", False)
+        self.modules(" | covers: FR-1, NFR-1")
+        work.work("approve_design", path=self.info, approved=True)
+        look("2.7", True)
+        self.doc.write_text(good.replace("200 ms", "100 ms"), encoding="utf-8")
+        self.spec()
+        self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # during setup too
+        self.doc.write_text(good, encoding="utf-8")
+        set_cursor(self.info, "4.3", "overlord/4_finalization/3_validate_against_scope/skills.md", "Validate.", session="Established Project")
+        look("4.3", True)
+
     def test_only_the_words_of_this_release_count_as_accepted(self):
         text = self.doc.read_text(encoding="utf-8")
         quality = text[text.index("- **NFR-1**"):text.index("### 3.3")]

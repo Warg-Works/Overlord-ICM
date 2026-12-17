@@ -212,7 +212,7 @@ export default Plugin.define({
               const paths = await Promise.all([...links, new URL("../tooling/graph.md", guide)].map(url => realpath(fileURLToPath(url))))
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: paths })
               const sources = await Promise.all(paths.map(path => readFile(path, "utf8")))
-              const requirements = String(saved.confirmed_scope || "").split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
+              const requirements = String(saved.accepted_scope || "").split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
               let previous = revision ? await readFile(designFile, "utf8") : ""
               if (revision) {
                 const start = request.messages.findLastIndex(m => m.role === "user" &&
@@ -469,6 +469,7 @@ ${skill}` })
             if (result.step === "1.5") {
               result.saved_requirements = [await readContext(functional), await readContext(nonfunctional)]
             } else if (result.step === "2.1") {
+              result.accepted_scope = (await design(context.sessionID, context.agent)).accepted_scope
               result.architecture_guidance = await readContext(architecture)
               delete result.next_action
               const savedStack = /^- Tech Stack:[ \t]*([^\r\n]*)/m.exec(await readContext(info))?.[1].trim()
