@@ -20,7 +20,7 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    AGAIN, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _section, running_note,
 )
@@ -2009,7 +2009,7 @@ def _work(
                     return refused("Send stack_needs with the applicable keys: " + ", ".join(defaults) + ".")
             body = REVIEW_STAMP.sub("", body).strip()
             if spec.REQUIRED in text.splitlines() and not spec.exists(root):
-                return refused(f"The project has no {spec.SPEC}.md in docs/ any more. Bring it back, or make it with work.py spec --level.")
+                return refused(AGAIN)
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
             if visual and spec.exists(root) and not spec.accessible(root):
                 return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md, "
@@ -2057,7 +2057,7 @@ def _work(
                 return refused(conflict)
             root = path.parent.parent.parent
             if spec.REQUIRED in text.splitlines() and not spec.exists(root):
-                return refused(f"The project has no {spec.SPEC}.md in docs/ any more. Bring it back, or make it with work.py spec --level.")
+                return refused(AGAIN)
             if spec.exists(root) and not _was_shown(text, path):
                 return refused("The specification or the design was changed after the user saw it. Save the design again with save_design, say what changed, and ask for approval.")
             stamp = REVIEW_STAMP.search(body)

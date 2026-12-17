@@ -77,6 +77,9 @@ const releaseApproval = /^approve (?:the )?release[.!]?$/i
 // What the user says when Overlord should go on and sign modules off for them.
 const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
 const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
+// What the Python tools read besides info.md: the records, the standard documents and their chapters.
+const documents = "overlord/docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json docs/style-guide.png".split(" ")
+  .map((name) => resolve(root, name))
 // A checked file can be a folder or a pattern; permissions and paths use the part before the first wildcard.
 const fixedPart = (name: string) => name.split("/").slice(0, (name.split("/").findIndex(part => /[*?]/.test(part)) + 1 || Infinity) - 1).join("/") || "."
 
@@ -257,9 +260,7 @@ export default Plugin.define({
         }
         await assert("read", info)
         if (action !== "resume" && action !== "propose_stack" && action !== "roadmap" && action !== "map" && action !== "compact") await assert("edit", info)
-        for (const name of ["docs/specification.md", "docs/specification/finished.md"]) {
-          if (await lstat(resolve(root, name)).catch(() => null)) await assert("read", resolve(root, name))
-        }
+        for (const path of documents) await assert("read", path)
         const args = [script, action]
         if (!["checkpoint", "check", "gate", "map", "compact"].includes(action)) {
           await assertDoc(scope)
@@ -270,7 +271,6 @@ export default Plugin.define({
         if (["save_design", "approve_design", "next_release"].includes(action)) {
           for (const name of ["docs/specification.md", "docs/specification", "docs/style-guide.md", "docs/style-guide", "docs/style-guide.tokens.json",
             "overlord/docs/specification-reviews.md"]) {
-            await assert("read", resolve(root, name))
             await assert("edit", resolve(root, name))
           }
           await assertDoc(scope, true)
@@ -372,8 +372,8 @@ export default Plugin.define({
         try {
           const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 10) * 1000 : 30000, input: markdown || undefined })
           result = JSON.parse(stdout)
-        } catch {
-          return fail("Could not run the Overlord work helper.")
+        } catch (error) {
+          return fail(`Could not run the Overlord work helper: ${(error as Error).message.slice(0, 200)}`)
         }
 
         if (action === "resume" && result.project) {
@@ -461,6 +461,7 @@ export default Plugin.define({
           })
           await permit("read", [info, source])
           const state = JSON.parse((await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 }).catch((error) => error.stdout ? error : Promise.reject(error))).stdout)
+          if (state.error) return fail(state.error)
           if (!/^2\.[1-6]$/.test(state.step) || state.status !== "Active") {
             return fail("Capture a design preview while Step 2 design is active.")
           }

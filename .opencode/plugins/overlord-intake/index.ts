@@ -57,6 +57,9 @@ const draft = fileURLToPath(new URL("../../../overlord/docs/requirements-and-sco
 const specification = fileURLToPath(new URL("../../../docs/specification.md", import.meta.url))
 // `documents` names those of Overlord that the project has or will get.
 const requirementsFile = (state: { documents?: string[] }) => state.documents?.includes("docs/specification.md") ? specification : draft
+// What the Python tools read besides info.md: the records, the standard documents and their chapters.
+const documents = "overlord/docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json docs/style-guide.png".split(" ")
+  .map((name) => fileURLToPath(new URL("../../../" + name, import.meta.url)))
 const scope = fileURLToPath(new URL("../../../overlord/docs/scope-and-acceptance.md", import.meta.url))
 const architecture = fileURLToPath(new URL("../../../overlord/2_architecture_and_planning/2_high_level_architecture/skills.md", import.meta.url))
 const stackDefaults = fileURLToPath(new URL("../../../overlord/tooling/stack-defaults.json", import.meta.url))
@@ -95,7 +98,7 @@ export default Plugin.define({
       return JSON.parse(stdout)
     }
     const design = async (sessionID: string, agent: string) => {
-      await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info, scope, designFile, stackDefaults, ...await realpath(specification).then((path) => [path], () => [])] })
+      await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info, scope, designFile, stackDefaults, ...documents] })
       const { stdout } = await python([work, "resume"], { timeout: 5000 })
       return JSON.parse(stdout)
     }
@@ -248,7 +251,8 @@ ${skill}` })
             } else if (state.draft_file && (changeIntent.test(user.text) || scopeIntent.test(user.text) || reviewApproval.test(user.text.trim()))) {
               const current = requirementsFile(state)
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [current] })
-              const savedDraft = await readFile(current, "utf8").catch(() => "")
+              const savedDraft = await readFile(current, "utf8").catch(() => null)
+              if (savedDraft === null) return  // the tool says what is wrong
               const approved = reviewApproval.test(user.text.trim())
               if (!approved && current === specification) {
                 // The specification is edited as a file, so the tools for files and the shell stay.
@@ -386,6 +390,7 @@ ${skill}` })
 
           const args = [script, action]
           if (action === "advance") {
+            for (const path of [draft, functional, nonfunctional, scope, ...documents]) await assert("read", path)
             args.push("--step", step!)
             if (step === "1.1" || step === "1.2") {
               for (const field of Object.keys(briefFields) as (keyof typeof briefFields)[]) {
@@ -401,19 +406,12 @@ ${skill}` })
             const current = requirementsFile(await cursor(context.sessionID, context.agent))
             // The first answers about a new project make the specification, whatever they hold.
             const begins = current === specification && (step === "1.1" || step === "1.2") && answer?.trim().toLowerCase() !== "established"
-            if (writingDraft || confirming || begins) await assert("read", current)
             if (writingDraft || begins) await assert("edit", current)
             if (begins) for (const made of ["overlord/docs/brief.md", "overlord/docs/specification-sources.md"]) {
               await assert("edit", fileURLToPath(new URL(`../../../${made}`, import.meta.url)))
             }
-            if (confirming || qualityAnswer || scopeAnswer) for (const list of [functional, nonfunctional]) {
-              await assert("read", list)
-              if (confirming && current === draft) await assert("edit", list)
-            }
-            if (scopeAnswer && (confirming || scope_all || in_scope.length > 0 || answer)) {
-              await assert("read", scope)
-              await assert("edit", scope)
-            }
+            if (confirming && current === draft) for (const list of [functional, nonfunctional]) await assert("edit", list)
+            if (scopeAnswer && (confirming || scope_all || in_scope.length > 0 || answer)) await assert("edit", scope)
             for (const requirement of requirements) args.push("--requirement=" + requirement)
             for (const constraint of constraints) args.push("--constraint=" + constraint)
             for (const id of in_scope) args.push("--in-scope=" + id)
@@ -434,7 +432,7 @@ ${skill}` })
             output = stdout.trim()
           } catch (error) {
             const stdout = (error as { stdout?: string }).stdout?.trim()
-            return { content: stdout || '{"error":"Could not run the Overlord intake helper."}' }
+            return { content: stdout || JSON.stringify({ error: `Could not run the Overlord intake helper: ${(error as Error).message.slice(0, 200)}` }) }
           }
 
           const result = JSON.parse(output)

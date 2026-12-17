@@ -6,6 +6,7 @@ f9480b775b2e53a3c247a8dd8c65a9f9ef738577 .claude/agents/overlord.md
 7c1e93bd9bb5dc0f86a1bc970579cbb5df164e7a .opencode/opencode.jsonc
 15ef13173f066892d8c9813852040848a17ba346 .opencode/plugins/overlord-continue/index.ts
 176acbc74416e4334738fd5f49d0c82470708319 .opencode/plugins/overlord-continue/index.ts
+8fed01ae083dd09b1fca8ab030ff2e873f1d8e11 .opencode/plugins/overlord-continue/index.ts
 a21f40a5dc6f0ede0db8a47be2cce00ab82bc773 .opencode/plugins/overlord-continue/index.ts
 afda49f4bde273762167b7459f4f2426f24409c0 .opencode/plugins/overlord-continue/index.ts
 e6d921c4615e90d80505032bbe05bb642bc3e796 .opencode/plugins/overlord-continue/index.ts
@@ -20,6 +21,7 @@ f1a687868adf578114ad9312e5a9e06799bcf324 .opencode/plugins/overlord-continue/ind
 54f97e46b8b2f38e3449f0b91d502e4499547bf8 .opencode/plugins/overlord-intake/index.ts
 68985cbf6b0614adbc6cbc8144fdbd599aca35c2 .opencode/plugins/overlord-intake/index.ts
 782e4803b914780f83eccfa1985f2daf21f4f6b9 .opencode/plugins/overlord-intake/index.ts
+949588712e32acad1ec04b564c52be4ec555bac1 .opencode/plugins/overlord-intake/index.ts
 ab1cc134e3d17dc64038910769b42f094da8f5fc .opencode/plugins/overlord-intake/index.ts
 ad302174e8a4fcaa3b3cc209037720f0303bf556 .opencode/plugins/overlord-intake/index.ts
 b243bbb0c6719d49b8a14542c1c7c70420334257 .opencode/plugins/overlord-intake/index.ts
@@ -50,6 +52,7 @@ abaa7f45777fb72e6d38806efb3b078c293b97fd .opencode/plugins/overlord-setup/index.
 a285032b4567574a22767ba187ee2a570baf35da .opencode/plugins/overlord-work/index.ts
 cf9c7ba37b0efbf1774c500433862aa758ce57bb .opencode/plugins/overlord-work/index.ts
 d3648200eb654a1a945d525268e8cc30f483d109 .opencode/plugins/overlord-work/index.ts
+dbc7032dbb59b119f7d85dd0d80e818a130ef9d4 .opencode/plugins/overlord-work/index.ts
 dc2765aa30cbcb3607118adbaf63354ab972c98c .opencode/plugins/overlord-work/index.ts
 defcc0fc182fab964878a236c9d2c6b97de70f93 .opencode/plugins/overlord-work/index.ts
 ee0b48e92d6167fcade9c07c093d4a4ae4c45582 .opencode/plugins/overlord-work/index.ts
@@ -479,6 +482,7 @@ c9618ed16592e216e1288eedc62ff5b733a470bc overlord/tooling/info.md
 14994d320beafc1b9965a232268835785116fea1 overlord/tooling/intake.py
 216cd1a1266ef547f312c6b3354632164b4be149 overlord/tooling/intake.py
 29c1c05e68e413a56834bc6fa95e7edf1b8081f2 overlord/tooling/intake.py
+3c4c9e2b20b7b0b1b97e0a440c86f2ba18a8b186 overlord/tooling/intake.py
 3e8ab9ff177ec8f689114d3980beacf5f2758428 overlord/tooling/intake.py
 42362b04cdeddd8187cddfa0636ac139b6b6848f overlord/tooling/intake.py
 56c0ebe081e123b108325592de221cfd1e6851c6 overlord/tooling/intake.py
@@ -666,6 +670,7 @@ f34ff86aff7d263e36c3e72294789e040c2b3459 overlord/tooling/update.py
 90da2ab3f35cec86c208f6ffc44d98c4f6bfdd5b overlord/tooling/work.py
 95a5b593895a895f84b80d9ae8419a75c5448e81 overlord/tooling/work.py
 9996be901d7bed1816b9885c2d10fe2b93f1d709 overlord/tooling/work.py
+9cc99e085ed8a007e50a0dc141538bce699a180a overlord/tooling/work.py
 a23b1f6dfe72c436f801e11192f0152f8f11e122 overlord/tooling/work.py
 a2c40bb9219ace48ac469cf9a79785e84bbc0b36 overlord/tooling/work.py
 ac6c6d1542ca7d6d874136c9c9dd46cd3028f1b7 overlord/tooling/work.py

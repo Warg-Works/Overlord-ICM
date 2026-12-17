@@ -29,6 +29,9 @@ const python = (args: string[], options: Record<string, unknown> & { input?: str
 }
 const file = (path: string) => fileURLToPath(new URL("../../../overlord/" + path, import.meta.url))
 const info = file("tooling/info.md")
+// What the Python tools read besides info.md: the records, the standard documents and their chapters.
+const documents = "overlord/docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json docs/style-guide.png".split(" ")
+  .map((name) => file("../" + name))
 const finish = /^(?:please )?(?:finish the approved plan|continue until complete)[.!]?$/i
 const checkpointRequest = /(?:^(?:please )?|\b(?:and|then) |[.;]\s*(?:please )?)checkpoint\b|\b(?:call|use) overlord_work (?:to )?checkpoint\b/i
 const checkpointClaim = /\bcheckpointed\b|\bcheckpoint (?:was |has been )?(?:saved|recorded)\b/i
@@ -97,7 +100,7 @@ export default Plugin.define({
         const reads = [file("docs/test-results.md")]
         if (step === "2.7" || step.startsWith("3.")) reads.push(file("docs/design-record.md"))
         if (step === "2.7" || step.startsWith("3.") || step === "4.3") reads.push(file("docs/scope-and-acceptance.md"))
-        await permit(reads)
+        await permit([...reads, ...documents])
         const { stdout } = await python(["-B", file("tooling/work.py"), "resume"], { timeout: 5000 })
         const saved = JSON.parse(stdout)
         if (saved.step !== step || saved.status !== "Active") return

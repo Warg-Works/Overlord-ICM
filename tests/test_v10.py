@@ -390,7 +390,9 @@ class Intake(Documents):
             self.doc.write_text(text, encoding="utf-8")
             self.assertTrue(work.work("next_release", path=self.info)["error"])
         self.doc.unlink()
-        self.assertIn("Bring docs/specification.md back", work.work("next_release", path=self.info)["error"])
+        told = work.work("next_release", path=self.info)["error"]
+        self.assertIn("Bring docs/specification.md back", told)
+        self.assertNotIn("--level", told)  # no specification can be made after the handoff
         self.doc.write_text(good, encoding="utf-8")
         accepted = self.root / "overlord/docs/scope-and-acceptance.md"
         marks = accepted.read_bytes()
@@ -456,7 +458,7 @@ class Design(Documents):
         self.assertIn("changed after the user saw it", approve()["error"])
         kept = self.doc.read_bytes()
         self.doc.unlink()
-        self.assertIn("any more", approve()["error"])
+        self.assertIn("work.py spec --level", approve()["error"])
         self.doc.write_bytes(kept)
         self.save()
         record = self.root / "overlord/docs/design-record.md"
@@ -871,12 +873,25 @@ class Plugins(Documents):
         const plugin = (await import(`./.opencode/plugins/${name}/index.ts`)).default, asked = [], tools = {}, hooks = {}
         await plugin.setup({
           permission: { assert: async ({ action, resources }) => { asked.push(...resources.map((file) => `${action} ${file.replaceAll("\\\\", "/")}`)) } },
-          session: { hook: async (name, run) => { hooks[name] = run }, context: async () => [{ type: "user", text }] },
+          session: { hook: async (name, run) => { hooks[name] = run }, synthetic: async () => {}, context: async () => [{ type: "user", text },
+            { type: "assistant", agent: "overlord", finish: "stop", content: [{ type: "text", text: "Done." }] }] },
           tool: { transform: async (change) => change({ add: (made) => { tools[made.name] = made } }) },
         })
         const request = { sessionID: "s", agent: "overlord", messages: [{ role: "user", content: text }], system: [], tools: { overlord_work: { input: { properties: {} } }, ...tools, shell: {} } }
-        const { content } = tool ? await tools[tool].execute(JSON.parse(input), { ...request, messageID: "m", id: "i" }) : await hooks.context(request) ?? {}
+        const { content } = tool ? await tools[tool].execute(JSON.parse(input), { ...request, messageID: "m", id: "i" }) : await (hooks.context?.(request) ?? hooks["experimental.idle"]({ sessionID: "s", background: [] })) ?? {}
         console.log(JSON.stringify([content ? JSON.parse(content) : { tools: Object.keys(request.tools), told: request.system.map((part) => part.text).join() }, asked]))"""
+    LOG = """if 1:
+        import os, sys
+        log = open(os.path.join(os.path.dirname(__file__), "opened"), "a", encoding="utf-8")
+        looks = sys.orig_argv[-2].endswith("intake.py") and sys.orig_argv[-1] == "resume" or any("ui_preview.py" in one for one in sys.orig_argv)
+        def note(event, args):
+            if looks and str(args[0]).endswith(("specification.md", "style-guide.md")):
+                return  # only for the mark of the document
+            if event == "open" and isinstance(args[0], (str, os.PathLike)) and args[1] != "a":
+                print("edit" if "w" in (args[1] or "r") else "read", os.path.abspath(args[0]).replace(os.sep, "/"), file=log, flush=True)
+            elif event == "os.rename":
+                print("edit", os.path.abspath(args[1]).replace(os.sep, "/"), file=log, flush=True)
+        sys.addaudithook(note)"""
 
     def setUp(self):
         super().setUp()
@@ -887,14 +902,22 @@ class Plugins(Documents):
         (stand_in / "index.js").write_text("export const Plugin = { define: (plugin) => plugin }", encoding="utf-8")
         (self.root / "package.json").write_text('{"type": "module"}', encoding="utf-8")
         (self.root / "run.mjs").write_text(self.RUN, encoding="utf-8")
+        (self.root / "node_modules/sitecustomize.py").write_text(self.LOG, encoding="utf-8")
 
     def call(self, plugin, tool, text="", **data):
         """What the tool answers, or without a tool what the model is told before it answers, and the project's files that were asked for."""
+        opened = self.root / "node_modules/opened"
+        opened.unlink(missing_ok=True)
         done = subprocess.run([NODE, "run.mjs", plugin, tool, text, json.dumps(data)], cwd=self.root, capture_output=True, encoding="utf-8",
-                              env={**os.environ, "OVERLORD_BROWSER": "no-browser"})
+                              env={**os.environ, "OVERLORD_BROWSER": "no-browser", "PYTHONPATH": str(opened.parent)})
         self.assertEqual(done.returncode, 0, done.stderr)
         answer, asked = json.loads(done.stdout)
-        return answer, {one.replace(self.root.as_posix() + "/", "") for one in asked}
+        asked = {one.replace(self.root.as_posix() + "/", "") for one in asked}
+        # What Python opens is asked for itself or with its folder.
+        used = {one.replace(self.root.as_posix() + "/", "") for one in opened.read_text(encoding="utf-8").splitlines()} if opened.exists() else set()
+        self.assertEqual({one for one in used if re.match(r"\w+ (overlord/)?docs/(?!(.*/)?tmp\w+$)|\w+ overlord/tooling/info.md", one)
+                          and not any(one == path or one.startswith(path + "/") for path in asked)}, set(), (plugin, tool, data))
+        return answer, asked
 
     def edits(self, asked):
         return {one[5:] for one in asked if one.startswith("edit ")}
@@ -928,7 +951,9 @@ class Plugins(Documents):
                     kept = self.doc.read_bytes()
                     for gone in (self.doc.unlink, lambda: self.doc.write_bytes(kept.replace(spec.MADE.encode(), b""))):
                         gone()
-                        self.call("overlord-intake", "", "approve requirements")  # goes on
+                        for text in ("approve requirements", "Please change FR-1"):
+                            if not self.doc.exists():
+                                self.assertEqual(self.call("overlord-intake", "", text)[0]["told"], "")  # the tool says what is wrong
                         for text, options in (("approve requirements", {"answer": "approve"}), ("Add codes", {"answer": "revise", "requirements": ["Codes"]})):
                             answer, asked = self.call("overlord-intake", "overlord_intake", text, action="advance", step="1.5", **options)
                             self.assertIn("Bring docs/specification.md back", answer["error"])
@@ -959,10 +984,13 @@ class Plugins(Documents):
         (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
         answer = self.call("overlord-intake", "overlord_intake", "New", action="advance", step="1.1", answer="new")[0]
         self.assertIn("Expected one Status field", answer["error"])
-        self.assertIn("while Step 2 design is active", str(self.call("overlord-work", "overlord_ui_preview", path="look.html")[0]))
-        for plugin, tool, data in (("overlord-intake", "", {}), ("overlord-work", "overlord_ui_preview", {"path": "look.html"})):
-            with mock.patch.dict(os.environ, PATH=str(self.root)), self.assertRaisesRegex(AssertionError, "spawn python3? ENOENT"):  # no Python there
-                self.call(plugin, tool, **data)
+        self.assertIn("Expected one Status field", str(self.call("overlord-work", "overlord_ui_preview", path="look.html")[0]))
+        with mock.patch.dict(os.environ, PATH=str(self.root)):  # no Python there
+            for plugin, tool, data in (("overlord-intake", "", {}), ("overlord-work", "overlord_ui_preview", {"path": "look.html"})):
+                with self.assertRaisesRegex(AssertionError, "spawn python3? ENOENT"):
+                    self.call(plugin, tool, **data)
+            for plugin in ("overlord-intake", "overlord-work"):
+                self.assertRegex(self.call(plugin, plugin.replace("-", "_"), action="resume")[0]["error"], "spawn python3? ENOENT")
 
     def test_lists_of_an_older_project_approved_by_the_agent_are_asked_for(self):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
@@ -992,8 +1020,14 @@ class Plugins(Documents):
             guide.rename(self.root / "own.md")
             self.spec("style", level="prototype")
             self.assertIn(f"edit docs/{new}", self.call("overlord-work", "overlord_ui_preview", path="look.html", narrow=narrow)[1])
-            guide.unlink()
-            (self.root / "own.md").rename(guide)
+            if not narrow:
+                guide.unlink()
+                (self.root / "own.md").rename(guide)
+        self.spec(level="prototype")
+        for step in ("2.7", "3.4", "4.3"):
+            set_cursor(self.info, step, "overlord/3_development_loop/skills.md", "Go on.")
+            self.call("overlord-work", "overlord_work", action="resume")
+            self.call("overlord-continue", "", "finish the approved plan")
 
     def test_only_python_knows_the_marks_of_a_document(self):
         for plugin in (self.root / ".opencode/plugins").glob("*/index.ts"):

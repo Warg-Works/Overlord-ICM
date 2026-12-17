@@ -31,7 +31,8 @@ DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
 )
 SPEC_FILE = "docs/specification.md"
-GONE = f"Bring {SPEC_FILE} back (git), with its first lines, or make it again: work.py spec --level LEVEL. It holds the requirements."
+GONE = f"Bring {SPEC_FILE} back (git), with the comment at its top. It holds the requirements."
+AGAIN = f"{GONE} Or make it again, with its requirements: work.py spec --level LEVEL."
 ASK_LEVEL = (
     "Ask the user how thorough the specification should be (prototype, standard or technical) and whether they have a document already. "
     "Then run work.py spec --level LEVEL [--file THEIR_DOCUMENT], as step 1.2 says."
@@ -546,7 +547,7 @@ def advance(
         if needs_spec and step in ("1.1", BRIEF_STEP, FIRST_REQUIREMENTS_STEP) and (stranger := spec.stranger(root)) and _answer_label(answer, STATUS_ANSWERS) != "Established":
             return {**pending, "error": stranger}
         if reviewing_draft and pending["draft_file"] == SPEC_FILE and not with_spec:
-            return {**pending, "error": GONE}
+            return {**pending, "error": AGAIN}
         if step == FIRST_REQUIREMENTS_STEP and pending["status"] == "Active" and (with_spec or needs_spec):
             collecting_requirements = True
         start, end = _section(text, "## Resume Cursor")
