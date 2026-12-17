@@ -157,7 +157,7 @@ def _blob(data):
 def shipped(root):
     """The lines of the list: every file of Overlord in the history of this copy, and as it is now. The list names no version of itself."""
     log = git(root, "-c", "log.showRoot=true", "log", "-m", "--no-renames", "--no-abbrev", "--raw", "--format=", "-z", "HEAD", "--", *PLACES)
-    names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *PLACES)
+    names = git(root, "ls-files", "-z", "--", *PLACES)  # what git knows: a scratch file ships nowhere
     if log is None or names is None:
         raise ValueError(f"git cannot read the history of {root}.")
     parts = iter(log.replace("\n", "").split("\0"))  # “:<mode> <mode> <id before> <id after> <letter>”, then the name

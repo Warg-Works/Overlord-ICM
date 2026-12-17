@@ -340,8 +340,12 @@ class Shipped(unittest.TestCase):
                 if version != "4":  # the last one is not committed yet
                     self.save(root)
             (root / "overlord/gone.md").unlink()  # deleted, and still in git
-            (root / "overlord/new.md").write_bytes(b"new\n")  # not in git yet
-            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} | {update._blob(b"new\n") + " overlord/new.md"} <= update.shipped(root))
+            (root / "overlord/new.md").write_bytes(b"new\n")
+            self.git(root, "add", "overlord/new.md")  # staged, not committed
+            (root / "overlord/scratch.md").write_bytes(b"mine\n")  # unknown to git: no release has it
+            listed = update.shipped(root)
+            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} | {update._blob(b"new\n") + " overlord/new.md"} <= listed)
+            self.assertNotIn("scratch", " ".join(listed))
 
 
 if __name__ == "__main__":
