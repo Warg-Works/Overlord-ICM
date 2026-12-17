@@ -45,7 +45,7 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template:
 /* Layers */
 .floors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 10px; overflow: auto; }
 .top .over { position: static; min-height: 38px; padding: 8px 12px 0; }
-.top .over[hidden] { display: flex !important; visibility: hidden; }
+.top .over[hidden], .top .key[hidden] { display: flex !important; visibility: hidden; }  /* their place stays, so that no card moves while one presses it */
 .floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: var(--row); }
 .rail { flex: 0 0 92px; align-self: center; margin: 0; font-size: 13px; color: var(--quiet); }
 .floor:first-of-type .rail { color: var(--primary); }
