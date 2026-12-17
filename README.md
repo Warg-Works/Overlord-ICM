@@ -209,6 +209,6 @@ OpenCode can let a local Ollama model write files (`overlord_file`) and launch f
 
 ## Working on Overlord
 
-Run the tests with `python3 -m unittest discover -s tests`. Plans are in [`docs/superpowers/plans/`](docs/superpowers/plans/).
+Run the tests with `python3 -m unittest discover -s tests`. After changing a file below `overlord/` or an entry point, `git add` it and run `python3 overlord/tooling/update.py --shipped .`: it adds the file to `overlord/tooling/shipped.txt`, the list by which updates and `--uninstall` know Overlord's files from yours. A test fails until it is done. Plans are in [`docs/superpowers/plans/`](docs/superpowers/plans/).
 
 [MIT License](LICENSE)

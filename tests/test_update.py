@@ -42,6 +42,8 @@ class Update(unittest.TestCase):
         (self.new / "overlord/tooling/old_tool.py").unlink()
         notify.write_bytes(code)
         self.save(self.new)
+        (self.new / update.SHIPPED).write_text("\n".join(update.shipped(self.new)) + "\n", encoding="utf-8")
+        self.save(self.new)
 
     def git(self, where, *args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", *args],
@@ -121,17 +123,14 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not from the project"):
             update.update(self.new, self.new)
 
-    def test_a_copy_without_history_knows_the_old_files(self):
-        ids = {" ".join((line.split()[2], line.split("\t")[1])) for commit in self.git(self.new, "rev-list", "--all").split()
-               for line in self.git(self.new, "ls-tree", "-r", commit).splitlines()}
-        copy = self.new.parent / "copy"
+    def test_only_the_list_knows_overlords_files(self):
+        copy = self.new.parent / "copy"  # as Overlord Desktop bundles it: no history, and an originals.txt that is no longer read
         shutil.copytree(self.new, copy, ignore=shutil.ignore_patterns(".git"))
-        (copy / "originals.txt").write_text("\n".join(sorted(ids)), encoding="utf-8")
-        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
-        (copy / "originals.txt").write_text("\n".join(sorted(line.split()[0] for line in ids)), encoding="utf-8")  # as it was before
-        self.assertEqual(update.update(copy, self.project, dry=True)["own_files"], ["overlord/tooling/old_tool.py"])
         (copy / "originals.txt").write_text("", encoding="utf-8")
-        self.assertEqual(update.update(copy, self.project, dry=True)["status"], "Blocked")
+        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
+        listed = self.new / update.SHIPPED
+        listed.write_text("".join(line for line in listed.read_text(encoding="utf-8").splitlines(True) if "old_tool" not in line), encoding="utf-8")
+        self.assertEqual(self.run_update(dry=True)["own_files"], ["overlord/tooling/old_tool.py"])
 
     def test_install_into_a_folder(self):
         folder = self.new.parent / "fresh project"
@@ -221,9 +220,9 @@ class Update(unittest.TestCase):
         self.put("overlord/docs/roadmap.md", "# Mine\n")
         self.save(self.project)
         looked = update.uninstall(tools, self.project, dry=True)
-        self.assertEqual(looked["own_files"], ["overlord/tooling/my_helper.py", "overlord/tooling/old_tool.py"])
+        self.assertEqual(looked["own_files"], ["overlord/tooling/my_helper.py"])
         self.assertIn("overlord/docs/roadmap.md", looked["records_kept"])
-        self.assertIn("overlord/agent.md", looked["changed_here"])  # an older one, which this copy cannot know
+        self.assertTrue({"overlord/agent.md", "overlord/tooling/old_tool.py"} <= set(looked["remove"]))  # older files: the copy has the list
 
     def test_links_and_open_files(self):
         outside = self.project.parent / "outside"
@@ -296,6 +295,57 @@ class Update(unittest.TestCase):
         self.assertEqual(r["status"], "Preview", r)
         self.assertIn("Cannot get", update.fetch(info, (self.new / "none").as_uri())["error"])
         self.assertIn("needs v0.6", update.fetch(info, str(self.new / "overlord"))["error"])
+
+
+class Shipped(unittest.TestCase):
+    git, save = Update.git, Update.save
+
+    def test_the_list_holds_every_file_of_this_release(self):
+        listed = set((REPO / update.SHIPPED).read_text(encoding="utf-8").splitlines())
+        self.assertEqual([line for line in update.shipped(REPO) if line not in listed], [], "Run python overlord/tooling/update.py --shipped .")
+
+    def test_writing_the_list_keeps_every_line_and_needs_git(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root = Path(folder)
+            (root / "overlord/tooling").mkdir(parents=True)
+            (root / "overlord/agent.md").write_bytes(b"# Agent\n")
+            self.git(root, "init", "-q")
+            self.save(root)
+            listed = root / update.SHIPPED
+            self.assertEqual(update.ship(root), {"status": "Written", "lines": 1})
+            gone = "f" * 40 + " overlord/old.md\n"
+            listed.write_text(listed.read_text(encoding="utf-8") + gone, encoding="utf-8")  # as if from a deeper clone
+            update.ship(root)
+            self.assertIn(gone, listed.read_text(encoding="utf-8"))
+            listed.write_text(listed.read_text(encoding="utf-8") + "<<<<<<< HEAD\n=======\n>>>>>>> side\n", encoding="utf-8")  # a merge conflict
+            update.ship(root)
+            self.assertNotIn("=======", listed.read_text(encoding="utf-8"))
+            self.assertIn(" overlord/agent.md\n", listed.read_text(encoding="utf-8"))
+            with mock.patch.object(update, "git", return_value=None), self.assertRaisesRegex(ValueError, "git"):
+                update.ship(root)
+
+    def test_merged_branches_edits_and_deleted_files(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root, agent = Path(folder), Path(folder) / "overlord/agent.md"
+            agent.parent.mkdir()
+            (root / "overlord/gone.md").write_text("gone\n", encoding="utf-8")
+            self.git(root, "init", "-q", "-b", "main")
+            for version, branch in (("1", "main"), ("2", "side"), ("3", "side"), ("4", "main")):
+                if branch == "side" and version == "2":
+                    self.git(root, "switch", "-q", "-c", "side")
+                if version == "4":
+                    self.git(root, "switch", "-q", "main")
+                    self.git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "side", "-m", "merge")
+                agent.write_bytes(b"v%s\n" % version.encode())
+                if version != "4":  # the last one is not committed yet
+                    self.save(root)
+            (root / "overlord/gone.md").unlink()  # deleted, and still in git
+            (root / "overlord/new.md").write_bytes(b"new\n")
+            self.git(root, "add", "overlord/new.md")  # staged, not committed
+            (root / "overlord/scratch.md").write_bytes(b"mine\n")  # unknown to git: no release has it
+            listed = update.shipped(root)
+            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} | {update._blob(b"new\n") + " overlord/new.md"} <= listed)
+            self.assertNotIn("scratch", " ".join(listed))
 
 
 if __name__ == "__main__":
