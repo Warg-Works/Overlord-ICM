@@ -43,7 +43,8 @@ Make the standard document from it, at the level that the user chose. Their own 
 4. Write in the last column of the list where each part is now (`3.1`, `8, 12`, or the name of a chapter), or `left out: ` with the reason.
 5. Do not smooth over contradictions and gaps. Collect them and ask, as in the interview, only about what their document does not answer. Sections of this level that it has nothing for are written new. What the user cannot answer now becomes an open question in section 15, with your recommended answer as “Until then”.
 6. `work.py spec` names rows without a place, and as `not_found_again` the statements of the old document that nothing in the new one resembles. Look at each: lost, said in other words, or left out on purpose? It also counts the words. Much more than before means that things stand twice.
-7. In a project that is being built, add `| covers: ...` to the modules that are not finished, so that `resume` shows them their requirements.
+7. A project with accepted requirements has them in the new document already, with their IDs. Their words and checks may become better; leaving one out or changing its meaning is for the user to decide.
+8. In a project that is being built, add `| covers: ...` to the modules that are not finished, so that `resume` shows them their requirements.
 
 Then the standard document counts. Ask the user whether the old one may move to `docs/old/` with a line at its top that says so. Correct what still points to it: the README, `Reference documents` in info.md, the session notes.
 
@@ -59,6 +60,6 @@ Correct what is right, answer the rest in a sentence, and record it: `work.py sp
 
 Each module names what it builds: `| covers: FR-1, FR-4, NFR-2` in its heading in the roadmap. `resume` then shows these requirements with their checks, and the tests of the module prove the checks.
 
-When the work shows that the document is wrong, do not work around it. Ask the user about a change of meaning, then change the document, add a row to section 18, and go on. A better wording needs no question. The reviewer of a module compares the code with the sections that it touches: a difference is a defect in one of the two.
+When the work shows that the document is wrong, do not work around it. Ask the user about a change of meaning, then change the document, add a row to section 18, and run `work.py spec`. It lists as `scope_changes` what that changes in the accepted requirements. After the user agreed, `work.py spec --approved` accepts them. A better wording needs no question. The reviewer of a module compares the code with the sections that it touches: a difference is a defect in one of the two.
 
 The next release goes on in the same document. `next_release` moves what is finished to `docs/specification/finished.md`, marked with `Done:`. New requirements get new IDs, and what comes from “Not in this release” is taken off that list.

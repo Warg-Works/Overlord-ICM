@@ -462,6 +462,9 @@ def _approved_specification(info_path):
                          f"above FR-{floors['FR']} or NFR-{floors['NFR']}.")
     now = spec.in_scope(text)
     open_ones = {i: r.text for i, r in found.items() if not r.done}
+    accepted = _scope_rows(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
+    # What this release finished already belongs to it until its handoff, in the words that were accepted.
+    ready = {i: row for i, row in accepted.items() if row[2] and i not in old and i in found and found[i].done}
     updates = []
     for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
         doc = _project_doc(info_path, f"{category}-requirements.md")
@@ -475,8 +478,40 @@ def _approved_specification(info_path):
         if added:
             after = after.rstrip() + newline * 2 + newline.join(added) + newline
         updates.append((doc, after) if after != before else None)
-    updates.append(_scope_update(info_path, now, open_ones, {i: r.check for i, r in found.items()}))
+    updates.append(_scope_update(info_path, [*now, *ready], {**{i: row[0] for i, row in ready.items()}, **open_ones},
+                                 {**{i: r.check for i, r in found.items()}, **{i: row[1] for i, row in ready.items()}}))
     return updates
+
+
+def _scope_rows(text):
+    """{ID: (text, acceptance check, in scope)} of scope-and-acceptance.md."""
+    rows = {}
+    inside, _, later = text.partition("## In Scope")[2].partition("## Deferred")
+    for part, now in ((inside, True), (later, False)):
+        for identifier, words, check in re.findall(r"^- (N?FR-\d+):[ \t]*(.+?)[ \t]*(?:\n[ \t]+- Acceptance check:[ \t]*(.+?)[ \t]*)?$", part, re.M):
+            rows[identifier] = (words, check, now)
+    return rows
+
+
+def scope_changes(info_path):
+    """What the specification would change in the accepted requirements, one line each."""
+    doc = _project_doc(info_path, "scope-and-acceptance.md")
+    update = _approved_specification(info_path)[-1]
+    if not update:
+        return []
+    before, after = _scope_rows(spec.read(doc)), _scope_rows(update[1].replace("\r\n", "\n"))
+    said = []
+    for i in {**before, **after}:
+        old, new = before.get(i), after.get(i)
+        if not new:
+            said.append(f"{i} is gone: {old[0]}")
+        elif not old:
+            said.append(f"{i} is new{'' if new[2] else ', not in this release'}: {new[0]}")
+        else:
+            said += [f"{i} {'comes into' if new[2] else 'leaves'} this release: {new[0]}"] if old[2] != new[2] else []
+            said += [f"{i} says “{new[0]}” instead of “{old[0]}”"] if old[0] != new[0] else []
+            said += [f"{i} has another check: “{new[1]}” instead of “{old[1]}”"] if old[2] and new[2] and old[1] != new[1] and not old[1].startswith("Verify this in the delivered project:") else []
+    return said
 
 
 def resume(info_path=INFO_PATH):
@@ -639,10 +674,10 @@ def advance(
                     spec.inside(root, spec.file(root)).parent.mkdir(exist_ok=True)
                     spec.file(root).touch()
                     updates.append((spec.file(root), _added(path, confirmed, quality, document)))
-                words = root / "overlord" / "docs" / "brief.md"
+                words = root / spec.BRIEF
                 if source_brief and source_brief.strip() and not words.exists():
                     spec.inside(root, words).write_text(source_brief.strip() + "\n", encoding="utf-8", newline="\n")
-                    spec.add_source(root, spec.SPEC, "overlord/docs/brief.md")
+                    spec.add_source(root, spec.SPEC, spec.BRIEF)
                 next_action = WRITE_SPEC if with_spec else ASK_LEVEL
             elif confirmed:
                 updates.append(_draft_update(path, requirements=confirmed, constraints=quality, source_brief=source_brief))

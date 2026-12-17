@@ -16,6 +16,7 @@ MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the proj
 REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of projects that began with v0.10 or later
 PICTURE = "docs/style-guide.png"
 FINISHED = "docs/specification/finished.md"
+BRIEF = "overlord/docs/brief.md"  # the first words of the user
 AGAIN = "<!-- overlord-spec-review again -->"
 HEADING = re.compile(r"^## (\d+)\. (.+?)[ \t]*$", re.M)
 OTHER = re.compile(r"^## (?!\d+\. )", re.M)
@@ -205,18 +206,36 @@ def _sub(body, title):
 
 def _requirement_lines(body):
     """[(ID, numbers of its lines)] of every row with a text. A row goes on in indented lines, and in plain ones that follow it directly."""
-    lines, found, going = _hidden(body).split("\n"), [], False
-    for n, line in enumerate(lines):
+    raw, found, going = body.split("\n"), [], False
+    for n, line in enumerate(_hidden(body).split("\n")):
         row = ROW.match(line)
         if row and row[2].strip():
             found.append((row[1], [n]))
             going = True
-        elif not line.strip():
-            going = going and n + 1 < len(lines) and bool(re.match(r"[ \t]+\S", lines[n + 1]))
-        elif going and (re.match(r"[ \t]+\S", line) or not re.match(r"[-*+] |[#|>]|\d+[.)] ", line)):
-            found[-1][1].append(n)
+        elif going and not raw[n].strip():
+            following = next((later for later in raw[n + 1:] if later.strip()), "")
+            going = bool(re.match(r"[ \t]+\S", following))
+            if going:
+                found[-1][1].append(n)
+        elif going and (re.match(r"[ \t]+\S", raw[n]) or (line.strip() and not re.match(r"[-*+] |[#|>]|\d+[.)] ", line))):
+            found[-1][1].append(n)  # also code inside the row
         else:
             going = False
+    return found
+
+
+def _requirements_in(body):
+    """Every row of a text as a Requirement, in order."""
+    raw, seen, found = body.split("\n"), _hidden(body).split("\n"), []
+    for identifier, numbers in _requirement_lines(body):
+        last, part = Requirement(identifier, ROW.match(raw[numbers[0]])[2].strip()), "text"
+        for n in numbers[1:]:
+            if extra := re.match(r"[ \t]*-[ \t]+\*{0,2}(Check|Done):\*{0,2}[ \t]*(.*)$", seen[n]):
+                part = extra[1].lower()
+                setattr(last, part, raw[n][extra.start(2):].strip())
+            else:
+                setattr(last, part, f"{getattr(last, part)} {raw[n].strip()}".strip())
+        found.append(last)
     return found
 
 
@@ -225,21 +244,15 @@ def requirements(text):
     section = _split(text)[1].get(3)
     if not section:
         raise ValueError("The specification has no section 3 with requirements.")
-    lines, found = section.body.split("\n"), {}
-    off = _sub(section.body, "Not in this release")
-    for identifier, numbers in _requirement_lines(section.body):
-        if identifier in found:
-            if lines[numbers[0]] in off.split("\n"):
-                continue  # 3.3 names it again, with the reason
-            raise ValueError(f"{identifier} stands twice in section 3.")
-        last, part = Requirement(identifier, ROW.match(lines[numbers[0]])[2].strip()), "text"
-        for line in (lines[n] for n in numbers[1:]):
-            if extra := re.match(r"[ \t]*-[ \t]+\*{0,2}(Check|Done):\*{0,2}[ \t]*(.*)$", line):
-                part = extra[1].lower()
-                setattr(last, part, extra[2].strip())
-            else:
-                setattr(last, part, f"{getattr(last, part)} {line.strip()}".strip())
-        found[identifier] = last
+    found, off = {}, _sub(section.body, "Not in this release")
+    again = {r.id for r in _requirements_in(off)}  # 3.3 may name an ID with the reason
+    for requirement in _requirements_in(section.body):
+        if requirement.id not in found:
+            found[requirement.id] = requirement
+        elif requirement.id in again:
+            again.discard(requirement.id)
+        else:
+            raise ValueError(f"{requirement.id} stands twice in section 3.")
     odd = [m[1] for line in _hidden(section.body).split("\n") if (m := ROW_LIKE.match(line)) and not ROW.match(line)]
     if odd:
         raise ValueError(f"Write the IDs {', '.join(odd[:5])} like FR-1 or NFR-12, with no zero in front and nothing behind the number.")
@@ -252,13 +265,13 @@ def requirements(text):
 def finished(root):
     """Requirements of earlier releases, which have a file of their own so that the document stays readable."""
     doc = Path(root) / FINISHED
-    return requirements(f"## 3. Requirements\n\n{read(doc)}")[0] if doc.is_file() else {}
+    return {r.id: r for r in _requirements_in(read(doc))} if doc.is_file() else {}
 
 
 def words(root, kind=SPEC):
     """How many words the document has, and those that it was made from."""
     count = lambda docs: sum(len(COMMENT.sub("", read(doc)).split()) for doc in docs)  # noqa: E731
-    old = {Path(root) / row[0] for row in sources(root, kind)}
+    old = {Path(root) / row[0] for row in sources(root, kind) if row[0] != BRIEF}
     return count([file(root, kind), *chapters(root, kind)]), count(p for p in old if p.suffix.lower() in (".md", ".markdown", ".txt") and p.is_file())
 
 
@@ -325,7 +338,7 @@ def _colors(text):
     themes = {}
     for row in roles[1:]:
         for theme, cell in zip(roles[0][1:], row[1:]):
-            if color := HEX.search(cell):
+            if not re.match(r"use|for|where|note", theme, re.I) and (color := HEX.search(cell)):
                 color = color[0] if len(color[0]) == 7 else "#" + "".join(2 * c for c in color[0][1:])
                 themes.setdefault(theme, {})[row[0].lower()] = color
     problems = []
@@ -346,11 +359,12 @@ def _colors(text):
 
 def _anchors(text):
     """The names that GitHub gives to headings, and those set by hand."""
-    seen, names = _hidden(text), []
+    seen, names, count = _hidden(text), set(), Counter()
     for heading in re.findall(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", seen, re.M):
         name = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).lower()
         name = re.sub(r"[^\w\- ]", "", name).replace(" ", "-")
-        names.append(f"{name}-{names.count(name)}" if name in names else name)
+        names.add(f"{name}-{count[name]}" if count[name] else name)
+        count[name] += 1
     return {*names, *re.findall(r"<a (?:id|name)=\"([^\"]+)\"", text)}
 
 
@@ -428,8 +442,8 @@ def add_source(root, kind, name):
         return
     headings = []
     if path.suffix.lower() in (".md", ".markdown"):
-        text = _hidden(read(path))
-        found = list(re.finditer(r"^#{1,3}[ \t]+(.+?)[ \t#]*$", text, re.M))
+        text = read(path)
+        found = list(re.finditer(r"^#{1,3}[ \t]+(.+?)[ \t#]*$", _hidden(text), re.M))
         ends = [m.start() for m in found[1:]] + [len(text)]
         headings = [m[1] for m, end in zip(found, ends) if re.search(r"^(?!#)\s*\S", text[m.end():end], re.M)]  # not those with nothing under them
     whole = "the whole text" if path.suffix.lower() in (".md", ".markdown", ".txt") else "(add one row for each of its parts)"
@@ -524,7 +538,18 @@ def put_off(text, ids):
     return _joined(head, sections, rest)
 
 
-def finish(text, ids, version):
+def _from_chapter(rows):
+    """The rows with links that hold in docs/specification/ instead of docs/."""
+    def moved(link):
+        begin, target, anchor = link[1], link[2], link[3] or ""
+        if re.match(r"[a-z][a-z+.-]*:|/", target, re.I) or not (target or anchor):
+            return link[0]
+        target = target.removeprefix("./")
+        return begin + (target.removeprefix("specification/") if target.startswith("specification/") else f"../{target or 'specification.md'}") + anchor
+    return re.sub(r"(\]\(<?)([^)>#\s]*)(#[^)>\s]*)?", moved, rows)
+
+
+def finish(text, ids, version, known=()):
     """The document without the requirements of a finished release, and their rows, each marked with the release."""
     head, sections, rest = _split(text)
     done = {i for i, r in requirements(text)[0].items() if r.done}
@@ -532,11 +557,13 @@ def finish(text, ids, version):
     for identifier, numbers in _requirement_lines(sections[3].body):
         if identifier in ids or identifier in done:
             taken.update(numbers)
+            if identifier in known:
+                continue  # moved before, by a run that was interrupted
             mine += [lines[n] for n in numbers] + ([] if identifier in done else [f"  - Done: {version}"])
-    if not mine:
+    if not taken:
         return text, ""
     sections[3].body = re.sub(r"\n{3,}", "\n\n", "\n".join(line for n, line in enumerate(lines) if n not in taken)).strip("\n")
-    return _joined(head, sections, rest), "\n".join(mine)
+    return _joined(head, sections, rest), _from_chapter("\n".join(mine))
 
 
 def _reviews(root):

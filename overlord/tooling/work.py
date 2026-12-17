@@ -21,9 +21,9 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
     ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
-    _announce, _approved_specification, _atomic_write, _complete_step, _complete_substeps, _shown,
+    _announce, _approved_specification, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
-    _lock_path, _section, running_note,
+    _lock_path, _section, running_note, scope_changes,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -546,6 +546,12 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             draft = _draft_parts(_project_doc(path, "requirements-and-scope.md").read_text(encoding="utf-8"))
             made = spec.add(made, list(draft.functional.items()), list(draft.nonfunctional.items()))
             made = spec.put_off(made, draft.deferred) if draft.deferred else made
+        elif kind == spec.SPEC and not before:  # and what was accepted before
+            accepted = _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md")))
+            for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
+                made = spec.add(made, **{group: [(i, row[0]) for i, row in accepted.items() if i.startswith(prefix)]})
+            later = [i for i, row in accepted.items() if not row[2]]
+            made = spec.put_off(made, later) if later else made
         if before and kind == spec.SPEC and spec.level(before) != to:
             spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)
@@ -567,8 +573,14 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         spec.record_review(root, part, outcome, markdown)
     if kind == spec.SPEC and not missing:
         scope = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
-        if step[:1] in ("2", "3", "4") and "<!-- overlord-scope:start -->" in scope:
-            _refresh_scope(path)
+        if step[:1] in ("2", "3", "4", "5") and "<!-- overlord-scope:start -->" in scope and (changes := scope_changes(path)):
+            if approved and not outcome and step[0] != "2":
+                _refresh_scope(path)
+                shown["scope_changed"] = changes
+            else:
+                shown["scope_changes"] = changes
+                shown["scope_note"] = ("The design approval accepts these changes. Show them to the user with it." if step[0] == "2" else
+                                       "The accepted requirements stay as they are until the user agrees. Show them these changes, then run work.py spec --approved.")
         if spec.reviewed(root, part) == ("passed", False):
             hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
@@ -1614,7 +1626,9 @@ def _next_release(text, path):
     if spec.exists(path.parent.parent.parent):
         spec.read_again(path.parent.parent.parent)
         finished = re.findall(r"^- ([A-Z]+-\d+):", (archive / "scope-and-acceptance.md").read_text(encoding="utf-8").partition("## In Scope")[2].partition("## Deferred")[0], re.M)
-        rest, rows = spec.finish(spec.read(document), finished, f"v{done}")
+        rest, rows = spec.finish(spec.read(document), finished, f"v{done}", spec.finished(path.parent.parent.parent))
+        if not rows and rest != spec.read(document):
+            records.append((document, spec.like(document, rest)))
         if rows:
             store = path.parent.parent.parent / spec.FINISHED
             spec.inside(path.parent.parent.parent, store).parent.mkdir(parents=True, exist_ok=True)

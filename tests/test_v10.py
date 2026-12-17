@@ -130,6 +130,32 @@ class Document(Documents):
         self.fill({3: REQUIREMENTS.replace("    One gets it", "One gets it")}, level="prototype")
         self.assertTrue(spec.requirements(self.doc.read_text(encoding="utf-8"))[0]["FR-1"].check.endswith("reads that it is gone."))
 
+    def test_code_and_tables_belong_to_their_requirement(self):
+        rows = ("- **FR-1**: Reads the file.\n\n  ```\n  a;b\n  - Check: no\n  ```\n\n  - Check: Reads this.\n\n    | a | b |\n    |---|---|\n    | 1 | 2 |\n\n"
+                "- **FR-2**: See [prices](specification/prices.md#euro), [goals](#2-goals-and-limits), [plan](../plan.md), [web](https://example.com/a#b).\n  - Check: 12 euros.")
+        self.fill({3: "### 3.1 Functional requirements\n\n" + rows + "\n\n### 3.2 Quality requirements\n\n### 3.3 Not in this release\n\nNone."}, level="prototype")
+        text = self.doc.read_text(encoding="utf-8")
+        found = spec.requirements(text)[0]
+        self.assertEqual(found["FR-1"].text, "Reads the file. ``` a;b - Check: no ```")
+        self.assertTrue(found["FR-1"].check.startswith("Reads this. | a | b |"))
+        rest, moved = spec.finish(text, ["FR-1", "FR-2"], "v0.1")
+        self.assertNotIn("a;b", rest)
+        self.assertIn("\n\n    | a | b |", moved)
+        self.assertIn("[prices](prices.md#euro), [goals](../specification.md#2-goals-and-limits), [plan](../../plan.md), [web](https://example.com/a#b)", moved)
+        store = self.root / spec.FINISHED
+        store.parent.mkdir()
+        store.write_text("# Finished\n\n## v0.1\n\n" + moved, encoding="utf-8")
+        self.assertEqual([(i, r.done) for i, r in spec.finished(self.root).items()], [("FR-1", "v0.1"), ("FR-2", "v0.1")])
+        self.assertEqual(spec.finish(text, ["FR-1", "FR-2"], "v0.1", spec.finished(self.root)), (rest, ""))  # a second try
+
+    def test_headings_that_are_alike(self):
+        self.assertEqual(spec._anchors("# A\n## Errors\n## Errors\n## Errors\n"), {"a", "errors", "errors-1", "errors-2"})
+
+    def test_a_heading_with_only_code_is_a_part(self):
+        (self.root / "own.md").write_text("# Own\n\n## Format\n\n```\na;b;c\n```\n", encoding="utf-8")
+        self.spec(level="prototype", files=["own.md"])
+        self.assertEqual([row[1] for row in spec.sources(self.root)], ["Format"])
+
     def test_a_file_of_the_project_with_the_same_name_is_left_alone(self):
         self.doc.parent.mkdir()
         self.doc.write_text("# My own\n\n## 1. Mine\n", encoding="utf-8")
@@ -192,7 +218,7 @@ class Document(Documents):
         result = self.spec()
         self.assertEqual(result["open"], [])
         self.assertEqual(result["not_found_again"], {"Seats": ["Row 37 has `broken_seat` chairs near the pillar of the hall."]})
-        self.assertEqual(sorted(result["words"]), ["before", "note", "now"])
+        self.assertIn("Much longer", result["words"]["note"])
         self.fill({4: "Row 37, near the pillar of the hall, has broken chairs (`broken_seat`)."})
         self.assertNotIn("not_found_again", self.spec())
         self.spec(level="prototype", files=["docs/outline.md"])  # a second time changes nothing
@@ -259,7 +285,9 @@ class Intake(Documents):
         self.assertIn("overlord/docs/brief.md", self.open())
         listed = self.root / "overlord/docs/specification-sources.md"
         listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 3 |"), encoding="utf-8")
-        self.assertIn("Row 37", str(self.spec()["not_found_again"]))
+        result = self.spec()
+        self.assertIn("Row 37", str(result["not_found_again"]))
+        self.assertNotIn("note", result["words"])  # a few words always become more
 
     def test_a_draft_from_before_is_taken_over(self):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
@@ -360,9 +388,22 @@ class Design(Documents):
         self.assertEqual(approve()["step"], "2.7")
         self.assertIn("- FR-3: Visitors can cancel.", (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8"))  # the copy follows
         self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
+        set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        accepted = self.root / "overlord/docs/scope-and-acceptance.md"
+        before, good = accepted.read_bytes(), self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(good.replace("Visitors can cancel.", "Visitors can cancel until noon.").replace("- **FR-1**: A visitor can book a seat that is free.\n", "- **FR-1**: A visitor can book a seat that is free.\n  - Done: v0.0.1\n")
+                            .replace("- FR-2, since", "- NFR-1\n- FR-2, since"), encoding="utf-8")
+        result = self.spec()
+        self.assertEqual(result["scope_changes"], ["FR-3 says “Visitors can cancel until noon.” instead of “Visitors can cancel.”",
+                                                   "NFR-1 leaves this release: The plan of seats appears quickly."])
+        self.assertEqual(accepted.read_bytes(), before)
+        self.assertEqual(self.spec(approved=True)["scope_changed"], result["scope_changes"])
+        self.assertIn("- FR-1: A visitor can book", accepted.read_text(encoding="utf-8").partition("## Deferred")[0])  # finished, and still of this release
+        self.assertNotIn("scope_changes", self.spec())
+        self.doc.write_text(good, encoding="utf-8")
+        self.spec(approved=True)
         self.spec(level="technical")
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
-        set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
         self.assertEqual(work.work("resume", path=self.info)["requirements"][0],
                          "FR-1: A visitor can book a seat that is free. Check: With one seat left, two visitors book at once. One gets it, the other reads that it is gone.")
 
@@ -375,7 +416,7 @@ class Design(Documents):
         head, sections, rest = spec._split(guide.read_text(encoding="utf-8"))
         for section in sections.values():
             section.body = "Plain and calm."
-        sections[2].body = ("### Roles\n\n| Role | Dark | Light | Used for |\n|---|---|---|---|\n| Canvas | #12101D | #F5F3FB | Window |\n| Text | #FFFFFF | #8A8A8A | Words |\n\n"
+        sections[2].body = ("### Roles\n\n| Role | Dark | Light | Used for |\n|---|---|---|---|\n| Canvas | #12101D | #F5F3FB | Window |\n| Text | #FFFFFF | #8A8A8A | Words, as on #FFF |\n\n"
                             "### Readable pairs\n\n| Text | Background | Least |\n|---|---|---|\n| Text | Canvas | 4.5 |")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
         good = guide.read_text(encoding="utf-8")
@@ -400,6 +441,18 @@ class Design(Documents):
         self.assertIn("changed", work.work("approve_design", path=self.info, approved=True)["error"])
         self.save(visual)
         self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
+
+
+class Late(Documents):
+    def test_a_late_specification_begins_with_what_was_accepted(self):
+        (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
+            "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n\n"
+            "## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n", encoding="utf-8")
+        set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none\n", encoding="utf-8")
+        self.spec(level="prototype")
+        found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
+        self.assertEqual((list(found), later), (["FR-1", "FR-3", "NFR-2"], ["FR-3"]))
 
 
 class Contrast(unittest.TestCase):
