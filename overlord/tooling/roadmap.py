@@ -166,24 +166,38 @@ class Roadmap:
 
     def check_milestones(self):
         """Refuse a plan whose milestones are not A, B, C and so on, or that goes on after Omega."""
-        open_ones = [heading for heading, modules in self.milestones() if any("signoff" not in m.fields for m in modules)]
+        every = self._headings()
+        open_ones = [heading for heading, modules, _ in every if modules and any("signoff" not in m.fields for m in modules) or not modules and heading.startswith("Milestone")]
         if any(OMEGA.match(heading) for heading in open_ones[:-1]):
             raise RoadmapError("Milestone Omega is the final checking before a release, so it comes last.")
-        lettered = [h for h, _ in self.milestones() if h.startswith("Milestone") and not OMEGA.match(h)]
+        lettered = [heading for heading, _, _ in every if heading.startswith("Milestone") and not OMEGA.match(heading)]
         for number, heading in enumerate(lettered, 1):
             if not re.match(rf"Milestone {letters(number)}\b", heading):
                 raise RoadmapError(f"'{heading}' is milestone number {number}, so its heading starts with 'Milestone {letters(number)}'. "
                                    "Milestones are A to Z, then AA, AB and so on. The last one before a release is Omega.")
+        if silent := [heading for heading, modules, about in every if heading.startswith("Milestone") and not modules and not about]:
+            raise RoadmapError(f"Say in one line below '{silent[0]}' what one can do when it is finished.")
+
+    def _headings(self):
+        """[(heading, its modules, the text below it)] in order. What stands before any heading has the heading ""."""
+        found, modules, hidden = [("", [], [])], {i.line: i for i in self.modules()}, False
+        for n, raw in enumerate(self._lines):
+            if raw.startswith("## "):
+                found.append((raw[3:].strip(), [], []))
+            elif n in modules:
+                found[-1][1].append(modules[n])
+            elif raw.strip() and not hidden and "<!--" not in raw and not ITEM.match(raw):
+                found[-1][2].append(raw.strip())
+            hidden = "-->" not in raw if "<!--" in raw else hidden and "-->" not in raw
+        return [(heading, inside, " ".join(about)) for heading, inside, about in found]
 
     def milestones(self):
         """[(heading, its modules)] in order. Modules before any heading have the heading ""."""
-        found, modules = [], {i.line: i for i in self.modules()}
-        for n, raw in enumerate(self._lines):
-            if raw.startswith("## ") or not found:
-                found.append((raw[3:].strip() if raw.startswith("## ") else "", []))
-            if n in modules:
-                found[-1][1].append(modules[n])
-        return [(heading, inside) for heading, inside in found if inside]
+        return [(heading, inside) for heading, inside, _ in self._headings() if inside]
+
+    def planned(self):
+        """[(heading, what it brings)] of the milestones whose modules are not planned yet."""
+        return [(heading, about) for heading, inside, about in self._headings() if heading.startswith("Milestone") and not inside]
 
     def slice(self, module_id):
         """Headings, every module line, the Backlog, and the full item list of module_id only."""

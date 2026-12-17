@@ -19,7 +19,7 @@ How it works for the user. For each feature that they see: where they come from,
 
 How it looks. For each screen: what is most important on it, the layout in a wide and a narrow window, its parts and their states (normal, pointed at, focused, selected, disabled, empty, error), and the exact words on buttons and messages. Use the colors, sizes and parts of the style guide. Something new that another module will need too belongs into the style guide, with a note in the brief.
 
-Make a picture of the main screen with real content, not with placeholders: an HTML page through `python3 -B overlord/tooling/ui_preview.py PATH --output modules/M<n>-ui.png`, or the app's own parts. Without `--output` it would replace the picture of the style guide. Open it and look at it as a stranger would: is the next step clear, does everything fit, does it belong to the rest of the app? Correct it, save it as `docs/modules/M<n>-ui.png` and link it in the brief.
+Make a picture of the main screen with real content, not with placeholders: an HTML page through `python3 -B overlord/tooling/ui_preview.py PATH --output modules/M<n>-ui.png`, or the app's own parts. Without `--output` it would replace the picture of the style guide. Open it and look at it as a stranger would: is the next step clear, does everything fit, does it belong to the rest of the app? Go over its texts and controls as [ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen) says. Correct it, save it as `docs/modules/M<n>-ui.png` and link it in the brief.
 
 Give every feature that the user sees its `look:` states in the roadmap, from the states above ([3.5](../../5_validate_feature/pictures/skills.md)).
 

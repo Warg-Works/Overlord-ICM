@@ -20,7 +20,8 @@ Open every picture itself with your image tool, not only its name or size. Compa
 2. Is anything cut off, overlapping, empty, misaligned or crowded? Does long text fit?
 3. Can everything be read, in the light and the dark look?
 4. Does it still work in the small window?
-5. Does it look like the rest of the program, and like somebody cared?
+5. Is every text and control said once, needed, with its like, and short ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
+6. Does it look like the rest of the program, and like somebody cared?
 
 Repair what you find and run the check again. Then write in a file what you saw and what you changed, one line for each state, and record it: `python3 overlord/tooling/work.py look --id=<feature> --markdown-file=PATH`. Gate the feature. New pictures after a later change need another look. Equal ones do not.
 
