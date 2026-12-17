@@ -32,7 +32,8 @@ const twice = sets => {
   const gap = (a, b) => Math.max(0, Math.min(...a.members.flatMap(one => b.members.map(other => Math.hypot(one.x - other.x, one.y - other.y) - one.most - other.most))))
   const touch = (a, b) => a !== b && sets.every(c => c === a || c === b || gap(a, c) ** 2 + gap(c, b) ** 2 >= gap(a, b) ** 2)
   const pairs = sets.flatMap((a, i) => sets.slice(i + 1).filter(b => a.hue === b.hue).map(b => [a, b]))
-  return [pairs.filter(([a, b]) => touch(a, b)).length, pairs.filter(([a, b]) => sets.some(c => touch(a, c) && touch(c, b))).length]
+  const slot = set => Number(set.hue.match(/\d+/)?.[0]) - 1, kin = sets.flatMap((a, i) => sets.slice(i + 1).filter(b => alike.has([slot(a), slot(b)].sort().join("")) && touch(a, b)))
+  return [pairs.filter(([a, b]) => touch(a, b)).length, pairs.filter(([a, b]) => sets.some(c => touch(a, c) && touch(c, b))).length, kin.length]
 }
 for (const [many, groups] of [[0, 1], [1, 1], [2, 2], [19, 6], [48, 5], [60, 16], [15, 15], [40, 40]]) {
   const begin = seed, run = () => { seed = begin; return project(many, groups) }, made = run(), all = [...made.all.values()]
@@ -100,15 +101,17 @@ class Layout(unittest.TestCase):
         self.run_node(SCRIPT.replace("/*DATA*/null", "{}"), "--check")
 
     def test_layout(self):
-        out = json.loads(self.run_node("".join(map(constant, ("far", "control"))) + "".join(map(function, PARTS)) + LAYOUT))
+        out = json.loads(self.run_node("".join(map(constant, ("far", "control", "alike"))) + "".join(map(function, PARTS)) + LAYOUT))
         for case in out["cases"]:
             with self.subTest(many=case["many"], groups=case["groups"]):
                 self.assertTrue(case["same"], "the same code must give the same picture")
                 self.assertTrue(case["numbers"])
-                touching, apart = case["colors"]
+                touching, apart, kin = case["colors"]
                 self.assertEqual((case["touching"], case["outside"], touching), (0, 0, 0))
                 if case["many"] == case["groups"]:  # groups that lie apart: no color twice two steps apart either
                     self.assertEqual(apart, 0)
+                if case["groups"] <= 3:  # the first three colors are far apart from each other
+                    self.assertEqual(kin, 0)
         self.assertEqual(out["direct"], "ab,bc,cd")
         self.assertEqual(out["circle"], "ab,bc")  # a circle is cut once
         self.assertEqual(out["clusters"], ["abc", "def"])

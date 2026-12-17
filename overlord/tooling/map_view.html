@@ -7,11 +7,11 @@
 <title>Component map</title>
 <style>
 :root { color-scheme: light dark; --canvas: #f5f3fb; --panel: #ffffff; --ink: #1c1630; --quiet: #5c5475; --line: #d6cfe8; --edge: #7b709e;
-  --primary: #7046da; --selected: #e4daff; --uses: #7046da; --used-by: #b32d72; --on-hub: #ffffff; --hub: 76%;
-  --group-1: #9572ef; --group-2: #15998c; --group-3: #e45d69; --group-4: #4989e5; --group-5: #c960b5; --group-6: #d27229; --group-7: #7d8f1f; --group-8: #8f6f58; --group-more: #857f99; }
+  --primary: #7046da; --selected: #e4daff; --uses: #7046da; --used-by: #b32d72; --raised: #ffffff; --wire: #8281a9; --ring: 70%; --on-hub: #1c1630;
+  --group-1: #a17ff5; --group-2: #0dc09b; --group-3: #e4ae0b; --group-4: #e969b8; --group-5: #8fc531; --group-6: #f3606d; --group-7: #3ba6f5; --group-8: #ea8839; --group-more: #9f9ab3; }
 @media (prefers-color-scheme: dark) { :root { --canvas: #12101d; --panel: #1b182a; --ink: #ffffff; --quiet: #bdb5d5; --line: #38324f; --edge: #8279a6;
-  --primary: #bca5ff; --selected: #321d67; --uses: #bca5ff; --used-by: #ff9bd3; --on-hub: #12101d; --hub: 100%;
-  --group-1: #bca5ff; --group-2: #63e6c0; --group-3: #ff929e; --group-4: #83c9ff; --group-5: #ff9bd3; --group-6: #ffd166; --group-7: #c5e17a; --group-8: #e0b394; --group-more: #a8a1bd; } }
+  --primary: #bca5ff; --selected: #321d67; --uses: #bca5ff; --used-by: #ff9bd3; --raised: #221e33; --wire: var(--edge); --ring: 100%; --on-hub: #12101d;
+  --group-1: #bca5ff; --group-2: #63e6c0; --group-3: #ffd166; --group-4: #ff9bd3; --group-5: #c5e17a; --group-6: #ff929e; --group-7: #83c9ff; --group-8: #f0ad7e; --group-more: #a8a1bd; } }
 * { box-sizing: border-box; }
 body { display: flex; flex-direction: column; height: 100vh; min-height: 520px; margin: 0; background: var(--canvas); color: var(--ink); font: 15px/1.5 Inter, system-ui, sans-serif; }
 h1, h2, summary, .switch button, .rail { font-family: Tektur, system-ui, sans-serif; font-weight: 600; }
@@ -46,22 +46,23 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template:
 .floors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 10px; overflow: auto; }
 .top .over { position: static; min-height: 38px; padding: 8px 12px 0; }
 .top .over[hidden] { display: flex !important; visibility: hidden; }
-.floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: color-mix(in srgb, var(--selected) 14%, var(--panel)); }
+.floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: color-mix(in srgb, var(--panel) 50%, var(--canvas)); }
 .rail { flex: 0 0 92px; align-self: center; margin: 0; font-size: 13px; color: var(--quiet); }
 .floor:first-of-type .rail { color: var(--primary); }
 .rail.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cards { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 18px 26px; }
-.card { position: relative; flex: 1 1 auto; max-width: 340px; min-width: 96px; min-height: 58px; padding: 7px 11px; border: 1.5px solid var(--hue); border-radius: 9px; background: color-mix(in srgb, var(--hue) var(--strong), var(--panel)); box-shadow: 0 var(--base) 0 color-mix(in srgb, var(--hue) 55%, var(--canvas)); }
+.card { position: relative; flex: 1 1 auto; max-width: 340px; min-width: 96px; min-height: 58px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); box-shadow: 0 var(--base) 0 var(--hue); }
+.card, .fan, .colors button { --rim: color-mix(in oklab, var(--hue) var(--ring), #000); }
 .card > button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .card > button::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
 .card > button:focus-visible { outline: 0; } .card > button:focus-visible::after { outline: 3px solid var(--ink); outline-offset: 2px; }
 .card:hover { border-color: var(--ink); }
 .card em { display: block; width: 0; min-width: 100%; min-height: 18px; font-style: normal; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .pointing .card em { height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card .many { display: block; width: 0; min-width: 100%; max-height: 34px; overflow: hidden; color: var(--hue); font: 15px/11px system-ui, sans-serif; letter-spacing: 2px; overflow-wrap: anywhere; }
+.card .many { display: block; width: 0; min-width: 100%; max-height: 34px; overflow: hidden; color: var(--rim); font: 15px/11px system-ui, sans-serif; letter-spacing: 2px; overflow-wrap: anywhere; }
 .card .links { position: relative; z-index: 1; gap: 4px; margin-top: 4px; pointer-events: none; }
 .card .links button { pointer-events: auto; padding: 1px 7px; min-height: 24px; font-size: 12px; border-color: var(--line); overflow-wrap: anywhere; text-align: left; }
-.card.planned { border-style: dashed; background: none; box-shadow: none; } .card.planned button { color: var(--quiet); cursor: default; }
+.card.planned { border-style: dashed; border-color: var(--edge); background: none; box-shadow: none; } .card.planned button { color: var(--quiet); cursor: default; }
 .card.more { border: 1px solid var(--edge); background: none; box-shadow: none; }
 .card.uses { border-color: var(--uses); outline: 1.5px solid var(--uses); }
 .card.used-by { border-color: var(--used-by); border-style: dashed; box-shadow: none; }
@@ -73,10 +74,12 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template:
 #web { display: block; flex: 1; width: 100%; min-height: 0; cursor: grab; touch-action: none; user-select: none; }
 #web:active { cursor: grabbing; }
 #web * { vector-effect: non-scaling-stroke; }
-.tie { fill: none; stroke: var(--edge); stroke-width: 1.3; }
-.way { fill: var(--edge); }
-.spokes { fill: none; stroke: var(--edge); stroke-width: .8; pointer-events: none; }
-.hub { fill: color-mix(in srgb, var(--hue) var(--hub), #000); }
+.tie { fill: none; stroke: var(--wire); stroke-width: 1.3; }
+.way { fill: var(--wire); }
+.spokes { fill: none; stroke: var(--wire); stroke-width: .8; pointer-events: none; }
+.hub { fill: var(--hue); stroke: var(--rim); stroke-width: 1.5; }
+.rings { fill: none; stroke: var(--rim); stroke-width: 1; pointer-events: none; }
+.lit .rings { opacity: .16; }
 .hub.planned { fill: var(--canvas); stroke: var(--hue); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .dot { fill: var(--hue); stroke: transparent; stroke-width: 8; pointer-events: all; }
 .dot.test { fill: var(--canvas); stroke: var(--hue); stroke-width: 1.5; }
@@ -121,7 +124,7 @@ summary::after { content: "+"; font: 500 18px/1.3 system-ui, sans-serif; color: 
 .sign svg { flex: none; } .sign circle { fill: none; stroke: var(--ink); stroke-width: 1.5; } .sign .base { stroke: var(--ink); }
 #detail .colors button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 6px; font-size: 14px; font-weight: 400; text-decoration: none; border-radius: 7px; }
 .colors button:hover { background: var(--selected); }
-.colors i { flex: none; width: 13px; height: 13px; border-radius: 50%; background: var(--hue); }
+.colors i { flex: none; width: 13px; height: 13px; border-radius: 50%; background: var(--hue); box-shadow: inset 0 0 0 1px var(--rim); }
 .pick input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
 #least { display: block; width: 100%; height: 26px; accent-color: var(--primary); }
 /* In a small window or the side of another program the picture takes all of it. The panel lies over it, once something is chosen or asked for. */
@@ -578,7 +581,7 @@ function showLayers() {
 function card(one) {
   const hue = groupNames.indexOf(groupOf[(one.owner || one).name]) % 8 + 1, many = one.part?.types.length || 0, box = make("div", { className: "card" + (one.planned ? " planned" : ""), title: one.about, onpointerenter: () => one.planned || point(one), onpointerleave: () => point(null) },
     push(one.label, one.press, { disabled: one.planned, ariaLabel: said(one), onfocus: event => event.target.matches(":focus-visible") && point(one), onblur: () => point(null) }), make("em", { textContent: one.planned ? "planned" : one.tag || "" }))
-  box.style = `--hue: var(--group-${hue}); --strong: ${12 + 30 * one.weight}%; --base: ${2 + 8 * one.weight}px; flex-grow: ${1 + 3 * one.weight}`
+  box.style = `--hue: var(--group-${hue}); --base: ${2 + 8 * one.weight}px; flex-grow: ${1 + 3 * one.weight}`
   if (many) box.append(make("span", { className: "many", textContent: "•".repeat(many), ariaHidden: "true" }))
   if (one.types?.length) box.append(row())
   cards.set(one, box)
@@ -798,21 +801,32 @@ function tangle(hubs, lines) {
   return sum
 }
 
-// Eight colors. With more clusters than that, no color comes twice where clusters touch or stand two apart.
+// Eight colors. No color comes twice where groups touch or stand two apart, and groups that touch never take two colors that look alike.
+// Alike: below a distance of 15 for normal sight or 8 for red-green blindness, in light or dark mode (OKLab ×100). The first three are all far apart.
+const alike = new Set("03 06 13 14 15 16 24 27 35 36 37 47 57".split(" "))
+
 function paintSets(sets) {
   const hues = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `var(--group-${n})`), some = sets.filter(set => !set.loose && !set.rest)
-  for (const set of sets) set.hue = set.loose || set.rest ? "var(--group-more)" : hues[some.indexOf(set)] || ""
-  if (some.length <= 8) return
+  for (const set of sets) set.hue = set.loose || set.rest ? "var(--group-more)" : hues[some.indexOf(set) % 8]
+  if (some.length <= 3) return
   const [touch, two, d] = beside(some), n = some.length, order = [...some.keys()].sort((a, b) => two[b].length - two[a].length || a - b), hue = Array(n).fill(-1)
+  const near = (a, b) => a === b || alike.has(Math.min(a, b) + "" + Math.max(a, b))
   // The colors used least come first, then those whose nearest use is farthest away.
   const first = i => hues.map((_, c) => [c, hue.filter(h => h === c).length, Math.min(Infinity, ...d[i].filter((_, j) => hue[j] === c))]).sort((a, b) => a[1] - b[1] || b[2] - a[2] || a[0] - b[0]).map(([c]) => c)
-  // Each tries the colors in turn and goes back when one is stuck. If that takes too long, only touching ones must differ.
-  for (const near of [two, touch]) {
+  // Each tries the colors in turn and goes back when one is stuck. If that takes too long, less is asked.
+  for (const [apart, alikeToo] of [[true, true], [true, false], [false, true], [false, false]]) {
     let tries = 0
-    const go = m => m === n || (++tries < 20000 && first(order[m]).some(c => !near[order[m]].some(j => hue[j] === c) && (hue[order[m]] = c, go(m + 1))) || (hue[order[m]] = -1, false))
+    const free = (i, c) => touch[i].every(j => hue[j] < 0 || !(alikeToo ? near(c, hue[j]) : c === hue[j])) && (!apart || two[i].every(j => hue[j] !== c))
+    const go = m => m === n || (++tries < 20000 && first(order[m]).some(c => free(order[m], c) && (hue[order[m]] = c, go(m + 1))) || (hue[order[m]] = -1, false))
     if (go(0)) break
   }
-  some.forEach((set, i) => { set.hue = hues[hue[i] >= 0 ? hue[i] : i % 8] })
+  // Then each changes to a color that looks less like those it touches, as long as that breaks no rule above.
+  const kin = (i, c) => touch[i].filter(j => near(c, hue[j])).length, keeps = (i, c) => touch[i].every(j => hue[j] !== c) && two[i].every(j => hue[j] !== c || hue[i] === c)
+  if (hue.every(h => h >= 0)) for (let round = 0, better = true; better && round < 8; round++) {
+    better = false
+    for (const i of order) for (const c of first(i)) if (kin(i, c) < kin(i, hue[i]) && keeps(i, c)) { hue[i] = c; better = true }
+  }
+  some.forEach((set, i) => { if (hue[i] >= 0) set.hue = hues[hue[i]] })
 }
 
 // Which clusters touch: nothing stands between them. Two apart: they touch the same one.
@@ -887,6 +901,8 @@ function button(element, one, tab) {
   return element
 }
 
+const rings = hub => hub.fan.filter(one => one.kind !== "test" && !one.gone).map(({ x, y, r }) => `M${(x - r).toFixed(1)} ${y.toFixed(1)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`).join("")
+
 function paint() {
   const { hubs, lines, keep } = web.scene
   for (const [one, place] of keep) Object.assign(one, place)
@@ -905,7 +921,9 @@ function paint() {
       one.shape = draws("circle", { class: `dot ${one.kind}`, cx: one.x, cy: one.y, r: one.r }, draws("title", {}, one.about ? `${one.name}: ${one.about}` : one.name))
       if (one.press) button(one.shape, one, -1)
     }
-    return hub.group = draws("g", { class: "fan", style: `--hue: ${hub.set.hue}` }, draws("path", { class: "spokes", d: spokes }), hub.shape, ...hub.fan.map(one => one.shape))
+    // A thin darker ring around each point, in one path: in light mode it holds the points against the pale ground.
+    hub.rings = draws("path", { class: "rings", d: rings(hub) })
+    return hub.group = draws("g", { class: "fan", style: `--hue: ${hub.set.hue}` }, draws("path", { class: "spokes", d: spokes }), hub.shape, ...hub.fan.map(one => one.shape), hub.rings)
   })
   web.world.replaceChildren(web.ties, ...fans, web.rays, web.names)
   sift()
@@ -918,6 +936,7 @@ function sift() {
     hub.gone = few(hub)
     hub.group.style.display = hub.gone ? "none" : ""
     for (const one of hub.fan) { one.gone = hub.gone || few(one); if (one.kind === "part") one.shape.style.display = one.gone ? "none" : "" }
+    hub.rings.setAttribute("d", rings(hub))
   }
   for (const line of lines) line.shape.style.display = line.a.gone || line.b.gone ? "none" : ""
 }
