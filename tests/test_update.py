@@ -308,11 +308,11 @@ class Shipped(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder)
             (root / "overlord/tooling").mkdir(parents=True)
-            (root / "overlord/agent.md").write_text("# Agent\n", encoding="utf-8")
+            (root / "overlord/agent.md").write_bytes(b"# Agent\n")
             self.git(root, "init", "-q")
             self.save(root)
-            update.ship(root)
             listed = root / update.SHIPPED
+            self.assertEqual(update.ship(root), {"status": "Written", "lines": 1})
             gone = "f" * 40 + " overlord/old.md\n"
             listed.write_text(listed.read_text(encoding="utf-8") + gone, encoding="utf-8")  # as if from a deeper clone
             update.ship(root)
@@ -340,7 +340,8 @@ class Shipped(unittest.TestCase):
                 if version != "4":  # the last one is not committed yet
                     self.save(root)
             (root / "overlord/gone.md").unlink()  # deleted, and still in git
-            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} <= update.shipped(root))
+            (root / "overlord/new.md").write_bytes(b"new\n")  # not in git yet
+            self.assertTrue({update._blob(b"v%s\n" % n.encode()) + " overlord/agent.md" for n in "1234"} | {update._blob(b"new\n") + " overlord/new.md"} <= update.shipped(root))
 
 
 if __name__ == "__main__":
