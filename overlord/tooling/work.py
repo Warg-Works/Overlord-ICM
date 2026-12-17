@@ -574,12 +574,12 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and not missing:
         scope = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
         if step[:1] in ("2", "3", "4", "5") and "<!-- overlord-scope:start -->" in scope and (changes := scope_changes(path)):
-            if approved and not outcome and step[0] != "2":
+            if approved and not outcome and (step[0] != "2" or step == SETUP_STEP):
                 _refresh_scope(path)
                 shown["scope_changed"] = changes
             else:
                 shown["scope_changes"] = changes
-                shown["scope_note"] = ("The design approval accepts these changes. Show them to the user with it." if step[0] == "2" else
+                shown["scope_note"] = ("The design approval accepts these changes. Show them to the user with it." if step[0] == "2" and step != SETUP_STEP else
                                        "The accepted requirements stay as they are until the user agrees. Show them these changes, then run work.py spec --approved.")
         if spec.reviewed(root, part) == ("passed", False):
             hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")

@@ -281,7 +281,7 @@ def in_scope(text):
     return {i: r for i, r in found.items() if not r.done and i not in later}
 
 
-def _quality(text, at):
+def _quality(text, at, early):
     """What a machine can see is missing in the requirements and what hangs on them."""
     problems, hints = [], []
     try:
@@ -289,7 +289,7 @@ def _quality(text, at):
         now = in_scope(text)
     except ValueError as error:
         return [str(error)], []
-    if not any(i.startswith("FR-") for i in now):
+    if not any(i.startswith("FR-") for i in (now if early else found)):  # later all of them may be finished
         problems.append("3. Requirements: name at least one functional requirement for this release, such as “- **FR-1**: ...”.")
     for i, r in found.items():
         if r.done:
@@ -338,10 +338,13 @@ def _colors(text):
     themes = {}
     for row in roles[1:]:
         for theme, cell in zip(roles[0][1:], row[1:]):
-            if not re.match(r"use|for|where|note", theme, re.I) and (color := HEX.search(cell)):
+            if not re.match(r"(?:used?|for|where|notes?)\b", theme, re.I) and (color := HEX.search(cell)):
                 color = color[0] if len(color[0]) == 7 else "#" + "".join(2 * c for c in color[0][1:])
                 themes.setdefault(theme, {})[row[0].lower()] = color
-    problems = []
+    if not themes:
+        return ["2. Color: the roles need values like #12AB34 in a column for each theme."]
+    problems = [f"2. Color: the column {theme} has no value like #12AB34." for theme in roles[0][1:]
+                if theme not in themes and not re.match(r"(?:used?|for|where|notes?)\b", theme, re.I)]
     for row in pairs[1:]:
         if len(row) < 3 or not re.match(r"\d", row[2]):
             problems.append(f"2. The pair {' / '.join(row)} needs a text role, a background role and the least contrast.")
@@ -406,7 +409,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             if not aim.exists() or (anchor and aim.suffix == ".md" and unquote(anchor) not in _anchors(read(aim))):
                 found.append(f"The link to {target}{'#' + anchor if anchor else ''} in {doc.name} leads nowhere.")
     if kind == SPEC:
-        more, vague = _quality(text, at)
+        more, vague = _quality(text, at, "how" not in parts)
         hints += vague
         early = [p for p in more if not p.startswith(("6.", "14."))]
         found += more if "how" in parts else early
@@ -546,7 +549,17 @@ def _from_chapter(rows):
             return link[0]
         target = target.removeprefix("./")
         return begin + (target.removeprefix("specification/") if target.startswith("specification/") else f"../{target or 'specification.md'}") + anchor
-    return re.sub(r"(\]\(<?)([^)>#\s]*)(#[^)>\s]*)?", moved, rows)
+    out = []
+    for line, seen in zip(rows.split("\n"), _hidden(rows).split("\n")):
+        if line.strip() and not seen.strip():
+            out.append(line)  # code
+            continue
+        at, new = 0, ""
+        for code in [*CODE.finditer(line), None]:  # between the pieces of code in the line
+            new += re.sub(r"(\]\(<?)([^)>#\s]*)(#[^)>\s]*)?", moved, line[at:code.start() if code else None]) + (code[0] if code else "")
+            at = code.end() if code else at
+        out.append(new)
+    return "\n".join(out)
 
 
 def finish(text, ids, version, known=()):

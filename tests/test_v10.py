@@ -131,16 +131,18 @@ class Document(Documents):
         self.assertTrue(spec.requirements(self.doc.read_text(encoding="utf-8"))[0]["FR-1"].check.endswith("reads that it is gone."))
 
     def test_code_and_tables_belong_to_their_requirement(self):
-        rows = ("- **FR-1**: Reads the file.\n\n  ```\n  a;b\n  - Check: no\n  ```\n\n  - Check: Reads this.\n\n    | a | b |\n    |---|---|\n    | 1 | 2 |\n\n"
-                "- **FR-2**: See [prices](specification/prices.md#euro), [goals](#2-goals-and-limits), [plan](../plan.md), [web](https://example.com/a#b).\n  - Check: 12 euros.")
+        rows = ("- **FR-1**: Reads the file.\n\n  ```\n  a;b a[0](b)\n  - Check: no\n  ```\n\n  - Check: Reads this.\n\n    | a | b |\n    |---|---|\n    | 1 | 2 |\n\n"
+                "- **FR-2**: Calls `handlers[name](event)`. See [prices](specification/prices.md#euro), [goals](#2-goals-and-limits), [plan](../plan.md), [web](https://example.com/a#b).\n  - Check: 12 euros.")
         self.fill({3: "### 3.1 Functional requirements\n\n" + rows + "\n\n### 3.2 Quality requirements\n\n### 3.3 Not in this release\n\nNone."}, level="prototype")
         text = self.doc.read_text(encoding="utf-8")
         found = spec.requirements(text)[0]
-        self.assertEqual(found["FR-1"].text, "Reads the file. ``` a;b - Check: no ```")
+        self.assertEqual(found["FR-1"].text, "Reads the file. ``` a;b a[0](b) - Check: no ```")
         self.assertTrue(found["FR-1"].check.startswith("Reads this. | a | b |"))
         rest, moved = spec.finish(text, ["FR-1", "FR-2"], "v0.1")
         self.assertNotIn("a;b", rest)
         self.assertIn("\n\n    | a | b |", moved)
+        self.assertIn("a[0](b)\n", moved)
+        self.assertIn("Calls `handlers[name](event)`.", moved)
         self.assertIn("[prices](prices.md#euro), [goals](../specification.md#2-goals-and-limits), [plan](../../plan.md), [web](https://example.com/a#b)", moved)
         store = self.root / spec.FINISHED
         store.parent.mkdir()
@@ -420,6 +422,9 @@ class Design(Documents):
                             "### Readable pairs\n\n| Text | Background | Least |\n|---|---|---|\n| Text | Canvas | 4.5 |")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
         good = guide.read_text(encoding="utf-8")
+        for old, new, says in (("Light |", "Forest |", "(Forest) has a contrast"), ("#8A8A8A", "rgb(0,0,0)", "Text has no color"), ("| #", "| no ", "need values like")):
+            guide.write_text(good.replace(old, new), encoding="utf-8")
+            self.assertIn(says, self.save(visual)["error"])
         guide.write_text(good.replace("#8A8A8A", "dark"), encoding="utf-8")
         self.assertIn("Text has no color like #12AB34 in the column Light", self.save(visual)["error"])
         guide.write_text(good, encoding="utf-8")
@@ -453,6 +458,11 @@ class Late(Documents):
         self.spec(level="prototype")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
         self.assertEqual((list(found), later), (["FR-1", "FR-3", "NFR-2"], ["FR-3"]))
+
+    def test_everything_may_be_finished_later_on(self):
+        self.fill({3: REQUIREMENTS.replace("is gone.", "is gone.\n  - Done: v0.0.1").replace("on the server.", "on the server.\n  - Done: v0.0.1")}, level="prototype")
+        self.assertEqual(self.open(), "")
+        self.assertIn("at least one functional", " ".join(spec.problems(self.root, parts=("what",))[0]))  # a release begins with something
 
 
 class Contrast(unittest.TestCase):

@@ -450,7 +450,7 @@ export default Plugin.define({
           if (await realpath(source).catch(() => null) !== source || !source.startsWith(workspace + sep)) {
             return fail("Write a regular HTML mockup inside the project first.")
           }
-          const standard = await readFile(resolve(workspace, "docs/style-guide.md"), "utf8").then((text) => text.includes("<!-- overlord:standard-document -->"), () => false)
+          const standard = await readFile(resolve(workspace, "docs/style-guide.md"), "utf8").then((text) => text.includes("<!-- overlord:standard-document -->") || (/^Level:[ \t]*(?:prototype|standard|technical)[ \t]*\r?$/im.test(text) && /^## \d+\. /m.test(text)), () => false)
           const output = standard ? resolve(workspace, "docs", narrow ? "style-guide-narrow.png" : "style-guide.png")
             : resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
           const permit = (action: "read" | "edit" | "shell", resources: string[]) => ctx.permission.assert({
