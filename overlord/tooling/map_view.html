@@ -251,7 +251,10 @@ function show(keep = false) {
   light()
   view === "web" ? uncover() : cards.get(known.get(chosen + (openFile && "\n" + openFile)))?.scrollIntoView({ block: "nearest" })
   // Who walks with the keys goes on where the level opened or closed.
-  if (within && document.activeElement === document.body) (crumbs.hidden ? view === "web" ? known.get(chosen)?.shape : cards.get(known.get(chosen))?.querySelector("button") : crumbs.querySelector("button"))?.focus()
+  if (!within || document.activeElement !== document.body) return
+  const one = known.get([chosen, openFile, openType].filter(Boolean).join("\n")), box = cards.get(one) || cards.get(one?.owner)
+  const place = view === "web" ? web.scene.all.get(one?.id)?.shape : box?.querySelector(".links .own") || box?.querySelector("button")
+  ;(place || crumbs.querySelector("button")).focus()
 }
 
 // Pointing at something lights it, with a short wait so that nothing flickers.
@@ -583,12 +586,20 @@ function showLayers() {
 
 function card(one) {
   const hue = groupNames.indexOf(groupOf[(one.owner || one).name]) % 8 + 1, many = one.part?.types.length || 0, box = make("div", { className: "card" + (one.planned ? " planned" : ""), title: one.about, onpointerenter: () => one.planned || point(one), onpointerleave: () => point(null) },
-    push(one.label, one.press, { disabled: one.planned, ariaLabel: said(one), onfocus: event => event.target.matches(":focus-visible") && point(one), onblur: () => point(null) }), make("em", { textContent: one.planned ? "planned" : one.tag || "" }))
+    push(one.label, one.press, { disabled: one.planned, ariaLabel: said(one), onfocus: event => event.target.matches(":focus-visible") && point(one), onblur: () => floorsBox.querySelector(".card:hover") || point(null) }), make("em", { textContent: one.planned ? "planned" : one.tag || "" }))
   box.style = `--hue: var(--group-${hue}); --base: ${2 + 8 * one.weight}px; flex-grow: ${1 + 3 * one.weight}`
   if (many) box.append(make("span", { className: "many", textContent: "•".repeat(many), ariaHidden: "true" }))
   if (one.types?.length) box.append(row())
   cards.set(one, box)
   return box
+}
+
+// The buttons in a card stay the same ones as long as they say the same: somebody may be pressing one.
+function fill(row, buttons) {
+  const says = buttons.map(one => one.className + one.textContent).join("\n")
+  if (row.says === says) return
+  row.says = says
+  row.replaceChildren(...buttons)
 }
 
 function lightLayers(one, roles) {
@@ -602,7 +613,7 @@ function lightLayers(one, roles) {
     if (typeof other === "string" || !hidden) box.className = `card ${hidden ? "more" : ""} ${other.planned ? "planned" : ""} ${first ? "on" : ""} ${hidden || !first ? "" : first[1]}`
     if (hidden) {
       box.querySelector("em").textContent = pointed ? ["uses", "used-by", "both"].map(role => [signs[role], lit.filter(one => one[1] === role).length]).filter(([, n]) => n).map(([sign, n]) => sign + n).join("  ") : ""
-      if (!pointed) box.lastChild.replaceChildren(...lit.map(([one, role]) => push((signs[role] || "") + one.label, one.press)))
+      if (!pointed) fill(box.lastChild, lit.map(([one, role]) => push((signs[role] || "") + one.label, one.press)))
     }
     else if (!other.planned) {
       const [own] = lit.filter(([one]) => one === other)
@@ -610,7 +621,7 @@ function lightLayers(one, roles) {
       // Of many types the first ones are named, and all of them once the file is chosen.
       if (other.types?.length && !pointed) {
         const few = other === file || other.types.length < 6 ? other.types : other.types.slice(0, 4)
-        box.lastChild.replaceChildren(...few.map(type => push(type.label, type.press, { className: type.name === openType && other === file ? "own" : "", ariaLabel: said(type) })), ...few.length < other.types.length ? [push(`+${other.types.length - few.length}`, other.press, { ariaLabel: `${other.types.length - few.length} more types` })] : [])
+        fill(box.lastChild, [...few.map(type => push(type.label, type.press, { className: type.name === openType && other === file ? "own" : "", ariaLabel: said(type) })), ...few.length < other.types.length ? [push(`+${other.types.length - few.length}`, other.press, { ariaLabel: `${other.types.length - few.length} more types` })] : []])
       }
     }
   }
@@ -1129,6 +1140,7 @@ function listen() {
   svg.addEventListener("wheel", event => { event.preventDefault(); zoom(Math.exp(-event.deltaY * (event.deltaMode ? .05 : .0016)), ...middle(event)) }, { passive: false })
   svg.onpointerdown = event => {
     if (event.button) return
+    if (event.pointerType !== "mouse") svg.setPointerCapture(event.pointerId)  // a panel may open under the finger
     fingers.set(event.pointerId, middle(event))
     moved = fingers.size > 1
     start = middle(event)

@@ -91,7 +91,7 @@ class Page(unittest.TestCase):
     def test_it_needs_nothing_from_elsewhere(self):
         addresses = set(re.findall(r"https?://[^\s\"'<>)]+", PAGE)) - {"http://www.w3.org/2000/svg"}
         self.assertEqual(addresses, set())
-        self.assertNotRegex(PAGE, r"<link|<script src|@import|\bimport\(|\bfetch\(|innerHTML|Math\.random")
+        self.assertNotRegex(PAGE, r"<link|<script src|@import|\bimport\(|\bfetch\(|(inner|outer)HTML|insertAdjacentHTML|setHTML|document\.write|DOMParser|createContextualFragment|Math\.random")
 
     def test_both_views_are_there(self):
         for part in ('id="layers"', 'id="webs"', "function showLayers(", "function showWeb("):
