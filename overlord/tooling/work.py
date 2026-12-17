@@ -548,6 +548,16 @@ def _uncovered(path, rm):
 
 
 
+def _left_out(root, rm):
+    """Which milestones of the specification the roadmap does not name, or ""."""
+    section = spec._split(spec.read(spec.file(root)))[1].get(16)
+    letters = re.compile(r"(?:Milestone )?([A-Z]{1,2}|Omega)\b")
+    named = {m[1] for heading, _ in (*rm.milestones(), *rm.planned()) if (m := letters.match(heading))}
+    missing = [row[0] for rows in spec._tables(section.body) for row in rows[1:] if (m := letters.match(row[0])) and m[1] not in named] if section else []
+    return (f"The roadmap does not have {', '.join(missing)} from section 16 of the specification. Give each a heading such as “## Milestone {missing[0].removeprefix('Milestone ')}” "
+            "and one line about what one can do when it is finished. Its modules follow when its turn comes.") if missing else ""
+
+
 def _unplanned(path, rm):
     """Why the specification cannot be accepted during development: new work that no open module has, or ""."""
     accepted = {i for i, row in _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))).items() if row[2]}
@@ -2153,7 +2163,7 @@ def _work(
                 if spec.exists(path.parent.parent.parent):
                     if missing := spec.problems(path.parent.parent.parent)[0]:
                         raise ValueError("The specification is not complete any more: " + " ".join(missing[:8]))
-                    if missing := spec.unread(path.parent.parent.parent, "how") or _uncovered(path, rm):
+                    if missing := spec.unread(path.parent.parent.parent, "how") or _uncovered(path, rm) or _left_out(path.parent.parent.parent, rm):
                         raise ValueError(missing)
                     _refresh_scope(path)
                 if _session(text) == NEXT_RELEASE:

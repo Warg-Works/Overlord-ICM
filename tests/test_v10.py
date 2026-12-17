@@ -428,8 +428,16 @@ class Design(Documents):
         self.doc.unlink()
         self.assertIn("any more", approve()["error"])
         self.doc.write_bytes(kept)
+        good = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(good.replace("| A | Book one seat |", "| A | Book one seat |\n| **B Tickets** | Pay |\n| Omega | All |"), encoding="utf-8")
         self.save()
+        self.assertIn("does not have B Tickets, Omega from section 16", approve()["error"])
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "## Milestone B Tickets\n\nPay for a seat.\n\n## Milestone Omega Check all\n\n## Backlog"), encoding="utf-8")
+        self.assertIn("one line below 'Milestone Omega", approve()["error"])
+        board.write_text(board.read_text(encoding="utf-8").replace("Check all\n", "Check all\n\nEverything holds.\n"), encoding="utf-8")
         self.assertEqual(approve()["step"], "2.7")
+        self.assertEqual([m["name"] for m in work.status.collect(self.info, {}, work._roadmap(self.info)[1], "x")["planned"]], ["Milestone B Tickets", "Milestone Omega Check all"])
         self.assertIn("- FR-3: Visitors can cancel.", (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8"))  # the copy follows
         self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
         set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")

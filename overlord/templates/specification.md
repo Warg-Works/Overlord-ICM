@@ -90,7 +90,7 @@ None.
 
 ## 16. Milestones
 <!-- level: standard; part: how -->
-<!-- standard: A table: milestone, what one can do with it afterwards, what it builds on, the check that ends it. The riskiest part comes as early as possible. The modules themselves are in the roadmap. -->
+<!-- standard: A table: milestone, what one can do with it afterwards, what it builds on, the check that ends it. All of them, from A to Omega, until everything in this document is done, also when the first release builds only one. Begin each row with its letter and title. The riskiest part comes as early as possible. The modules themselves are in the roadmap. -->
 
 ## 17. Words
 <!-- level: standard; part: what -->

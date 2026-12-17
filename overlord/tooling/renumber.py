@@ -15,6 +15,7 @@ Evaluation:  - [ ] M<N>.F.K E <title> | report: <path>   (a comparison ending in
 Optional feature field: look: empty, filled, dark, small window   (what the user sees; the check saves one picture of each, and the agent looks at them)
 Optional module field: platforms: win32, linux   (sys.platform names; the module needs a passing check from each)
 Modules tested together stand under one heading `## Milestone <letters> <title>`. The last milestone before a full release is `## Milestone Omega <title>`.
+All milestones stand here from the first design on. One whose turn has not come has only its heading and below it one line: what one can do when it is finished.
 N goes on over milestones. A defect in a module that is signed off becomes a feature of that module, titled `F Fix: <problem>`.
 
 Only `work.py gate` ticks a box, writes evidence fields and changes Version, which is RELEASE.MILESTONE.MODULE.FEATURE and counts finished work.

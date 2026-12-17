@@ -112,7 +112,7 @@ Projects from before v0.7.1 used one number for both. `work.py renumber` convert
 
 ### Milestones
 
-Large projects ship one milestone at a time. After a handoff, `next release` moves the finished scope, design, results and handoff notes to `overlord/docs/releases/v<RELEASE>.<MILESTONE>/` and starts again at the requirements. The roadmap, architecture graph and check logs carry over. Checks of the old milestone cannot prove the new one.
+All milestones stand in the roadmap from the first design on, up to Omega, so you see the whole way. Large projects ship one milestone at a time, and a later one gets its modules when its turn comes. After a handoff, `next release` moves the finished scope, design, results and handoff notes to `overlord/docs/releases/v<RELEASE>.<MILESTONE>/` and starts again at the requirements. The roadmap, architecture graph and check logs carry over. Checks of the old milestone cannot prove the new one.
 
 ## Component maps
 
