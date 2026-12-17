@@ -316,7 +316,7 @@ class Intake(Documents):
         self.doc.write_text(good, encoding="utf-8")
         self.assertEqual(self.approve()["step"], "2.1")
         scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
-        self.assertRegex(scope, r"<!-- overlord:accepted FR-1=\w+ NFR-1=\w+ -->")
+        self.assertRegex(scope, r"as the user accepted it on \d{4}-\d\d-\d\d \d\d:\d\d\.[^#]*<!-- overlord:accepted FR-1=\w+ NFR-1=\w+ -->")
         for copy in ("scope-and-acceptance.md", "functional-requirements.md", "nonfunctional-requirements.md"):  # the requirements stand in one place
             self.assertNotIn("FR-1:", (self.root / "overlord/docs" / copy).read_text(encoding="utf-8"))
         work.work("propose_stack", path=self.info, stack_needs=["web_ui"])

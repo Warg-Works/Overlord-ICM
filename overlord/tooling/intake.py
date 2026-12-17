@@ -505,7 +505,7 @@ def _unaccepted(info_path):
 def _accept(info_path):
     """What the user accepted, as a digest of each requirement: their words stay in the specification alone."""
     marks = " ".join(f"{i}={digest}" for i, digest in spec.accepted(spec.read(spec.file(_root(info_path)))).items())
-    return _scope_section(info_path, [f"The requirements are section 3 of `{SPEC_FILE}`, as the user accepted it. Those of a finished release are in `{spec.FINISHED}`.",
+    return _scope_section(info_path, [f"The requirements are section 3 of `{SPEC_FILE}`, as the user accepted it on {time.strftime('%Y-%m-%d %H:%M')}. Those of a finished release are in `{spec.FINISHED}`.",
                                       f"<!-- overlord:accepted {marks} -->"])
 
 
