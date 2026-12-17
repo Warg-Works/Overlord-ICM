@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from tests import test_v10
-from tests.workspace import set_cursor, work
+from tests.workspace import set_cursor, spec, work
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -62,7 +62,7 @@ class Milestones(test_v10.Documents):
     def test_the_design_needs_every_milestone_of_the_specification(self):
         self.spec(outcome="passed", markdown="Read.")
         self.assertNotIn("error", self.save())  # A alone is in both
-        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("| A | Book one seat |", "| A | Book one seat |\n| **B Tickets** | Pay |\n| Omega | All |"), encoding="utf-8")
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("| A | Book one seat |", "| **B Tickets** | Pay |\n| A | Book one seat |\n| Omega | All |"), encoding="utf-8")
         self.assertIn("does not have B Tickets, Omega from section 16", self.save()["error"])
         board = self.root / "overlord/docs/roadmap.md"
         board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "## Milestone B Tickets\n\nPay for a seat.\n\n## Milestone Omega Check all\n\n## Backlog"), encoding="utf-8")
@@ -72,6 +72,16 @@ class Milestones(test_v10.Documents):
         self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
         shown = work.status.collect(self.info, {}, work._roadmap(self.info)[1], "x")["planned"]
         self.assertEqual(shown, [{"name": "Milestone B Tickets", "about": "Pay for a seat."}, {"name": "Milestone Omega Check all", "about": "Everything holds."}])
+        self.assertIn('textContent: "Later"', (REPO / "overlord/tooling/status_view.html").read_text(encoding="utf-8"))
+
+    def test_the_line_is_needed_without_a_specification_too(self):
+        self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
+        shutil.rmtree(self.root / "docs")
+        (self.root / "overlord/docs/scope-and-acceptance.md").write_text("# Scope\n\n## In Scope\n\n- FR-1: Book a seat.\n  - Acceptance check: It is taken.\n", encoding="utf-8")
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n## Milestone A First\n\n### [ ] M1 Seats | depends: none\n\n## Milestone B Tickets\n\n## Backlog\n", encoding="utf-8")
+        self.assertNotIn("error", self.save())
+        self.assertIn("one line below 'Milestone B", work.work("approve_design", path=self.info, approved=True)["error"])
 
 
 class Texts(unittest.TestCase):
