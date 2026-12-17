@@ -62,7 +62,7 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template:
 .card .many { display: block; width: 0; min-width: 100%; max-height: 34px; overflow: hidden; color: var(--rim); font: 15px/11px system-ui, sans-serif; letter-spacing: 2px; overflow-wrap: anywhere; }
 .card .links { position: relative; z-index: 1; gap: 4px; margin-top: 4px; pointer-events: none; }
 .card .links button { pointer-events: auto; padding: 1px 7px; min-height: 24px; font-size: 12px; border-color: var(--line); overflow-wrap: anywhere; text-align: left; }
-.card.planned { border-style: dashed; border-color: var(--edge); background: none; box-shadow: none; } .card.planned button { color: var(--quiet); cursor: default; }
+.card.planned { border-style: dashed; border-color: var(--edge); background: none; box-shadow: none; } .card.planned button { color: var(--quiet); cursor: default; pointer-events: none; }
 .card.more { border: 1px solid var(--edge); background: none; box-shadow: none; }
 .card.uses { border-color: var(--uses); outline: 1.5px solid var(--uses); }
 .card.used-by { border-color: var(--used-by); border-style: dashed; box-shadow: none; }
@@ -597,10 +597,11 @@ function card(one) {
 
 // The first click of a double click may open the panel, which covers or moves the picture. The second one still means the same card or hub.
 let first = null
+board.parentNode.addEventListener("pointerdown", event => { if (!event.target.closest("#web")) web.tap = null }, true)  // a hub that was drawn anew gets no click
 board.parentNode.addEventListener("click", event => {
   const own = event.target.closest(".card > button")?.parentNode.one, { tap } = web
   web.tap = null
-  if (tap && !event.target.closest("#web")) event.stopPropagation()  // the web has dealt with it, and then the panel opened under the finger
+  if (tap && event.detail && !event.target.closest("#web")) event.stopPropagation()  // the web has dealt with it, and then the panel opened under the finger
   if (event.detail < 2) first = own || tap?.one
   else if (first && own !== first && !tap) { event.stopPropagation(); first.press() }
 }, true)
