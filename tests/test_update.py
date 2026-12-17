@@ -300,3 +300,9 @@ class Update(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Shipped(unittest.TestCase):
+    def test_the_list_holds_every_file_of_this_release(self):
+        listed = set((REPO / update.SHIPPED).read_text(encoding="utf-8").splitlines())
+        self.assertEqual([line for line in update.shipped(REPO) if line not in listed], [], "Run python overlord/tooling/update.py --shipped.")

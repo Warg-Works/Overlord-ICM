@@ -28,7 +28,9 @@ PROJECT = re.compile(r"overlord/(?:_config|docs)/.+|overlord/tooling/(?:info|gra
 PRINCIPLES, EXCEPTIONS = "overlord/_config/principles.md", "## Project exceptions"
 TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skills/overlord/",),
          "opencode": (".opencode/opencode.jsonc", ".opencode/plugins/")}
-# A copy of Overlord without its git history names all earlier files here, one blob ID per line.
+# Every file that any release of Overlord had, as “<blob ID> <path>”. Each release ships it, made with --shipped.
+SHIPPED = "overlord/tooling/shipped.txt"
+PLACES = ("overlord", *ENTRIES)
 ORIGINALS = "originals.txt"
 ATTRIBUTES = ".gitattributes"
 OUT = ("overlord", ".claude/agents/overlord.md", ".agents/skills/overlord", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
@@ -165,10 +167,18 @@ def _keep_out_of_releases(project, away=False):
     return lambda: file.write_bytes(after) if after else file.unlink()
 
 
-def _blob(file, windows=False):
-    """The name that git gives to this content, with the line ends of Linux or as it is."""
-    data = file.read_bytes() if windows else _text(file.read_bytes())
+def _blob(data):
+    """The name that git gives to this content."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def shipped(root):
+    """The lines of the list: every file of Overlord in the history of this copy, and as it is now. The list does not name itself."""
+    log = git(root, "-c", "log.showRoot=true", "log", "-m", "--no-renames", "--no-abbrev", "--raw", "--format=", "-z", "HEAD", "--", *PLACES) or ""
+    parts = iter(log.replace("\n", "").split("\0"))  # “:<mode> <mode> <id before> <id after> <letter>”, then the name
+    pairs = {(change.split()[3], name) for change, name in zip(parts, parts)}
+    pairs |= {(_blob(_text((root / name).read_bytes())), name) for name in (git(root, "ls-files", "-z", "--", *PLACES) or "").split("\0") if name}
+    return [f"{blob} {name}" for blob, name in sorted(pairs, key=lambda pair: pair[::-1]) if name != SHIPPED and blob.strip("0")]
 
 
 def _saved(project, *places):
@@ -224,7 +234,7 @@ def _uninstall(source, project, records, force, dry):
               **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {}),
               **({"own_files": own} if own else {})}
     saved = _saved(project, "overlord", *ENTRIES)
-    lost = [name for name in gone if name not in ours and not {_blob(project / name), _blob(project / name, True)} & {saved.get(name)}]
+    lost = [name for name in gone if name not in ours and not {_blob(_text(data := (project / name).read_bytes())), _blob(data)} & {saved.get(name)}]
     if lost:
         result["no_way_back"] = f"Git has no copy of {', '.join(lost[:20])}{' and others' if len(lost) > 20 else ''}, so nobody could bring this back."
     if dry:
@@ -331,7 +341,7 @@ def fetch(info, source, *, dry=False, replace=False):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("project", help="The folder of the project to update.")
+    parser.add_argument("project", nargs="?", help="The folder of the project to update.")
     parser.add_argument("--install", action="store_true", help="The folder has no Overlord yet: add it. Nothing is replaced.")
     parser.add_argument("--tool", action="append", default=[], help=f"With --install: {', '.join(TOOLS)}. Repeat for each. Default: all.")
     parser.add_argument("--uninstall", action="store_true", help="Take Overlord out of the project. Its code, docs/ and the records in overlord/ stay.")
@@ -339,9 +349,16 @@ def main():
     parser.add_argument("--force", action="store_true", help="With --uninstall: also remove changed workflow files, and files that git cannot bring back.")
     parser.add_argument("--dry-run", action="store_true", help="Only say what would change.")
     parser.add_argument("--replace", action="store_true", help="Also replace workflow files that were changed in the project.")
+    parser.add_argument("--shipped", action="store_true", help=f"Write {SHIPPED} of this copy of Overlord, before a release.")
     args = parser.parse_args()
+    source = Path(__file__).resolve().parents[2]
+    if args.shipped:
+        (source / SHIPPED).write_text("\n".join(shipped(source)) + "\n", encoding="utf-8", newline="\n")
+        return
+    if not args.project:
+        parser.error("Name the folder of the project.")
     try:
-        source, project = Path(__file__).resolve().parents[2], Path(args.project).resolve()
+        project = Path(args.project).resolve()
         result = uninstall(source, project, records=args.records, force=args.force, dry=args.dry_run) if args.uninstall else install(
             source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
             source, project, dry=args.dry_run, replace=args.replace)
