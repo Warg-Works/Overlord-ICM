@@ -414,6 +414,7 @@ b83c6fd2ef6b065bac0c6c6cafabd1d751d217b6 overlord/guides/security.md
 79b9dd6362d3a7b13aa61a077999cf9ee71f622d overlord/guides/specification.md
 7a6e18bfc898c404cfa2bb58ec651f7539825526 overlord/guides/specification.md
 83198ec464eb83dbebd69f3f39cd88748e0ccd35 overlord/guides/specification.md
+a60c319ee2b4f4471a6335be7cd960d0f052540e overlord/guides/specification.md
 ac04e7737ce72620fcc3a2a3eb1e7a9378e86fdb overlord/guides/specification.md
 c4899935d8812cdaab3f5a8fb5c48a132de89700 overlord/guides/specification.md
 2201592a7028ad4497547f448c294390334764ef overlord/guides/tidy.md
@@ -476,6 +477,7 @@ c9618ed16592e216e1288eedc62ff5b733a470bc overlord/tooling/info.md
 a57b958b39cd1117bf661a11c2bb6f12475d9df2 overlord/tooling/intake.py
 a7fbf739636f7d3bc9f6a843e3304136c0a65919 overlord/tooling/intake.py
 af6da0e61ac9c4b820c72b4f9b4dd31c28d89e5c overlord/tooling/intake.py
+b9a510dac76e79097e31d7425a971361cdb8c248 overlord/tooling/intake.py
 bd518a3dcb8339d4ea79f78f8b635c3d4f809ee5 overlord/tooling/intake.py
 c1a90be88e7d0fd733ff753d56f44bc7d96c41b5 overlord/tooling/intake.py
 d014b3923401097de8055b593b8e6b785fe2375d overlord/tooling/intake.py
@@ -626,6 +628,7 @@ f34ff86aff7d263e36c3e72294789e040c2b3459 overlord/tooling/update.py
 2a0aded9da1e100e39f1fa2b71b1134df060df74 overlord/tooling/work.py
 2c94f7a9b33b2c0fc5cd8a7362828174c4cd4ac8 overlord/tooling/work.py
 36ca5b3d94bd904b2b3f926d80b6199e42f73432 overlord/tooling/work.py
+37a3b5d59c4d9536bbe068729188b3a28866e08d overlord/tooling/work.py
 3c8573b13e1448572799cf7285699142de4d0a1f overlord/tooling/work.py
 428ac8e440a1406b923f1389d3a4d863391cd546 overlord/tooling/work.py
 4575f43fd089a990681255d6ec2fec7cb9826916 overlord/tooling/work.py

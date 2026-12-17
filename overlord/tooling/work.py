@@ -1671,7 +1671,7 @@ def _next_release(text, path):
         "Current step and substep": FIRST_REQUIREMENTS_STEP,
         "Step file": INTAKE_STEPS[FIRST_REQUIREMENTS_STEP][0],
         "Status": "Active",
-        "Last confirmed decision": f"v{done} handed off; its scope is in overlord/docs/releases/v{done}/.",
+        "Last confirmed decision": f"v{done} handed off; its records are in overlord/docs/releases/v{done}/.",
         "Next action": HANDOFFS[FIRST_REQUIREMENTS_STEP],
     }))
     return text, records

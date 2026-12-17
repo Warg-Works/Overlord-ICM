@@ -389,6 +389,12 @@ class Intake(Documents):
         self.doc.unlink()
         self.assertIn("Bring docs/specification.md back", work.work("next_release", path=self.info)["error"])
         self.doc.write_text(good, encoding="utf-8")
+        accepted = self.root / "overlord/docs/scope-and-acceptance.md"
+        marks = accepted.read_bytes()
+        self.assertNotIn(b"](", marks)  # the file moves into the archive, where a link would lead nowhere
+        accepted.write_text("# Scope and Acceptance\n", encoding="utf-8")
+        self.assertIn("has not accepted", work.work("next_release", path=self.info)["error"])
+        accepted.write_bytes(marks)
         for place in ("scope-and-acceptance.md", "finished.md"):  # the run stops right after it wrote this file
             def cut(doc, content):
                 intake._atomic_write(doc, content)
@@ -401,6 +407,7 @@ class Intake(Documents):
             self.doc.write_text(good, encoding="utf-8")
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
+        self.assertIn("v0.1 handed off; its records are in overlord/docs/releases/v0.1/.", self.info.read_text(encoding="utf-8"))
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.requirements(text)[0]), ["FR-2", "FR-3"])
         before = spec.finished(self.root)
@@ -473,6 +480,7 @@ class Design(Documents):
         self.assertIn("what the user accepted: FR-1.", work.work("resume", path=self.info)["requirements_note"])
         for delegated in (False, True):
             self.assertIn("what the user accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True, delegated=delegated)["error"])
+        self.assertNotIn("accepted", work.work("gate", path=self.info, item="M1")["error"])  # only the signoff waits
         cursor = self.info.read_text(encoding="utf-8")
         for step, phase, place in (("4.3", "validation", "4_finalization/3*"), ("5.1", "handoff", "5_handoff_and_deployment/1*")):
             folder = next((self.root / "overlord").glob(place))
@@ -505,7 +513,6 @@ class Design(Documents):
         self.assertNotIn("FR-2", work._in_scope(self.info))  # put off
         self.info.write_text(cursor, encoding="utf-8")
         self.modules("")
-        self.assertNotIn("accepted", work.work("gate", path=self.info, item="M1").get("error", ""))  # only the signoff waits
         signoff = lambda: work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"]  # noqa: E731
         marks = accepted.read_bytes()
         for damaged in ("# Scope and Acceptance\n", "<!-- overlord:accepted 36da97f2c96e5df3 -->\n"):
