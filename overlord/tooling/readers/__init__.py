@@ -10,7 +10,7 @@ import re
 from project_files import project_files
 
 from . import c, go, java, javascript, python, rust, sql
-from .base import Component, Source, prose
+from .base import Component, Source, common, prose
 
 READERS = (python, javascript, go, c, java)
 SUFFIXES = {suffix: reader for reader in READERS for suffix in reader.SUFFIXES}
@@ -73,17 +73,6 @@ def supported(root):
     project = Project(root)
     chosen, queries = _sources(project)
     return bool(chosen or queries or _crates(project))
-
-
-def _common(paths):
-    """The deepest folder that holds all paths."""
-    folders = [p.split("/")[:-1] for p in paths]
-    shared = []
-    for parts in zip(*folders):
-        if len(set(parts)) > 1:
-            break
-        shared.append(parts[0])
-    return "/".join(shared)
 
 
 def _groups(paths, base, packages):
@@ -154,7 +143,7 @@ def _components(project, reader, paths, taken):
             while name.lower() in taken:
                 name += "-2"
             taken.add(name.lower())
-            base = _common(members)
+            base = common(members)
             told = lambda names, base=base, members=members: next(  # noqa: E731
                 (files[p].about for n in names if (p := f"{base}/{n}".lstrip("/")) in members and files[p].about), "")
             same = base.rpartition("/")[2] or own  # store/store.go says what store is

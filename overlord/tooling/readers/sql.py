@@ -4,7 +4,7 @@ Migrations are applied one after another, so a page shows the tables as they are
 """
 import re
 
-from .base import Component, Source, Type, comment_above, comment_on_top, listed, mask, optional, pieces, shorten
+from .base import Component, Source, Type, comment_above, comment_on_top, common, listed, mask, optional, pieces, shorten
 
 SUFFIXES = (".sql", ".ddl", ".psql", ".pgsql", ".sqlite")
 PART = r'(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|\w+)'
@@ -314,15 +314,15 @@ def scan(project, paths, components, taken):
     made = []
     for home, (schema, files) in sorted(schemas.items()):
         types = schema.finished()
-        doubts = schema.doubts(_dialect([(path, project.text(path)) for path, *_ in files]))
+        dialect = _dialect([(path, project.text(path)) for path, *_ in files])
+        doubts = schema.doubts(dialect)
         if not types and not any(names for *_, names in files):
             continue
         name = "database" if len(schemas) == 1 or not home else home.rpartition("/")[2] + "-database"
         while name.lower() in taken:
             name += "-2"
         taken.add(name.lower())
-        folders = [path.split("/")[:-1] for path, *_ in files]
-        base = "/".join(p[0] for p in _while_same(zip(*folders)))
+        base = common([path for path, *_ in files])
         inner = lambda path, base=base: path[len(base) + 1:] if base else path  # noqa: E731
         where = {t.name: t.file for t in types}
         sources = []
@@ -332,7 +332,6 @@ def scan(project, paths, components, taken):
         for kind in types:
             kind.file = inner(kind.file)
         tables = sum(t.kind == "table" for t in types)
-        dialect = _dialect([(path, project.text(path)) for path, *_ in files])
         about = f"The {dialect + ' ' if dialect != 'SQL' else ''}database: {tables} table{'' if tables == 1 else 's'}" + (
             f" and {n} view{'' if n == 1 else 's'}" if (n := sum(t.kind == "view" for t in types)) else "") + "."
         component = Component(name, base or ".", about, set(), set(), sources, [], types, source=base, language=dialect)
@@ -359,13 +358,6 @@ def _dialect(files):
         if title and title not in found and (named or not found):
             found.append(title)
     return " and ".join([", ".join(found[:-1]), found[-1]] if len(found) > 1 else found) or "SQL"
-
-
-def _while_same(columns):
-    for column in columns:
-        if len(set(column)) > 1:
-            return
-        yield column
 
 
 def _readable(text):
