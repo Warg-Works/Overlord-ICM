@@ -6,138 +6,139 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Component map</title>
 <style>
-:root { color-scheme: light dark; --surface: #ffffff; --page: #f6f6f6; --ink: #191919; --quiet: #666666;
-  --line: #dcdcdc; --uses: #257de0; --used-by: #f47230;
-  --group-1: #257de0; --group-2: #f47230; --group-3: #00b894; --group-4: #f2a600; --group-5: #ee7fac; --group-6: #008a17; --group-7: #6a4ce2; --group-8: #ec4647; --group-more: #808080; }
-@media (prefers-color-scheme: dark) { :root { --surface: #191919; --page: #101010; --ink: #efefef;
-  --quiet: #9c9c9c; --line: #383838; --uses: #338ced; --used-by: #e76624;
-  --group-1: #338ced; --group-2: #e76624; --group-3: #00a888; --group-4: #d28e05; --group-5: #e24d8b; --group-6: #0aac23; --group-7: #9887ef; --group-8: #eb6263; --group-more: #808080; } }
+:root { color-scheme: light dark; --canvas: #f5f3fb; --panel: #ffffff; --ink: #1c1630; --quiet: #5c5475; --line: #d6cfe8; --edge: #7b709e;
+  --primary: #7046da; --selected: #e4daff; --uses: #7046da; --used-by: #b32d72; --on-hub: #ffffff; --hub: 76%;
+  --group-1: #9572ef; --group-2: #15998c; --group-3: #e45d69; --group-4: #4989e5; --group-5: #c960b5; --group-6: #d27229; --group-7: #7d8f1f; --group-8: #8f6f58; --group-more: #857f99; }
+@media (prefers-color-scheme: dark) { :root { --canvas: #12101d; --panel: #1b182a; --ink: #ffffff; --quiet: #bdb5d5; --line: #38324f; --edge: #8279a6;
+  --primary: #bca5ff; --selected: #321d67; --uses: #bca5ff; --used-by: #ff9bd3; --on-hub: #12101d; --hub: 100%;
+  --group-1: #bca5ff; --group-2: #63e6c0; --group-3: #ff929e; --group-4: #83c9ff; --group-5: #ff9bd3; --group-6: #ffd166; --group-7: #c5e17a; --group-8: #e0b394; --group-more: #a8a1bd; } }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
-header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; padding: 16px 24px; }
-h1 { font-size: 20px; margin: 0; }
-header p { margin: 0; color: var(--quiet); flex: 1 1 280px; }
-input { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
-  padding: 6px 10px; width: 260px; max-width: 100%; }
-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 460px); gap: 24px; padding: 0 24px 24px; align-items: start; }
-#board { position: relative; }
-#arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-#arrows path { fill: none; stroke-width: 2; opacity: .75; }
-.layer { padding: 4px 0 28px; }
-.layer h2 { font-size: 13px; font-weight: 600; color: var(--quiet); margin: 0 0 8px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
-.card { font: inherit; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 10px 12px; background: var(--surface);
-  border: 1px solid var(--line); border-radius: 8px; cursor: pointer; position: relative; }
-.card:hover { border-color: var(--quiet); }
-.card strong { overflow-wrap: anywhere; }
-.card span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--quiet); font-size: 13px; }
-.card em { margin-top: auto; font-style: normal; font-size: 12px; font-weight: 600; min-height: 18px; }
-.card em::before { content: ""; display: none; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-.card.planned { border-style: dashed; background: none; cursor: default; }
-.card.chosen { outline: 3px solid var(--ink); outline-offset: -1px; }
-.card.uses { border-color: var(--uses); box-shadow: inset 0 0 0 1px var(--uses); }
-.card.used-by { border-color: var(--used-by); box-shadow: inset 0 0 0 1px var(--used-by); }
-.card.uses em::before, .card.used-by em::before { display: inline-block; }
-.card.uses em::before { background: var(--uses); }
-.card.used-by em::before { background: var(--used-by); }
-.card.dim { opacity: .4; }
-#detail { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px;
-  position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
-#detail h2 { margin: 0 0 4px; font-size: 18px; overflow-wrap: anywhere; }
-#detail h3 { margin: 20px 0 6px; font-size: 14px; }
-#detail p { margin: 4px 0; }
-#detail code { font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
-#board.types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 56px; align-items: start; }
-#board.types > header { grid-column: 1 / -1; padding: 0 0 4px; }
-#board.types h2 { font-size: 13px; font-weight: 600; color: var(--quiet); margin: 0 0 8px; }
-.type { font: inherit; color: inherit; text-align: left; display: block; width: 100%; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 8px; margin: 0 0 16px; padding: 0; overflow-wrap: anywhere; overflow: hidden; }
-button.type { cursor: pointer; }
-button.type:hover { border-color: var(--quiet); }
-.type > * { display: block; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 13px; }
-.type > :first-child { border-top: 0; font-size: 15px; }
-.type .small { font-size: 13px; }
-button.type { margin-bottom: 8px; }
-#arrows.focus path { opacity: .12; }
-#arrows.focus path.near { opacity: 1; }
-.type.own { border-width: 2px; border-color: var(--ink); }
-.type.holds { border-color: var(--uses); }
-.type.held { border-color: var(--used-by); }
-.type code { display: block; }
-.back { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-.file button.name { font: 13px ui-monospace, Consolas, monospace; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline;
-  text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
-.file.chosen { border-left: 3px solid var(--ink); padding-left: 10px; }
+body { display: flex; flex-direction: column; height: 100vh; min-height: 520px; margin: 0; background: var(--canvas); color: var(--ink); font: 15px/1.5 Inter, system-ui, sans-serif; }
+h1, h2, summary, .switch button, .rail { font-family: Tektur, system-ui, sans-serif; font-weight: 600; }
+header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; padding: 14px 24px; }
+h1 { font-size: 21px; margin: 0; }
+header p { margin: 0; color: var(--quiet); flex: 1 1 280px; font-size: 14px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+#search { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 7px 12px; width: 270px; max-width: 100%; }
+#search::placeholder { color: var(--quiet); opacity: 1; }
+.switch { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); }
+.switch button { background: none; border: 0; border-radius: 7px; padding: 4px 14px; font-size: 14px; }
+.switch button[aria-pressed=true] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--primary); }
+main { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(320px, 380px); gap: 20px; padding: 0 24px 24px; }
+#board { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; }
 .quiet { color: var(--quiet); }
-.switch { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.switch button { font: inherit; color: inherit; background: var(--surface); border: 0; padding: 6px 14px; cursor: pointer; }
-.switch button[aria-pressed=true] { background: var(--ink); color: var(--surface); }
-#board.web { height: calc(100vh - 102px); min-height: 420px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-#board.web + #detail { max-height: max(calc(100vh - 102px), 420px); }
-#web { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.crumbs, .key { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; margin: 0; }
+.crumbs span { font-weight: 600; }
+[hidden] { display: none !important; }
+.key i { display: inline-block; width: 26px; border-top: 3px solid var(--uses); margin-right: 8px; vertical-align: middle; }
+.key .used-by i { border-top: 3px dashed var(--used-by); }
+.crumbs button, .links button, .tools button { font-size: 13px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; padding: 3px 10px; min-height: 26px; }
+.crumbs button:hover, .links button:hover, .tools button:hover { background: var(--selected); border-color: var(--primary); }
+.over { position: absolute; z-index: 1; left: 14px; top: 10px; right: 70px; display: flex; flex-wrap: wrap; gap: 4px 12px; pointer-events: none; font-size: 13px; }
+.over > *, .note { pointer-events: auto; padding: 4px 8px; border-radius: 10px; background: var(--canvas); }
+.note { position: absolute; left: 12px; bottom: 8px; margin: 0; font-size: 13px; color: var(--quiet); pointer-events: none; }
+.tools { position: absolute; right: 8px; top: 8px; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px; border-radius: 12px; background: var(--canvas); }
+.tools button { min-width: 34px; min-height: 34px; }
+.tools input { width: 24px; height: 150px; margin: 0; writing-mode: vertical-lr; direction: rtl; accent-color: var(--primary); cursor: pointer; }
+#panel { display: none; font-size: 14px; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 6px 12px; }
+/* Layers */
+.floors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 10px; overflow: auto; }
+.top .over { position: static; min-height: 38px; padding: 8px 12px 0; }
+.top .over[hidden] { display: flex !important; visibility: hidden; }
+.floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: color-mix(in srgb, var(--selected) 14%, var(--panel)); }
+.rail { flex: 0 0 92px; align-self: center; margin: 0; font-size: 13px; color: var(--quiet); }
+.floor:first-of-type .rail { color: var(--primary); }
+.cards { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 18px 26px; }
+.card { position: relative; flex: 1 1 auto; max-width: 340px; min-width: 96px; min-height: 58px; padding: 7px 11px; border: 1.5px solid var(--hue); border-radius: 9px; background: color-mix(in srgb, var(--hue) var(--strong), var(--panel)); box-shadow: 0 var(--base) 0 color-mix(in srgb, var(--hue) 55%, var(--canvas)); }
+.card > button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
+.card > button::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.card > button:focus-visible { outline: 0; } .card > button:focus-visible::after { outline: 3px solid var(--ink); outline-offset: 2px; }
+.card:hover { border-color: var(--ink); }
+.card em { display: block; width: 0; min-width: 100%; min-height: 18px; font-style: normal; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.pointing .card em { height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .many { display: block; width: 0; min-width: 100%; max-height: 34px; overflow: hidden; color: var(--hue); font: 15px/11px system-ui, sans-serif; letter-spacing: 2px; overflow-wrap: anywhere; }
+.card .links { position: relative; z-index: 1; gap: 4px; margin-top: 4px; pointer-events: none; }
+.card .links button { pointer-events: auto; padding: 1px 7px; min-height: 24px; font-size: 12px; border-color: var(--line); overflow-wrap: anywhere; text-align: left; }
+.card.planned { border-style: dashed; background: none; box-shadow: none; } .card.planned button { color: var(--quiet); cursor: default; }
+.card.more { border: 1px solid var(--edge); background: none; box-shadow: none; }
+.card.uses { border-color: var(--uses); outline: 1.5px solid var(--uses); }
+.card.used-by { border-color: var(--used-by); border-style: dashed; box-shadow: none; }
+.card.both { border-color: var(--uses); outline: 1.5px dashed var(--used-by); outline-offset: -5px; }
+.card.own, .card.hit, .links .own { border-color: var(--ink); outline: 2px solid var(--ink); }
+.lit .card:not(.on) { opacity: .4; }
+#arrows { position: absolute; left: 0; top: 0; pointer-events: none; }
+/* The web */
+#web { display: block; flex: 1; width: 100%; min-height: 0; cursor: grab; touch-action: none; user-select: none; }
 #web:active { cursor: grabbing; }
-#web text { font: 13px system-ui, sans-serif; fill: var(--ink); text-rendering: geometricPrecision; pointer-events: none; }
-#web .steady { transform: scale(var(--steady)); }
-#web .region { fill: var(--hue); fill-opacity: .07; stroke: var(--hue); stroke-opacity: .35; vector-effect: non-scaling-stroke; }
-#web .region + g text { fill: var(--quiet); font-size: 12px; font-weight: 600; }
-#web .string { fill: none; stroke: var(--quiet); stroke-opacity: .45; stroke-width: 1.2; vector-effect: non-scaling-stroke; pointer-events: none; transition: stroke-opacity .15s; }
-#web .string.extra { display: none; }
-#web .string[data-role=uses], #web .string[data-role=used-by] { display: inline; stroke-opacity: 1; stroke-width: 2; }
-#web .string[data-role=uses] { stroke: var(--uses); }
-#web .string[data-role=used-by] { stroke: var(--used-by); }
-#web .string[data-role=dim] { stroke-opacity: .08; }
-.spot, .kind { cursor: pointer; outline: none; transition: opacity .15s; }
-.spot circle { fill: color-mix(in srgb, var(--hue) 30%, var(--surface)); stroke: var(--hue); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.spot .name { text-anchor: middle; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
-.spot.planned { cursor: default; }
-.spot.planned circle { fill: none; stroke-dasharray: 5 4; }
-.spot.dim, .kind.dim { opacity: .22; }
-.spot.chosen > circle, .spot:focus-visible > circle { stroke: var(--ink); stroke-width: 3.5; }
-.spot.open { cursor: grab; }
-.spot.open > circle { fill: var(--page); }
-.spot.open .name, .inner { display: none; }
-.spot.open .inner { display: inline; }
-#web .inner .steady { transform: none; }
-.kind rect { fill: var(--surface); stroke: var(--quiet); vector-effect: non-scaling-stroke; }
-.kind text { text-anchor: middle; }
-.kind.hidden-type text { fill: var(--quiet) !important; }
-.kind:hover rect { stroke: var(--ink); }
-.kind.uses rect { stroke: var(--uses); stroke-width: 2; }
-.kind.used-by rect { stroke: var(--used-by); stroke-width: 2; }
-.kind.chosen rect, .kind:focus-visible rect { stroke: var(--ink); stroke-width: 3; }
-#web.close > g > g:first-child, #web.close > g > g:nth-child(2) { opacity: .25; }
-.web .back { position: absolute; top: 12px; left: 12px; background: var(--surface); }
-.tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
-.tools button { font: inherit; min-width: 34px; height: 34px; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.key { position: absolute; left: 14px; bottom: 12px; margin: 0; display: flex; gap: 16px; font-size: 13px; pointer-events: none; }
-.key[hidden], .back[hidden] { display: none; }
-.key span::before { content: ""; display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-.key .uses::before { background: var(--uses); }
-.key .used-by::before { background: var(--used-by); }
-#detail .type.own { border: 0; margin: 8px 0 0; }
-#detail .type.own > * { padding: 8px 0; }
-#detail .type.own > :first-child { display: none; }
+#web * { vector-effect: non-scaling-stroke; }
+.tie { fill: none; stroke: var(--edge); stroke-width: 1.3; }
+.way { fill: var(--edge); }
+.spokes { fill: none; stroke: var(--edge); stroke-width: .8; pointer-events: none; }
+.hub { fill: color-mix(in srgb, var(--hue) var(--hub), #000); }
+.hub.planned { fill: var(--canvas); stroke: var(--hue); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.dot { fill: var(--hue); stroke: transparent; stroke-width: 8; pointer-events: all; }
+.dot.test { fill: var(--canvas); stroke: var(--hue); stroke-width: 1.5; }
+#web [role] { cursor: pointer; outline: none; }
+.hub[role]:hover, .dot[role]:hover, .hub.own, .hub.hit, .dot.own, .dot.hit { stroke: var(--ink); stroke-width: 3; }
+.hub:focus-visible, .dot:focus-visible { stroke: var(--ink); stroke-width: 5; }
+.lit .hub, .lit .dot { opacity: .16; }
+.lit .on, .lit .hub:focus-visible, .lit .dot:focus-visible { opacity: 1; }
+.lit .spokes, .lit .ties { opacity: .1; }
+.lit .kin .spokes { opacity: 1; }
+.ray { fill: none; stroke: var(--uses); stroke-width: 2.2; }
+.ray.used-by { stroke: var(--used-by); stroke-dasharray: 7 5; }
+.tip { fill: var(--uses); }
+.tip.used-by { fill: var(--used-by); }
+.ties, .rays, .names { pointer-events: none; }
+.name text { font-family: Inter, system-ui, sans-serif; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--canvas); stroke-width: 5px; stroke-linejoin: round; }
+.lit .name text { stroke-width: 7px; }
+.name.within text { fill: var(--on-hub); stroke: none; }
+.name.point text { font-weight: 500; }
+.name.dim { opacity: .25; }
+/* The panel */
+#detail { align-self: start; max-height: 100%; overflow: auto; padding: 16px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); scrollbar-color: var(--edge) transparent; scrollbar-width: thin; overflow-wrap: anywhere; }
+#detail h2 { margin: 0 0 4px; font-size: 19px; }
+#detail h3 { margin: 18px 0 6px; font-size: 14px; }
+#detail p { margin: 4px 0; }
+code { font: 13px ui-monospace, Consolas, monospace; }
+#detail code { display: block; }
+#detail ul { list-style: none; margin: 0; padding: 0; }
+#detail li button, .file button.name { border: 0; background: none; padding: 2px 8px 2px 0; min-height: 26px; text-align: left; font-weight: 600; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; overflow-wrap: anywhere; }
 .links { display: flex; flex-wrap: wrap; gap: 6px; }
-.links button { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line);
-  border-radius: 6px; padding: 2px 8px; cursor: pointer; }
-.links button:hover { border-color: var(--quiet); }
 .file { padding: 8px 0; border-top: 1px solid var(--line); }
-.file small { display: block; color: var(--quiet); overflow-wrap: anywhere; }
-mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
-summary { cursor: pointer; }
-:focus-visible { outline: 3px solid var(--uses); outline-offset: 2px; }
-/* The web fills a small window or the side of another program. The details lie over it, once something is chosen. */
+.file button.name { font: 13px ui-monospace, Consolas, monospace; }
+.file.chosen { border-left: 3px solid var(--primary); padding-left: 10px; }
+.file small { display: block; color: var(--quiet); }
+mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; }
+#detail details { border-top: 1px solid var(--line); margin: 0 -20px; padding: 0 20px 12px; }
+summary { display: flex; justify-content: space-between; padding: 10px 0 0; font-size: 15px; list-style: none; cursor: pointer; }
+summary::after { content: "+"; font: 500 18px/1.3 system-ui, sans-serif; color: var(--quiet); }
+[open] > summary::after { content: "−"; }
+#detail details h3 { margin: 10px 0 2px; font-size: 13px; color: var(--quiet); }
+.sign, .pick { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 14px; }
+.sign svg { flex: none; } .sign circle { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+#detail .colors button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 6px; font-size: 14px; font-weight: 400; text-decoration: none; border-radius: 7px; }
+.colors button:hover { background: var(--selected); }
+.colors i { flex: none; width: 13px; height: 13px; border-radius: 50%; background: var(--hue); }
+.pick input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
+#least { display: block; width: 100%; height: 26px; accent-color: var(--primary); }
+/* In a small window or the side of another program the picture takes all of it. The panel lies over it, once something is chosen or asked for. */
 @media (max-width: 1200px) {
-  body:has(#board.web) { display: flex; flex-direction: column; height: 100vh; }
-  body:has(#board.web) header { padding: 12px 16px; } body:has(#board.web) #help { order: 1; flex-basis: 100%; font-size: 13px; }
-  body:has(#board.web) #search { flex: 1 1 160px; }
-  main:has(#board.web) { position: relative; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); align-items: stretch; padding: 0 16px 16px; }
-  #board.web { height: auto; min-height: 0; }
-  #board.web + #detail { position: absolute; top: 12px; right: 28px; width: min(360px, 55%); max-height: calc(100% - 80px); box-shadow: 0 4px 24px #0006; }
-  #board.web + #detail:has(#nothing) { display: none; }
+  header { padding: 12px 16px; } #help { order: 1; flex-basis: 100%; font-size: 13px; } #search { flex: 1 1 160px; }
+  main { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
+  #detail { position: absolute; z-index: 2; top: 12px; right: 78px; width: min(340px, calc(100% - 110px)); max-height: calc(100% - 40px); box-shadow: 0 4px 24px #0006; }
+  .top + #detail { top: 58px; right: 28px; max-height: calc(100% - 86px); }
+  body:not(.controls) #detail:has(#nothing) { display: none; }
+  main:not(:has(#nothing)) .floors { padding-right: min(370px, calc(100% - 80px)); }
+  #panel { display: block; }
 }
-@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } #detail { position: static; max-height: none; }
-  #arrows { display: none; } #board.types { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) {
+  .floor { flex-direction: column; gap: 8px; } .rail { flex: none; align-self: start; }
+  #detail, .top + #detail { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 45%; }
+  main:not(:has(#nothing)) .floors { padding: 6px 12px 45vh; } .card { scroll-margin-bottom: 45vh; }
+}
+@media (prefers-reduced-motion: no-preference) { .card { transition: opacity .15s; } }
 </style>
 </head>
 <body>
@@ -145,45 +146,38 @@ summary { cursor: pointer; }
   <h1 id="title">Component map</h1>
   <p id="help"></p>
   <div class="switch" role="group" aria-label="View"><button type="button" id="layers">Layers</button><button type="button" id="webs">Web</button></div>
+  <button type="button" id="panel" aria-expanded="false">Legend</button>
   <input id="search" type="search" placeholder="Find a component, file or item" aria-label="Find a component, file or item">
 </header>
 <main>
-  <div id="board"><svg id="arrows" aria-hidden="true"></svg></div>
+  <div id="board"></div>
   <section id="detail" aria-live="polite"></section>
 </main>
 <script>
 const data = /*DATA*/null
-const parts = data.components, board = document.getElementById("board"), detail = document.getElementById("detail")
-const arrows = document.getElementById("arrows"), search = document.getElementById("search"), cards = {}
-let chosen = "", openFile = "", openType = "", view = new URLSearchParams(location.search).get("view")
+const parts = data.components, board = document.getElementById("board"), detail = document.getElementById("detail"), search = document.getElementById("search")
+// What is chosen, what somebody points at, and which component or group is open: { part, up } or { group } or {}.
+let chosen = "", openFile = "", openType = "", pointed = null, waiting = 0, hits = null, level = {}, ask = null, view = new URLSearchParams(location.search).get("view")
 if (!view) try { view = localStorage.getItem("overlord-map-view") } catch { /* some browsers keep nothing for files */ }
 if (view !== "web") view = "layers"
 
-// Text always goes through textContent, so descriptions from the code cannot become markup.
+// Text always goes through text nodes, so descriptions from the code cannot become markup.
 function make(tag, options = {}, ...children) {
   const element = Object.assign(document.createElement(tag), options)
   element.append(...children)
   return element
 }
 
-if (data.project) document.title = document.getElementById("title").textContent = data.project + ": component map"
-const layers = []
-for (const [layer, names] of data.layers) {
-  const row = make("div", { className: "cards" })
-  for (const name of names) {
-    const part = parts[name]
-    const card = cards[name] = make("button", { className: part ? "card" : "card planned", type: "button", disabled: !part },
-      make("strong", { textContent: name }), make("span", { textContent: part ? part.about || "No description yet." : "Planned" }), make("em"))
-    if (part) card.onclick = () => choose(chosen === name ? "" : name)
-    row.append(card)
-  }
-  layers.push(make("section", { className: "layer" }, make("h2", { textContent: layer }), row))
+function draws(tag, options = {}, ...children) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag)
+  for (const [name, value] of Object.entries(options)) element.setAttribute(name, value)
+  element.append(...children)
+  return element
 }
 
-function links(names) {
-  return names.length ? make("div", { className: "links" }, ...names.map(name =>
-    make("button", { type: "button", textContent: name, onclick: () => choose(name) }))) : make("p", { className: "quiet", textContent: "Nothing in this project." })
-}
+const push = (textContent, onclick, more = {}) => make("button", { type: "button", textContent, onclick, ...more })
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`
+if (data.project) document.title = document.getElementById("title").textContent = data.project + ": component map"
 
 function choose(name, file = "", type = "") {
   chosen = parts[name] ? name : ""
@@ -198,7 +192,7 @@ function choose(name, file = "", type = "") {
 function read() {
   const [name, file = "", type = ""] = location.hash.slice(1).split("/").map(decodeURIComponent)
   chosen = parts[name] ? name : ""
-  openFile = chosen && parts[name].types.some(one => one.file === file) ? file : ""
+  openFile = chosen && parts[name].files.some(one => one[0] === file) ? file : ""
   openType = openFile && parts[name].types.some(one => one.file === file && one.name === type) ? type : ""
 }
 
@@ -208,538 +202,878 @@ function change(next) {
   search.value ? find() : show()
 }
 
-// One type as a class box. Fields and functions in full for the chosen file, only the name for its neighbours.
-function typeBox(type, role, note) {
-  const full = role === "own"
-  const box = make(full ? "section" : "button", { className: "type " + role }, make("div", {}, make("strong", { textContent: type.name }),
-    make("span", { className: "quiet", textContent: ` ${type.kind}${type.public ? "" : ", internal"}` })))
-  if (!full) {
-    box.type = "button"
-    box.onclick = () => choose(chosen, type.file)
-    box.firstChild.append(make("div", { className: "quiet small", textContent: [type.file, note].filter(Boolean).join(", ") }))
-    return box
-  }
-  if (type.about) box.append(make("div", { textContent: type.about }))
-  const list = (title, lines) => lines.length && box.append(make("div", {}, make("span", { className: "quiet", textContent: title }), ...lines.map(line => make("code", { textContent: line }))))
-  const row = type.kind === "table" || type.kind === "view"
-  list(type.kind === "enum" ? "One of" : row ? "Columns" : "Fields", type.fields.map(([name, short]) => short ? `${name}: ${short}` : name))
-  list("Functions", type.functions.map(name => name + "()"))
-  if (row) list(type.kind === "view" ? "Reads" : "Refers to", Object.keys(type.holds))
-  list("Extends", type.extends)
-  list("Implements", type.implements)
-  list("In other components", type.outside)
-  return box
+// The level on which the chosen thing can be seen. As long as that is this one, nothing moves.
+function leveled() {
+  const want = ask || level, group = want.group || want.up || "", within = !group || (view === "web" && (!chosen || grouped().some(one => one.name === group && one.members.some(one => one.name === chosen))))
+  ask = null
+  if (only) return { part: only, up: "" }
+  if (hits) return {}
+  if (chosen && (openType || (openFile && (view === "layers" || want.part || (large && !want.group)))) || (chosen && want.part === chosen)) return { part: chosen, up: within ? group : "" }
+  if (want.part) return within && group ? { group } : {}
+  return within ? want : {}
 }
 
-// Who holds the types of the chosen file on the left, what they hold on the right.
-function showTypes() {
-  const all = parts[chosen].types, own = all.filter(type => type.file === openFile), boxes = new Map()
-  const reaches = type => [...Object.keys(type.holds), ...type.extends, ...type.implements]
-  const named = name => all.find(type => type.name === name)
-  const right = [...new Set(own.flatMap(reaches).map(named))].filter(type => type && !own.includes(type))
-  const left = all.filter(type => !own.includes(type) && !right.includes(type) && reaches(type).some(name => own.includes(named(name))))
-  const column = (title, types, role, note) => make("div", {}, make("h2", { textContent: types.length ? title : "" }), ...types.map(type => {
-    const box = typeBox(type, role, note(type))
-    boxes.set(type, box)
-    return box
-  }))
-  board.className = "types"
-  board.replaceChildren(arrows, make("header", {}, make("button", { className: "back", type: "button", textContent: "All components", onclick: () => choose(chosen) }),
-    make("strong", { textContent: `${chosen} / ${openFile}` })),
-    column("Used by", left, "held", () => ""), column("Types in this file", own, "own", () => ""),
-    column("Uses", right, "holds", type => reaches(type).some(name => own.includes(named(name))) ? "and the other way round" : ""))
-  const frame = board.getBoundingClientRect(), lines = new Map()
-  arrows.classList.remove("focus")
-  for (const [type, box] of boxes) for (const name of reaches(type)) {
-    const other = named(name), target = boxes.get(other)
-    if (!target || own.includes(type) === own.includes(other)) continue
-    const a = box.getBoundingClientRect(), b = target.getBoundingClientRect()
-    if (a.right >= b.left) continue
-    const line = stroke(a.right - frame.left, a.top + 20 - frame.top, b.left - frame.left, b.top + 20 - frame.top, own.includes(type) ? "--uses" : "--used-by", true)
-    for (const end of [box, target]) lines.set(end, [...lines.get(end) || [], line])
-  }
-  // A busy file has many lines: pointing at a type keeps only its own.
-  for (const [box, near] of lines) {
-    const light = on => { arrows.classList.toggle("focus", on); near.forEach(line => line.classList.toggle("near", on)) }
-    box.onpointerenter = box.onfocus = () => light(true)
-    box.onpointerleave = box.onblur = () => light(false)
-  }
+function enter(name) {
+  if (!parts[name]?.files.length) return
+  ask = { part: name, up: level.group || level.up || "" }
+  chosen === name && !openFile ? show() : choose(name)
 }
 
-function head() {
+function leave() {
+  if (only || !(level.part || level.group)) return view === "web" && overall()
+  ask = level.up ? { group: level.up } : {}
+  openFile ? choose(chosen) : show()
+}
+
+const crumbs = make("nav", { className: "crumbs", ariaLabel: "Where you are" }), key = make("p", { className: "key" }, make("span", {}, make("i"), "↓ it uses"), make("span", { className: "used-by" }, make("i"), "↑ uses it"))
+const over = make("div", { className: "over" }, crumbs, key)
+
+function show(keep = false) {
+  if (!keep) hits = null
+  level = leveled()
   for (const [id, name] of [["layers", "layers"], ["webs", "web"]]) document.getElementById(id).setAttribute("aria-pressed", view === name)
-  document.getElementById("help").textContent = view === "web" ? "Point at a bubble to see its links. Click it twice, or zoom in, to see its types."
-    : "Choose a component to see what it uses and what uses it, then a file to see its types."
-}
-
-function show() {
-  const part = parts[chosen]
-  head()
-  if (view === "web") {
-    const type = part && openType && part.types.find(one => one.file === openFile && one.name === openType)
+  document.getElementById("help").textContent = `${only ? "Choose a file or a type" : "Choose a component"} to see what it uses and what uses it.${only ? "" : " Choose it again to open it."}`
+  crumbs.hidden = Boolean(only) || !(level.part || level.group)
+  crumbs.replaceChildren(push("All components", () => { ask = {}; choose(openFile ? chosen : "") }), ...level.up ? [push(level.up, () => { ask = { group: level.up }; choose("") })] : [], make("span", { textContent: level.part || level.group || "" }))
+  if (chosen) filesOf(star.get(chosen))
+  if (!hits) {
+    const part = parts[chosen], type = part && openType && part.types.find(one => one.file === openFile && one.name === openType)
     detail.replaceChildren(...type ? describeType(chosen, type) : part ? describe(chosen, part) : introduce())
-    detail.scrollTop = 0
     const row = openFile && detail.querySelector(".file.chosen")
-    if (row) detail.scrollTop = row.offsetTop - 80
-    return showWeb()
+    detail.scrollTop = row ? row.offsetTop - 80 : 0
   }
-  board.className = ""
-  board.replaceChildren(arrows, ...layers)
-  for (const [name, card] of Object.entries(cards)) {
-    const role = !part || name === chosen ? "" : part.uses.includes(name) ? "uses" : part.usedBy.includes(name) ? "used-by" : "dim"
-    card.className = ["card", parts[name] ? "" : "planned", name === chosen ? "chosen" : role].join(" ")
-    card.querySelector("em").textContent = role === "uses" ? "Used by " + chosen : role === "used-by" ? "Uses " + chosen : ""
-    if (parts[name]) card.setAttribute("aria-pressed", name === chosen)
-  }
-  detail.replaceChildren(...part ? describe(chosen, part) : introduce())
-  detail.scrollTop = 0
-  draw()
-  const row = openFile && detail.querySelector(".file.chosen")
-  if (row) detail.scrollTop = row.offsetTop - 80
+  pointed = null
+  board.className = view === "web" ? "" : "top"
+  view === "web" ? showWeb() : showLayers()
+  light()
+  view === "web" ? uncover() : cards.get(known.get(chosen + (openFile && "\n" + openFile)))?.scrollIntoView({ block: "nearest" })
 }
 
-function introduce() {
-  const all = Object.values(parts), files = all.reduce((sum, part) => sum + part.files.length, 0)
-  return [make("h2", { id: "nothing", textContent: "Nothing chosen" }),
-    make("p", { className: "quiet", textContent: `${all.length} component${all.length === 1 ? "" : "s"} with ${files} files. Press Escape to come back here.` })]
+// Pointing at something lights it, with a short wait so that nothing flickers.
+function point(one) {
+  clearTimeout(waiting)
+  waiting = setTimeout(() => { pointed = one; light() }, 40)
 }
+
+// What is lit: the thing somebody points at, or else the chosen one, with what it uses and what uses it.
+function light() {
+  const one = pointed || (chosen && !(level.part && !openFile) ? known.get([chosen, openFile, openType].filter(Boolean).join("\n")) : null) || null, roles = new Map()
+  if (one) {
+    for (const other of one.uses) roles.set(other, "uses")
+    for (const other of one.by) roles.set(other, roles.has(other) ? "both" : "used-by")
+    roles.set(one, "own")
+  }
+  key.hidden = roles.size < 2
+  over.hidden = key.hidden && crumbs.hidden
+  view === "web" ? lightWeb(one, roles) : lightLayers(one, roles)
+}
+
+// What there is to show: components with their files and types, what uses what, and the groups.
+
+const ordered = data.layers.length > 1, everything = data.layers.flatMap(([, names]) => names)
+// Groups are the layers. A project without layers is grouped by language, when it has several.
+const groupOf = Object.fromEntries(data.layers.flatMap(([layer, names]) => names.map(name => [name, ordered ? layer : parts[name]?.language || layer]))), groupNames = [...new Set(Object.values(groupOf))]
+const only = everything.length === 1 && parts[everything[0]]?.files.length ? everything[0] : ""  // a project of one component begins inside of it
+const large = everything.length > 60  // then the groups are the hubs of the web, and the components the points around them
+const wish = { by: "", least: 0, files: true, types: true, tests: false, all: false, shut: new Set() }, signs = { uses: "↓ ", "used-by": "↑ ", both: "↕ " }
+const ruler = document.createElement("canvas").getContext("2d"), widths = new Map()
+
+function wide(text, font) {
+  const key = font + text
+  if (!widths.has(key)) { ruler.font = font; widths.set(key, ruler.measureText(text).width) }
+  return widths.get(key)
+}
+
+// Names without what all of them begin with, and without their folder where that stays clear.
+const called = (() => {
+  const same = everything.length > 2 ? everything.reduce((a, b) => { let n = 0; while (n < a.length && a[n] === b[n]) n++; return a.slice(0, n) }).replace(/[^-/._]*$/, "") : ""
+  const last = name => name.split("/").pop(), times = new Map()
+  for (const name of everything) times.set(last(name), (times.get(last(name)) || 0) + 1)
+  return name => { const rest = name.slice(same.length) || name; return times.get(last(name)) > 1 ? rest : last(rest) || rest }
+})()
+
+// Weight: how much depends on a thing, also through others (0 to 1). Level: how many steps it stands below the things that nothing uses.
+function judge(things, links) {
+  const uses = new Map(things.map(one => [one, []])), by = new Map(things.map(one => [one, []]))
+  for (const [a, b] of links) { uses.get(a).push(b); by.get(b).push(a) }
+  let flow = new Map(things.map(one => [one, 1]))
+  for (let n = 0; n < 40; n++) flow = new Map(things.map(one => [one, .15 + .85 * by.get(one).reduce((sum, user) => sum + flow.get(user) / uses.get(user).length, 0)]))
+  // Parts that have nothing to do with each other are measured by themselves, the smaller ones a little lower.
+  const top = new Map(), seen = new Set(), crowd = []
+  for (const one of things) {
+    if (seen.has(one)) continue
+    const own = [one]
+    seen.add(one)
+    for (const at of own) for (const next of [...uses.get(at), ...by.get(at)]) if (!seen.has(next)) { seen.add(next); own.push(next) }
+    crowd.push(own)
+  }
+  const largest = Math.max(...crowd.map(own => own.length))
+  for (const own of crowd) for (const one of own) top.set(one, { flow: Math.max(...own.map(one => flow.get(one))), by: Math.max(1, ...own.map(one => by.get(one).length)), share: Math.sqrt(own.length / largest) })
+  // Circles are cut where that turns the fewest links around.
+  const rest = new Set(things), first = [], last = [], left = list => list.reduce((sum, one) => sum + rest.has(one), 0)
+  while (rest.size) {
+    let pick = null, best = -Infinity, end = false
+    for (const one of rest) {
+      const out = left(uses.get(one)), into = left(by.get(one))
+      if (!out && into) { pick = one; end = true; break }
+      if ((into ? out - into : 1e9) > best) { pick = one; best = into ? out - into : 1e9 }
+    }
+    rest.delete(pick)
+    end ? last.unshift(pick) : first.push(pick)
+  }
+  const order = new Map([...first, ...last].map((one, n) => [one, n]))
+  for (const one of things) Object.assign(one, { weight: by.get(one).length ? (.4 * flow.get(one) / top.get(one).flow + .6 * by.get(one).length / top.get(one).by) * top.get(one).share : 0, level: 0, users: by.get(one).length, needs: uses.get(one).length })
+  for (const one of order.keys()) for (const next of uses.get(one)) if (order.get(next) > order.get(one)) next.level = Math.max(next.level, one.level + 1)
+}
+
+// Links things in both directions, and judges them.
+function tie(things, pairs) {
+  for (const one of things) Object.assign(one, { uses: [], by: [] })
+  for (const [a, b] of pairs) { a.uses.push(b); b.by.push(a) }
+  judge(things, pairs)
+}
+
+const stars = everything.map(name => ({ id: name, kind: "part", name, label: called(name), part: parts[name], planned: !parts[name], about: parts[name] ? parts[name].about : "Planned" }))
+const star = new Map(stars.map(one => [one.name, one])), pairs = stars.flatMap(one => (one.part?.uses || []).filter(name => star.has(name) && name !== one.name).map(name => [one, star.get(name)]))
+tie(stars, pairs)
+const known = new Map(stars.map(one => [one.id, one])), real = stars.length > 3 ? stars.filter(one => one.part) : []
+const core = real.filter(one => one.users > 1).sort((a, b) => b.weight - a.weight).slice(0, 3), begin = real.filter(one => !one.level && one.needs && !core.includes(one)).sort((a, b) => b.needs - a.needs).slice(0, 3)
+for (const one of core) one.tag = "core"
+for (const one of begin.slice(0, 2)) one.tag = "begin here"
+const said = one => `${one.name}. ${one.kind === "group" ? "" : `Uses ${one.uses.length}, used by ${one.by.length}. `}${one.kind === "part" && groupNames.length > 1 ? groupOf[one.name] + ". " : ""}${one.about || ""}`
+for (const one of stars) one.press = () => one.part && (chosen === one.name && !openFile ? enter(one.name) : choose(one.name))
+
+// The files of a component, with their types. Made when they are first needed.
+function filesOf(one) {
+  if (one.files) return one.files
+  const last = file => file.split("/").pop(), times = new Map(), all = one.part?.files || []
+  for (const [file] of all) times.set(last(file), (times.get(last(file)) || 0) + 1)
+  one.files = all.map(([file, about]) => ({ id: one.name + "\n" + file, kind: "file", name: file, label: times.get(last(file)) > 1 ? file.split("/").slice(-2).join("/") : last(file), about, owner: one,
+    press: () => chosen === one.name && openFile === file && !level.part ? enter(one.name) : choose(one.name, file) }))
+  const named = new Map(one.files.map(file => [file.name, file]))
+  tie(one.files, all.flatMap(([file, , , uses]) => [...new Set(uses)].filter(name => named.has(name) && name !== file).map(name => [named.get(file), named.get(name)])))
+  const types = one.part ? one.part.types.map(type => ({ id: one.name + "\n" + type.file + "\n" + type.name, kind: "type", name: type.name, label: type.name, about: type.about, type, owner: named.get(type.file), press: () => choose(one.name, type.file, type.name) })) : []
+  const typed = new Map([...types].reverse().map(type => [type.name, type]))
+  tie(types, types.flatMap(one => [...new Set([...Object.keys(one.type.holds), ...one.type.extends, ...one.type.implements])].filter(name => typed.has(name) && typed.get(name) !== one).map(name => [one, typed.get(name)])))
+  for (const thing of [...one.files, ...types]) known.set(thing.id, thing)
+  for (const file of one.files) file.types = types.filter(type => type.owner === file)
+  one.tests = (one.part?.tests || []).map(([file, about]) => ({ id: one.name + "\ntest\n" + file, kind: "test", name: file, label: last(file), about: about || "A test", owner: one, uses: [], by: [], weight: 0 }))
+  return one.files
+}
+
+const folderOf = name => name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : (parts[name]?.path || "").split("/").slice(0, -1).join("/")
+const split = (list, key) => [...list.reduce((map, one) => map.set(key(one), [...map.get(key(one)) || [], one]), new Map())].map(([name, members]) => ({ name, members }))
+
+// The ways to group. Only those that make several groups here are offered.
+const ways = new Map([["uses", "Who uses whom"], ["layer", ordered ? "Layer" : "Language"], ["folder", "Folder"]])
+const byKey = { layer: split(stars, one => groupOf[one.name]), folder: split(stars, one => folderOf(one.name) || "at the top") }
+for (const key of ["layer", "folder"]) if (byKey[key].length < 2 || byKey[key].length > stars.length * .6) ways.delete(key)
+wish.by = large && ways.has("folder") ? "folder" : large && ways.has("layer") ? "layer" : "uses"
+
+// The groups in the chosen way. More than 16 cannot be told apart, so the smallest go together.
+function grouped() {
+  const found = wish.by === "uses" ? clusters(stars, pairs) : [...byKey[wish.by]]
+  if (found.length <= 16) return found
+  found.sort((a, b) => b.members.length - a.members.length)
+  return [...found.slice(0, 15), { name: "others", members: found.slice(15).flatMap(one => one.members) }]
+}
+
+// Clusters form by themselves: two are joined as long as more links run between them than chance would make.
+function clusters(things, links) {
+  const loose = things.filter(one => !one.uses.length && !one.by.length), tied = things.filter(one => !loose.includes(one)), at = new Map(tied.map((one, n) => [one, n])), many = one => one.uses.length + one.by.length
+  const sets = tied.map(one => [one]), between = tied.map(() => new Float64Array(tied.length)), degree = new Float64Array(tied.length)
+  for (const [a, b] of links) {
+    const much = (many(a) * many(b)) ** -.35, i = at.get(a), j = at.get(b)
+    between[i][j] += much; between[j][i] += much; degree[i] += much; degree[j] += much
+  }
+  const all = degree.reduce((a, b) => a + b, 0)
+  for (;;) {
+    let best = 0, pair = null
+    for (let i = 0; i < sets.length; i++) if (sets[i]) for (let j = i + 1; j < sets.length; j++) {
+      if (!sets[j] || !between[i][j]) continue
+      const gain = between[i][j] / all - 1.1 * degree[i] * degree[j] / all / all
+      if (gain > best) { best = gain; pair = [i, j] }
+    }
+    if (!pair) break
+    const [i, j] = pair
+    sets[i].push(...sets[j]); sets[j] = null; degree[i] += degree[j]
+    for (let n = 0; n < sets.length; n++) { between[i][n] += between[j][n]; between[n][i] = between[i][n] }
+  }
+  const found = sets.filter(Boolean).sort((a, b) => b.length - a.length).map(members => ({ members, name: members.sort((a, b) => b.weight - a.weight).slice(0, 2).map(one => one.label).join(", ") + (members.length > 2 ? " …" : "") }))
+  if (loose.length) found.push({ name: "without links", members: loose, loose: true })
+  return found
+}
+
+// The next steps only: what is also reached through others is left out, so that few lines say the same.
+function steps(things, links) {
+  const down = links.filter(([a, b]) => a.level < b.level), below = new Map(), uses = new Map(things.map(one => [one, []]))
+  for (const [a, b] of down) uses.get(a).push(b)
+  for (const one of [...things].sort((a, b) => b.level - a.level)) below.set(one, new Set(uses.get(one).flatMap(next => [next, ...below.get(next)])))
+  return down.filter(([a, b]) => !uses.get(a).some(next => next !== b && below.get(next).has(b)))
+}
+
+// The panel
+
+const row = (...children) => make("div", { className: "links" }, ...children)
+const links = names => names.length ? row(...names.map(name => push(name, () => choose(name)))) : make("p", { className: "quiet", textContent: "Nothing in this project." })
+const title = (text, n = "") => make("h3", { textContent: `${text} ${n || ""}` })
 
 function describe(name, part) {
-  const out = [make("h2", { textContent: name }), make("p", { textContent: part.about || "No description yet." }),
-    make("p", {}, make("code", { className: "quiet", textContent: part.path })),
-    ...view === "web" && part.types.length ? [make("div", { className: "links" }, make("button", { type: "button", textContent: `Show its ${part.types.length} types`, onclick: () => enter(name) }))] : [],
-    make("h3", { textContent: "Uses" }), links(part.uses), make("h3", { textContent: "Used by" }), links(part.usedBy)]
-  if (part.libraries.length) out.push(make("h3", { textContent: "Libraries" }), make("p", { className: "quiet", textContent: part.libraries.join(", ") }))
-  out.push(make("h3", { textContent: "Files" }), ...part.files.map(file => fileRow(file, "", "", name)))
-  if (part.tests.length) out.push(make("details", {}, make("summary", {}, make("h3", { textContent: `Tests and examples (${part.tests.length})`, style: "display:inline-block" })),
-    ...part.tests.map(([file, about]) => fileRow([file, about, [], []]))))
+  const out = [make("h2", { textContent: name }), make("p", { textContent: part.about || "No description yet." }), ...groupNames.length > 1 ? [make("p", { className: "quiet", textContent: groupOf[name] })] : [], make("code", { className: "quiet", textContent: part.path }),
+    ...level.part ? [] : [row(push("Open it", () => enter(name)))], unnamed, title("Uses", part.uses.length), links(part.uses), title("Used by", part.usedBy.length), links(part.usedBy)]
+  if (part.libraries.length) out.push(title("Libraries"), make("p", { className: "quiet", textContent: part.libraries.join(", ") }))
+  out.push(title("Files", part.files.length), ...part.files.map(file => fileRow(file, name)))
+  if (part.tests.length) out.push(make("details", {}, make("summary", { textContent: `Tests and examples (${part.tests.length})` }), ...part.tests.map(([file, about]) => fileRow([file, about, [], []]))))
   return out
 }
 
-function fileRow([file, about, items, uses], owner, marked, home = owner) {
-  const typed = home && parts[home].types.some(type => type.file === file)
-  const row = make("div", { className: "file" + (home === chosen && file === openFile ? " chosen" : "") },
-    typed ? make("button", { className: "name", type: "button", textContent: file, title: "Show its types", onclick: () => choose(home, file) }) : make("code", { textContent: file }))
-  if (owner) row.append(" ", make("span", { className: "links", style: "display:inline-flex" }, make("button", { type: "button", textContent: owner, onclick: () => choose(owner) })))
-  if (about) row.append(make("div", { textContent: about }))
-  if (items.length) {
-    const list = make("small")
-    items.forEach((item, n) => list.append(n ? ", " : "", marked && item.toLowerCase().includes(marked) ? make("mark", { textContent: item }) : item))
-    row.append(list)
-  }
-  if (uses.length) row.append(make("small", { textContent: "Uses " + uses.join(", ") }))
-  return row
+function fileRow([file, about, items, uses], home, marked) {
+  const out = make("div", { className: "file" + (home === chosen && file === openFile ? " chosen" : "") }, home ? push(file, () => choose(home, file), { className: "name" }) : make("code", { textContent: file }))
+  if (marked) out.append(row(push(home, () => choose(home))))
+  if (about) out.append(make("div", { textContent: about }))
+  if (items.length) out.append(make("small", {}, ...items.flatMap((item, n) => [n ? ", " : "", marked && item.toLowerCase().includes(marked) ? make("mark", { textContent: item }) : item])))
+  if (uses.length) out.append(make("small", { textContent: "Uses " + uses.join(", ") }))
+  return out
+}
+
+function describeType(name, type) {
+  const one = known.get([name, type.file, type.name].join("\n")), table = type.kind === "table" || type.kind === "view"
+  const out = [make("h2", { textContent: type.name }), make("p", { className: "quiet", textContent: type.kind + (type.public ? "" : ", internal") }), row(push(name, () => choose(name)), push(type.file, () => choose(name, type.file))), unnamed]
+  if (type.about) out.push(make("p", { textContent: type.about }))
+  const list = (text, lines) => lines.length && out.push(title(text), ...lines.map(line => make("code", { textContent: line })))
+  list(type.kind === "enum" ? "One of" : table ? "Columns" : "Fields", type.fields.map(([name, short]) => short ? `${name}: ${short}` : name))
+  list("Functions", type.functions.map(name => name + "()"))
+  list("Extends", type.extends)
+  list("Implements", type.implements)
+  list("In other components", type.outside)
+  for (const [text, others] of [["Uses", one.uses], ["Used by", one.by]]) if (others.length) out.push(title(text, others.length), row(...others.map(other => push(other.name, other.press))))
+  return out
 }
 
 function find() {
   const text = search.value.trim().toLowerCase()
   if (!text) return show()
   chosen = openFile = openType = ""
-  head()
-  if (view === "web") {
-    showWeb()
-    if (web.inside) leave()
-  } else {
-    board.className = ""
-    board.replaceChildren(arrows, ...layers)
-    draw()
-  }
   const found = []
-  for (const [name, card] of Object.entries(cards)) {
-    const part = parts[name]
-    const files = part ? part.files.filter(([file, about, items]) => [file, about, ...items].some(x => x.toLowerCase().includes(text))) : []
-    const hit = name.toLowerCase().includes(text) || (part && part.about.toLowerCase().includes(text)) || files.length
-    card.className = ["card", part ? "" : "planned", hit ? "" : "dim"].join(" ")
-    card.querySelector("em").textContent = ""
-    if (web.svg) mark(web.spots[name].node, "spot", [part ? "" : "planned", hit ? "" : "dim"])
+  hits = new Set()
+  for (const [name, part] of Object.entries(parts)) {
+    const files = part.files.filter(([file, about, items]) => [file, about, ...items].some(one => one.toLowerCase().includes(text)))
+    if (files.length || name.toLowerCase().includes(text) || part.about.toLowerCase().includes(text)) hits.add(name)
     for (const file of files) found.push([file, name])
   }
-  for (const { line } of web.lines) line.dataset.role = "dim"
   // Exact item names first, so a type leads to its file at once.
   const rank = ([file]) => file[2].some(item => item.toLowerCase() === text) ? 0 : 1
   found.sort((a, b) => rank(a) - rank(b))
-  detail.replaceChildren(make("h2", { textContent: `${found.length} ${found.length === 1 ? "file" : "files"}` }),
-    ...found.slice(0, 60).map(([file, name]) => fileRow([file[0], file[1], file[2], []], name, text)),
-    ...found.length > 60 ? [make("p", { className: "quiet", textContent: `${found.length - 60} more. Type more letters to narrow it down.` })] : [])
+  detail.replaceChildren(make("h2", { textContent: plural(found.length, "file") }), ...found.slice(0, 60).map(([file, name]) => fileRow([file[0], file[1], file[2], []], name, text)),
+    ...found.length > 60 ? [make("p", { className: "quiet", textContent: `and ${found.length - 60} more files. Type more letters to narrow it down.` })] : [])
+  show(true)
 }
 
-function stroke(x1, y1, x2, y2, color, sideways, level) {
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
-  const bend = level ? 24 : ((sideways ? x2 - x1 : y2 - y1)) / 2
-  path.setAttribute("d", sideways ? `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
-    : `M${x1},${y1} C${x1},${y1 + bend} ${x2},${level ? y2 + 24 : y2 - bend} ${x2},${y2}`)
-  path.style.stroke = `var(${color})`
-  arrows.append(path)
-  return path
+// While nothing is chosen: where to begin, what the picture means, and what it shows.
+
+function section(title, ...content) {
+  const box = make("details", { open: !wish.shut.has(title) }, make("summary", { textContent: title }), ...content)
+  box.ontoggle = () => wish.shut[box.open ? "delete" : "add"](title)
+  return box
 }
 
-function draw() {
-  arrows.replaceChildren()
-  arrows.classList.remove("focus")
-  const part = parts[chosen]
-  if (part && openFile) return showTypes()
-  if (!part) return
-  const frame = board.getBoundingClientRect()
-  const line = (from, to, color) => {
-    const a = cards[from].getBoundingClientRect(), b = cards[to].getBoundingClientRect()
-    const x = r => r.left + r.width / 2 - frame.left
-    const down = a.top < b.top, level = Math.abs(a.top - b.top) < 4
-    const y1 = (down || level ? a.bottom : a.top) - frame.top, y2 = (level ? b.bottom : down ? b.top : b.bottom) - frame.top
-    stroke(x(a), y1, x(b), y2, color, false, level)
+function introduce() {
+  const all = Object.values(parts), sum = key => all.reduce((sum, part) => sum + part[key].length, 0), web = view === "web"
+  const list = (text, ones, note) => ones.length ? [title(text), make("ul", {}, ...ones.map(one => make("li", {}, push(one.name, () => choose(one.name)), make("span", { className: "quiet", textContent: note(one) }))))] : []
+  const about = only ? [make("p", { textContent: parts[only].about || "No description yet." }), make("code", { className: "quiet", textContent: parts[only].path })] : [], files = only ? [title("Files", parts[only].files.length), ...parts[only].files.map(file => fileRow(file, only))] : []
+  const first = [...list("Begin here", begin, one => `uses ${one.needs}`), ...list("The core", core, one => `used by ${one.users}`)]
+  return [make("h2", { id: "nothing", textContent: only || "At a glance" }), ...about, make("p", { className: "quiet", textContent: `${plural(all.length, "component")}, ${plural(sum("files"), "file")}, ${plural(sum("types"), "type")}.` }),
+    ...first.length ? [section("Where to begin", ...first)] : [], legend(web), ...web && stars.length > 5 ? [least()] : [], ...web && ways.size > 1 ? [grouping()] : [], ...web ? [shows()] : [], ...files]
+}
+
+const colors = make("ul", { className: "colors" }), words = make("p"), way = make("h3")
+
+function legend(web) {
+  const line = className => draws("svg", { width: 40, height: 14, "aria-hidden": "true" }, draws("path", { class: className, d: "M2 7H30" }), draws("path", { class: className === "tie" ? "way" : className.replace("ray", "tip"), d: "M38 7L28 2.5V11.5Z" }))
+  const sign = (mark, text) => make("p", { className: "sign" }, mark, text), sizes = draws("svg", { width: 64, height: 26, "aria-hidden": "true" }, ...[[6, 4], [22, 7.5], [47, 12]].map(([cx, r]) => draws("circle", { cx, cy: 13, r })))
+  return section("Legend", ...web ? [sign(sizes, "more depends on the larger ones")] : [make("p", { textContent: "What uses others stands above them. More depends on the wide ones with a thick base." })], words,
+    ...web ? [sign(line("tie"), wish.all ? "uses" : "uses, only the next steps")] : [], sign(line("ray uses"), "↓ what the chosen one uses"), sign(line("ray used-by"), "↑ what uses the chosen one"), way, colors)
+}
+
+// The colors that are shown. Pointing at one shows where its group is.
+function tint(heading, text, groups) {
+  words.textContent = text
+  way.textContent = heading
+  colors.replaceChildren(...groups.map(({ name, hue, members, count = members.length }) => {
+    const near = on => () => { hits = on ? new Set(members.map(one => one.name)) : null; light() }, one = push("", near(true), { onpointerenter: near(true), onpointerleave: near(false), onfocus: near(true), onblur: near(false) })
+    one.style.setProperty("--hue", hue)
+    one.append(make("i"), make("span", { textContent: name }), make("span", { className: "quiet", textContent: count }))
+    return make("li", {}, one)
+  }))
+  way.hidden = !groups.length
+}
+
+function least() {
+  const most = Math.min(20, Math.max(...stars.map(one => one.users + one.needs))), text = make("output"), slide = make("input", { type: "range", min: 0, max: most, value: wish.least, id: "least" })
+  const tell = () => { const hidden = stars.filter(one => one.users + one.needs < wish.least).length; text.textContent = `${wish.least}${hidden ? `, hides ${hidden} of ${stars.length}` : ""}` }
+  slide.oninput = () => { wish.least = Number(slide.value); tell(); sift(); light() }
+  tell()
+  return section("Connections", make("label", { htmlFor: "least" }, "Components with at least this many links: ", text), slide)
+}
+
+const pick = (type, text, id, checked, act) => make("label", { className: "pick" }, make("input", { type, name: type, id, checked, onchange: event => { act(event.target.checked); again(id) } }), text)
+const grouping = () => section("Grouping", ...[...ways].map(([key, text]) => pick("radio", text, "by-" + key, wish.by === key, () => { wish.by = key; if (level.group) level = {} })))
+const shows = () => section("Show", ...[["files", "Files"], ["types", "Types, inside a component"], ["tests", "Tests"], ["all", "All links"]].filter(([key]) => key !== "files" || !(large || only)).map(([key, text]) => pick("checkbox", text, "show-" + key, wish[key], on => { wish[key] = on })))
+
+// After a change in the panel: the same level, drawn again.
+function again(id) {
+  const { scrollTop } = detail
+  show()
+  detail.scrollTop = scrollTop
+  document.getElementById(id)?.focus()
+}
+
+// Layers: everything stands above what it uses. One floor for each layer, or else for each step of use. Inside a component the files stand on the floors.
+
+const floorsBox = make("div", { className: "floors" }), arrows = draws("svg", { id: "arrows", "aria-hidden": "true" }), spread = new Set()
+let cards = new Map(), built = ""
+
+// The floors of some things. Steps are counted in each connected part by itself, and put together to six at most.
+function floors(things) {
+  const part = new Map(), steps = Math.min(Math.max(0, ...things.map(one => one.level)) + 1, 6), out = Array.from({ length: steps }, () => [])
+  for (const one of things) if (!part.has(one)) {
+    const found = [one]
+    part.set(one, found)
+    for (const at of found) for (const next of [...at.uses, ...at.by]) if (!part.has(next)) { part.set(next, found); found.push(next) }
   }
-  for (const name of part.uses) if (cards[name]) line(chosen, name, "--uses")
-  for (const name of part.usedBy) if (cards[name]) line(name, chosen, "--used-by")
+  for (const one of things) if (part.get(one).length > 1) out[Math.round(one.level / Math.max(steps - 1, ...part.get(one).map(one => one.level)) * (steps - 1))].push(one)
+  // What has no links stands where most others are.
+  out.reduce((a, b) => b.length > a.length ? b : a).push(...things.filter(one => part.get(one).length === 1))
+  return out.map((list, n) => [steps === 1 ? "" : n === 0 ? "Begin here" : n === steps - 1 ? "Foundation" : "Step " + (n + 1), list]).filter(([, list]) => list.length)
 }
 
-// The web: components as bubbles in the region of their layer. Inside of each bubble is the web of its types.
-
-// Places boxes ({ w, h, group }) so that linked ones are close, groups stay together and nothing overlaps.
-// There is no chance in it: the same code gives the same picture.
-function arrange(nodes, links, ordered = false, wide = 1.35, tilt = 0, lean = 1) {
-  const names = [...new Set(nodes.map(node => node.group))], groups = names.map(name => nodes.filter(node => node.group === name))
-  const home = new Map(names.map((name, n) => [name, groups[n]])), many = new Map(nodes.map(node => [node, 0]))
-  for (const pair of links) for (const node of pair) many.set(node, many.get(node) + 1)
-  const size = Math.sqrt(nodes.reduce((sum, node) => sum + node.w * node.h, 0)) || 1
-  groups.forEach((group, g) => {
-    const turn = g * 2.399963 + tilt, far = groups.length > 1 ? size * .7 * Math.sqrt((g + .5) / groups.length) : 0
-    const x = ordered ? Math.cos(g * Math.PI + tilt) * size * .3 : Math.cos(turn) * far * wide
-    const y = ordered ? (g - (groups.length - 1) / 2) * size * 1.2 / groups.length : Math.sin(turn) * far
-    group.forEach((node, n) => Object.assign(node, { x: x + Math.cos(n * 2.4) * 30 * Math.sqrt(n), y: y + Math.sin(n * 2.4) * 30 * Math.sqrt(n), tall: y }))
+function showLayers() {
+  const things = level.part ? filesOf(star.get(level.part)) : stars, own = known.get(level.part ? chosen + "\n" + openFile : chosen), now = () => JSON.stringify([level.part, [...spread], own?.tucked ? own.id : ""])
+  if (!level.part) tint(`Colors: ${ordered ? "layer" : "language"}`, "Each dot is a type.", groupNames.length > 1 ? groupNames.map((name, n) => ({ name, hue: `var(--group-${n % 8 + 1})`, members: stars.filter(one => groupOf[one.name] === name) })) : [])
+  else tint("", "Each card is a file, with its types.", [])
+  if (floorsBox.parentNode !== board) board.replaceChildren(over, floorsBox)
+  if (now() === built) return
+  cards = new Map()
+  const all = level.part || !ordered ? floors(things) : data.layers.map(([name, names]) => [name, names.map(name => star.get(name))]), most = things.length > 28 ? Math.max(3, Math.floor(26 / all.length)) : 99
+  const rows = all.map(([name, list]) => {
+    const sorted = [...list].sort((a, b) => Boolean(b.tag) - Boolean(a.tag) || b.weight - a.weight || b.needs - a.needs), id = level.part + "\n" + name, long = sorted.length > most + 1
+    sorted.forEach((one, n) => one.tucked = long && n >= most)
+    const few = sorted.filter(one => !one.tucked || one === own || spread.has(id))  // the chosen one always has a card
+    return { name, id, few, rest: sorted.filter(one => !few.includes(one)), long }
   })
-  const frame = group => {
-    const left = Math.min(...group.map(node => node.x - node.w / 2)) - 14, right = Math.max(...group.map(node => node.x + node.w / 2)) + 14
-    const width = Math.max(right - left, (group[0].room || 0) + 28)
-    return { left, top: Math.min(...group.map(node => node.y - node.h / 2)) - 32, right: left + width, bottom: Math.max(...group.map(node => node.y + node.h / 2)) + 12 }
+  // Linked ones come to stand above each other.
+  const place = new Map(rows.flatMap(({ few }) => few.map((one, n) => [one, (n + .5) / few.length])))
+  for (let n = 0; n < 8; n++) for (const { few } of n % 2 ? rows : [...rows].reverse()) {
+    const aims = new Map(few.map(one => { const near = [...one.uses, ...one.by].filter(other => place.has(other) && !few.includes(other)); return [one, near.length ? near.reduce((sum, other) => sum + place.get(other), 0) / near.length : place.get(one)] }))
+    few.sort((a, b) => aims.get(a) - aims.get(b)).forEach((one, n) => place.set(one, (n + .5) / few.length))
   }
-  // Pushes two boxes apart the short way. Returns whether they overlapped.
-  const part = (a, b, gap, push, lean = 1) => {
-    const x = Math.min(a.right, b.right) - Math.max(a.left, b.left) + gap, y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) + gap
-    if (x <= .5 || y <= .5) return false
-    if (x < y * lean) push((a.left + a.right <= b.left + b.right ? -x : x) / 2, 0)
-    else push(0, (a.top + a.bottom <= b.top + b.bottom ? -y : y) / 2)
-    return true
-  }
-  const box = node => ({ left: node.x - node.w / 2, right: node.x + node.w / 2, top: node.y - node.h / 2, bottom: node.y + node.h / 2 })
-  const inGroups = () => {
-    let moved = false
-    for (const group of groups) for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
-      const a = group[i], b = group[j]
-      if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 10 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 10)
-        moved = part(box(a), box(b), 10, (x, y) => { a.x += x; a.y += y; b.x -= x; b.y -= y }) || moved
+  floorsBox.replaceChildren(...rows.map(({ name, id, few, rest, long }) => {
+    const turn = push(rest.length ? `${rest.length} more` : "Fewer", () => { spread[spread.has(id) ? "delete" : "add"](id); show(Boolean(hits)); cards.get(id)?.querySelector("button").focus() }, { ariaExpanded: String(!rest.length) })
+    const more = long && make("div", { className: "card more" }, turn, make("em"), row())
+    if (more) for (const one of [id, ...rest]) cards.set(one, more)
+    return make("section", { className: "floor" }, ...name ? [make("h2", { className: "rail", textContent: name })] : [], make("div", { className: "cards" }, ...few.map(card), ...more ? [more] : []))
+  }), arrows)
+  built = now()
+}
+
+function card(one) {
+  const hue = groupNames.indexOf(groupOf[(one.owner || one).name]) % 8 + 1, many = one.part?.types.length || 0, box = make("div", { className: "card" + (one.planned ? " planned" : ""), title: one.about, onpointerenter: () => one.planned || point(one), onpointerleave: () => point(null) },
+    push(one.label, one.press, { disabled: one.planned, ariaLabel: said(one), onfocus: event => event.target.matches(":focus-visible") && point(one), onblur: () => point(null) }), make("em", { textContent: one.planned ? "planned" : one.tag || "" }))
+  box.style = `--hue: var(--group-${hue}); --strong: ${12 + 30 * one.weight}%; --base: ${2 + 8 * one.weight}px; flex-grow: ${1 + 3 * one.weight}`
+  if (many) box.append(make("span", { className: "many", textContent: "•".repeat(many), ariaHidden: "true" }))
+  if (one.types?.length) box.append(row())
+  cards.set(one, box)
+  return box
+}
+
+function lightLayers(one, roles) {
+  floorsBox.classList.toggle("lit", Boolean(hits || roles.size))
+  floorsBox.classList.toggle("pointing", Boolean(pointed))  // then nothing may move away from under the pointer
+  const on = new Map(), file = known.get(chosen + "\n" + openFile)
+  if (hits) for (const name of hits) if (cards.has(star.get(name))) roles.set(star.get(name), "hit")
+  for (const [other, role] of roles) { const box = cards.get(other) || cards.get(other.owner); if (box) on.set(box, [...on.get(box) || [], [other, role]]) }
+  for (const [other, box] of cards) {
+    const lit = on.get(box) || [], hidden = box.classList.contains("more"), first = lit.find(([, role]) => role === "own") || lit[0]
+    if (typeof other === "string" || !hidden) box.className = `card ${hidden ? "more" : ""} ${other.planned ? "planned" : ""} ${first ? "on" : ""} ${hidden || !first ? "" : first[1]}`
+    if (hidden) {
+      box.querySelector("em").textContent = pointed ? ["uses", "used-by", "both"].map(role => [signs[role], lit.filter(one => one[1] === role).length]).filter(([, n]) => n).map(([sign, n]) => sign + n).join("  ") : ""
+      if (!pointed) box.lastChild.replaceChildren(...lit.map(([one, role]) => push((signs[role] || "") + one.label, one.press)))
     }
-    return moved
-  }
-  const ofGroups = () => {
-    const frames = groups.map(frame)
-    let moved = false
-    for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++)
-      moved = part(frames[i], frames[j], 16, (x, y) => {
-        for (const [n, sign] of [[i, 1], [j, -1]]) {
-          for (const node of groups[n]) { node.x += x * sign; node.y += y * sign }
-          for (const [side, by] of [["left", x], ["right", x], ["top", y], ["bottom", y]]) frames[n][side] += by * sign
-        }
-      }, lean) || moved
-    return moved
-  }
-  for (let step = 0; step < 300; step++) {
-    const heat = 1 - step / 300
-    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-      const a = nodes[i], b = nodes[j], x = a.x - b.x || .1, y = a.y - b.y || .1, far = x * x + y * y
-      const push = Math.min(heat * (a.group === b.group ? 2 : .6) * (a.w + b.w) / far, .2)
-      a.x += x * push; a.y += y * push; b.x -= x * push; b.y -= y * push
-    }
-    for (const [a, b] of links) {
-      const x = b.x - a.x, y = b.y - a.y, far = Math.hypot(x, y) || 1, rest = (a.w + b.w) / 2 + 24
-      const pull = heat * .35 * Math.max(far - rest, 0) / far / Math.sqrt(Math.max(many.get(a), many.get(b)))
-      const apart = a.group !== b.group, own = apart ? .25 : 1
-      a.x += x * pull * own; a.y += y * pull * own; b.x -= x * pull * own; b.y -= y * pull * own
-      // A link between two groups moves both as a whole, or it would pull them to pieces.
-      if (apart) for (const [node, sign] of [[a, 1], [b, -1]]) {
-        const group = home.get(node.group)
-        for (const other of group) { other.x += x * pull * sign / group.length; other.y += y * pull * sign / group.length }
+    else if (!other.planned) {
+      const [own] = lit.filter(([one]) => one === other)
+      box.querySelector("em").textContent = own && signs[own[1]] ? signs[own[1]] + (own[1] === "uses" ? "used by " : own[1] === "both" ? "uses and used by " : "uses ") + one.label : lit.filter(([one]) => one !== other).map(([one, role]) => (signs[role] || "") + one.label).join(", ") || other.tag || ""
+      // Of many types the first ones are named, and all of them once the file is chosen.
+      if (other.types?.length && !pointed) {
+        const few = other === file || other.types.length < 6 ? other.types : other.types.slice(0, 4)
+        box.lastChild.replaceChildren(...few.map(type => push(type.label, type.press, { className: type.name === openType && other === file ? "own" : "", ariaLabel: said(type) })), ...few.length < other.types.length ? [push(`and ${other.types.length - few.length} more`, other.press)] : [])
       }
     }
-    for (const group of groups) {
-      const x = group.reduce((sum, node) => sum + node.x, 0) / group.length, y = group.reduce((sum, node) => sum + node.y, 0) / group.length
-      for (const node of group) { node.x += (x - node.x) * .2 * heat; node.y += (y - node.y) * .2 * heat }
+  }
+  wires(one, roles)
+}
+
+// Lines run between the floors, and through the gaps between the cards.
+function wires(one, roles) {
+  arrows.replaceChildren()
+  for (const side of ["width", "height"]) arrows.setAttribute(side, 0)
+  const at = other => cards.get(other) || cards.get(other.owner), own = one && at(one), frame = floorsBox.getBoundingClientRect(), rows = []
+  if (!own || roles.size < 2) return
+  const boxes = new Map([...new Set(cards.values())].map(box => { const { left, top, right, bottom } = box.getBoundingClientRect(), x = floorsBox.scrollLeft - frame.left, y = floorsBox.scrollTop - frame.top; return [box, [left + x, top + y, right + x, bottom + y]] }))
+  for (const box of [...boxes.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0])) { if (!rows.length || Math.abs(rows.at(-1)[0][1] - box[1]) > 4) rows.push([]); rows.at(-1).push(box) }
+  arrows.setAttribute("width", floorsBox.scrollWidth)
+  arrows.setAttribute("height", floorsBox.scrollHeight)
+  const done = new Set()
+  for (const [other, role] of roles) for (const kind of role === "both" ? ["uses", "used-by"] : role === "own" ? [] : [role]) {
+    const box = at(other), mark = kind + [...boxes.keys()].indexOf(box)
+    if (!box || box === own || done.has(mark)) continue
+    done.add(mark)
+    const points = path(rows, boxes.get(own), boxes.get(box), kind === "uses" ? 6 : -6), ends = kind === "uses" ? points : [...points].reverse(), [x, y] = ends.at(-1), down = y > ends.at(-2)[1] ? -1 : 1
+    arrows.append(draws("path", { class: "ray " + kind, d: rounded(points) }), draws("path", { class: "tip " + kind, d: `M${x} ${y}l-5 ${9 * down}h10z` }))
+  }
+}
+
+// The corners of a way from one box to another. Each row is a list of boxes [left, top, right, bottom].
+function path(rows, from, to, aside) {
+  const row = box => rows.findIndex(row => row.includes(box)), middle = box => (box[0] + box[2]) / 2 + aside, i = row(from), j = row(to), down = j >= i ? 1 : -1
+  const below = n => (Math.max(...rows[n].map(box => box[3])) + (rows[n + 1] ? rows[n + 1][0][1] : rows[n][0][3] + 24)) / 2 + aside / 2 + 2, between = n => below(down > 0 ? n : n - 1)
+  let x = middle(from)
+  const out = [[x, down > 0 ? from[3] : from[1]], [x, between(i)]]
+  for (let n = i + down; n !== j && i !== j; n += down) {
+    const gaps = [rows[n][0][0] - 13, ...rows[n].slice(1).map((box, m) => (rows[n][m][2] + box[0]) / 2), rows[n].at(-1)[2] + 13]
+    x = gaps.reduce((a, b) => Math.abs(b - x) + Math.abs(b - middle(to)) < Math.abs(a - x) + Math.abs(a - middle(to)) ? b : a) + aside / 2
+    out.push([x, between(n - down)], [x, between(n)])
+  }
+  return [...out, [middle(to), between(i === j ? i : j - down)], [middle(to), i !== j && down > 0 ? to[1] : to[3]]]
+}
+
+function rounded(points) {
+  const toward = ([x, y], [u, v]) => { const far = Math.hypot(u - x, v - y) || 1, part = Math.min(8, far / 2) / far; return `${(x + (u - x) * part).toFixed(1)} ${(y + (v - y) * part).toFixed(1)}` }
+  return "M" + points[0].join(" ") + points.slice(1, -1).map((point, n) => `L${toward(point, points[n])}Q${point.join(" ")} ${toward(point, points[n + 2])}`).join("") + "L" + points.at(-1).join(" ")
+}
+
+// The web: hubs with their points around them like a dandelion, and lines between the hubs. On every level it is the same kind of picture.
+// A scene is { hubs, sets, lines }. A hub has a fan (its points), a set (its cluster, which gives the color), and a place.
+
+const font = (size, weight = 600) => `${weight} ${size}px Inter, system-ui, sans-serif`, scenes = new Map()
+
+function scene(level) {
+  const key = JSON.stringify([level, wish.by, wish.files, wish.types, wish.tests, wish.all])
+  if (!scenes.has(key)) scenes.set(key, arrange(level.part ? insideOf(star.get(level.part)) : level.group || !large ? ofParts(level.group) : ofGroups()))
+  return scenes.get(key)
+}
+
+// Components are the hubs, files the points.
+function ofParts(group) {
+  const all = group ? grouped().find(one => one.name === group).members : stars, links = pairs.filter(([a, b]) => all.includes(a) && all.includes(b))
+  for (const one of all) one.fan = [...wish.files ? filesOf(one) : [], ...wish.tests ? (filesOf(one), one.tests) : []]
+  return { hubs: all, sets: group ? clusters(all, links) : grouped(), lines: (wish.all ? links : steps(all, links)).map(([a, b]) => ({ a, b, arrow: true })) }
+}
+
+// Groups are the hubs, components the points.
+function ofGroups() {
+  const hubs = grouped().map(({ name, members }) => ({ id: "group " + name, kind: "group", name, label: name, about: `${members.length} components`, fan: [...members], press: () => { ask = { group: name }; show() } }))
+  const home = new Map(hubs.flatMap(hub => hub.fan.map(one => [one, hub]))), links = [...new Map(pairs.map(([a, b]) => [home.get(a), home.get(b)]).filter(([a, b]) => a !== b).map(pair => [pair.map(one => one.id).join("\n"), pair])).values()]
+  tie(hubs, links)
+  return { hubs, sets: hubs.map(hub => ({ name: hub.name, members: [hub] })), lines: (wish.all ? links : steps(hubs, links)).map(([a, b]) => ({ a, b, arrow: true })) }
+}
+
+// One component in the middle, its files around it, and around each file its types.
+function insideOf(one) {
+  const files = filesOf(one), typed = wish.types ? files.filter(file => file.types.length) : [], links = files.flatMap(file => file.uses.map(other => [file, other]))
+  for (const file of typed) Object.assign(file, { fan: file.types, crowded: typed.length > 18 })  // with many files the names wait for room
+  const middle = { ...one, id: "middle", middle: true, fan: [...files.filter(file => !typed.includes(file)), ...wish.tests ? one.tests : []], uses: [], by: [], press: () => choose(one.name) }
+  const sets = [{ name: one.label, members: [middle] }, ...clusters(typed, links.filter(pair => pair.every(file => typed.includes(file))))]
+  return { hubs: [middle, ...typed], sets, lines: [...typed.map(file => ({ a: middle, b: file })), ...wish.all ? links.filter(pair => pair.every(file => typed.includes(file))).map(([a, b]) => ({ a, b, arrow: true })) : []] }
+}
+
+// How large a hub is, whether its name fits into it, and the oval that its points stand on.
+function measure(hub, px, dense) {
+  const points = hub.fan.length, dot = hub.kind === "file" ? 11 : 13 * dense
+  hub.r = hub.middle ? 42 * px : hub.kind === "file" ? 5 + 9 * hub.weight : (7 + 33 * hub.weight ** .8) * px ** .8
+  hub.rings = points <= 12 ? 1 : points <= 36 ? 2 : points <= 80 ? 3 : 4
+  hub.ring = hub.kind === "file" ? 12 : 15 * dense
+  const base = Math.max(hub.r + 12, points / hub.rings * dot * 1.2 / 2 / Math.PI), half = hub.crowded || fits(hub, hub.r / px) ? 0 : wide(hub.label, font(hub.kind === "file" ? 12 : 13)) * px / 2 + 9, low = half ? hub.r + 21 * px : hub.r
+  hub.ex = hub.ey = base
+  if (Math.hypot(half, low) > base) {  // the name below the hub lies within the oval
+    hub.ey = Math.max(base, low * 1.35)
+    hub.ex = Math.max(hub.ey, half / Math.sqrt(1 - (low / hub.ey) ** 2))
+  }
+  hub.out = points ? (hub.rings - 1) * hub.ring + 7 : 0
+}
+
+// The name in one or two lines, when it fits into a circle of that size.
+function fits(hub, r) {
+  if (r < 15) return null
+  const cut = [...hub.label.matchAll(/[-_/. ]|(?<=[a-z])(?=[A-Z])/g)].map(found => found.index + found[0].length).sort((a, b) => Math.abs(a - hub.label.length / 2) - Math.abs(b - hub.label.length / 2))[0]
+  for (const lines of [[hub.label], ...cut ? [[hub.label.slice(0, cut), hub.label.slice(cut)]] : []]) for (const size of [16, 14, 13, 12]) {
+    if (Math.hypot(Math.max(...lines.map(line => wide(line, font(size)))), lines.length * size * 1.1) < 2 * r - 5) return { lines, size }
+  }
+  return null
+}
+
+// How far a hub with its points reaches in one direction.
+const far = (hub, c, s) => 1 / Math.hypot(c / (hub.ex + hub.out), s / (hub.ey + hub.out))
+
+function arrange(made) {
+  const { hubs, sets, lines } = made
+  if (!hubs.length) return Object.assign(made, { wide: 1, high: 1, all: new Map(), keep: [] })
+  for (const set of sets) for (const one of set.members) Object.assign(one, { set, hub: null })
+  const dense = Math.min(1, Math.max(.66, Math.sqrt(260 / hubs.reduce((sum, hub) => sum + hub.fan.length, 0))))  // many points stand closer
+  let start = 0
+  for (let round = 0, px = 1; round < 5; round++) {
+    for (const hub of hubs) measure(hub, px, dense)
+    if (!round) start = [0, 1, 2, 3, 4, 5].map(start => { place(hubs, sets, lines, start, 150); return [tangle(hubs, lines), start] }).sort((a, b) => a[0] - b[0])[0][1]
+    place(hubs, sets, lines, start, 320)
+    const side = (key, reach, how, sign) => how(...hubs.map(hub => hub[key] + sign * (hub[reach] + hub.out))), [l, r, t, b] = [side("x", "ex", Math.min, -1), side("x", "ex", Math.max, 1), side("y", "ey", Math.min, -1), side("y", "ey", Math.max, 1)]
+    for (const hub of hubs) { hub.x -= (l + r) / 2; hub.y -= (t + b) / 2 }
+    Object.assign(made, { wide: r - l, high: b - t })
+    const next = Math.min(2, Math.max(1, made.wide / 900, made.high / 670))  // names keep their size, so they need more room in a larger picture
+    if (next < px * 1.02) break
+    px = next * 1.03
+  }
+  paintSets(sets)
+  // A name stands below its hub, or above it when more lines come from below.
+  for (const hub of hubs) {
+    const ends = lines.filter(line => line.a === hub || line.b === hub).map(line => line.a === hub ? line.b : line.a).map(other => (other.y - hub.y) / Math.hypot(other.x - hub.x, other.y - hub.y))
+    hub.up = ends.filter(part => part > .6).length > ends.filter(part => part < -.6).length
+  }
+  for (const line of lines) line.bend = bend(line.a, line.b, hubs)
+  for (const hub of hubs) fan(hub, lines.filter(line => line.a === hub || line.b === hub))
+  made.all = new Map([...hubs, ...hubs.flatMap(hub => hub.fan)].map(one => [one.id, one]))
+  // Where the same things stand in several scenes, each scene keeps its own places.
+  made.keep = [...made.all.values()].map(one => [one, { x: one.x, y: one.y, r: one.r, hub: one.hub, fan: one.fan, set: one.set, ex: one.ex, ey: one.ey, out: one.out, up: one.up }])
+  return made
+}
+
+// Clusters lie together, linked hubs near each other, the small clusters at the rim. Always the same start, so always the same picture.
+function place(hubs, sets, lines, start, total) {
+  const order = [...sets].sort((a, b) => Boolean(a.loose) - Boolean(b.loose) || b.members.length - a.members.length), size = hub => (hub.ex + hub.out) * (hub.ey + hub.out), middle = hubs.find(hub => hub.middle), spread = Math.sqrt(hubs.reduce((sum, hub) => sum + size(hub), 0))
+  order.forEach((set, n) => {
+    const turn = n * (start % 2 ? -2.4 : 2.4) + start * 1.05 - .6, away = spread * (set.loose ? 1 : n ? .75 + n / order.length / 2 : 0)
+    ;[...set.members].sort((a, b) => size(b) - size(a)).forEach((hub, m) => {
+      hub.heavy = size(hub)
+      hub.most = Math.max(hub.ex, hub.ey) + hub.out + 18
+      hub.x = hub.middle ? 0 : Math.cos(turn) * away * 1.2 + Math.cos(m * 2.4) * Math.sqrt(m) * spread * .28
+      hub.y = hub.middle ? 0 : Math.sin(turn) * away + Math.sin(m * 2.4) * Math.sqrt(m) * spread * .28
+    })
+  })
+  for (let step = 0; step < total; step++) {
+    // At first hubs slip past each other, towards what they are linked with. Later they push each other apart.
+    const calm = step > total * .78 ? 0 : 1 - step / total, firm = Math.min(1, .06 + (step / total / .7) ** 2)
+    if (calm) {
+      for (const hub of hubs) { const pull = hub.set.loose || (hub.set.members.length < 3 && !middle) ? .011 : .016; hub.x -= hub.x * pull * calm; hub.y -= hub.y * pull * 1.35 * calm }
+      for (const { a, b } of lines) {
+        const pull = (a.set === b.set ? .06 : .022) * calm, x = (b.x - a.x) * pull, y = (b.y - a.y) * pull
+        a.x += x; a.y += y; b.x -= x; b.y -= y
+      }
+      for (const { members } of sets) {
+        const x = members.reduce((sum, one) => sum + one.x, 0) / members.length, y = members.reduce((sum, one) => sum + one.y, 0) / members.length
+        for (const one of members) { one.x += (x - one.x) * .05 * calm; one.y += (y - one.y) * .05 * calm }
+      }
     }
-    for (const node of nodes) {
-      node.x -= node.x * .04 * heat
-      node.y -= (ordered ? node.y - node.tall : node.y * wide) * .04 * heat
+    if (middle) middle.x = middle.y = 0
+    for (let i = 0; i < hubs.length; i++) for (let j = i + 1; j < hubs.length; j++) {
+      const a = hubs[i], b = hubs[j], x = b.x - a.x || .1, y = b.y - a.y || .1
+      if (Math.abs(x) > a.most + b.most || Math.abs(y) > a.most + b.most) continue
+      const away = Math.hypot(x, y), c = x / away, s = y / away, want = far(a, c, s) + far(b, c, s) + (a.set === b.set || middle ? 12 : 36)
+      if (away >= want) continue
+      const push = (want - away) * firm, share = a === middle ? 0 : b === middle ? 1 : b.heavy / (a.heavy + b.heavy)
+      a.x -= c * push * share; a.y -= s * push * share; b.x += c * push * (1 - share); b.y += s * push * (1 - share)
     }
-    inGroups()
-    if (step > 60) ofGroups()  // until then groups may pass through each other to their place
   }
-  for (let step = 0; step < 400 && inGroups(); step++);
-  for (let step = 0; step < 3000 && ofGroups(); step++);
-  return groups.map(group => ({ name: group[0].group, ...frame(group) }))
 }
 
-// Arranges from several starts and keeps the one that fits best into the picture.
-function settled(nodes, links, ordered, wide) {
-  let best = null
-  for (let n = 0; n < 18; n++) {
-    const frames = arrange(nodes, links, ordered, wide, n % 6 * Math.PI / 3, [1, 1.6, 2.5][Math.floor(n / 6)])
-    const width = Math.max(...frames.map(f => f.right)) - Math.min(...frames.map(f => f.left)), height = Math.max(...frames.map(f => f.bottom)) - Math.min(...frames.map(f => f.top))
-    const size = Math.max(width / wide, height)
-    if (!best || size < best.size - 1) best = { size, frames, places: nodes.map(({ x, y }) => ({ x, y })) }
-    if (nodes.length > 60) break
-  }
-  nodes.forEach((node, n) => Object.assign(node, best.places[n]))
-  return best.frames
-}
-
-// The links that no longer way already implies.
-function essential(pairs) {
-  const out = new Map()
-  for (const [a, b] of pairs) out.set(a, (out.get(a) || new Set()).add(b))
-  for (const [a, b] of pairs) {
-    const seen = new Set(), todo = [a]
-    while (todo.length) {
-      const at = todo.pop()
-      for (const next of out.get(at) || []) if (!(at === a && next === b) && !seen.has(next)) { seen.add(next); todo.push(next) }
+// How hard the lines are to follow: their length, and how often they cross each other or run over hubs.
+function tangle(hubs, lines) {
+  const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)), size = Math.hypot(...["x", "y"].map(key => Math.max(...hubs.map(hub => hub[key])) - Math.min(...hubs.map(hub => hub[key])))) || 1
+  let sum = 0
+  lines.forEach(({ a, b }, n) => {
+    const long = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    sum += long / size * 2
+    for (const { a: c, b: d } of lines.slice(n + 1)) if (c !== a && c !== b && d !== a && d !== b && side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b)) sum += 1
+    for (const hub of hubs) if (hub !== a && hub !== b) {
+      const t = ((hub.x - a.x) * (b.x - a.x) + (hub.y - a.y) * (b.y - a.y)) / long / long
+      if (t > 0 && t < 1 && Math.hypot(a.x + (b.x - a.x) * t - hub.x, a.y + (b.y - a.y) * t - hub.y) < hub.ey) sum += .7
     }
-    if (seen.has(b)) out.get(a).delete(b)
-  }
-  return pairs.filter(([a, b]) => out.get(a).has(b))
+  })
+  return sum
 }
 
-// A line from a to b that bends around the boxes in between, or it would seem to belong to them.
-function bend(a, b, others) {
-  const x = b.x - a.x, y = b.y - a.y, far = Math.hypot(x, y) || 1
-  const between = others.filter(one => one !== a && one !== b && Math.hypot(one.x - (a.x + b.x) / 2, one.y - (a.y + b.y) / 2) < far * .8 + one.w + one.h)
-  const within = (one, px, py, gap) => one.r ? Math.hypot(one.x - px, one.y - py) < one.r + gap : Math.abs(one.x - px) < one.w / 2 + gap && Math.abs(one.y - py) < one.h / 2 + gap
-  let best = null
-  for (const by of [0, .12, -.12, .24, -.24, .38, -.38, .55, -.55, .75, -.75]) {
-    const cx = (a.x + b.x) / 2 - y * by, cy = (a.y + b.y) / 2 + x * by, at = t => [(1 - t) ** 2 * a.x + 2 * t * (1 - t) * cx + t * t * b.x, (1 - t) ** 2 * a.y + 2 * t * (1 - t) * cy + t * t * b.y]
-    const steps = Math.min(Math.max(Math.round(far / 8), 12), 60), hit = new Set()
-    for (let n = 1; n < steps; n++) for (const one of between) if (within(one, ...at(n / steps), one.r ? 5 : -4)) hit.add(one)
-    if (best && hit.size >= best.hits) continue
-    // It starts and ends at the edges.
-    let from = 0, to = 1
-    while (from < .5 && within(a, ...at(from), a.r ? 0 : -6)) from += .004
-    while (to > .5 && within(b, ...at(to), b.r ? 0 : -6)) to -= .004
-    const [x1, y1] = at(from), [x2, y2] = at(to), px = (1 - from) * (1 - to) * a.x + (from + to - 2 * from * to) * cx + from * to * b.x, py = (1 - from) * (1 - to) * a.y + (from + to - 2 * from * to) * cy + from * to * b.y
-    best = { hits: hit.size, path: `M${x1.toFixed(1)},${y1.toFixed(1)} Q${px.toFixed(1)},${py.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}` }
-    if (!hit.size) break
-  }
-  return best.path
+// Eight colors. With more clusters than that, the same color lies as far apart as it can.
+function paintSets(sets) {
+  const hues = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `var(--group-${n})`), near = (a, b) => Math.min(...a.members.flatMap(one => b.members.map(other => Math.hypot(one.x - other.x, one.y - other.y) - one.most - other.most)))
+  const free = (set, hue) => Math.min(...sets.filter(other => other !== set && other.hue === hue).map(other => near(other, set)))
+  sets.forEach((set, n) => { set.hue = set.loose ? "var(--group-more)" : n < 8 ? hues[n] : "" })
+  if (sets.length > 8) for (let round = 0; round < 4; round++) for (const set of sets) if (!set.loose) set.hue = hues.reduce((a, b) => free(set, b) > free(set, a) ? b : a, set.hue || hues[0])
 }
 
-function draws(tag, options = {}, ...children) {
-  const element = document.createElementNS("http://www.w3.org/2000/svg", tag)
-  for (const [name, value] of Object.entries(options)) element.setAttribute(name, value)
-  element.append(...children)
+// The points stand evenly on their ovals, and leave the ways free on which lines come to the hub.
+function fan(hub, lines) {
+  const points = [...hub.fan].sort((a, b) => (a.kind === "test") - (b.kind === "test")), away = Math.min(.16, 8 / hub.ex + .02, Math.PI / 4 / (lines.length || 1))
+  const closed = lines.map(line => { const [x, y] = control(line); return Math.atan2((y - hub.y) / hub.ey, (x - hub.x) / hub.ex) }).sort((a, b) => a - b)
+  const open = (closed.length ? closed : [-Math.PI / 2]).map((turn, n, all) => { const from = turn + (closed.length ? away : 0), to = (all[n + 1] ?? all[0] + 2 * Math.PI) - (closed.length ? away : 0); return [from, Math.max(0, to - from)] })
+  const round = open.reduce((sum, [, size]) => sum + size, 0), cycle = [[0], [0, 1], [0, 2, 1], [0, 2, 1, 3]][hub.rings - 1]
+  points.forEach((one, n) => {
+    let left = (n + .5) / points.length * round, turn = 0
+    for (const [from, size] of open) { if (left <= size) { turn = from + left; break } left -= size; turn = from + size }
+    // A little uneven, as in nature, but always the same way.
+    const ring = cycle[n % cycle.length] * hub.ring + ((n * .618) % 1 - .5) * (points.length > 36 ? 2 : points.length > 12 ? 5 : 3)
+    Object.assign(one, { hub, x: hub.x + Math.cos(turn) * (hub.ex + ring), y: hub.y + Math.sin(turn) * (hub.ey + ring), r: one.kind === "part" ? 4 + 5 * one.weight : 3 + 2.4 * one.weight })
+  })
+}
+
+// Lines are straight. Only where one would run through another hub it bends around it.
+const control = ({ a, b, bend }) => [(a.x + b.x) / 2 - (b.y - a.y) * bend, (a.y + b.y) / 2 + (b.x - a.x) * bend]
+
+function bend(a, b, hubs) {
+  let best = 0, least = Infinity
+  for (const bend of [0, .1, -.1, .2, -.2, .32, -.32, .45, -.45]) {
+    const [x, y] = control({ a, b, bend })
+    let cost = Math.abs(bend)
+    for (const hub of hubs) if (hub !== a && hub !== b && hub !== a.hub && hub !== b.hub) for (let t = .08; t < .95; t += .07) {
+      const u = 1 - t, px = u * u * a.x + 2 * u * t * x + t * t * b.x, py = u * u * a.y + 2 * u * t * y + t * t * b.y
+      if (Math.hypot(px - hub.x, py - hub.y) < hub.r + 8) { cost += 1; break }
+      if (Math.abs(px - hub.x) < 26 && Math.abs(py - hub.y + (hub.up ? 1 : -1) * (hub.r + 10)) < 12) { cost += .4; break }
+    }
+    if (cost < least) { least = cost; best = bend }
+  }
+  return best
+}
+
+// The line from edge to edge, its arrow, and a place in its middle.
+function route(line, k, tip = 0, aside = 0) {
+  const { a, b } = line
+  if (a.hub && a.hub === b.hub) return around(a, b, a.hub, tip / k, aside / k)
+  const [x, y] = control(line), edge = (one, more) => { const away = Math.hypot(x - one.x, y - one.y) || 1; return [one.x + (x - one.x) / away * (one.r + more), one.y + (y - one.y) / away * (one.r + more), (x - one.x) / away, (y - one.y) / away] }
+  const [ax, ay] = edge(a, 2 / k), [bx, by, c, s] = edge(b, tip ? 3 / k : 0), size = tip / k, side = aside / k, long = Math.hypot(b.x - a.x, b.y - a.y) || 1, shift = [-(b.y - a.y) / long * side, (b.x - a.x) / long * side]
+  const at = (px, py) => `${(px + shift[0]).toFixed(1)} ${(py + shift[1]).toFixed(1)}`
+  return { d: `M${at(ax, ay)}Q${at(x, y)} ${at(bx + c * size * .7, by + s * size * .7)}`, tip: `M${at(bx, by)}L${at(bx + c * size - s * size * .45, by + s * size + c * size * .45)}L${at(bx + c * size + s * size * .45, by + s * size - c * size * .45)}Z`,
+    middle: [(ax + 2 * x + bx) / 4, (ay + 2 * y + by) / 4, (b.x - a.x) / long, (b.y - a.y) / long] }
+}
+
+// Between two points of one hub the line runs around all of its points, so that the hub does not hide it.
+function around(a, b, hub, size, aside) {
+  const rx = hub.ex + hub.out + size * 1.5 + aside, ry = hub.ey + hub.out + size * 1.5 + aside, turn = one => Math.atan2((one.y - hub.y) / ry, (one.x - hub.x) / rx), on = turn => [hub.x + rx * Math.cos(turn), hub.y + ry * Math.sin(turn)]
+  const start = on(turn(a)), end = on(turn(b)), far = Math.hypot(end[0] - b.x, end[1] - b.y), c = (end[0] - b.x) / far, s = (end[1] - b.y) / far, [x, y] = [b.x + c * b.r, b.y + s * b.r], at = (x, y) => `${x.toFixed(1)} ${y.toFixed(1)}`
+  return { d: `M${at(a.x, a.y)}L${at(...start)}A${rx} ${ry} 0 0 ${(turn(b) - turn(a) + 2 * Math.PI) % (2 * Math.PI) < Math.PI ? 1 : 0} ${at(...end)}L${at(x + c * size * .7, y + s * size * .7)}`,
+    tip: `M${at(x, y)}L${at(x + c * size - s * size * .45, y + s * size + c * size * .45)}L${at(x + c * size + s * size * .45, y + s * size - c * size * .45)}Z` }
+}
+
+// Drawing a scene, and lighting things in it.
+
+const web = { svg: null, scene: null, level: {}, lit: {} }, unnamed = make("p", { className: "quiet" }), note = make("p", { className: "note" })
+
+// Makes a drawn thing a button for mouse, keyboard and screen reader.
+function button(element, one, tab) {
+  element.one = one
+  for (const [key, value] of Object.entries({ tabindex: tab, role: "button", "aria-label": said(one) + (one.set && one.kind === "part" ? ` Together with ${one.set.name}.` : "") })) element.setAttribute(key, value)
+  Object.assign(element, { onpointerenter: () => point(one), onpointerleave: () => point(null), onfocus: () => { if (element.matches(":focus-visible")) { if (!inView(one)) move(one.x - eye.x, one.y - eye.y); point(one) } }, onblur: () => point(null) })
+  element.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); one.press() } }
   return element
 }
 
-const calm = matchMedia("(prefers-reduced-motion: reduce)")
-const web = { svg: null, spots: {}, lines: [], regions: [], eye: { x: 0, y: 0, k: 1 }, inside: "", whole: false, flight: 0, moved: false }
-// Groups are the layers. A project without layers is grouped by language, when it has several.
-const ordered = data.layers.length > 1, everything = data.layers.flatMap(([, names]) => names)
-const groupOf = Object.fromEntries(data.layers.flatMap(([layer, names]) => names.map(name => [name, ordered ? layer : parts[name]?.language || layer])))
-const groupNames = [...new Set(everything.map(name => groupOf[name]))]
-const hue = group => `var(--group-${groupNames.indexOf(group) > 7 ? "more" : groupNames.indexOf(group) + 1})`
-
-function region({ name, left, top, right, bottom }, color) {
-  const rect = draws("rect", { class: "region", x: left, y: top, width: right - left, height: bottom - top, rx: 18, style: `--hue: ${color}` })
-  const label = draws("g", { transform: `translate(${left + 14} ${top + 19})` }, draws("text", { class: "steady" }, name))
-  return draws("g", {}, rect, label)
-}
-
-function reach(type) {
-  return [...Object.keys(type.holds), ...type.extends, ...type.implements]
-}
-
-function buildWeb() {
-  const names = everything
-  for (const name of names) {
-    const part = parts[name], r = part ? Math.min(18 + 5 * Math.sqrt(Math.max(part.types.length, part.files.length / 2)), 80) : 20
-    web.spots[name] = { name, r, group: groupOf[name], room: groupNames.length > 1 ? groupOf[name].length * 6.8 : 0, w: Math.max(2 * r, name.length * 7.4) + 8, h: 2 * r + 24 }
+function paint() {
+  const { hubs, lines, keep } = web.scene
+  for (const [one, place] of keep) Object.assign(one, place)
+  const layer = name => draws("g", { class: name, "aria-hidden": "true" })
+  Object.assign(web, { lit: { one: null, roles: new Map(), on: new Set() }, ties: layer("ties"), rays: layer("rays"), names: layer("names") })
+  for (const line of lines) {
+    const { d, middle: [x, y, c, s] } = route(line, 1)
+    line.shape = draws("g", {}, draws("path", { class: "tie", d }), ...line.arrow ? [draws("path", { class: "way", d: `M${x + c * 5} ${y + s * 5}L${x - c * 4 - s * 4.5} ${y - s * 4 + c * 4.5}L${x - c * 4 + s * 4.5} ${y - s * 4 - c * 4.5}Z` })] : [])
+    web.ties.append(line.shape)
   }
-  const spots = Object.values(web.spots), pairs = names.filter(name => parts[name]).flatMap(name => parts[name].uses.filter(other => web.spots[other]).map(other => [name, other]))
-  const main = new Set(essential(pairs).map(pair => pair.join("\n")))
-  web.regions = settled(spots, pairs.filter(pair => main.has(pair.join("\n"))).map(pair => pair.map(name => web.spots[name])), ordered, 1.2)
-  web.world = draws("g")
-  web.ground = draws("g")
-  web.strings = draws("g")
-  web.svg = draws("svg", { id: "web", role: "group", "aria-label": "Web of components" }, web.world)
-  web.world.append(web.ground, web.strings)
-  for (const [from, to] of pairs) {
-    const line = draws("path", { class: "string" + (main.has(from + "\n" + to) ? "" : " extra") })
-    web.lines.push({ from, to, line })
-    web.strings.append(line)
-  }
-  for (const spot of spots) {
-    spot.y -= 11  // the name stands below the bubble
-    const part = parts[spot.name]
-    spot.circle = draws("circle", { r: spot.r })
-    spot.inner = draws("g", { class: "inner" })
-    spot.node = draws("g", { class: "spot" + (part ? "" : " planned"), style: `--hue: ${hue(spot.group)}`, ...part ? { tabindex: 0, role: "button", "aria-label": `${spot.name}. ${part.about}` } : {} },
-      spot.circle, spot.inner, draws("g", { transform: `translate(0 ${spot.r})` }, draws("text", { class: "steady name", y: 17 }, spot.name)))
-    web.world.append(spot.node)
-    if (!part) continue
-    spot.node.append(draws("title", {}, part.about || spot.name))
-    spot.node.onpointerenter = () => light(spot.name)
-    spot.node.onpointerleave = () => light(chosen)
-    const press = spot.press = () => chosen === spot.name && !web.inside ? enter(spot.name) : choose(spot.name)
-    spot.node.onkeydown = event => { if (event.target === spot.node && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); press() } }
-  }
-  settle()
-  listen()
+  const fans = hubs.map(hub => {
+    const spokes = hub.fan.map(({ x, y, r }) => { const away = Math.hypot(x - hub.x, y - hub.y), c = (x - hub.x) / away, s = (y - hub.y) / away; return `M${(hub.x + c * hub.r).toFixed(1)} ${(hub.y + s * hub.r).toFixed(1)}L${(x - c * r).toFixed(1)} ${(y - s * r).toFixed(1)}` }).join("")
+    hub.shape = draws("circle", { class: `hub ${hub.planned ? "planned" : ""}`, cx: hub.x, cy: hub.y, r: hub.r }, draws("title", {}, `${hub.name}: ${hub.about || "no description yet"}`))
+    if (!hub.planned) button(hub.shape, hub, 0)
+    for (const one of hub.fan) {
+      one.shape = draws("circle", { class: `dot ${one.kind}`, cx: one.x, cy: one.y, r: one.r }, draws("title", {}, one.about ? `${one.name}: ${one.about}` : one.name))
+      if (one.press) button(one.shape, one, -1)
+    }
+    return hub.group = draws("g", { class: "fan", style: `--hue: ${hub.set.hue}` }, draws("path", { class: "spokes", d: spokes }), hub.shape, ...hub.fan.map(one => one.shape))
+  })
+  web.world.replaceChildren(web.ties, ...fans, web.rays, web.names)
+  sift()
 }
 
-// Draws regions and lines where the bubbles are now.
-function settle() {
-  for (const { node, x, y } of Object.values(web.spots)) node.setAttribute("transform", `translate(${x} ${y})`)
-  for (const { from, to, line } of web.lines) {
-    line.setAttribute("d", bend(web.spots[from], web.spots[to], Object.values(web.spots)))
+// Hides what has fewer links than asked for.
+function sift() {
+  const { hubs, lines } = web.scene, few = one => !level.part && one.kind === "part" && one.uses.length + one.by.length < wish.least
+  for (const hub of hubs) {
+    hub.gone = few(hub)
+    hub.group.style.display = hub.gone ? "none" : ""
+    for (const one of hub.fan) { one.gone = hub.gone || few(one); if (one.kind === "part") one.shape.style.display = one.gone ? "none" : "" }
   }
-  web.ground.replaceChildren(...groupNames.length > 1 ? web.regions.map(one => region(one, hue(one.name))) : [])
+  for (const line of lines) line.shape.style.display = line.a.gone || line.b.gone ? "none" : ""
 }
 
-// The types of one component, drawn small inside of its bubble. Made when somebody gets close enough to see them.
-function fill(spot) {
-  const types = parts[spot.name].types
-  if (spot.types || !types.length) return
-  spot.types = types.map(type => ({ type, group: type.file, room: type.file.length * 7, w: type.name.length * 7.4 + 34, h: 40 }))
-  const named = new Map([...spot.types].reverse().map(node => [node.type.name, node]))
-  spot.links = spot.types.flatMap(node => reach(node.type).map(name => [node, named.get(name)]).filter(([, other]) => other && other !== node))
-  const files = arrange(spot.types, spot.links, false, 1.1)
-  const middle = [["left", "right"], ["top", "bottom"]].map(([a, b]) => (Math.min(...files.map(f => f[a])) + Math.max(...files.map(f => f[b]))) / 2)
-  const round = Math.max(...files.flatMap(f => [f.left, f.right].flatMap(x => [f.top, f.bottom].map(y => Math.hypot(x - middle[0], y - middle[1])))))
-  spot.k = spot.r * .97 / round
-  spot.size = [["left", "right"], ["top", "bottom"]].map(([a, b]) => Math.max(...files.map(f => f[b])) - Math.min(...files.map(f => f[a])) + 40)
-  spot.middle = middle
-  spot.inner.setAttribute("transform", `scale(${spot.k}) translate(${-middle[0]} ${-middle[1]})`)
-  spot.links = spot.links.map(([a, b]) => ({ a, b, line: draws("path", { class: "string", d: bend(a, b, spot.types) }) }))
-  for (const node of spot.types) {
-    node.node = draws("g", { class: "kind", transform: `translate(${node.x} ${node.y})`, tabindex: 0, role: "button", "aria-label": `${node.type.name}, ${node.type.kind} in ${node.type.file}` },
-      draws("rect", { x: 6 - node.w / 2, y: 7 - node.h / 2, width: node.w - 12, height: node.h - 14, rx: 13 }), draws("text", { y: 4.5 }, node.type.name))
-    if (node.type.about) node.node.append(draws("title", {}, node.type.about))
-    node.node.onpointerenter = () => lightTypes(spot, node.type)
-    node.node.onpointerleave = () => lightTypes(spot)
-    node.press = () => choose(spot.name, node.type.file, node.type.name)
-    node.node.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); node.press() } }
+function lightWeb(one, all) {
+  const { scene } = web, { hubs } = scene, roles = new Map([...all].filter(([other]) => scene.all.has(other.id) && !other.gone)), on = new Set(roles.keys())
+  if (one && !roles.size) one = null
+  if (one) for (const other of one.fan && hubs.includes(one) ? one.fan : [one.hub]) if (other) on.add(other)
+  if (hits) for (const other of scene.all.values()) if (hits.has(other.name)) { roles.set(other, "hit"); for (const near of [other, ...hubs.includes(other) ? other.fan : [other.hub]]) on.add(near) }
+  for (const other of web.lit.on) other.shape.setAttribute("class", other.shape.getAttribute("class").replace(/ (on|own|uses|used-by|both|hit)\b/g, ""))
+  for (const other of on) other.shape.setAttribute("class", `${other.shape.getAttribute("class")} on ${roles.get(other) || ""}`.trim())
+  for (const hub of hubs) hub.group.classList.toggle("kin", on.has(hub) && (hub === one || !roles.has(hub) || Boolean(hits)))
+  web.lit = { one, roles, on, all }
+  web.world.setAttribute("class", one || hits ? "lit" : "")
+  // With the keyboard one goes from hub to hub, and from the chosen hub on through its points.
+  for (const hub of hubs) for (const other of hub.fan) if (other.press) other.shape.setAttribute("tabindex", hub.name === chosen || level.part || hub.fan.includes(one) ? 0 : -1)
+  looked()
+}
+
+const apart = (a, b, gap = 2) => a[2] + gap <= b[0] || b[2] + gap <= a[0] || a[3] + gap <= b[1] || b[3] + gap <= a[1]
+const inView = one => Math.abs(one.x - eye.x) * eye.k < web.svg.clientWidth / 2 + 40 && Math.abs(one.y - eye.y) * eye.k < web.svg.clientHeight / 2 + 20
+
+// Own links, and all names. Names keep their size, so their places are looked for again when the eye comes closer.
+function looked() {
+  const { k } = eye, { one, roles, on } = web.lit, { hubs } = web.scene, names = [], taken = [], rays = [], named = new Set()
+  if (one) for (const [other, role] of roles) for (const kind of role === "both" ? ["uses", "used-by"] : role === "own" ? [] : [role]) {
+    const [a, b] = kind === "uses" ? [one, other] : [other, one], { d, tip } = route({ a, b, bend: bend(a, b, hubs) }, k, 10, role === "both" ? 4 : 0)
+    rays.push(draws("path", { class: "ray " + kind, d }), draws("path", { class: "tip " + kind, d: tip }))
   }
-  spot.inner.append(...files.map(file => region(file, hue(spot.group))), ...spot.links.map(link => link.line), ...spot.types.map(node => node.node))
-}
-
-function light(name) {
-  const part = parts[name], text = search.value.trim()
-  if (web.inside || text) return
-  for (const spot of Object.values(web.spots)) {
-    const role = !part || spot.name === name ? "" : part.uses.includes(spot.name) ? "uses" : part.usedBy.includes(spot.name) ? "used-by" : "dim"
-    mark(spot.node, "spot", [role, spot.name === chosen ? "chosen" : "", parts[spot.name] ? "" : "planned"])
+  web.rays.replaceChildren(...rays)
+  const write = (one, className, x, y, size, lines, middle) => named.add(one) && names.push(draws("g", { class: className, transform: `translate(${x} ${y}) scale(${1 / k})` }, draws("text", { "font-size": size, "text-anchor": middle }, ...lines.map((line, n) => draws("tspan", { x: 0, y: n * size * 1.1 }, line)))))
+  // The names of hubs: in them, or below.
+  const dim = other => (one || hits) && !on.has(other) ? " dim" : ""
+  for (const hub of hubs) if (!hub.gone && inView(hub)) taken.push([(hub.x - hub.r) * k, (hub.y - hub.r) * k, (hub.x + hub.r) * k, (hub.y + hub.r) * k])
+  const fans = () => { for (const hub of hubs) if (!hub.gone && inView(hub)) for (const other of hub.fan) taken.push([(other.x - other.r) * k, (other.y - other.r) * k, (other.x + other.r) * k, (other.y + other.r) * k]) }
+  if (level.part) fans()
+  const half = web.svg.clientWidth / 2, frame = [eye.x * k - half + 4, eye.x * k + half - 60]
+  const first = hub => (hub === one ? 9 : 0) + (roles.has(hub) ? 4 : 0) + hub.weight
+  for (const hub of [...hubs].sort((a, b) => first(b) - first(a))) if (!hub.gone && inView(hub)) {
+    const sign = signs[roles.get(hub)] || "", into = fits({ label: sign + hub.label }, hub.r * k), size = hub.kind === "file" ? 12 : 13
+    if (into) write(hub, "name within" + dim(hub), hub.x, hub.y + (into.size * .36 - (into.lines.length - 1) * into.size * .55) / k, into.size, into.lines, "middle")
+    else {
+      const w = wide(sign + hub.label, font(size)), x = hub.x * k, y = hub.y * k, r = hub.r * k, ends = [[x - w / 2, y + r + 3], [x - w / 2, y - r - 19]], sides = [[x + r + 4, y - 8], [x - r - 4 - w, y - 8]]
+      if (hub.up) ends.reverse()
+      const free = ([bx, by]) => (!hub.crowded || (bx > frame[0] && bx + w < frame[1])) && taken.every(other => apart(other, [bx, by, bx + w, by + 16], 0)), [bx, by] = [...ends, ...hub.kind === "file" ? sides : []].find(free) || (hub === one ? ends[0] : [])
+      if (bx === undefined) continue  // without room the name waits until one comes closer
+      taken.push([bx, by, bx + w, by + 16])
+      write(hub, "name" + dim(hub) + (hub.planned ? " planned" : ""), (bx + w / 2) / k, (by + 12) / k, size, [sign + hub.label], "middle")
+    }
   }
-  for (const { from, to, line } of web.lines) line.dataset.role = !part ? "" : from === name ? "uses" : to === name ? "used-by" : "dim"
-  web.key.hidden = !part
-}
-
-function mark(node, base, roles) {
-  node.setAttribute("class", [base, ...roles.filter(Boolean)].join(" "))
-}
-
-function lightTypes(spot, type) {
-  if (!spot.types) return
-  const now = type || spot.types.find(node => node.type.name === openType && node.type.file === openFile)?.type
-  for (const { type: other, node } of spot.types) {
-    const role = !now ? openFile && other.file !== openFile ? "dim" : "" : other === now ? "" : reach(now).includes(other.name) ? "uses" : reach(other).includes(now.name) ? "used-by" : "dim"
-    mark(node, "kind", [role, openType && other.name === openType && other.file === openFile ? "chosen" : "", other.public ? "" : "hidden-type"])
+  // The names of points: of the lit ones, and when one comes close of all that have room.
+  const close = k > eye.fit * 1.7 || (level.part && web.scene.all.size < 60), wanted = hubs.flatMap(hub => hub.gone ? [] : hub.fan.filter(other => !other.gone && inView(other) && (roles.has(other) || (close && !one && !hits) || (k > eye.fit * 1.7 && on.has(other)))))
+  if (wanted.length && !level.part) fans()
+  const rank = other => (other === one ? 9 : 0) + (roles.has(other) ? 4 : 0) + (other.kind === "type" ? 0 : 1) + other.weight
+  for (const other of wanted.sort((a, b) => rank(b) - rank(a))) {
+    const label = (signs[roles.get(other)] || "") + other.label, w = wide(label, font(12)), x = other.x * k, y = other.y * k, r = other.r * k + 4, right = other.x >= other.hub.x, down = other.y >= other.hub.y
+    const sides = [[x + r, y - 8, "start"], [x - r - w, y - 8, "end"]], ends = [[x - w / 2, y + r - 1, "middle"], [x - w / 2, y - r - 15, "middle"]], first = Math.abs(other.x - other.hub.x) > Math.abs(other.y - other.hub.y) * .6
+    if (!right) sides.reverse()
+    if (!down) ends.reverse()
+    const more = roles.has(other) ? [12, 24, 40].flatMap(far => [[x + r + far, y - 8 + far * .6, "start"], [x + r + far, y - 8 - far * .6, "start"], [x - r - w - far, y - 8 + far * .6, "end"], [x - r - w - far, y - 8 - far * .6, "end"]]) : []
+    const box = [...first ? [...sides, ...ends] : [...ends, ...sides], ...more].map(([bx, by, end]) => [bx, by, bx + w, by + 16, end]).find((box, n) => (box[0] > frame[0] && box[2] < frame[1] && taken.every(one => apart(one, box))) || (other === one && n === 3))
+    if (!box) continue
+    taken.push(box)
+    write(other, "name point", { start: box[0], middle: x, end: box[2] }[box[4]] / k, (box[1] + 12.2) / k, 12, [label], box[4])
   }
-  for (const { a, b, line } of spot.links) line.dataset.role = now ? a.type === now ? "uses" : b.type === now ? "used-by" : "dim"
-    : openFile && a.type.file !== openFile && b.type.file !== openFile ? "dim" : ""
-  web.key.hidden = !now
+  web.names.replaceChildren(...names)
+  slider.value = Math.log2(k / eye.fit)
+  // Names without room are counted, not left out in silence.
+  const lit = one ? [...web.lit.all.keys()].filter(other => !named.has(other)).length : 0, things = level.part ? star.get(level.part).files.filter(() => wish.files) : hubs.filter(hub => !hub.gone), rest = things.filter(other => !named.has(other)).length
+  note.textContent = one ? lit ? `and ${lit} more without a name here` : "" : rest && !hits ? `and ${rest} more ${level.part ? "files" : hubs[0].kind === "group" ? "groups" : "components"}. Come closer to see ${rest === 1 ? "its name" : "their names"}.` : ""
+  note.hidden = !note.textContent
+  if (!pointed) unnamed.textContent = one && lit ? `${lit} of the linked ones below ${lit === 1 ? "has" : "have"} no name in the picture.` : ""
 }
 
-// Moving the eye
+const slider = make("input", { type: "range", min: -.7, max: 3, step: .01, ariaLabel: "Size of the picture", oninput: () => zoom(2 ** slider.value * eye.fit / eye.k) })
+const tool = (text, label, act) => push(text, act, { title: label, ariaLabel: label }), tools = make("div", { className: "tools" }, tool("+", "Closer", () => zoom(1.5)), slider, tool("−", "Farther", () => zoom(1 / 1.5)), tool("Fit", "Fit: show everything", () => overall()))
+
+function showWeb() {
+  if (!web.svg) {
+    web.world = draws("g")
+    web.svg = draws("svg", { id: "web", role: "group", "aria-label": "Web of components" }, web.world)
+    listen()
+  }
+  const back = web.svg.parentNode !== board, before = web.scene, left = web.level, next = scene(level)
+  if (back) board.replaceChildren(over, web.svg, tools, note)
+  web.level = level
+  web.scene = next
+  if (before === next) { if (back && eye.whole) overall() }
+  else {
+    const from = before && { ...eye }
+    paint()
+    arrive(before, left, from)
+  }
+  const [hub, points] = large && !level.group && !level.part ? ["group", "components"] : level.part ? ["file", "types"] : ["component", "files"]
+  tint(`Colors: ${ways.get(level.group || level.part ? "uses" : wish.by).toLowerCase()}`, `A large circle is a ${hub}, the points around it are its ${points}.`, next.sets.map(set => ({ ...set, count: set.members[0].kind === "group" ? set.members[0].fan.length : set.members.length })))
+}
+
+// In a small window the panel lies over the picture. The chosen one moves out from under it.
+function uncover() {
+  const [one] = [...web.lit.roles].find(([, role]) => role === "own") || []
+  if (!one || eye.flight || getComputedStyle(detail).position !== "absolute") return
+  const own = one.shape.getBoundingClientRect(), panel = detail.getBoundingClientRect(), all = board.getBoundingClientRect(), x = own.left + own.width / 2, y = own.top + own.height / 2
+  if (own.right < panel.left || own.bottom < panel.top) return
+  panel.left - all.left > 160 ? move((x - (all.left + panel.left) / 2) / eye.k, 0) : move(0, (y - (all.top + panel.top) / 2) / eye.k)
+}
+
+// Comes to another level. The eye follows: into the hub that opens, or back out of it.
+function arrive(before, left, from) {
+  eye.fit = fitting()
+  const to = { x: 0, y: 0, k: eye.fit }, name = level.part || level.group, hub = name && before?.all.get(level.part || "group " + name), same = JSON.stringify(left) === JSON.stringify(level)
+  if (!before || same || hits) return glide(to, to)
+  if (hub) {
+    const [, place] = before.keep.find(([one]) => one === hub), k = (place.ey + place.out || 30) * from.k / (web.scene.high / 2)
+    return glide({ x: -(place.x - from.x) * from.k / k, y: -(place.y - from.y) * from.k / k, k }, to)
+  }
+  const home = web.scene.all.get("group " + left.group) || web.scene.all.get(left.part)
+  glide(home ? { x: home.x, y: home.y, k: Math.min(eye.fit * 8, web.svg.clientHeight / 2 / (home.ey + home.out || 60)) } : to, to)
+}
+
+// Moving the eye over the picture. k is the size, fit the size at which everything is seen.
+
+const eye = { x: 0, y: 0, k: 1, fit: 1, whole: true, flight: 0 }, calm = matchMedia("(prefers-reduced-motion: reduce)"), deepest = 8
+
+function fitting() {
+  return Math.min((web.svg.clientWidth - 120) / web.scene.wide, (web.svg.clientHeight - 70) / web.scene.high, 1.8)
+}
 
 function look() {
-  const { x, y, k } = web.eye, wide = web.svg.clientWidth, high = web.svg.clientHeight
-  web.world.setAttribute("transform", `translate(${wide / 2 - x * k} ${high / 2 - y * k}) scale(${k})`)
-  web.svg.style.setProperty("--steady", 1 / Math.max(k, 1))
-  let inside = ""
-  for (const spot of Object.values(web.spots)) {
-    const near = parts[spot.name]?.types.length && spot.r * k > Math.min(wide, high) * .22 && Math.hypot(spot.x - x, spot.y - y) < spot.r + Math.min(wide, high) / 2 / k
-    if (near) fill(spot)
-    spot.node.classList.toggle("open", Boolean(near))
-    if (near && Math.hypot(spot.x - x, spot.y - y) < spot.r) inside = spot.name
-  }
-  if (inside === web.inside) return
-  web.inside = inside
-  web.svg.classList.toggle("close", Boolean(inside))
-  web.back.hidden = !inside
-  if (inside && chosen !== inside && !web.flight) choose(inside)
-  else if (inside) lightTypes(web.spots[inside])
-  else light(chosen)
+  web.world.setAttribute("transform", `translate(${web.svg.clientWidth / 2 - eye.x * eye.k} ${web.svg.clientHeight / 2 - eye.y * eye.k}) scale(${eye.k})`)
 }
 
-function closest() {
-  return 1.6 / Math.min(...Object.values(web.spots).map(spot => spot.k || 1), .08)
-}
-
-function fly(x, y, k) {
-  web.whole = false  // whether all of it is in view, and should be after the window changed
-  cancelAnimationFrame(web.flight)
-  const from = { ...web.eye }, begin = performance.now(), time = calm.matches ? 0 : 450
-  const arrive = () => { web.flight = 0; web.eye = { x, y, k }; look() }
-  if (!time) return arrive()
+// A smooth way from one place to another. With less motion it is there at once.
+function glide(from, to) {
+  cancelAnimationFrame(eye.flight)
+  const begin = performance.now(), still = calm.matches || from === to
   const step = now => {
-    const t = Math.min((now - begin) / time, 1), s = t * t * (3 - 2 * t), zoom = from.k * (k / from.k) ** s
-    // The middle moves with the zoom, or the goal would leave the picture on the way.
-    const way = Math.abs(k / from.k - 1) < .01 ? s : (1 / from.k - 1 / zoom) / (1 / from.k - 1 / k)
-    web.eye = { x: from.x + (x - from.x) * way, y: from.y + (y - from.y) * way, k: zoom }
-    if (t === 1) return arrive()
-    web.flight = requestAnimationFrame(step)
+    const t = still ? 1 : Math.min(Math.max(now - begin, 0) / 450, 1), s = 1 - (1 - t) ** 3, k = from.k * (to.k / from.k) ** s, part = to.k === from.k ? s : (1 / k - 1 / from.k) / (1 / to.k - 1 / from.k)
+    Object.assign(eye, { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part, k })
     look()
+    looked()
+    eye.flight = t < 1 ? requestAnimationFrame(step) : 0
   }
-  web.flight = requestAnimationFrame(step)
+  eye.whole = !to.x && !to.y && to.k === eye.fit
+  step(begin)
 }
 
 function overall() {
-  const spots = Object.values(web.spots), frames = web.regions
-  if (!spots.length) return { x: 0, y: 0, k: 1 }
-  const left = Math.min(...frames.map(f => f.left)), right = Math.max(...frames.map(f => f.right)), top = Math.min(...frames.map(f => f.top)), bottom = Math.max(...frames.map(f => f.bottom))
-  return { x: (left + right) / 2, y: (top + bottom) / 2, k: Math.min(web.svg.clientWidth / (right - left + 40), web.svg.clientHeight / (bottom - top + 40), 1.6) }
+  eye.fit = fitting()
+  const to = { x: 0, y: 0, k: eye.fit }
+  glide(to, to)
 }
 
-function enter(name) {
-  const spot = web.spots[name]
-  if (!parts[name].types.length) return
-  fill(spot)
-  fly(spot.x, spot.y, whole(spot))
-}
-
-// How close the eye has to be so that the types of a component fill the picture.
-function whole(spot) {
-  return Math.max(Math.min(web.svg.clientWidth / spot.size[0], web.svg.clientHeight / spot.size[1], 1.4) / spot.k, Math.min(web.svg.clientWidth, web.svg.clientHeight) * .3 / spot.r)
-}
-
-function leave() {
-  const { x, y, k } = overall()
-  fly(x, y, k)
-  web.whole = true
-}
-
-// Goes to where the chosen file or type is.
-function visit() {
-  const spot = web.spots[chosen]
-  if (!spot || !openFile) return
-  fill(spot)
-  const group = (spot.types || []).filter(node => openType ? node.type.name === openType && node.type.file === openFile : node.type.file === openFile)
-  if (!group.length) return
-  const x = group.reduce((sum, node) => sum + node.x, 0) / group.length, y = group.reduce((sum, node) => sum + node.y, 0) / group.length
-  fly(spot.x + (x - spot.middle[0]) * spot.k, spot.y + (y - spot.middle[1]) * spot.k, Math.max(web.inside === chosen ? web.eye.k : 0, whole(spot), .9 / spot.k))
+function move(x, y, k = eye.k) {
+  cancelAnimationFrame(eye.flight)
+  eye.flight = 0
+  Object.assign(eye, { x: eye.x + x, y: eye.y + y, k, whole: false })
+  look()
+  looked()
 }
 
 function zoom(by, x = 0, y = 0) {  // x and y from the middle of the picture
-  cancelAnimationFrame(web.flight)
-  web.flight = 0
-  web.whole = false
-  const k = Math.min(Math.max(web.eye.k * by, overall().k * .5), closest()), ratio = 1 / web.eye.k - 1 / k
-  web.eye = { x: web.eye.x + x * ratio, y: web.eye.y + y * ratio, k }
-  look()
+  const k = Math.min(Math.max(eye.k * by, eye.fit * .6), eye.fit * deepest), ratio = 1 / eye.k - 1 / k
+  // Far enough out one leaves a component or group, and close enough one is inside of the next.
+  if (by < 1 && k < eye.fit * .65 && !only && (level.part || level.group)) return leave()
+  move(x * ratio, y * ratio, k)
+  if (by < 1 || level.part) return
+  const [away, one] = web.scene.hubs.filter(hub => !hub.gone && !hub.planned).map(hub => [Math.hypot(hub.x - eye.x, hub.y - eye.y) * k, hub]).sort((a, b) => a[0] - b[0])[0] || [], full = (one?.ey + one?.out) * k
+  if (away < full * .7 && (full > web.svg.clientHeight * .75 || k >= eye.fit * deepest * .99)) one.kind === "group" ? one.press() : enter(one.name)
 }
+
+const resized = () => eye.whole ? overall() : move(0, 0)
 
 function listen() {
   const svg = web.svg, fingers = new Map()
@@ -747,109 +1081,56 @@ function listen() {
     const frame = svg.getBoundingClientRect()
     return [event.clientX - frame.left - frame.width / 2, event.clientY - frame.top - frame.height / 2]
   }
-  let held = null, start = null
+  let held = null, start = null, moved = false
   svg.addEventListener("wheel", event => { event.preventDefault(); zoom(Math.exp(-event.deltaY * (event.deltaMode ? .05 : .0016)), ...middle(event)) }, { passive: false })
   svg.onpointerdown = event => {
     if (event.button) return
     fingers.set(event.pointerId, middle(event))
-    web.moved = fingers.size > 1
+    moved = fingers.size > 1
     start = middle(event)
-    const at = event.target.closest(".kind, .spot")
-    const spot = Object.values(web.spots).find(one => one.node === at || one.node.contains(at))
-    held = !at ? {} : at.classList.contains("kind") ? spot.types.find(node => node.node === at) : spot
+    held = event.target.closest("[role=button]")?.one
   }
   svg.onpointermove = event => {
     const before = fingers.get(event.pointerId), now = middle(event)
-    if (!before) return
-    if (!web.moved && Math.hypot(now[0] - start[0], now[1] - start[1]) < 5) return
-    if (!web.moved) svg.setPointerCapture(event.pointerId)
-    web.moved = true
-    const x = (now[0] - before[0]) / web.eye.k, y = (now[1] - before[1]) / web.eye.k
+    if (!before || (!moved && Math.hypot(now[0] - start[0], now[1] - start[1]) < 5)) return
+    if (!moved) svg.setPointerCapture(event.pointerId)
+    moved = true
     if (fingers.size > 1) {
-      const other = [...fingers].find(([id]) => id !== event.pointerId)[1], far = point => Math.hypot(point[0] - other[0], point[1] - other[1])
-      zoom(far(now) / (far(before) || 1), (now[0] + other[0]) / 2, (now[1] + other[1]) / 2)
-    } else if (held?.circle && !web.inside) {
-      held.x += x
-      held.y += y
-      for (const one of web.regions) if (one.name === held.group) Object.assign(one, around(one))
-      settle()
-    } else {
-      cancelAnimationFrame(web.flight)
-      web.flight = 0
-      web.whole = false
-      web.eye = { ...web.eye, x: web.eye.x - x, y: web.eye.y - y }
-      look()
-    }
+      const other = [...fingers].find(([id]) => id !== event.pointerId)[1], away = point => Math.hypot(point[0] - other[0], point[1] - other[1])
+      zoom(away(now) / (away(before) || 1), (now[0] + other[0]) / 2, (now[1] + other[1]) / 2)
+    } else move((before[0] - now[0]) / eye.k, (before[1] - now[1]) / eye.k)
     fingers.set(event.pointerId, now)
   }
   svg.onpointerup = svg.onpointercancel = event => {
     if (!fingers.delete(event.pointerId) || fingers.size) return
-    if (!web.moved && event.type === "pointerup") held?.press ? held.press() : web.inside ? choose(web.inside) : choose("")
+    if (!moved && event.type === "pointerup") held ? held.press() : choose(level.part || "")
     held = null
   }
-}
-
-// The region of a layer after one of its bubbles was moved.
-function around({ name }) {
-  const own = Object.values(web.spots).filter(spot => spot.group === name)
-  const left = Math.min(...own.map(spot => spot.x - spot.w / 2)) - 14, right = Math.max(...own.map(spot => spot.x + spot.w / 2)) + 14, top = Math.min(...own.map(spot => spot.y - spot.r)) - 32
-  return { left, top, right: Math.max(right, left + own[0].room + 28), bottom: Math.max(...own.map(spot => spot.y + spot.r)) + 36 }
-}
-
-function showWeb() {
-  const first = !web.svg
-  if (first) {
-    const tool = (text, label, act) => make("button", { type: "button", textContent: text, title: label, ariaLabel: label, onclick: act })
-    web.back = make("button", { className: "back", type: "button", textContent: "All components", hidden: true, onclick: () => { choose(""); leave() } })
-    web.key = make("p", { className: "key", hidden: true }, make("span", { className: "uses", textContent: "it uses" }), make("span", { className: "used-by", textContent: "uses it" }))
-    web.tools = make("div", { className: "tools" }, tool("+", "Closer", () => zoom(1.5)), tool("−", "Farther", () => zoom(1 / 1.5)), tool("Fit", "Show everything", leave))
-    buildWeb()
-  }
-  board.className = "web"
-  if (web.svg.parentNode !== board) board.replaceChildren(web.svg, web.back, web.key, web.tools)
-  if (first) {
-    web.eye = overall()
-    web.whole = true
-  }
-  look()
-  light(chosen)
-  if (web.spots[chosen]?.types) lightTypes(web.spots[chosen])
-  if (first && everything.length === 1 && parts[everything[0]]?.types.length) enter(everything[0])
-  else if (chosen && openFile) visit()
-  else if (web.inside && chosen && chosen !== web.inside) parts[chosen].types.length ? enter(chosen) : leave()
-}
-
-function describeType(name, type) {
-  const all = parts[name].types, named = other => all.find(one => one.name === other)
-  const out = [make("h2", { textContent: type.name }), make("p", { className: "quiet", textContent: `${type.kind}${type.public ? "" : ", internal"}` }),
-    make("div", { className: "links" }, make("button", { type: "button", textContent: name, onclick: () => choose(name) }), make("button", { type: "button", textContent: type.file, onclick: () => choose(name, type.file) })),
-    typeBox(type, "own")]
-  const group = (title, names) => names.length && out.push(make("h3", { textContent: title }), make("div", { className: "links" }, ...names.map(named).filter(Boolean).map(other =>
-    make("button", { type: "button", textContent: other.name, onclick: () => choose(name, other.file, other.name) }))))
-  group("Uses", [...new Set(reach(type))])
-  group("Used by", all.filter(other => other !== type && reach(other).includes(type.name)).map(other => other.name))
-  return out
+  svg.addEventListener("keydown", event => {
+    const way = { ArrowLeft: [-80, 0], ArrowRight: [80, 0], ArrowUp: [0, -80], ArrowDown: [0, 80] }[event.key]
+    if (way && !event.ctrlKey && !event.altKey) { event.preventDefault(); move(way[0] / eye.k, way[1] / eye.k) }
+    else if (event.key === "+" || event.key === "-") zoom(event.key === "+" ? 1.5 : 1 / 1.5)
+  })
 }
 
 search.oninput = find
 document.getElementById("layers").onclick = () => change("layers")
 document.getElementById("webs").onclick = () => change("web")
-addEventListener("resize", () => {
-  if (view !== "web") return draw()
-  if (web.whole) web.eye = overall()
-  look()
-})
+document.getElementById("panel").onclick = event => event.target.setAttribute("aria-expanded", document.body.classList.toggle("controls"))
+floorsBox.onclick = event => event.target.closest("button, .card") || choose(level.part || "")
+addEventListener("resize", () => view === "web" ? resized() : light())
 addEventListener("keydown", event => {
   if (event.key !== "Escape") return
-  const out = view === "web" && web.inside && !openFile
-  openType ? choose(chosen, openFile) : choose(openFile ? chosen : "")
-  if (out) leave()
+  if (openFile || search.value) return openType ? choose(chosen, openFile) : choose(openFile ? chosen : "")
+  if (level.part && !only) leave()
+  else chosen && !only ? choose("") : leave()
 })
 // A program that shows this page has shortcuts of its own, and does not see the keys that are pressed here.
 if (parent !== window) addEventListener("keydown", event => { if (event.ctrlKey && event.shiftKey) parent.postMessage({ keys: event.code }, "*") })
-addEventListener("hashchange", () => { read(); show() })
-read()
-show()
+addEventListener("hashchange", () => start())
+// Names are measured, so the font for headings has to be there first, where a program brings it along.
+const start = () => { read(); show() }
+document.fonts.load("600 14px Tektur").then(start, start)
 </script>
 </body>
 </html>
