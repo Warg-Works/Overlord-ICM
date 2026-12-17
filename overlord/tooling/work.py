@@ -585,17 +585,21 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         if missing:
             raise ValueError("First write what is open, then let somebody read it: " + " ".join(missing[:5]))
         spec.record_review(root, part, outcome, markdown)
-    if kind == spec.SPEC and missing and approved and not outcome and step[:1] in "2345":
+    if kind == spec.SPEC and missing and approved and not outcome and not early:
         shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
     if kind == spec.SPEC and not missing:
-        if step[:1] in "2345" and (wait := _unaccepted(path)):
-            if step[0] == "2" and step != SETUP_STEP:
+        if not early and (wait := _unaccepted(path)):
+            if step[:1] == "2" and step != SETUP_STEP:
                 shown["requirements_changed"] = SECTION_3
             elif approved and not outcome and _was_shown(text, path):
-                if gap := _uncovered(path, _roadmap(path)[1], still=""):
+                rm = _roadmap(path)[1]
+                if gap := spec.unread(root, part) or _uncovered(path, rm, still=""):
                     raise ValueError(gap)
                 _atomic_write(*_accept(path))
                 shown["requirements_accepted"] = True
+                if step[:1] in ("4", "5"):  # what changed is built and checked before the release goes on
+                    at, _, action = roadmap.position(rm, _checks(path))
+                    text = _move(text, at, "The user accepted changed requirements.", action if at != "4.1" else None)
             else:
                 text, shown["requirements_changed"] = _show(text, path), wait
                 if approved and not outcome:
@@ -619,7 +623,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if spec.sources(root, kind):
         now, before = spec.words(root, kind)
         shown["words"] = {"now": now, "before": before}
-        if not missing and now > max(1.4 * before, before + 1000):
+        if before and not missing and now > max(1.4 * before, before + 1000):
             shown["words"]["note"] = "Much longer than what it was made from. Look for what stands in two places, and leave one."
     if kind == spec.SPEC and step in (BRIEF_STEP, FIRST_REQUIREMENTS_STEP, SCOPE_STEP):
         ask = not to and _read_cursor(text, path)["next_action"] == ASK_LEVEL  # only the user chooses the level

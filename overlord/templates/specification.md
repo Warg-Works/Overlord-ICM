@@ -5,7 +5,7 @@ Level: <level>
 <!-- overlord:standard-document -->
 
 <!-- Every project has the same numbers. A section that this level does not need is left out, and its number stays free.
-The notes in these marks say what belongs there. They disappear once the section is written. -->
+The notes in these marks say what belongs there. They disappear once the section is written. The line above stays: by it Overlord knows its document. -->
 
 ## 1. Purpose and users
 <!-- level: prototype; part: what -->

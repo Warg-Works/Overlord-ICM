@@ -102,8 +102,8 @@ def stranger(root, kind=SPEC):
     if not file(root, kind).is_file():
         there = [name for name in (PICTURE, NARROW) if kind == STYLE and (Path(root) / name).exists()]
         return f"There is a {there[0]} already, but no standard style guide. When it is the user's, ask them to let you rename it. When Overlord made it, delete it." if there else ""
-    return (f"The project has a docs/{kind}.md of its own. Ask the user to let you rename it, such as to docs/{kind}-original.md, "
-            f"then make the standard document from it: work.py {'spec' if kind == SPEC else 'style'} --level LEVEL --file docs/{kind}-original.md.")
+    return (f"The project has a docs/{kind}.md without Overlord's line. When it is the standard document and only lost the line {MADE}, put it back below “Level:”. "
+            f"When it is the project's own, ask the user to let you rename it, such as to docs/{kind}-original.md, then make the standard document from it: work.py {'spec' if kind == SPEC else 'style'} --level LEVEL --file docs/{kind}-original.md.")
 
 
 def _hidden(text):
@@ -703,7 +703,7 @@ def lost(root, kind=SPEC, least=0.7):
             continue
         skipped = {row[1] for row in sources(root, kind) if row[0] == name and re.match(r"left out: *\S", row[2], re.I)}
         for heading, part, words in _statements(read(path)):
-            if len(words) < 4 or heading.replace("|", "/") in skipped:
+            if len(words) < 4 or (heading.replace("|", "/") or "the whole text") in skipped:
                 continue
             seen = Counter(n for word in words for n in places.get(word, ()))
             if max(seen.values(), default=0) < least * len(words):

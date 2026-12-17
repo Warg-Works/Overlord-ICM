@@ -174,6 +174,7 @@ class Update(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "archive", "--format=zip", "HEAD"], cwd=self.project, check=True, capture_output=True).stdout)) as packed:
             self.assertEqual({name for name in packed.namelist() if "verlord" in name}, set())
             self.assertIn("app.py", packed.namelist())
+        self.assertNotIn("also_changed", update.uninstall(self.new, self.project, force=True, dry=True))  # the records stay, and so do the lines
         for dry in (True, False):
             self.assertEqual(update.uninstall(self.new, self.project, records=True, force=True, dry=dry)["also_changed"], [".gitattributes"])
         self.assertEqual(self.read(".gitattributes"), "*.png binary\r\n")

@@ -218,14 +218,14 @@ class Document(Documents):
         self.doc.parent.mkdir(exist_ok=True)
         self.doc.write_text("# Ours\n\nLevel: standard\n\n## 1. Goals\n\nMany.\n", encoding="utf-8")
         self.assertFalse(spec.exists(self.root))
-        self.assertIn("of its own", spec.stranger(self.root))
+        self.assertIn(f"lost the line {spec.MADE}, put it back", spec.stranger(self.root))
 
     def test_a_file_of_the_project_with_the_same_name_is_left_alone(self):
         self.doc.parent.mkdir()
         self.doc.write_text("# My own\n\n## 1. Mine\n", encoding="utf-8")
         self.assertFalse(spec.exists(self.root))
-        self.assertIn("of its own", self.spec(level="standard", files=["docs/specification.md"])["error"])
-        self.assertIn("of its own", intake.advance("new", self.info, "1.1", ["Book"], purpose="Seats")["error"])
+        self.assertIn("project's own", self.spec(level="standard", files=["docs/specification.md"])["error"])
+        self.assertIn("project's own", intake.advance("new", self.info, "1.1", ["Book"], purpose="Seats")["error"])
         self.assertEqual(self.doc.read_text(encoding="utf-8"), "# My own\n\n## 1. Mine\n")
 
     def test_a_picture_of_the_project_is_not_overwritten(self):
@@ -266,6 +266,8 @@ class Document(Documents):
         listed.write_text(listed.read_text(encoding="utf-8").replace("Seats |  |", "Seats | 1 |"), encoding="utf-8")
         self.fill()
         self.assertEqual(list(self.spec()["not_found_again"].values()), [["Die Bühne hat große Plätze für viele Gäste."]])
+        listed.write_text(listed.read_text(encoding="utf-8").replace("text | 1 |", "text | left out: no news |"), encoding="utf-8")
+        self.assertNotIn("not_found_again", self.spec())
 
     def test_line_ends_stay(self):
         self.fill(level="prototype")
@@ -374,7 +376,8 @@ class Intake(Documents):
         listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 3 |"), encoding="utf-8")
         result = self.spec()
         self.assertIn("Row 37", str(result["not_found_again"]))
-        self.assertNotIn("note", result["words"])  # a few words always become more
+        self.fill({4: "Any browser. " * 800})
+        self.assertNotIn("note", self.spec()["words"])  # a few words always become more
 
     def test_a_draft_from_before_is_taken_over(self):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
@@ -497,6 +500,7 @@ class Design(Documents):
         self.modules(" | covers: FR-1, NFR-1")
         result = self.save()
         self.assertEqual((result["step"], result["specification"], "requirements_changed" in result), ("2.6", "docs/specification.md", False))
+        self.assertIn("docs/specification.md", (self.root / "overlord/docs/status.html").read_text(encoding="utf-8"))
         self.modules(" | covers: FR-1, NFR-1, FR-3")
         self.assertIn("changed after the user saw it", approve()["error"])  # the plan is a part of it
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("### 3.2", "- **FR-3**: Visitors can cancel.\n\n### 3.2"), encoding="utf-8")
@@ -530,6 +534,24 @@ class Design(Documents):
         self.assertNotIn("finish the style guide", work.work("resume", path=self.info)["next_action"])  # another model does that
         self.assertNotIn("error", work.work("design_step", path=self.info, to_step="2.5", markdown="Flows."))
         self.assertIn("docs/specification.md", work.work("resume", path=self.info)["next_action"])
+
+    def test_what_is_accepted_late_is_read_built_and_checked(self):
+        good = self.doc.read_text(encoding="utf-8")
+        signed = " | covers: FR-1, NFR-1 | signoff: 2026-12-01"
+        paying = "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"
+        for at, text, covers, leads in (("5.1", good.replace("200 ms", "20 ms"), signed, "4.1"),
+                                        ("5.1", good.replace("### 3.2", paying), signed + "\n\n### [ ] M2 Pay | depends: M1 | covers: FR-4", "3.1"),
+                                        ("established", good, signed, "established")):
+            folder = "5_handoff_and_deployment/1_prepare_deliverable" if at == "5.1" else "1_intake/established"
+            set_cursor(self.info, at, f"overlord/{folder}/skills.md", "Go on.")
+            self.doc.write_text(text, encoding="utf-8")
+            self.modules(covers)
+            self.spec()
+            if not spec.reviewed(self.root, "how")[0]:
+                self.assertIn("No second reader", self.spec(approved=True)["error"])
+                self.spec(outcome="passed", markdown="Read.")
+            result = self.spec(approved=True)
+            self.assertEqual((result.get("error"), result.get("requirements_accepted"), result["step"]), (None, True, leads))
 
     def test_a_change_after_the_approval_waits_for_the_user(self):
         self.spec(outcome="passed", markdown="Read.")
@@ -874,6 +896,13 @@ class Everybody(Documents):
         (docs / "specification/plan 1.png").write_bytes(png())
         self.assertEqual([name for name in (*mine, spec.FINISHED, "docs/specification/plan 1.png", "docs/specification/other.png", "docs/look.png", "docs/other.png", "src/look.png") if spec.belongs(self.root, name)],
                          ["docs/specification.md", "docs/specification/notes.md", spec.FINISHED, "docs/specification/plan 1.png", "docs/look.png"])
+        git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.c", *args], cwd=self.root, check=True, capture_output=True, encoding="utf-8").stdout  # noqa: E731
+        git("init", "-q")
+        (self.root / "app.py").write_text("print(1)", encoding="utf-8")
+        with mock.patch.dict(os.environ, GIT_AUTHOR_NAME="a", GIT_AUTHOR_EMAIL="a@b.c", GIT_COMMITTER_NAME="a", GIT_COMMITTER_EMAIL="a@b.c"):
+            self.assertIn("committed", work._commit(self.info, "M1: Seats", []))
+        saved = git("show", "--name-only", "--format=").splitlines()
+        self.assertEqual([name in saved for name in ("docs/specification.md", "overlord/agent.md", "app.py")], [True, True, False])
 
 
 class Tokens(unittest.TestCase):

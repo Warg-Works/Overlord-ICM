@@ -8,7 +8,7 @@ Level: <level>
 The tables that begin with "Token" become docs/style-guide.tokens.json.
 Token names are lower case with hyphens and say what a value is for, not how it looks: text-muted, not gray-2.
 Exact values only: somebody who never saw the project must get the same result.
-The notes in these marks say what belongs there. They disappear once the section is written. -->
+The notes in these marks say what belongs there. They disappear once the section is written. The line above stays: by it Overlord knows its document. -->
 
 ## 1. Principles and brand
 <!-- level: prototype -->
