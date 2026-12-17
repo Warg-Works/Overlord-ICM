@@ -23,7 +23,7 @@ from intake import (
     ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
     _announce, _approved_specification, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field,
-    _lock_path, _section, running_note, scope_changes,
+    GENERAL_CHECK, _lock_path, _section, running_note, scope_changes,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -547,6 +547,15 @@ def _uncovered(path, rm):
 
 
 
+def _unplanned(path, rm):
+    """Why the specification cannot be accepted during development: new work that no open module has, or ""."""
+    accepted = {i for i, row in _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))).items() if row[2]}
+    planned = {i for m in rm.modules() if "signoff" not in m.fields for i in _covers(m)}
+    new = [i for i in spec.in_scope(spec.read(spec.file(path.parent.parent.parent))) if i not in accepted and i not in planned]
+    return (f"No open module covers {', '.join(new)}. Add “| covers: {new[0]}” to the heading of the module in the roadmap that will build it, "
+            "or put the requirement under “3.3 Not in this release”. Then show the user these changes.") if new else ""
+
+
 def _documents(text, path, kind, to, files, outcome, markdown, approved):
     """Make, grow, check or record the reading of the specification or the style guide. Returns the new info.md and what to show."""
     root, step = path.parent.parent.parent, _read_cursor(text, path)["step"] or ""
@@ -596,12 +605,16 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and not missing:
         scope = _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8")
         if step[:1] in ("2", "3", "4", "5") and "<!-- overlord-scope:start -->" in scope and (changes := scope_changes(path)):
-            if approved and not outcome and (step[0] != "2" or step == SETUP_STEP):
+            later = step[0] != "2" or step == SETUP_STEP
+            unplanned = _unplanned(path, _roadmap(path)[1]) if later else ""
+            if approved and not outcome and later:
+                if unplanned:
+                    raise ValueError(unplanned)
                 _refresh_scope(path)
                 shown["scope_changed"] = changes
             else:
                 shown["scope_changes"] = changes
-                shown["scope_note"] = ("The design approval accepts these changes. Show them to the user with it." if step[0] == "2" and step != SETUP_STEP else
+                shown["scope_note"] = unplanned or ("The design approval accepts these changes. Show them to the user with it." if step[0] == "2" and step != SETUP_STEP else
                                        "The accepted requirements stay as they are until the user agrees. Show them these changes, then run work.py spec --approved.")
         if spec.reviewed(root, part) == ("passed", False):
             hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")
@@ -1389,7 +1402,7 @@ def _commit(path, message, inputs, trailers=()):
     prefix = (_git(root, "rev-parse", "--show-prefix") or "").strip()
     dirty = [entry[3:].removeprefix(prefix) for entry in listed.split("\0") if entry]
     patterns = [_pattern(i) if re.search(r"[*?[]", i) else re.compile(re.escape(i.rstrip("/")) + r"(?:/.*)?\Z") for i in inputs]
-    ours = [n for n in dirty if n.startswith("overlord/") or re.match(r"docs/(?:specification|style-guide)[./-]", n) or any(p.match(n) for p in patterns)]
+    ours = [n for n in dirty if n.startswith("overlord/") or spec.belongs(root, n) or any(p.match(n) for p in patterns)]
     left = sorted(set(dirty) - set(ours))
     if not ours:
         return {"commit_error": "Nothing to commit."}
@@ -1553,7 +1566,13 @@ def _tidy(text, path, item, outcome, markdown, approved):
 def _tried_by_hand(path, module):
     """A module with screens says how it was tried without a mouse, with a screen reader and with large text, when the project asks for it."""
     root, brief = path.parent.parent.parent, path.parent.parent / "docs" / "modules" / f"{module.id}.md"
-    if module.fields.get("ui") != "planned" or not spec.exists(root) or spec.accessible(root) != "yes":
+    if module.fields.get("ui") != "planned" or not spec.exists(root):
+        return
+    # What the user accepted counts here, and what was finished before. An edit of the specification alone changes nothing.
+    accepted = [f"{row[0]} {row[1]}" for row in _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))).values() if row[2]]
+    done = [*spec.finished(root).values(), *(r for r in spec.requirements(spec.read(spec.file(root)))[0].values() if r.done)]
+    before = [f"{r.text} {r.check}" for r in done]
+    if not any(map(spec.for_everybody, accepted + before)):
         return
     if not (brief.is_file() and (said := re.search(r"^## Accessibility[ \t]*\n(.*?)(?=^## |\Z)", spec.read(brief), re.M | re.S)) and spec._written(said[1])
             and not spec.UNSAID.search(said[1])):
@@ -1642,6 +1661,29 @@ def _review_pending(rm):
     return {"review_pending": waiting} if waiting else {}
 
 
+def _as_accepted(path, archived):
+    """Refuse to keep requirements as finished in words that nobody accepted and the release was not checked against."""
+    root = path.parent.parent.parent
+    if not spec.exists(root):
+        return
+    scope = archived if archived.is_file() else _project_doc(path, "scope-and-acceptance.md")  # a second try finds only the archive
+    found, later = spec.requirements(spec.read(spec.file(root)))
+    plain = lambda words: " ".join(words.split())  # noqa: E731
+    wrong = []
+    for i, (words, check, now) in _scope_rows(spec.read(scope)).items():
+        if not now or i not in found and i in spec.finished(root):
+            continue
+        if i not in found or i in later:
+            wrong.append(f"{i} is {'left out' if i in later else 'gone'}, and said “{words}”")
+        elif plain(found[i].text) != plain(words):
+            wrong.append(f"{i} said “{words}”")
+        elif plain(found[i].check) != plain(check) and not check.startswith(GENERAL_CHECK):
+            wrong.append(f"{i} had the check “{check}”")
+    if wrong:
+        raise ValueError("The specification was changed after the user accepted it, and the release was checked against what they accepted: " + "; ".join(wrong[:5])
+                         + ". Put that back, and write what is new as a requirement of the next release once that has begun.")
+
+
 def _next_release(text, path):
     """Archive the finished milestone's scope, design and results, then reopen intake at requirements."""
     done = _roadmap(path)[1].milestone()
@@ -1650,6 +1692,7 @@ def _next_release(text, path):
     archive = path.parent.parent / "docs" / "releases" / f"v{done}"
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
+    _as_accepted(path, archive / "scope-and-acceptance.md")
     archive.mkdir(parents=True, exist_ok=True)
     records = []
     for name, template in RELEASE_DOCS.items():

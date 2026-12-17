@@ -122,11 +122,14 @@ class Update(unittest.TestCase):
             update.update(self.new, self.new)
 
     def test_a_copy_without_history_knows_the_old_files(self):
-        ids = {line.split()[0] for line in self.git(self.new, "cat-file", "--batch-all-objects", "--batch-check").splitlines() if " blob " in line}
+        ids = {" ".join((line.split()[2], line.split("\t")[1])) for commit in self.git(self.new, "rev-list", "--all").split()
+               for line in self.git(self.new, "ls-tree", "-r", commit).splitlines()}
         copy = self.new.parent / "copy"
         shutil.copytree(self.new, copy, ignore=shutil.ignore_patterns(".git"))
         (copy / "originals.txt").write_text("\n".join(sorted(ids)), encoding="utf-8")
         self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
+        (copy / "originals.txt").write_text("\n".join(sorted(line.split()[0] for line in ids)), encoding="utf-8")  # as it was before
+        self.assertEqual(update.update(copy, self.project, dry=True)["own_files"], ["overlord/tooling/old_tool.py"])
         (copy / "originals.txt").write_text("", encoding="utf-8")
         self.assertEqual(update.update(copy, self.project, dry=True)["status"], "Blocked")
 
@@ -245,6 +248,17 @@ class Update(unittest.TestCase):
         self.assertFalse(held.exists())
         self.assertTrue((outside / "__pycache__/x.pyc").is_file() and (outside / "empty").is_dir())
         link.rmdir() if os.name == "nt" else link.unlink()
+
+    def test_a_copied_helper_under_another_name_is_the_users(self):
+        for name in ("my_lean.py", "my_old.py"):
+            self.put(f"overlord/tooling/{name}", self.read("overlord/tooling/lean.py" if name == "my_lean.py" else "overlord/tooling/old_tool.py"))
+        mine = ["overlord/tooling/my_lean.py", "overlord/tooling/my_old.py"]
+        looked = update.uninstall(self.new, self.project, dry=True)
+        self.assertEqual(looked["own_files"], mine)
+        self.assertIn("overlord/tooling/old_tool.py", looked["remove"])  # a name that Overlord gave up
+        self.save(self.project)
+        done = self.run_update()
+        self.assertEqual((done["own_files"], done["remove"]), (mine, ["overlord/tooling/old_tool.py"]))
 
     def test_without_git_it_asks_first(self):
         folder = self.new.parent / "plain"

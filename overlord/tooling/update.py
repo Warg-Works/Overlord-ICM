@@ -61,20 +61,28 @@ def _text(data):
 
 
 def _originals(source, contents):
-    """Which of these contents some version of Overlord had. Its git history knows them all."""
-    ids = {hashlib.sha1(b"blob %d\0" % len(kind) + kind).hexdigest(): data
-           for data in contents for kind in (data, data.replace(b"\n", b"\r\n"))}
+    """Which of these files ({name: content}) some version of Overlord had like this, under this name. Its git history knows them all.
+    The content alone does not do: a helper that somebody copied to a name of their own is theirs."""
+    ids = {}
+    for name, data in contents.items():
+        for kind in (data, data.replace(b"\n", b"\r\n")):
+            ids.setdefault(hashlib.sha1(b"blob %d\0" % len(kind) + kind).hexdigest(), set()).add(name)
     if not ids:
         return set()
+    shipped = {name for name in contents if (source / name).is_file()}
     if (source / ORIGINALS).is_file():
-        return {ids[line] for line in (source / ORIGINALS).read_text(encoding="utf-8").split() if line in ids}
+        # “<id> <name>”. A list from before v0.10 has only the IDs, which is enough for names that are still there.
+        lines = [line.partition(" ") for line in (source / ORIGINALS).read_text(encoding="utf-8").splitlines()]
+        return {name for blob, _, name in lines if name in ids.get(blob, ())} | {name for blob, _, named in lines if not named for name in ids.get(blob, set()) & shipped}
     top = git(source, "rev-parse", "--show-toplevel")
     if not top or Path(top.strip()).resolve() != Path(source).resolve():
         # A copy without a history. The git around it, if any, is that of somebody's project and knows their files.
-        own = {_text((Path(source) / name).read_bytes()) for name in _listed(Path(source), "overlord", *ENTRIES)}
-        return own & set(ids.values())
+        return {name for name in shipped if _text((source / name).read_bytes()) == contents[name]}
     done = subprocess.run(["git", "cat-file", "--batch-check"], cwd=source, input="\n".join(ids).encode(), capture_output=True)
-    return {ids[line.split()[0]] for line in done.stdout.decode().splitlines() if " blob " in line}
+    had = {name for line in done.stdout.decode().splitlines() if " blob " in line for name in ids[line.split()[0]]}
+    if had - shipped:  # names that Overlord gave up
+        shipped |= set((git(source, "log", "--all", "--no-renames", "--format=", "--name-only", "-z") or "").replace("\n", "\0").split("\0"))
+    return had & shipped
 
 
 def _with_exceptions(new, old):
@@ -107,11 +115,11 @@ def plan(source, project):
             # Compared without the project's section, which is meant to differ.
             differing[PRINCIPLES] = (_with_exceptions(old, new).encode("utf-8"), merged.encode("utf-8"))
     gone = {name: read(project, name) for name in _listed(project, "overlord", *entries) if owned(name) and not (source / name).exists()}
-    known = _originals(source, {old for old, _ in differing.values()} | set(gone.values()))
-    changed = sorted(name for name, (old, _) in differing.items() if old not in known)
+    known = _originals(source, {**{name: old for name, (old, _) in differing.items()}, **gone})
+    changed = sorted(set(differing) - known)
     write.update({name: new for name, (_, new) in differing.items() if name not in changed})
     return {"write": write, "added": added, "changed_here": changed, "replacements": {n: differing[n][1] for n in changed},
-            "remove": sorted(n for n, data in gone.items() if data in known), "own_files": sorted(n for n, data in gone.items() if data not in known)}
+            "remove": sorted(set(gone) & known), "own_files": sorted(set(gone) - known)}
 
 
 def install(source, folder, *, tools=(), dry=False):
@@ -199,8 +207,8 @@ def uninstall(source, project, *, records=False, force=False, dry=False):
         raise ValueError("Run this from another copy of Overlord, not from the project itself.")
     names = _listed(project, "overlord", *(e for e in ENTRIES if (project / e).exists()))
     contents = {name: _text((project / name).read_bytes()) for name in names if "node_modules" not in name}
-    known = _originals(source, set(contents.values()))
-    ours = {name for name, data in contents.items() if data in known or name in BROWSER or (source / name).is_file() and _text((source / name).read_bytes()) == data}
+    known = _originals(source, contents)
+    ours = {name for name, data in contents.items() if name in known or name in BROWSER or (source / name).is_file() and _text((source / name).read_bytes()) == data}
     of_project = {name for name in contents if PROJECT.fullmatch(name)} - ours
     rest = set(contents) - ours - of_project
     changed = sorted(name for name in rest if (source / name).is_file())  # a workflow file that somebody changed
