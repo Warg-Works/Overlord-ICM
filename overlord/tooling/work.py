@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
     BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
-    _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _was_shown,
+    _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _section, running_note,
 )
 from intake import STEPS as INTAKE_STEPS
@@ -72,8 +72,6 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-UNACCEPTED = ("Section 3 of the specification differs from what the user accepted. Show them the change (git diff docs/specification.md), "
-              "and after their yes run work.py spec --approved.")
 SPEC_HOW = "Write the open sections of part 2 in docs/specification.md (work.py spec names them). The Design Record holds only what concerns this release."
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
@@ -305,11 +303,6 @@ def _in_scope(path):
     if spec.exists(path.parent.parent.parent):
         return "\n".join(f"- {i}: {r.text}\n  - Check: {r.check}" for i, r in spec.in_scope(spec.read(spec.file(path.parent.parent.parent))).items())
     return _project_doc(path, "scope-and-acceptance.md").read_text(encoding="utf-8").partition("## In Scope")[2].partition("## Deferred")[0].strip()
-
-
-def _unaccepted(path):
-    """Why work that rests on the requirements must wait, or ""."""
-    return UNACCEPTED if _accepted(path) is False else ""
 
 
 def _scope(path):
@@ -580,7 +573,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and missing and approved and not outcome and step[:1] in "2345":
         shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
     if kind == spec.SPEC and not missing:
-        if step[:1] in "2345" and not _accepted(path):
+        if step[:1] in "2345" and (wait := _unaccepted(path)):
             if step[0] == "2" and step != SETUP_STEP:
                 shown["requirements_changed"] = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
             elif approved and not outcome and _was_shown(text, path):
@@ -589,7 +582,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 _atomic_write(*_accept(path))
                 shown["requirements_accepted"] = True
             else:
-                text, shown["requirements_changed"] = _show(text, path), UNACCEPTED
+                text, shown["requirements_changed"] = _show(text, path), wait
                 if approved and not outcome:
                     shown["error"] = "Nothing was accepted: the user was not shown section 3 as it is now. Show it, and after their yes run the same command again."
         if spec.reviewed(root, part) == ("passed", False):
@@ -1624,8 +1617,15 @@ def _next_release(text, path):
     archive = path.parent.parent / "docs" / "releases" / f"v{done}"
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
-    if not (archive / "scope-and-acceptance.md").is_file() and (wait := _unaccepted(path)):  # a run cut short passed here already
-        raise ValueError(wait)
+    root = path.parent.parent.parent
+    accepted = _accepted(_project_doc(path, "scope-and-acceptance.md")) or _accepted(archive / "scope-and-acceptance.md")  # after a run that was cut short
+    if spec.exists(root) != bool(accepted):
+        raise ValueError(_unaccepted(path) or f"Bring {spec.SPEC}.md back to docs/ (git).")
+    if accepted:
+        now, moved = spec.accepted(spec.read(spec.file(root))), [i for i, r in spec.finished(root).items() if r.done == f"v{done}"]
+        if changed := [i for i in accepted if now.get(i) != accepted[i] and (i in now or i not in moved)]:
+            raise ValueError(f"Section 3 of the specification differs from what the user accepted: {', '.join(changed)}. The release is finished with those words: "
+                             "bring them back (git), and write what is new as a requirement with an ID of its own.")
     archive.mkdir(parents=True, exist_ok=True)
     records = []
     for name, template in RELEASE_DOCS.items():
@@ -1638,15 +1638,15 @@ def _next_release(text, path):
             raise ValueError(f"{name} differs from the one in overlord/docs/releases/v{done}/, which belongs to an earlier release. "
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
         records.append((doc, template))
-    document = spec.file(path.parent.parent.parent)
-    if spec.exists(path.parent.parent.parent):
-        spec.read_again(path.parent.parent.parent)
-        rest, rows = spec.finish(spec.read(document), list(spec.in_scope(spec.read(document))), f"v{done}", spec.finished(path.parent.parent.parent))
+    document = spec.file(root)
+    if accepted:
+        spec.read_again(root)
+        rest, rows = spec.finish(spec.read(document), accepted, f"v{done}", spec.finished(root))
         if not rows and rest != spec.read(document):
             records.append((document, spec.like(document, rest)))
         if rows:
-            store = path.parent.parent.parent / spec.FINISHED
-            spec.inside(path.parent.parent.parent, store).parent.mkdir(parents=True, exist_ok=True)
+            store = root / spec.FINISHED
+            spec.inside(root, store).parent.mkdir(parents=True, exist_ok=True)
             before = spec.read(store) if store.is_file() else "# Finished requirements\n\nOf earlier releases. They still hold.\n"
             store.touch()
             records += [(store, f"{before.rstrip()}\n\n{rows}\n"), (document, spec.like(document, rest))]

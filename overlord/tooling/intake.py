@@ -454,7 +454,7 @@ def _scope_rows(text):
 
 
 SHOWN = re.compile(r"^<!-- overlord:shown (\w+) -->\n?", re.M)
-ACCEPTED = re.compile(r"<!-- overlord:accepted (\w+) -->")
+ACCEPTED = re.compile(r"<!-- overlord:accepted (.*?) -->")
 
 
 def _shown_digest(info_path, design=None):
@@ -472,25 +472,35 @@ def _was_shown(text, info_path):
     return bool(found := SHOWN.search(text)) and found[1] == _shown_digest(info_path)
 
 
-def _accepted(info_path):
-    """Whether section 3 is still what the user accepted: None in a project without a specification, False when it is gone."""
+def _accepted(doc):
+    """What the user accepted, from the mark in a scope-and-acceptance.md: {ID: digest}."""
+    found = ACCEPTED.search(spec.read(doc)) if doc.is_file() else None
+    return dict(one.split("=") for one in found[1].split()) if found else {}
+
+
+def _unaccepted(info_path):
+    """Why work that rests on the requirements must wait for the user, or ""."""
+    root = _root(info_path)
+    accepted = _accepted(root / "overlord/docs/scope-and-acceptance.md")
+    if not spec.exists(root):
+        return f"Bring {SPEC_FILE} back (git), with its first lines. It holds the requirements that the user accepted." if accepted else ""
     try:
-        found = ACCEPTED.search(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
-    except (OSError, ValueError):
-        found = None
-    if not found and not spec.exists(_root(info_path)):
-        return None
-    try:
-        return bool(found) and found[1] == spec.accepted(spec.read(spec.file(_root(info_path))))
-    except (OSError, ValueError):
-        return False
+        now = spec.accepted(spec.read(spec.file(root)))
+    except ValueError as error:
+        return str(error)
+    if now == accepted:
+        return ""
+    changed = sorted({i for i, _ in now.items() ^ accepted.items()})
+    return (f"Section 3 of the specification differs from what the user accepted: {', '.join(changed)}." if accepted else "The user has not accepted section 3 of the specification yet."
+            ) + f" Show it to them (git diff {SPEC_FILE}), and after their yes run work.py spec --approved."
 
 
 def _accept(info_path):
-    """What the user accepted, as a digest of section 3: the requirements stay in the specification alone."""
+    """What the user accepted, as a digest of each requirement: their words stay in the specification alone."""
+    marks = " ".join(f"{i}={digest}" for i, digest in spec.accepted(spec.read(spec.file(_root(info_path)))).items())
     return _project_doc(info_path, "scope-and-acceptance.md"), (
         "# Scope and Acceptance\n\nThe requirements are section 3 of [the specification](../../docs/specification.md), as the user accepted it.\n\n"
-        f"<!-- overlord:accepted {spec.accepted(spec.read(spec.file(_root(info_path))))} -->\n")
+        f"<!-- overlord:accepted {marks} -->\n")
 
 
 def resume(info_path=INFO_PATH):
