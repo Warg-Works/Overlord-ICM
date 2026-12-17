@@ -15,7 +15,7 @@ from urllib.parse import unquote
 LEVELS = ("prototype", "standard", "technical")
 SPEC, STYLE = "specification", "style-guide"
 MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the project with the same name
-REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of projects that began with v0.10 or later
+REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of new projects, and of those that made a specification
 PICTURE = "docs/style-guide.png"
 TOKENS = "docs/style-guide.tokens.json"
 FINISHED = "docs/specification/finished.md"

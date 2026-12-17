@@ -257,10 +257,11 @@ export default Plugin.define({
         }
         await assert("read", info)
         if (action !== "resume" && action !== "propose_stack" && action !== "roadmap" && action !== "map" && action !== "compact") await assert("edit", info)
+        for (const name of ["docs/specification.md", "docs/specification/finished.md"]) {
+          if (await lstat(resolve(root, name)).catch(() => null)) await assert("read", resolve(root, name))
+        }
         const args = [script, action]
         if (!["checkpoint", "check", "gate", "map", "compact"].includes(action)) {
-          const specification = resolve(root, "docs/specification.md")
-          if (await lstat(specification).catch(() => null)) await assert("read", specification)
           await assertDoc(scope)
           await assertDoc(design, action === "save_design" || action === "propose_stack")
         }
@@ -459,7 +460,7 @@ export default Plugin.define({
             source: { type: "tool", messageID: context.messageID, id: context.id },
           })
           await permit("read", [info, source])
-          const state = JSON.parse((await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 }).catch((error) => error)).stdout)
+          const state = JSON.parse((await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 }).catch((error) => error.stdout ? error : Promise.reject(error))).stdout)
           if (!/^2\.[1-6]$/.test(state.step) || state.status !== "Active") {
             return fail("Capture a design preview while Step 2 design is active.")
           }

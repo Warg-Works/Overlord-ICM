@@ -561,6 +561,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         doc.parent.mkdir(exist_ok=True)
         doc.touch()
         _atomic_write(doc, spec.like(doc, made) if before else made)
+        if kind == spec.SPEC and spec.REQUIRED not in text.splitlines():
+            text = text.rstrip() + f"\n\n{spec.REQUIRED}\n"
     for name in files:
         spec.add_source(root, kind, name)
     part = "what" if early else "how"

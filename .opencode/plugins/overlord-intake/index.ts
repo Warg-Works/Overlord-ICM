@@ -91,7 +91,7 @@ export default Plugin.define({
   async setup(ctx) {
     const cursor = async (sessionID: string, agent: string) => {
       await ctx.permission.assert({ sessionID, agent, action: "read", resources: [info] })
-      const { stdout } = await python([script, "resume"], { timeout: 5000 }).catch((error) => error)  // it says what is wrong
+      const { stdout } = await python([script, "resume"], { timeout: 5000 }).catch((error) => error.stdout ? error : Promise.reject(error))  // it says what is wrong
       return JSON.parse(stdout)
     }
     const design = async (sessionID: string, agent: string) => {
@@ -355,7 +355,8 @@ ${skill}` })
             }
           }
           const { action, step, answer, requirements = [], constraints = [], skip_constraints, scope_all, in_scope = [], approve, replace_requirements, replace_constraints } = data
-          if (!userApproved && (approve || (step === "1.5" && isApproval(answer || ""))) && (await cursor(context.sessionID, context.agent)).assigned?.approval !== "auto") {
+          const approving = userApproved || approve || (step === "1.5" && isApproval(answer || ""))
+          if (!userApproved && approving && (await cursor(context.sessionID, context.agent)).assigned?.approval !== "auto") {
             return { content: '{"error":"Wait for the user to explicitly approve the editable draft."}' }
           }
           if (action === "resume" && (answer || data.purpose)) {
@@ -394,7 +395,7 @@ ${skill}` })
                 args.push("--purpose=" + requirements.join("; "))
               }
             }
-            const confirming = scopeAnswer && userApproved
+            const confirming = scopeAnswer && approving
             const writingDraft = requirements.length > 0 || constraints.length > 0 ||
               in_scope.length > 0 || replace_requirements || replace_constraints
             const current = requirementsFile(await cursor(context.sessionID, context.agent))

@@ -31,7 +31,7 @@ DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
 )
 SPEC_FILE = "docs/specification.md"
-GONE = f"Bring {SPEC_FILE} back (git), with its first lines. It holds the requirements."
+GONE = f"Bring {SPEC_FILE} back (git), with its first lines, or make it again: work.py spec --level LEVEL. It holds the requirements."
 ASK_LEVEL = (
     "Ask the user how thorough the specification should be (prototype, standard or technical) and whether they have a document already. "
     "Then run work.py spec --level LEVEL [--file THEIR_DOCUMENT], as step 1.2 says."
@@ -170,8 +170,8 @@ def _root(info_path):
 
 
 def _has_spec(text, info_path):
-    """Whether the requirements belong into the specification: it is there, or a new project gets it with its first answer."""
-    return spec.exists(_root(info_path)) or (spec.REQUIRED in text.splitlines() and not re.search(r"^- Session type: Established", text, re.M))
+    """Whether the requirements belong into the specification: it is there, or the mark says that it should be."""
+    return spec.exists(_root(info_path)) or spec.REQUIRED in text.splitlines()
 
 
 def _shown(result, info_path, text):
@@ -654,6 +654,8 @@ def advance(
             text = _complete_substeps(text, "1.1")
             label = project_status
             next_step = "established"
+            if project_status == "Established" and not with_spec:  # it may get one, when the user wants it
+                text = text.replace(spec.REQUIRED, "").rstrip() + "\n"
             if project_status == "New":
                 text = _complete_substeps(text, "1.2")
                 if profile and not brief:
