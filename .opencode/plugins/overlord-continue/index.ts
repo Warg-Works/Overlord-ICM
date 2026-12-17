@@ -134,7 +134,7 @@ export default Plugin.define({
               rerun = true
             } else {
               await permit(locations)
-              await permit(locations.slice(0, 2), "edit")
+              await permit([...locations.slice(0, 2), file("docs/status.html")], "edit")
               if (!current()) return
               const args = ["-B", file("tooling/work.py"), "checkpoint", "--phase=validation", "--outcome=passed",
                 "--pin-evidence", "--check-id=" + check.check_id, "--markdown-stdin", ...check.files.map((name: string) => "--file=" + name)]

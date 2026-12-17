@@ -374,7 +374,7 @@ export default Plugin.define({
           const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 10) * 1000 : 30000, input: markdown || undefined })
           result = JSON.parse(stdout)
         } catch (error) {
-          return fail(`Could not run the Overlord work helper: ${(error as Error).message.trim().slice(-200)}`)
+          return fail(`Could not run the Overlord work helper: ${(error as { killed?: boolean }).killed ? "it took too long" : (error as Error).message.trim().slice(-200)}`)
         }
 
         if (action === "resume" && result.project) {

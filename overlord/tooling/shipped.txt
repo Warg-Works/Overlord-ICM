@@ -6,6 +6,7 @@ f9480b775b2e53a3c247a8dd8c65a9f9ef738577 .claude/agents/overlord.md
 7c1e93bd9bb5dc0f86a1bc970579cbb5df164e7a .opencode/opencode.jsonc
 15ef13173f066892d8c9813852040848a17ba346 .opencode/plugins/overlord-continue/index.ts
 176acbc74416e4334738fd5f49d0c82470708319 .opencode/plugins/overlord-continue/index.ts
+3d4087b8ec7417270835ba9f1c2c18a95c2abe56 .opencode/plugins/overlord-continue/index.ts
 6f80eb8822cee69269f34bb99ceded09dedb372a .opencode/plugins/overlord-continue/index.ts
 8fed01ae083dd09b1fca8ab030ff2e873f1d8e11 .opencode/plugins/overlord-continue/index.ts
 a21f40a5dc6f0ede0db8a47be2cce00ab82bc773 .opencode/plugins/overlord-continue/index.ts
@@ -21,6 +22,7 @@ f1a687868adf578114ad9312e5a9e06799bcf324 .opencode/plugins/overlord-continue/ind
 454a3f71a4677539f4f962e76f33e6a0477bb9ea .opencode/plugins/overlord-intake/index.ts
 54f97e46b8b2f38e3449f0b91d502e4499547bf8 .opencode/plugins/overlord-intake/index.ts
 68985cbf6b0614adbc6cbc8144fdbd599aca35c2 .opencode/plugins/overlord-intake/index.ts
+77ddad95080322d4bdecfe0130ae4aeabf239be0 .opencode/plugins/overlord-intake/index.ts
 782e4803b914780f83eccfa1985f2daf21f4f6b9 .opencode/plugins/overlord-intake/index.ts
 84ebb550e49f45df99a06d245b2a55265d85463a .opencode/plugins/overlord-intake/index.ts
 949588712e32acad1ec04b564c52be4ec555bac1 .opencode/plugins/overlord-intake/index.ts
@@ -59,6 +61,7 @@ dc2765aa30cbcb3607118adbaf63354ab972c98c .opencode/plugins/overlord-work/index.t
 defcc0fc182fab964878a236c9d2c6b97de70f93 .opencode/plugins/overlord-work/index.ts
 ee0b48e92d6167fcade9c07c093d4a4ae4c45582 .opencode/plugins/overlord-work/index.ts
 f7894e287b242d61c907d7ca282c2a176aed3134 .opencode/plugins/overlord-work/index.ts
+f795fa5864f2c32e00cd1a20ae71589680745dae .opencode/plugins/overlord-work/index.ts
 ffbb09e9bf946368ae9b325616f945ee67e2f8fa .opencode/plugins/overlord-work/index.ts
 73ba3110c8689070a78b2fd78592eef6b2a91b6b .opencode/skills/architecture-planning/SKILL.md
 460b364e5222f4b8bf87b7385352a0b015a5e922 .opencode/skills/bug-hunter/SKILL.md

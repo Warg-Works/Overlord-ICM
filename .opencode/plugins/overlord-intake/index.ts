@@ -432,7 +432,7 @@ ${skill}` })
             output = stdout.trim()
           } catch (error) {
             const stdout = (error as { stdout?: string }).stdout?.trim()
-            return { content: stdout || JSON.stringify({ error: `Could not run the Overlord intake helper: ${(error as Error).message.trim().slice(-200)}` }) }
+            return { content: stdout || JSON.stringify({ error: `Could not run the Overlord intake helper: ${(error as { killed?: boolean }).killed ? "it took too long" : (error as Error).message.trim().slice(-200)}` }) }
           }
 
           const result = JSON.parse(output)

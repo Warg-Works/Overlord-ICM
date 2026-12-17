@@ -890,7 +890,7 @@ class Plugins(Documents):
         def note(event, args):
             if looks and str(args[0]).endswith(("specification.md", "style-guide.md")):
                 return  # only for the mark of the document
-            if event == "open" and isinstance(args[0], (str, os.PathLike)) and args[1] != "a":
+            if event == "open" and isinstance(args[0], (str, os.PathLike)) and args[1] != "a" and not os.path.isdir(args[0]):
                 print("edit" if "w" in (args[1] or "r") else "read", os.path.abspath(args[0]).replace(os.sep, "/"), file=log, flush=True)
             elif event == "os.rename":
                 print("edit", os.path.abspath(args[1]).replace(os.sep, "/"), file=log, flush=True)
@@ -1016,6 +1016,20 @@ class Plugins(Documents):
         self.assertEqual((answer.get("error"), answer.get("step")), (None, "2.6"))
         self.modules(" | covers: FR-1, NFR-1")
         self.assertEqual(self.call("overlord-work", "overlord_work", "approve design", action="approve_design")[0]["step"], "2.7")
+
+    def test_the_validation_that_the_plugin_saves_is_asked_for(self):
+        self.fill(level="prototype")
+        intake._atomic_write(*intake._accept(self.info))
+        self.modules(" | covers: FR-1, NFR-1 | gate: x | signoff: 2026-12-01")
+        (self.root / "try.py").write_text("print(1)", encoding="utf-8")
+        set_cursor(self.info, "4.3", "overlord/4_finalization/3_validate_against_scope/skills.md", "Validate.")
+        check = work.work("check", path=self.info, command=["python3", "try.py"], files=["try.py"], kind="behavior")["check_id"]
+        told = f"check_id: {check}\n- FR-1: observed working, two seats were booked\n- NFR-1: observed, the list opens"
+        receipt = json.dumps({"step": "4.3", "passed": True, "exit_code": 0, "check_id": check})
+        said = [{"type": "text", "text": told}, {"type": "tool", "name": "overlord_check", "state": {"status": "completed", "content": [{"type": "text", "text": receipt}]}}]
+        (self.root / "run.mjs").write_text(self.RUN.replace('[{ type: "text", text: "Done." }]', json.dumps(said)), encoding="utf-8")
+        self.assertIn("edit overlord/docs/status.html", self.call("overlord-continue", "", "finish the approved plan")[1])
+        self.assertEqual(intake.resume(self.info)["step"], "5.1")
 
     def test_a_picture_goes_where_the_style_guide_is(self):
         (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
