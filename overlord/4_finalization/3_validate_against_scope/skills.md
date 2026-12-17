@@ -9,7 +9,7 @@
 
 Use the documented app entry point and representative data. Walk the main flows from the intended user's perspective. Run `overlord_check` in this phase. When output shows only counts, read the executed tests to identify what they assert. Verify any uncovered behavior directly.
 
-For visual work, inspect the running app at the planned sizes. Compare the main subject, control hierarchy, and readability with the approved preview. Exercise the recovery paths, and test [accessibility](../../guides/accessibility.md#3-test-it) in all main flows, and write an accessibility statement for a public product. If motion is part of the task, inspect it in motion and verify that pause holds the intended state. Record captures and observations. Fix visible problems that fail acceptance and rerun the relevant check before passing validation.
+For visual work, inspect the running app at the planned sizes. Compare the main subject, control hierarchy, and readability with the approved preview. Exercise the recovery paths. When the specification asks for accessibility, [test it](../../guides/accessibility.md#3-test-it) in all main flows, and write an accessibility statement for a public product. If motion is part of the task, inspect it in motion and verify that pause holds the intended state. Record captures and observations. Fix visible problems that fail acceptance and rerun the relevant check before passing validation.
 
 For each accepted ID, record the observed result, evidence and any unmet or unverified behavior in [Validation Results](../../docs/validation-results.md). Include the environment and any blocked checks.
 

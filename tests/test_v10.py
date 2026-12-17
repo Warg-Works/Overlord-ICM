@@ -160,7 +160,7 @@ class Document(Documents):
     def test_usual_ways_to_write_the_same(self):
         self.fill({3: REQUIREMENTS.replace("Check:", "**Check**:", 1).replace("prints 80 names.", "prints 80 names.\n  - **Done**: v1").replace("- FR-2, since the first show sells few seats", "None."),
                    6: "~~~ mermaid\nflowchart LR\n  a --> b\n~~~\n\n[own](/docs/specification.md)",
-                   15: WRITTEN[15].replace("Decide by:", "**Decide by:**") + "\n- **Q-2**: More? Until then: no. **Decide by**: M3"}, level="standard")
+                   15: WRITTEN[15].replace("Decide by:", "**Decide by:**") + "\n- **Q-2**: More? Until then: no. **Decide by**: M3\n- **Q-3**: Less? Until then: no. Decide\n  by:\n  M4"}, level="standard")
         self.assertEqual(self.open(), "")
         self.assertEqual(list(spec.in_scope(self.doc.read_text(encoding="utf-8"))), ["FR-1", "NFR-1"])
         made, wrong = spec.tokens("## 2. Color\n\n| Token | Dark | Light |\n|---|---|---|\n| text | #111111 | — |\n| line | #222222 | #EEEEEE |\n| shadow | #000000 |\n")
@@ -257,6 +257,7 @@ class Document(Documents):
     def test_texts_of_other_programs(self):
         (self.root / "old.txt").write_bytes("Die Bühne hat große Plätze für viele Gäste.".encode("cp1252"))
         (self.root / "bom.md").write_bytes(b"\xef\xbb\xbf# Seats\n\nMany.\n")
+        (self.root / "lines.md").write_text("---\ntitle: no heading\n---\n\nGoals\n=====\n\nFew.\n\nMoney\n-----\n\nRow 37 costs twelve euros every evening.\n\n- no heading\n---\n", encoding="utf-8")
         self.spec(level="prototype", files=["old.txt"])
         listed = self.root / "overlord/docs/specification-sources.md"
         listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 1 |") + "\nA note of mine.\n", encoding="utf-8")
@@ -268,6 +269,9 @@ class Document(Documents):
         self.assertEqual(list(self.spec()["not_found_again"].values()), [["Die Bühne hat große Plätze für viele Gäste."]])
         listed.write_text(listed.read_text(encoding="utf-8").replace("text | 1 |", "text | left out: no news |"), encoding="utf-8")
         self.assertNotIn("not_found_again", self.spec())
+        self.spec(files=["lines.md"])
+        self.assertEqual([row[1] for row in spec.sources(self.root) if row[0] == "lines.md"], ["Goals", "Money"])
+        self.assertEqual(list(spec.lost(self.root)), ["Money"])
 
     def test_line_ends_stay(self):
         self.fill(level="prototype")
@@ -279,7 +283,14 @@ class Document(Documents):
         self.fill({3: REQUIREMENTS.replace("Within 200 ms with 50 visitors at once, measured on the server.", "It does not feel late.")}, level="prototype")
         good = self.doc.read_text(encoding="utf-8")
         self.doc.write_text(good.replace("Not in this release", "Later"), encoding="utf-8")
-        self.assertIn("needs the heading “Not in this release”", self.open())
+        self.assertIn("needs the heading “### Not in this release”, in exactly these words", self.open())
+        for wrong in ("FR-1.1", "FR-1.2.3"):
+            self.doc.write_text(good.replace("**FR-1**", f"**{wrong}**"), encoding="utf-8")
+            self.assertIn(f"Write the IDs {wrong} like FR-1", self.open())
+        self.doc.write_text(good.replace("- FR-2, since the first show sells few seats", "None.\n\n### **FR-7** Pay"), encoding="utf-8")
+        self.assertIn("FR-7 cannot be read", self.open())
+        self.doc.write_text(good.replace("- FR-2, since", "<!--\n- NFR-1\n-->\n- FR-2, since"), encoding="utf-8")
+        self.assertEqual(spec.requirements(self.doc.read_text(encoding="utf-8"))[1], ["FR-2"])
         self.doc.write_text(good, encoding="utf-8")
         self.assertEqual(spec.problems(self.root), ([], ["NFR-1 says “quickly” without a number."]))
 
@@ -461,13 +472,17 @@ class Intake(Documents):
             self.doc.write_text(good.replace("a seat that is free", "two seats"), encoding="utf-8")
             self.assertIn("FR-1", work.work("next_release", path=self.info)["error"])  # still not what was accepted
             self.doc.write_text(good, encoding="utf-8")
+        spec.add_source(self.root, spec.SPEC, "overlord/docs/design-record.md")
+        listed = self.root / "overlord/docs/specification-sources.md"
+        listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 4 |"), encoding="utf-8")
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
+        self.assertEqual([row[0] for row in spec.sources(self.root)], ["overlord/docs/releases/v0.1/design-record.md"])
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # the next release is read again
         self.assertIn("v0.1 handed off; its records are in overlord/docs/releases/v0.1/.", self.info.read_text(encoding="utf-8"))
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.requirements(text)[0]), ["FR-2", "FR-3"])
-        self.assertEqual((text.count("[finished.md](specification/finished.md)"), spec.problems(self.root)[0]), (1, []))
+        self.assertEqual((text.count("[finished.md](specification/finished.md)"), spec.problems(self.root)[0], spec.with_finished(text)), (1, [], text))
         before = spec.finished(self.root)
         self.assertEqual({i: r.done for i, r in before.items()}, {"FR-8": "v0.0.1", "FR-1": "v0.1", "NFR-1": "v0.1"})  # added to what was there
         self.assertTrue(before["FR-1"].check.endswith("reads that it is gone."))
@@ -507,12 +522,17 @@ class Design(Documents):
         self.assertEqual((result["step"], result["specification"], "requirements_changed" in result), ("2.6", "docs/specification.md", False))
         self.assertIn("Review docs/specification.md", result["next_action"])
         self.assertIn("docs/specification.md", (self.root / "overlord/docs/status.html").read_text(encoding="utf-8"))
+        self.modules(" | covers: FR-1, NFR-1, FR-2")
+        self.assertEqual([row[:4] for row in work._covered(self.info, work._roadmap(self.info)[1], "M1")], ["FR-1", "NFR-"])  # FR-2 waits for a later release
         self.modules(" | covers: FR-1, NFR-1, FR-3")
         self.assertIn("changed after the user saw it", approve()["error"])  # the plan is a part of it
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("### 3.2", "- **FR-3**: Visitors can cancel.\n\n### 3.2"), encoding="utf-8")
         self.assertIn("FR-3 has no “Check:” line", self.save()["error"])  # also when it is saved again
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("can cancel.", "can cancel.\n  - Check: The seat is free again."), encoding="utf-8")
         self.assertIn("Section 3 differs", self.save()["requirements_changed"])
+        work.work("assign", path=self.info, approvals=["2.6=auto"])
+        self.save()
+        self.assertIn("what the user accepted. The design approval accepts it", work.work("approve_design", path=self.info)["error"])  # the requirements stay theirs
         kept = self.doc.read_bytes()
         self.doc.unlink()
         self.assertIn("work.py spec --level", approve()["error"])
@@ -938,7 +958,7 @@ class Tokens(unittest.TestCase):
     def test_type_and_sizes(self):
         row = "| Token | Typeface | Weight | Size | Line height | Letter spacing |\n|---|---|---|---|---|---|\n| body | Inter | 400 | {} | {} | {} |"
         for size, line, spacing, value, factor, apart in (
-            ("14 px", "1.5", "0.5 px", 14, 1.5, 0.5), ("0.875 rem", "1.4", "", 0.875, 1.4, 0), ("16px", "24px", "-0.2px", 16, 1.5, -0.2), ("1 rem", "1.25 rem", "0", 1, 1.25, 0)):
+            ("14 px", "1.5", "0.5 px", 14, 1.5, 0.5), ("0.875 rem", "1.4", "", 0.875, 1.4, 0), ("16px", "24px", "-0.2px", 16, 1.5, -0.2), ("1 rem", "1.25 rem", "normal", 1, 1.25, 0)):
             with self.subTest(size=size, line=line):
                 made, wrong = spec.tokens(self.guide(_3=row.format(size, line, spacing)))
                 self.assertEqual(wrong, [])
@@ -946,6 +966,7 @@ class Tokens(unittest.TestCase):
                 self.assertEqual((body["fontSize"]["value"], body["lineHeight"], body["letterSpacing"]["value"]), (value, factor, apart))
         for size, line in (("0 px", "20 px"), ("14", "20 px"), ("14 px", "1 rem")):
             self.assertIn("body needs a typeface", " ".join(spec.tokens(self.guide(_3=row.format(size, line, "")))[1]))
+        self.assertIn("a letter spacing such as", " ".join(spec.tokens(self.guide(_3=row.format("14 px", "1.5", "-0.02em")))[1]))
         made, wrong = spec.tokens(self.guide(_4="| Token | Value |\n|---|---|\n| radius-none | 0 |\n\nAnd:\n\n| Token | Value |\n|---|---|\n| space-1 | 4px |",
                                              _10="| Token | Value |\n|---|---|\n| icon | 16 px |"))
         self.assertEqual((wrong, {name: one["$value"]["value"] for name, one in made["size"].items() if name[0] != "$"}), ([], {"radius-none": 0, "space-1": 4, "icon": 16}))

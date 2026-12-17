@@ -201,7 +201,7 @@ Your settings, records, roadmap and the handwritten parts of the graph stay as t
 
 ## Removing
 
-`python3 path/to/overlord-ICM/overlord/tooling/update.py --uninstall path/to/project` takes Overlord out of a project. Look first with `--dry-run`. Your code, your documents in `docs/`, branches and tags are not touched. The records of the work in `overlord/` (roadmap, reviews, checks, notes) stay too, unless you add `--records`. It stops when git has no copy of a file that it would delete. It names files of Overlord that you changed, and leaves them. Nothing is committed. Overlord saves nothing outside of your projects. To remove it from the computer, remove it from each project and delete your copy of Overlord.
+`python3 path/to/overlord-ICM/overlord/tooling/update.py --uninstall path/to/project` takes Overlord out of a project. Look first with `--dry-run`. Your code, your documents in `docs/`, branches and tags are not touched. The records of the work in `overlord/` (roadmap, reviews, checks, notes) stay too, unless you add `--records`. It stops when git has no copy of a record or a changed file that it would delete. It names files of Overlord that you changed, and leaves them. Nothing is committed. Overlord saves nothing outside of your projects. To remove it from the computer, remove it from each project and delete your copy of Overlord.
 
 While you are still working on a project, releases already come without Overlord: lines in `.gitattributes` keep it out of `git archive` and of the source downloads on GitHub, and the release step checks other packages.
 

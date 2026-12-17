@@ -22,15 +22,16 @@ TOKENS = "docs/style-guide.tokens.json"
 FINISHED = "docs/specification/finished.md"
 BRIEF = "overlord/docs/brief.md"  # the first words of the user
 AGAIN = "<!-- overlord-spec-review again -->"
+UNDERLINED = re.compile(r"(?:\A|(?<=\n\n))(?![-*+>#|])(\S.*)\n(?:=+|--+)[ \t]*$", re.M)  # the other way to write a heading
 HEADING = re.compile(r"^## (\d+)\. (.+?)[ \t]*$", re.M)
 OTHER = re.compile(r"^## (?!\d+\. )", re.M)
 NOTE = re.compile(r"<!-- (prototype|standard|technical): (.*?) -->\n?", re.S)
 MARK = re.compile(r"<!-- write: .*?-->", re.S)  # still open
 COMMENT = re.compile(r"<!--.*?-->", re.S)
-ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?|\|[ \t]*)[*_`[]*(N?FR-?\d[^\W_]*)"
-                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*)[*_`]*(?::|[ \t]+[—–-][ \t])", re.I)
-ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b:?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
-LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b", re.M)
+ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?|\|[ \t]*)[*_`[]*(N?FR-?\d[^\W_]*(?:\.\d+)*)"
+                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*(?:\.\d+)*)[*_`]*(?::|[ \t]+[—–-][ \t])", re.I)
+ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b(?!\.\d):?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
+LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b(?!\.\d)", re.M)
 UNSAID = re.compile(r"\bTBD\b|\bTODO:|\?\?\?")
 LATE = re.compile(r"\bto be (?:decided|defined|determined)\b", re.I)
 VAGUE = re.compile(r"\b(?:fast|quick(?:ly)?|slow|easy|easily|simple|intuitive|user-friendly|scalable|robust|secure|modern|efficient(?:ly)?|appropriate|as needed|etc)\b", re.I)
@@ -214,7 +215,7 @@ def _part(body, title, must=True):
     start = re.search(rf"^###[ \t]+(?:[\d.]+[ \t]+)?{re.escape(title)}[ \t]*$", seen, re.M | re.I)
     if not start:
         if must:
-            raise ValueError(f"Section 3 needs the heading “{title}”.")
+            raise ValueError(f"Section 3 needs the heading “### {title}”, in exactly these words.")
         return 0, 0
     stop = re.search(r"^#{1,3} ", seen[start.end():], re.M)
     return start.end(), start.end() + stop.start() if stop else len(body)
@@ -261,7 +262,7 @@ def requirements(text):
     if not section:
         raise ValueError("The specification has no section 3 with requirements.")
     found, (begin, end) = {}, _part(section.body, "Not in this release")
-    off, above = section.body[begin:end], section.body[:begin] + section.body[end:]
+    off, above = section.body[begin:end], section.body[:begin] + "\n" + section.body[end:]
     again = {r.id for r in _requirements_in(off)}  # 3.3 may name an ID with the reason
     for requirement in _requirements_in(section.body):
         if requirement.id not in found:
@@ -270,7 +271,7 @@ def requirements(text):
             again.discard(requirement.id)
         else:
             raise ValueError(f"{requirement.id} stands twice in section 3.")
-    later = LATER.findall(off)
+    later = LATER.findall(_hidden(off))
     read_there = {r.id for r in _requirements_in(above)}
     unread = [i for line in _hidden(above).split("\n") if (m := ROW_LIKE.match(line)) and (i := m[1] or m[2]) not in read_there]
     if odd := [i for i in unread if not re.fullmatch(r"N?FR-[1-9]\d*", i)]:
@@ -350,7 +351,7 @@ def _quality(text, at, early, before=()):
     sections = _split(text)[1]
     doubts = sections[15].body if 15 in sections else ""
     for line in re.split(r"\n(?=-[ \t])", doubts[slice(*_part(doubts, "Open questions", must=False))].strip()):
-        if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide by[*_]{0,2}:[*_]{0,2}[ \t]*\w", line):
+        if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide\s+by[*_]{0,2}:[*_]{0,2}\s*\w", line):
             problems.append(f"15. {line.strip('- ')[:40]}…: say “Decide by:” with a module or a date.")
     if at != "prototype" and 6 in sections and _written(sections[6].body) and not re.search(r"(?:```|~~~)[ \t]*mermaid|!\[|<img", sections[6].body):
         problems.append("6. System overview has no diagram.")
@@ -410,9 +411,9 @@ def tokens(text):
                 elif kind == "text":
                     size, weight = _length(cells.get("size", "")), re.match(r"\d{3}", cells.get("weight", ""))
                     line = re.fullmatch(r"(\d+(?:\.\d+)?) ?(px|rem)?", cells.get("line height", ""))
-                    spacing = _length(cells.get("letter spacing", "") or "0")
+                    spacing = _length(re.sub(r"^(?:[-–—]|normal|)$", "0", cells.get("letter spacing", ""), flags=re.I))
                     if not (size and size["value"] and weight and line and spacing and cells.get("typeface")) or line[2] not in (None, size["unit"]):
-                        wrong.append(f"{number}. {name} needs a typeface, a weight such as 600, a size such as 14 px, and a line height such as 20 px or 1.4.")
+                        wrong.append(f"{number}. {name} needs a typeface, a weight such as 600, a size such as 14 px, a line height such as 20 px or 1.4, and, when it has one, a letter spacing such as -0.3 px.")
                         continue
                     faces = [face.strip(" \"'") for face in cells["typeface"].split(",")]
                     _put(made, ["text"], "typography", name, {
@@ -631,13 +632,13 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
     return found, hints
 
 
-def _sources_file(root, kind):
+def sources_file(root, kind):
     return Path(root) / "overlord" / "docs" / f"{kind}-sources.md"
 
 
 def sources(root, kind=SPEC):
     """[file, heading, where it is now] for each part of the documents that the user brought."""
-    doc = _sources_file(root, kind)
+    doc = sources_file(root, kind)
     return [(row + ["", "", ""])[:3] for row in _rows(read(doc))[1:]] if doc.is_file() else []
 
 
@@ -655,13 +656,13 @@ def add_source(root, kind, name):
         return
     headings = []
     if path.suffix.lower() in (".md", ".markdown"):
-        text = read(path)
+        text = UNDERLINED.sub(r"# \1", read(path))
         found = list(re.finditer(r"^#{1,3}[ \t]+(.+?)[ \t#]*$", _hidden(text), re.M))
         ends = [m.start() for m in found[1:]] + [len(text)]
         headings = [m[1] for m, end in zip(found, ends) if re.search(r"^(?!#)\s*\S", text[m.end():end], re.M)]  # not those with nothing under them
     whole = "the whole text" if path.suffix.lower() in (".md", ".markdown", ".txt") else "(add one row for each of its parts)"
     new = [f"| {name} | {heading.replace('|', '/')} |  |" for heading in headings or [whole]]
-    doc = inside(root, _sources_file(root, kind))
+    doc = inside(root, sources_file(root, kind))
     if rows:  # whatever else stands in the list stays
         lines = read(doc).rstrip("\n").split("\n")
         at = max(n for n, line in enumerate(lines) if line.lstrip().startswith("|")) + 1
@@ -676,7 +677,7 @@ def add_source(root, kind, name):
 def _statements(text):
     """Every sentence, list item and cell of a table, with the heading above it, and its telling words."""
     heading, code = "", False
-    for line in _uncommented(text).splitlines():
+    for line in UNDERLINED.sub(r"# \1", _uncommented(text)).splitlines():
         if re.match(r"\s*(```|~~~)", line):
             code = not code
         elif found := re.match(r"#{1,6}[ \t]+(.+?)[ \t#]*$", line):

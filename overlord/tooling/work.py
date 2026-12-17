@@ -505,9 +505,10 @@ def _covered(path, rm, module):
     if not module or not spec.exists(root):
         return []
     try:
-        known = {**spec.finished(root), **spec.requirements(spec.read(spec.file(root)))[0]}
+        now, later = spec.requirements(spec.read(spec.file(root)))
     except ValueError as error:
         return [str(error)]
+    known = {i: r for i, r in {**spec.finished(root), **now}.items() if i not in later}
     return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
 
 
@@ -565,7 +566,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             made = _taken_over(made, {i: row for i, row in last.items() if i not in rows})
             if rows:
                 _atomic_write(*_finish(root, "\n".join(rows.values())))
-                made = spec.with_finished(made)
+        if kind == spec.SPEC and not before and spec.finished(root):
+            made = spec.with_finished(made)
         if before and kind == spec.SPEC and spec.level(before) != to:
             spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)
@@ -1674,7 +1676,9 @@ def _next_release(text, path):
             raise ValueError(f"{name} differs from the one in overlord/docs/releases/v{done}/, which belongs to an earlier release. "
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
         records.append((doc, template))
-    document = spec.file(root)
+    document, listed = spec.file(root), spec.sources_file(root, spec.SPEC)
+    if listed.is_file():  # it goes on naming what the specification was made from
+        records.append((listed, re.sub(rf"^\| overlord/docs/(?=(?:{'|'.join(RELEASE_DOCS)}) \|)", f"| overlord/docs/releases/v{done}/", spec.read(listed), flags=re.M)))
     if accepted is not None:
         spec.read_again(root)
         rest, rows = spec.finish(spec.read(document), accepted, f"v{done}", spec.finished(root))
@@ -2076,6 +2080,8 @@ def _work(
                 return refused("Save the design before seeking approval.")
             if not approved and waits["2.6"] == "user":
                 return refused("Wait for the user's explicit 'approve design' reply.")
+            if not approved and waits["1"] == "user" and _unaccepted(path):
+                return refused(f"{SECTION_3} Wait for the user's explicit 'approve design' reply.")
             doc = _design(path)
             body, proposed = _design_parts(doc.read_text(encoding="utf-8"))
             if not body:

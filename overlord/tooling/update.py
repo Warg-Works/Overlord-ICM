@@ -125,9 +125,9 @@ def install(source, folder, *, tools=(), dry=False):
         for name in names:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes((source / name).read_bytes())
-        if write := _keep_out_of_releases(folder.resolve()):
-            write()
-    return {"version": _name(version(source)), "added": names, "status": "Preview" if dry else "Installed",
+    if (write := _keep_out_of_releases(folder.resolve())) and not dry:
+        write()
+    return {"version": _name(version(source)), "added": names, **({"also_changed": [ATTRIBUTES]} if write else {}), "status": "Preview" if dry else "Installed",
             "next_action": "Start an agent in this folder and describe the project."}
 
 
