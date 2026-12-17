@@ -1636,7 +1636,7 @@ def _next_release(text, path):
     if spec.exists(root) != bool(accepted):
         raise ValueError(_unaccepted(path) or f"Bring {spec.SPEC}.md back to docs/ (git).")
     if accepted:
-        now, moved = spec.accepted(spec.read(spec.file(root))), [i for i, r in spec.finished(root).items() if r.done == f"v{done}"]
+        now, moved = spec.accepted(spec.read(spec.file(root))), spec.finished(root)
         if changed := [i for i in accepted if now.get(i) != accepted[i] and (i in now or i not in moved)]:
             raise ValueError(f"Section 3 of the specification differs from what the user accepted: {', '.join(changed)}. The release is finished with those words: "
                              "bring them back (git), and write what is new as a requirement with an ID of its own.")
@@ -2109,7 +2109,7 @@ def _work(
                     if passed or pin_evidence:
                         evidence = _verified_check(path, check_id, step, covered,
                                                    behavior=passed and phase != "handoff", passed=passed)
-                if phase != "testing" and outcome == "passed" and (wait := _unaccepted(path)):
+                if phase != "testing" and outcome != "failed" and (wait := _unaccepted(path)):
                     raise ValueError(wait)
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)

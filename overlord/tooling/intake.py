@@ -479,7 +479,7 @@ def _was_shown(text, info_path):
 def _accepted(doc):
     """What the user accepted, from the mark in a scope-and-acceptance.md: {ID: digest}."""
     found = ACCEPTED.search(spec.read(doc)) if doc.is_file() else None
-    return dict(one.split("=") for one in found[1].split()) if found else {}
+    return dict(re.findall(r"(N?FR-\d+)=(\w+)", found[1])) if found else {}
 
 
 def _unaccepted(info_path):

@@ -372,11 +372,18 @@ class Intake(Documents):
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.1.0.0\n\n### [x] M1 Seats | depends: none | gate: x | signoff: 2026-12-01\n", encoding="utf-8")
         set_cursor(self.info, "5.3", "", "", status="Complete")
         good = self.doc.read_text(encoding="utf-8")
+        (self.root / spec.FINISHED).parent.mkdir()
+        (self.root / spec.FINISHED).write_text("# Finished\n\n- **FR-8**: Open.\n  - Check: By hand.\n  - Done: v0.0.1\n", encoding="utf-8")
         for old, new in (("a seat that is free", "two seats"), ("Within 200 ms", "Within 2 s"), ("- FR-2, since", "- NFR-1, since it is hard\n- FR-2, since")):
             self.doc.write_text(good.replace(old, new), encoding="utf-8")
             self.assertIn("what the user accepted", work.work("next_release", path=self.info)["error"])
             self.assertFalse((self.root / "overlord/docs/releases/v0.1").exists())
         good = good.replace("### 3.2", "- **FR-3**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2")  # written after the handoff, for the next release
+        for text in (good.replace(spec.MADE, ""), good.replace("on the server.", "on the server.\n  - Done: v0.0.1")):
+            self.doc.write_text(text, encoding="utf-8")
+            self.assertTrue(work.work("next_release", path=self.info)["error"])
+        self.doc.unlink()
+        self.assertIn("Bring docs/specification.md back", work.work("next_release", path=self.info)["error"])
         self.doc.write_text(good, encoding="utf-8")
         for place in ("scope-and-acceptance.md", "finished.md"):  # the run stops right after it wrote this file
             def cut(doc, content):
@@ -393,16 +400,16 @@ class Intake(Documents):
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.requirements(text)[0]), ["FR-2", "FR-3"])
         before = spec.finished(self.root)
-        self.assertEqual({i: r.done for i, r in before.items()}, {"FR-1": "v0.1", "NFR-1": "v0.1"})
+        self.assertEqual({i: r.done for i, r in before.items()}, {"FR-8": "v0.0.1", "FR-1": "v0.1", "NFR-1": "v0.1"})  # added to what was there
         self.assertTrue(before["FR-1"].check.endswith("reads that it is gone."))
         self.assertIn("- **FR-1**: the visitor gets a code", spec.finish(filled, ["FR-1"], "v1")[0])  # only section 3 gives its rows away
         self.doc.write_text(text.replace("- FR-2, since the first show sells few seats", "None."), encoding="utf-8")
         intake.advance("", self.info, "1.3", ["Visitors can cancel"])
         text = self.doc.read_text(encoding="utf-8")
-        self.assertEqual(list(spec.in_scope(text)), ["FR-2", "FR-3", "FR-4"])
+        self.assertEqual(list(spec.in_scope(text)), ["FR-2", "FR-3", "FR-9"])
         store = self.root / spec.FINISHED
-        store.write_text(store.read_text(encoding="utf-8") + "- **FR-9**: Of long ago.\n  - Check: Yes.\n  - Done: before\n", encoding="utf-8")
-        self.assertEqual(intake._id_floors(self.info)["FR"], 9)
+        store.write_text(store.read_text(encoding="utf-8") + "- **FR-19**: Of long ago.\n  - Check: Yes.\n  - Done: before\n", encoding="utf-8")
+        self.assertEqual(intake._id_floors(self.info)["FR"], 19)
 
 
 class Design(Documents):
@@ -474,6 +481,9 @@ class Design(Documents):
             with mock.patch.object(work, "_requires_checks", return_value=False):
                 self.assertIn("what the user accepted", work.work("checkpoint", path=self.info, phase=phase, outcome="passed", markdown="Fine.", approved=True)["error"])
                 self.assertNotIn("what the user accepted", work.work("checkpoint", path=self.info, phase=phase, outcome="failed", markdown="Broken.").get("error", ""))
+            set_cursor(self.info, step, (folder / "skills.md").relative_to(self.root).as_posix(), "Go on.")
+        with mock.patch.object(work, "_requires_checks", return_value=False):
+            self.assertIn("what the user accepted", work.work("checkpoint", path=self.info, phase="handoff", markdown="Handed over.")["error"])  # no outcome is no way around
         self.info.write_text(cursor, encoding="utf-8")
         self.doc.write_text(good.replace("a seat that is free", "any free seat"), encoding="utf-8")
         self.assertIn("not shown", self.spec(approved=True)["error"])  # other words than those shown
@@ -495,11 +505,15 @@ class Design(Documents):
         self.assertNotIn("FR-2", work._in_scope(self.info))  # put off
         self.info.write_text(cursor, encoding="utf-8")
         self.modules("")
+        self.assertNotIn("accepted", work.work("gate", path=self.info, item="M1").get("error", ""))  # only the signoff waits
         signoff = lambda: work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"]  # noqa: E731
         marks = accepted.read_bytes()
-        accepted.write_text("# Scope and Acceptance\n", encoding="utf-8")
-        self.assertIn("has not accepted section 3", signoff())
+        for damaged in ("# Scope and Acceptance\n", "<!-- overlord:accepted 36da97f2c96e5df3 -->\n"):
+            accepted.write_text(damaged, encoding="utf-8")
+            self.assertIn("has not accepted section 3", signoff())
         accepted.write_bytes(marks)
+        self.doc.write_text(paying.replace("- **FR-4**", "- **FR-5**").replace("there.\n", "there.\n  - Done: v0.1\n"), encoding="utf-8")
+        self.assertIn("what the user accepted: FR-4, FR-5.", signoff())  # one is gone and one is new, done or not
         self.doc.write_text(paying.replace("**FR-4**", "**FR-1**"), encoding="utf-8")
         self.assertIn("FR-1 stands twice", signoff())
         self.doc.write_text(paying.replace(spec.MADE, ""), encoding="utf-8")  # a file of the project now, not the specification

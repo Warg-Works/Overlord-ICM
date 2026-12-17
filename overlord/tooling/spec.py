@@ -286,8 +286,10 @@ def for_everybody(words):
 
 
 def accepted(text):
-    """What the user agrees to: {ID: digest of its text and check} of this release."""
-    return {i: hashlib.sha256(json.dumps([" ".join(r.text.split()), " ".join(r.check.split())]).encode()).hexdigest()[:8] for i, r in sorted(in_scope(text).items())}
+    """What the user agrees to: {ID: digest of the row} of all that is not put off."""
+    found, later = requirements(text)
+    return {i: hashlib.sha256(json.dumps([" ".join(part.split()) for part in (r.text, r.check, r.done)]).encode()).hexdigest()[:8]
+            for i, r in sorted(found.items()) if i not in later}
 
 
 def finished(root):
