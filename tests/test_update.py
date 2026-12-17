@@ -42,6 +42,8 @@ class Update(unittest.TestCase):
         (self.new / "overlord/tooling/old_tool.py").unlink()
         notify.write_bytes(code)
         self.save(self.new)
+        (self.new / update.SHIPPED).write_text("\n".join(update.shipped(self.new)) + "\n", encoding="utf-8")
+        self.save(self.new)
 
     def git(self, where, *args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", *args],
@@ -121,17 +123,14 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not from the project"):
             update.update(self.new, self.new)
 
-    def test_a_copy_without_history_knows_the_old_files(self):
-        ids = {" ".join((line.split()[2], line.split("\t")[1])) for commit in self.git(self.new, "rev-list", "--all").split()
-               for line in self.git(self.new, "ls-tree", "-r", commit).splitlines()}
-        copy = self.new.parent / "copy"
+    def test_only_the_list_knows_overlords_files(self):
+        copy = self.new.parent / "copy"  # as Overlord Desktop bundles it: no history, and an originals.txt that is no longer read
         shutil.copytree(self.new, copy, ignore=shutil.ignore_patterns(".git"))
-        (copy / "originals.txt").write_text("\n".join(sorted(ids)), encoding="utf-8")
-        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
-        (copy / "originals.txt").write_text("\n".join(sorted(line.split()[0] for line in ids)), encoding="utf-8")  # as it was before
-        self.assertEqual(update.update(copy, self.project, dry=True)["own_files"], ["overlord/tooling/old_tool.py"])
         (copy / "originals.txt").write_text("", encoding="utf-8")
-        self.assertEqual(update.update(copy, self.project, dry=True)["status"], "Blocked")
+        self.assertEqual(update.update(copy, self.project, dry=True), self.run_update(dry=True))
+        listed = self.new / update.SHIPPED
+        listed.write_text("".join(line for line in listed.read_text(encoding="utf-8").splitlines(True) if "old_tool" not in line), encoding="utf-8")
+        self.assertEqual(self.run_update(dry=True)["own_files"], ["overlord/tooling/old_tool.py"])
 
     def test_install_into_a_folder(self):
         folder = self.new.parent / "fresh project"
@@ -221,9 +220,9 @@ class Update(unittest.TestCase):
         self.put("overlord/docs/roadmap.md", "# Mine\n")
         self.save(self.project)
         looked = update.uninstall(tools, self.project, dry=True)
-        self.assertEqual(looked["own_files"], ["overlord/tooling/my_helper.py", "overlord/tooling/old_tool.py"])
+        self.assertEqual(looked["own_files"], ["overlord/tooling/my_helper.py"])
         self.assertIn("overlord/docs/roadmap.md", looked["records_kept"])
-        self.assertIn("overlord/agent.md", looked["changed_here"])  # an older one, which this copy cannot know
+        self.assertTrue({"overlord/agent.md", "overlord/tooling/old_tool.py"} <= set(looked["remove"]))  # older files: the copy has the list
 
     def test_links_and_open_files(self):
         outside = self.project.parent / "outside"
@@ -305,4 +304,4 @@ if __name__ == "__main__":
 class Shipped(unittest.TestCase):
     def test_the_list_holds_every_file_of_this_release(self):
         listed = set((REPO / update.SHIPPED).read_text(encoding="utf-8").splitlines())
-        self.assertEqual([line for line in update.shipped(REPO) if line not in listed], [], "Run python overlord/tooling/update.py --shipped.")
+        self.assertEqual([line for line in update.shipped(REPO) if line not in listed], [], "Run python overlord/tooling/update.py --shipped .")
