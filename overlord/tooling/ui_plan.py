@@ -52,18 +52,17 @@ def _style_digest(root):
     missing, _ = spec.problems(root, spec.STYLE)
     if missing:
         raise ValueError("The style guide is not ready: " + " ".join(missing[:8]))
-    docs, review = root / "docs", []
-    guide = _read_file(docs, "style-guide.md", "docs/")
-    pictures = re.findall(r"^!\[[^\n\]]+\]\(<?(?:\./)?([^)>\n]+?\.(?:png|jpe?g|svg|webp|gif))>?\)$", spec.read(docs / "style-guide.md"), re.M | re.I)
-    if "style-guide.png" not in pictures:
+    docs = root / "docs"
+    guide, preview = _read_file(docs, "style-guide.md", "docs/"), (docs / "style-guide.png").resolve()
+    chapters = spec.chapters(root, spec.STYLE)
+    shown = {(doc.parent / unquote(name)).resolve(): name for doc in (docs / "style-guide.md", *chapters) for name in spec.pictures(doc)}
+    if preview not in shown:
         raise ValueError("Show the picture in section 12 of docs/style-guide.md: ![What it shows](style-guide.png), with its file docs/style-guide.png.")
-    for name in pictures:
-        picture = (docs / unquote(name)).resolve()
+    for picture, name in shown.items():
         if root.resolve() not in picture.parents or not picture.is_file():
-            raise ValueError(f"{name} in docs/style-guide.md is no file of the project.")
-        review.append(picture.read_bytes())
-        if name == "style-guide.png":
-            preview_size(review[-1])
+            raise ValueError(f"{name} in the style guide is no file of the project.")
+    preview_size(preview.read_bytes())
+    review = [file.read_bytes() for file in (*chapters, *shown)]
     return hashlib.sha256(b"".join(hashlib.sha256(file).digest() for file in (guide, *review))).hexdigest()
 
 

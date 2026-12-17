@@ -128,6 +128,12 @@ class Document(Documents):
                 self.fill({number: body})
                 self.assertEqual(self.open(), "")
 
+    def test_links_hide_no_other_problem(self):
+        self.fill({6: "One page. See [web](https://example.com), [here](#6-system-overview) and [plan](../my plan.md).", 14: "| ID | Requirement |\n|---|---|\n| T1 | FR-1 |"}, level="technical")
+        said = self.open()
+        self.assertIn("6. System overview has no diagram", said)
+        self.assertIn("no required result for NFR-1", said)
+
     def test_a_row_goes_on_without_indentation(self):
         self.fill({3: REQUIREMENTS.replace("    One gets it", "One gets it")}, level="prototype")
         self.assertTrue(spec.requirements(self.doc.read_text(encoding="utf-8"))[0]["FR-1"].check.endswith("reads that it is gone."))
@@ -401,6 +407,9 @@ class Design(Documents):
         self.assertEqual(result["scope_changes"], ["FR-3 says “Visitors can cancel until noon.” instead of “Visitors can cancel.”",
                                                    "NFR-1 leaves this release: The plan of seats appears quickly."])
         self.assertEqual(accepted.read_bytes(), before)
+        told = " ".join(work.work("resume", path=self.info)["requirements"])
+        self.assertIn("FR-3: Visitors can cancel. Check", told)  # what was accepted, until the user agrees
+        self.assertIn("NFR-1", told)
         self.assertEqual(self.spec(approved=True)["scope_changed"], result["scope_changes"])
         self.assertIn("- FR-1: A visitor can book", accepted.read_text(encoding="utf-8").partition("## Deferred")[0])  # finished, and still of this release
         self.assertNotIn("scope_changes", self.spec())
@@ -414,8 +423,11 @@ class Design(Documents):
     def test_a_visual_project_needs_the_style_guide(self):
         self.spec(outcome="passed", markdown="Read.")
         visual = "Interface: visual\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
-        self.assertIn("everybody can use it", self.save(visual)["error"])
+        self.assertIn("names a standard for accessibility", self.save(visual)["error"])
+        self.assertIn("accessibility.md", " ".join(self.spec()["hints"]))
         text = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(text.replace("on the server.", "on the server. The list is accessible to staff only."), encoding="utf-8")
+        self.assertEqual(spec.accessible(self.root), "")  # said in passing
         seen = text.replace("### 3.3", "- **NFR-2**: Everybody can use it: WCAG 2.2, level AA.\n  - Check: The automatic test finds nothing.\n\n### 3.3")
         self.doc.write_text(seen.replace("- FR-2, since", "- NFR-2, since only we use it\n- FR-2, since"), encoding="utf-8")
         self.assertEqual(spec.accessible(self.root), "later")  # the user may leave it out
@@ -452,7 +464,7 @@ class Design(Documents):
         self.assertIn("style-guide.png", self.save(visual)["error"])
         (self.root / "assets").mkdir()
         (self.root / "assets" / "my logo.svg").write_text("<svg/>", encoding="utf-8")
-        sections[1].body = "![Logo](<../assets/my logo.svg>)"
+        sections[1].body = "The logo: ![Logo](<../assets/my logo.svg>), never `![x](no.png)`."
         sections[12].body = "![Palette and main screen](style-guide.png)"
         sections[2].body = sections[2].body.replace("#8A8A8A", "#12101D")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
@@ -474,6 +486,8 @@ class Design(Documents):
         whole = guide.read_text(encoding="utf-8")
         chapter.write_text("# Type\n\n" + sections[3].body, encoding="utf-8")
         guide.write_text(whole.replace(sections[3].body, "See [type](style-guide/type.md)."), encoding="utf-8")
+        linked = guide.read_text(encoding="utf-8")
+        guide.write_text(linked.replace("## 5. Components\n\n", "## 5. Components\n\n[Type](style-guide/type.md)\n\n| Token | Used by |\n|---|---|\n| canvas | Window |\n\n"), encoding="utf-8")
         self.assertEqual(self.spec("style")["open"], [])
         self.assertIn("heading-l", (self.root / spec.TOKENS).read_text(encoding="utf-8"))
         self.assertFalse(spec.tokens_stale(self.root))
@@ -484,13 +498,41 @@ class Design(Documents):
         self.assertEqual(self.spec("style")["tokens"], spec.TOKENS)
         self.assertTrue((self.root / spec.TOKENS).is_file())
         self.modules(" | covers: FR-1, NFR-1, NFR-2")
-        (self.root / "docs" / "style-guide.png").write_bytes(png(5))
-        self.assertIn("changed", work.work("approve_design", path=self.info, approved=True)["error"])
-        self.save(visual)
+        for shown in (self.root / "docs" / "style-guide.png", self.root / "assets" / "my logo.svg"):  # also a picture within a line
+            shown.write_bytes(png(5) if shown.suffix == ".png" else b"<svg><path/></svg>")
+            self.assertIn("changed", work.work("approve_design", path=self.info, approved=True)["error"])
+            self.save(visual)
+        self.spec(outcome="failed", markdown="FR-1 and 5 contradict each other.")
+        self.assertIn("found mistakes", work.work("approve_design", path=self.info, approved=True)["error"])
+        self.spec(outcome="passed", markdown="Corrected.")
         self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
 
 
 class Late(Documents):
+    def test_a_repair_of_a_finished_release_knows_its_requirement(self):
+        self.fill(level="prototype")
+        rest, moved = spec.finish(self.doc.read_text(encoding="utf-8"), ["FR-1"], "v0.1")
+        self.doc.write_text(rest, encoding="utf-8")
+        store = self.root / spec.FINISHED
+        store.parent.mkdir()
+        store.write_text("# Finished\n\n" + moved + "\n", encoding="utf-8")
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none | covers: FR-1, NFR-1\n", encoding="utf-8")
+        told = work._covered(self.info, work._roadmap(self.info)[1], "M1")
+        self.assertTrue(told[0].startswith("FR-1: A visitor can book a seat that is free. Check: With one seat left"))
+        self.assertIn("not accepted this one yet", told[1])
+
+    def test_a_broken_style_guide_does_not_stop_the_work(self):
+        self.fill(level="prototype")
+        self.spec("style", level="prototype")
+        guide = self.root / "docs/style-guide.md"
+        guide.write_text(guide.read_text(encoding="utf-8") + "\n## 2. Color\n\nAgain.\n", encoding="utf-8")
+        (self.root / spec.TOKENS).write_text('{"madeFrom": ""}', encoding="utf-8")
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none\n", encoding="utf-8")
+        set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        result = work.work("resume", path=self.info)
+        self.assertEqual(result["step"][0], "3")
+        self.assertIn("cannot be read", result["tokens_note"])
+
     def test_a_late_specification_begins_with_what_was_accepted(self):
         (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
             "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n\n"
@@ -514,13 +556,16 @@ class Everybody(Documents):
         brief = self.root / "overlord/docs/modules/M1.md"
         brief.parent.mkdir(exist_ok=True)
         work._tried_by_hand(self.info, module("none"))
-        for text in ("# M1\n", "# M1\n\n## Accessibility\n\n## Patterns\n\nNone\n"):
+        for text in ("# M1\n", "# M1\n\n## Accessibility\n\n## Patterns\n\nNone\n", "# M1\n\n## Accessibility\n\nTBD\n"):
             brief.write_text(text, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "what nobody tested"):
                 work._tried_by_hand(self.info, module("planned"))
-        brief.write_text("# M1\n\n## Accessibility\n\n- Keyboard: Tab goes from seat to seat.\n", encoding="utf-8")
+        brief.write_text("# M1\n\n## Accessibility\n\n### Keyboard\n\nTab goes from seat to seat.\n", encoding="utf-8")
         work._tried_by_hand(self.info, module("planned"))
         brief.unlink()
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [x] M1 Seats | depends: none | ui: planned\n- [x] M1.1 F Book\n", encoding="utf-8")
+        set_cursor(self.info, "3.6", "overlord/3_development_loop/6_validate_module/skills.md", "Review.")
+        self.assertIn("what nobody tested", work.work("review", path=self.info, item="M1")["error"])  # before the reviewer begins
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("- FR-2, since", "- NFR-2, only we use it\n- FR-2, since"), encoding="utf-8")
         work._tried_by_hand(self.info, module("planned"))
 
@@ -530,7 +575,7 @@ class Tokens(unittest.TestCase):
         return "# A\n\nLevel: standard\n\n" + "".join(f"## {number[1:]}. Title\n\n{body}\n\n" for number, body in sections.items())
 
     def test_colors_that_let_light_through(self):
-        text = self.guide(_2="| Token | Dark | Notes |\n|---|---|---|\n| **canvas** | #000000 | As #FFF |\n| muted | #FFFFFF80 | |\n| shade | #00000080 | |\n\n"
+        text = self.guide(_2="| Token | Dark | Notes | Purpose |\n|---|---|---|---|\n| **canvas** | #000000 | As #FFF | Window |\n| muted | #FFFFFF80 | | |\n| shade | #00000080 | | |\n\n"
                              "### More\n\n| Token | Light | Dark |\n|---|---|---|\n| error | #B00020 | #FF929E |\n\n"
                              "### Contrast pairs\n\n| Foreground | Background | Least |\n|---|---|---|\n| muted | canvas | 4.5 |\n| muted | canvas | 6 |\n| error | shade | 4.5 |")
         made, wrong = spec.tokens(text)

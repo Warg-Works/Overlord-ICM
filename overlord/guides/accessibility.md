@@ -4,12 +4,14 @@ For everything that people see or operate: websites, apps, editors, games. Not f
 
 ## 1. The requirement
 
-Propose this quality requirement in section 3.2 of the specification, for each release with an interface. It does not count toward the five qualities of step 1.4:
+Propose this quality requirement in section 3.2 of the specification, in the first release with an interface. It goes on counting in all later ones, also when it is finished. It does not count toward the five qualities of step 1.4:
 
 ```markdown
 - **NFR-n**: Everybody can use the product, also with a keyboard alone, a screen reader, large text or weak sight: WCAG 2.2, level AA.
   - Check: The automatic test finds nothing on any screen, and the manual check of every main flow is passed (accessibility.md, part 3).
 ```
+
+A game, an engine or another program that draws its own screens has no automatic test like that. Its check is the manual one, with the [Xbox Accessibility Guidelines](https://learn.microsoft.com/gaming/accessibility/guidelines) beside WCAG. `save_design` looks for the name of the standard, or of this guide.
 
 Only the user can leave it out, such as for a prototype that nobody else sees. Then its ID stands under 3.3 with the reason. `save_design` refuses a visual interface without such a requirement.
 

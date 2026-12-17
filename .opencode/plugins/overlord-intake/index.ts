@@ -260,6 +260,12 @@ ${skill}` })
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [current] })
               const savedDraft = await readFile(current, "utf8")
               const approved = reviewApproval.test(user.text.trim())
+              if (!approved && current === specification) {
+                // The specification is edited as a file, so the tools for files and the shell stay.
+                request.system.push({ type: "text", text: "The user requested changes. Edit docs/specification.md itself and keep everything else in it. " +
+                  "Then run python3 overlord/tooling/work.py spec, correct what it names as open, and show the review link again. Approve nothing." })
+                return
+              }
               const tool = request.tools.overlord_intake
               const properties = tool.input.properties as Record<string, object>
               request.tools = { overlord_intake: { ...tool, input: { ...tool.input, properties: {

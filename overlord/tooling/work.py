@@ -452,8 +452,11 @@ def _pending(text, path, *, include_context=False):
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
             if found := _covered(path, rm, rm.module_of(item)):
                 result["requirements"] = found
-            if spec.tokens_stale(path.parent.parent.parent):
-                result["tokens_note"] = f"The style guide was changed. Bring {spec.TOKENS} up to it before code uses its values: work.py style."
+            try:
+                if spec.tokens_stale(path.parent.parent.parent):
+                    result["tokens_note"] = f"The style guide was changed. Bring {spec.TOKENS} up to it before code uses its values: work.py style."
+            except ValueError as error:
+                result["tokens_note"] = f"docs/style-guide.md cannot be read: {error}"
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
@@ -499,14 +502,24 @@ def _refresh_scope(path):
 
 def _covered(path, rm, module):
     """The requirements that a module has to meet, with their checks, from the specification."""
-    doc = spec.file(path.parent.parent.parent)
-    if not module or not spec.exists(path.parent.parent.parent):
+    root = path.parent.parent.parent
+    if not module or not spec.exists(root):
         return []
+    # What the user accepted counts, not what somebody wrote into the specification since.
+    accepted = {i: row for i, row in _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))).items() if row[2]}
     try:
-        known, _ = spec.requirements(spec.read(doc))
+        known = {**spec.finished(root), **spec.requirements(spec.read(spec.file(root)))[0]}
     except ValueError as error:
-        return [str(error)]
-    return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
+        known = {}
+        if not all(i in accepted for i in _covers(rm.items[module])):
+            return [str(error)]
+    said = []
+    for i in _covers(rm.items[module]):
+        if i in accepted:
+            said.append(f"{i}: {accepted[i][0]} Check: {accepted[i][1]}")
+        elif i in known:
+            said.append(f"{i}: {known[i].text} Check: {known[i].check}" + ("" if known[i].done else " (The user has not accepted this one yet.)"))
+    return said
 
 
 def _uncovered(path, rm):
@@ -585,8 +598,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                                        "The accepted requirements stay as they are until the user agrees. Show them these changes, then run work.py spec --approved.")
         if spec.reviewed(root, part) == ("passed", False):
             hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")
-        if early and not spec.accessible(root):
-            hints.append("No requirement says that everybody can use it. When people see a screen, propose the one in overlord/guides/accessibility.md, part 1.")
+        if not spec.accessible(root) and not re.search(r"^Interface:[ \t]*nonvisual", _design(path).read_text(encoding="utf-8"), re.M | re.I):
+            hints.append("No requirement names a standard for accessibility. When people see a screen, propose the one in overlord/guides/accessibility.md, part 1.")
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
     shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
     if hints:
@@ -1535,7 +1548,8 @@ def _tried_by_hand(path, module):
     root, brief = path.parent.parent.parent, path.parent.parent / "docs" / "modules" / f"{module.id}.md"
     if module.fields.get("ui") != "planned" or not spec.exists(root) or spec.accessible(root) != "yes":
         return
-    if not (brief.is_file() and re.search(r"^## Accessibility[ \t]*\n+(?!#)\S", spec.read(brief), re.M)):
+    if not (brief.is_file() and (said := re.search(r"^## Accessibility[ \t]*\n(.*?)(?=^## |\Z)", spec.read(brief), re.M | re.S)) and spec._written(said[1])
+            and not spec.UNSAID.search(said[1])):
         raise ValueError(f"Try the screens of {module.id} as overlord/guides/accessibility.md, part 3, says, and write what you saw and what nobody tested "
                          f"under ## Accessibility in overlord/docs/modules/{module.id}.md.")
 
@@ -1543,7 +1557,7 @@ def _tried_by_hand(path, module):
 def _review(text, path, item, outcome, markdown, approved, hunting=False):
     """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
-    if not hunting and outcome in ("", "passed") and item in rm.items:
+    if not hunting and outcome in (None, "", "passed") and item in rm.items:
         _tried_by_hand(path, rm.items[item])
     if not outcome:
         if item not in rm.items or rm.items[item].kind != "module":
@@ -2000,7 +2014,7 @@ def _work(
             body = REVIEW_STAMP.sub("", body).strip()
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
             if visual and spec.exists(root) and not spec.accessible(root):
-                return refused("People will see this interface, and no requirement says that everybody can use it. Propose the one in overlord/guides/accessibility.md, "
+                return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md, "
                                "part 1, to the user. When they leave it out, its ID stands under 3.3 of the specification with the reason.")
             if visual:
                 try:
@@ -2062,7 +2076,7 @@ def _work(
                 if spec.exists(path.parent.parent.parent):
                     if missing := spec.problems(path.parent.parent.parent)[0]:
                         raise ValueError("The specification is not complete any more: " + " ".join(missing[:8]))
-                    if missing := _uncovered(path, rm):
+                    if missing := spec.unread(path.parent.parent.parent, "how") or _uncovered(path, rm):
                         raise ValueError(missing)
                     _refresh_scope(path)
                 if _session(text) == NEXT_RELEASE:

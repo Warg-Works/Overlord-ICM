@@ -267,10 +267,11 @@ def requirements(text):
 
 
 def accessible(root):
-    """Whether a requirement says that everybody can use it: "yes", "later" when the user left it out of this release, or ""."""
+    """Whether a requirement names a standard for accessibility: "yes", "later" when the user left it out of this release, or "".
+    One that an earlier release finished goes on counting, since new screens must not break it."""
     found, later = requirements(read(file(root)))
-    own = [i for i, r in {**finished(root), **found}.items() if re.search(r"WCAG|accessib|screen reader", f"{r.text} {r.check}", re.I)]
-    return "yes" if any(i not in later for i in own) else "later" if own else ""
+    own = [i for i, r in {**finished(root), **found}.items() if re.search(r"\bWCAG\b|\bEN 301 549\b|\bSection 508\b|accessibility\.md", f"{r.text} {r.check}", re.I)]
+    return "later" if any(i in later for i in own) else "yes" if own else ""
 
 
 def finished(root):
@@ -348,11 +349,12 @@ def tokens(text):
     for number, section in sections.items():
         if MARK.search(section.body):
             continue
-        kind = {2: "color", 3: "text", 4: "size", 9: "motion", 11: "color"}.get(number, "size")
+        kind = {2: "color", 3: "text", 4: "size", 9: "motion", 11: "color"}.get(number)
         for rows in _tables(section.body):
-            if rows[0][0].lower() != "token":
-                continue
+            if rows[0][0].lower() != "token" or not kind and "value" not in map(str.lower, rows[0]):
+                continue  # such as a table that says which component uses which token
             head = [cell.lower() for cell in rows[0]]
+            themes = {theme for theme, *cells in zip(head, *rows[1:]) if not NOTES.match(theme) and (theme in ("dark", "light") or any(HEX.match(cell) for cell in cells))}
             for row in rows[1:]:
                 name, cells = row[0], dict(zip(head, row))
                 if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
@@ -361,7 +363,7 @@ def tokens(text):
                 note = {"$description": cells["used for"]} if cells.get("used for") else {}
                 if kind == "color":
                     for theme, cell in zip(head[1:], row[1:]):
-                        if NOTES.match(theme) or cell in ("", "-", "–"):
+                        if theme not in themes or cell in ("", "-", "–"):
                             continue
                         if not (color := HEX.fullmatch(cell.split()[0])) or re.search(r"\d ?%|alpha|opacity", cell, re.I):
                             wrong.append(f"{number}. {name} ({theme}): write the color as #12AB34, or as #12AB3480 when it lets light through.")
@@ -383,9 +385,9 @@ def tokens(text):
                         "fontFamily": faces if len(faces) > 1 else faces[0], "fontWeight": int(weight[0]), "fontSize": size, "letterSpacing": spacing,
                         "lineHeight": round(float(line[1]) / (size["value"] if line[2] else 1), 4)}, note, wrong)
                 elif value := _length(cells.get("value", ""), "ms|s" if kind == "motion" else "px|rem"):
-                    _put(made, [kind], "dimension" if kind == "size" else "duration", name, value, note, wrong)
+                    _put(made, [kind or "size"], "dimension" if kind != "motion" else "duration", name, value, note, wrong)
                 else:
-                    wrong.append(f"{number}. {name} needs a value such as {'8 px' if kind == 'size' else '120 ms'}.")
+                    wrong.append(f"{number}. {name} needs a value such as {'120 ms' if kind == 'motion' else '8 px'}.")
         if number in (3, 4) and kind not in made and not any(said.startswith(f"{number}.") for said in wrong):
             wrong.append(f"{number}. {section.title} needs the table that begins with “Token”.")
     return made, wrong
@@ -431,9 +433,12 @@ def write_tokens(root):
 def _whole(root):
     """The style guide with the tables of its chapters in the sections that link to them."""
     head, sections, rest = _split(read(file(root, STYLE)))
-    for section in sections.values():
-        for chapter in chapters(root, STYLE):
+    left = chapters(root, STYLE)
+    for number in (2, 3, 4, 9, 11, *sections):  # the sections with tables of tokens first, each chapter once
+        section = sections.get(number)
+        for chapter in list(left) if section else ():
             if f"{STYLE}/{chapter.relative_to(file(root, STYLE).with_suffix('')).as_posix()}" in section.body:
+                left.remove(chapter)
                 section.body += "\n\n" + "\n".join(line for line in _hidden(read(chapter)).split("\n") if not re.match(r"##? ", line))
     return _joined(head, sections, rest)
 
@@ -458,7 +463,7 @@ def _colors(text):
     for rows in colored:
         for row in rows[1:]:
             for theme, cell in zip(rows[0][1:], row[1:]):
-                if not NOTES.match(theme):
+                if not NOTES.match(theme) and (theme.lower() in ("dark", "light") or any(HEX.match(one[rows[0].index(theme)]) for one in rows[1:] if len(one) > rows[0].index(theme))):
                     values = themes.setdefault(theme, {})
                     if color := HEX.search(cell):
                         values[row[0].lower()] = _long(color[0])
@@ -505,6 +510,12 @@ def _anchors(text):
     return {*names, *re.findall(r"<a (?:id|name)=\"([^\"]+)\"", text)}
 
 
+def pictures(doc):
+    """The names of all pictures that a document shows, wherever they stand in a line."""
+    text = CODE.sub("", _hidden(read(doc)))
+    return [(a or b or c) for a, b, c in re.findall(r"!\[[^\]]*\]\((?:<([^>\n]+)>|([^)\s]+))[^)\n]*\)|<img\b[^>]*?\bsrc=[\"']([^\"']+)", text, re.I)]
+
+
 def chapters(root, kind=SPEC):
     """Long parts of the document in files of their own."""
     return sorted((Path(root) / "docs" / kind).glob("**/*.md"))
@@ -535,8 +546,8 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
         elif number != 15 and (word := LATE.search(_hidden(own.body))):
             hints.append(f"{name} says “{word[0]}”. If that is about this project, decide it{' or make it an open question in 15' if kind == SPEC else ''}.")
     for doc in (file(root, kind), *chapters(root, kind)):
-        for parts in LINK.findall(CODE.sub("", _hidden(read(doc)))):
-            target, anchor = parts[0] or parts[2], parts[1] or parts[3]
+        for link in LINK.findall(CODE.sub("", _hidden(read(doc)))):
+            target, anchor = link[0] or link[2], link[1] or link[3]
             if re.match(r"[a-z][a-z+.-]*:", target, re.I) or not (target or anchor):
                 continue
             aim = doc.parent / unquote(target) if target else doc
