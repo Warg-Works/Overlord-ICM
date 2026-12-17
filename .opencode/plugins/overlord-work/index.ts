@@ -268,14 +268,10 @@ export default Plugin.define({
           await assertDoc(design, action === "save_design" || action === "propose_stack")
         }
         if (action === "resume") await assertDoc(phaseDocs.testing)
-        // The standard documents. Missing ones are asked for too, since they may be made.
-        if (["save_design", "approve_design", "next_release"].includes(action)) {
-          for (const name of ["docs/specification.md", "docs/specification", "docs/style-guide.md", "docs/style-guide", "docs/style-guide.tokens.json",
-            "overlord/docs/specification-reviews.md"]) {
-            await assert("edit", resolve(root, name))
-          }
-          await assertDoc(scope, true)
-        }
+        const writes = action === "save_design" ? ["docs/style-guide.tokens.json"]
+          : action === "approve_design" ? ["overlord/docs/" + scope]
+          : action === "next_release" ? ["docs/specification.md", "docs/specification", "overlord/docs/specification-reviews.md"] : []
+        for (const name of writes) await assert("edit", resolve(root, name))
         if (action === "save_design" || action === "approve_design") {
           for (const artifact of ["ui-ux-plan.md", "ui-ux-preview.png"]) {
             const path = resolve(root, "overlord/docs", artifact)

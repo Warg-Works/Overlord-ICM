@@ -525,6 +525,15 @@ def _uncovered(path, rm, still="open "):
     return ""
 
 
+def _taken_over(made, rows):
+    """The specification with the rows of an older scope-and-acceptance.md."""
+    for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
+        made = spec.add(made, **{group: [(i, words, "" if check.startswith("Verify this in the delivered project") else check)
+                                         for i, (words, check, _) in rows.items() if i.startswith(prefix)]})
+    later = [i for i, row in rows.items() if not row[2]]
+    return spec.put_off(made, later) if later else made
+
+
 def _documents(text, path, kind, to, files, outcome, markdown, approved):
     """Make, grow, check or record the reading of the specification or the style guide. Returns the new info.md and what to show."""
     root, step = _root(path), _read_cursor(text, path)["step"] or ""
@@ -547,17 +556,13 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             made = spec.add(made, *([(i, words, "") for i, words in rows.items()] for rows in (draft.functional, draft.nonfunctional)))
             made = spec.put_off(made, draft.deferred) if draft.deferred else made
         elif kind == spec.SPEC and not before:  # and what was accepted before
-            accepted = _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md")))
-            for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
-                made = spec.add(made, **{group: [(i, words, "" if check.startswith("Verify this in the delivered project") else check)
-                                              for i, (words, check, _) in accepted.items() if i.startswith(prefix)]})
-            later = [i for i, row in accepted.items() if not row[2]]
-            made = spec.put_off(made, later) if later else made
-        if kind == spec.SPEC and not before and not spec.finished(root):  # and what earlier releases finished
-            now, rows = spec.requirements(made)[0], {}
+            made = _taken_over(made, _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md"))))
+        if kind == spec.SPEC and not before and not spec.finished(root):  # and what earlier releases finished, and the last one put off
+            now, rows, last = spec.requirements(made)[0], {}, {}
             for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md"), key=lambda doc: [int(n) for n in re.findall(r"\d+", doc.parent.name)]):
-                rows.update({i: f"- **{i}**: {words}\n  - Check: {check}\n  - Done: {old.parent.name}"
-                             for i, (words, check, ready) in _scope_rows(spec.read(old)).items() if ready and i not in now})
+                last = {i: row for i, row in _scope_rows(spec.read(old)).items() if i not in now}
+                rows.update({i: f"- **{i}**: {words}\n  - Check: {check}\n  - Done: {old.parent.name}" for i, (words, check, ready) in last.items() if ready})
+            made = _taken_over(made, {i: row for i, row in last.items() if i not in rows})
             if rows:
                 _atomic_write(*_finish(root, "\n".join(rows.values())))
         if before and kind == spec.SPEC and spec.level(before) != to:

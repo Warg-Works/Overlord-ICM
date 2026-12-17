@@ -176,7 +176,7 @@ def ship(root):
 
 def _delete(project, names):
     """Delete files and the folders that this empties. Returns the files that another program holds. Links are never followed."""
-    stuck, folders = [], set()
+    stuck, folders = [], {folder for entry in ENTRIES if entry.endswith("/") for folder in (project / entry, *(project / entry).parents) if project in folder.parents}
     for name in names:
         try:
             (project / name).unlink()
@@ -299,7 +299,7 @@ def update(source, project, *, dry=False, replace=False):
     if old < (0, 10, 0) and not spec.exists(project):
         result["offer"] = ("Nothing of the project's own documents was changed. Ask the user once whether to make the standard specification of v0.10 from "
                            "the outline or specification that they have, and the style guide in the same way when there are screens: "
-                           "overlord/guides/specification.md, “A document that the user brought”. Their document stays as it is. Without it everything goes on as before.")
+                           "overlord/guides/specification.md, “A document that the user brought”. Their document stays as it is. Without it everything goes on as before. After a handoff, make them in the next release.")
     return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}",
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
 

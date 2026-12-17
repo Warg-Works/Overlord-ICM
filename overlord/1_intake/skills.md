@@ -8,7 +8,7 @@ Find out what the user wants and write part 1 of the [specification](../guides/s
 4. [1.4 Quality requirements, limits and risks](./4_nonfunctional_requirements/skills.md)
 5. [1.5 Confirm requirements](./5_confirm_scope/skills.md)
 
-A project from before v0.10 that stands here with a draft in `requirements-and-scope.md`: ask for the level and run `work.py spec --level=LEVEL`. It takes the draft over, and the interview goes on from there.
+A project from before v0.10 without a specification: ask whether the user wants one. Yes: `work.py spec --level=LEVEL`. It takes a draft over, and the interview goes on from there. No: send the requirements with the intake tool, which writes them into `overlord/docs/requirements-and-scope.md`, and go on at 1.5.
 
 Established projects route through [Established Project Intake](./established/skills.md) from 1.1.
 

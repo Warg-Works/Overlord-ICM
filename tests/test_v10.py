@@ -143,11 +143,18 @@ class Document(Documents):
         self.assertEqual(spec.requirements(self.doc.read_text(encoding="utf-8"))[1], ["FR-2"])
 
     def test_no_requirement_is_left_out_without_a_word(self):
-        for row in ("- [ ] **FR-5**: Pay.", "**FR-5**: Pay.", "FR-5: Pay.", "- `FR-5`: Pay.", "- __FR-5__: Pay.", "- ***FR-5***: Pay.", "- [FR-5](#x): Pay.", "  - [x] FR-5: Pay."):
+        for row in ("- [ ] **FR-5**: Pay.", "**FR-5**: Pay.", "FR-5: Pay.", "- `FR-5`: Pay.", "- __FR-5__: Pay.", "- ***FR-5***: Pay.", "- [FR-5](#x): Pay.", "  - [x] FR-5: Pay.", "**FR-5** – Pay.", "FR-5 - Pay."):
             with self.subTest(row=row):
                 self.fill({3: REQUIREMENTS.replace("### 3.2", row + "\n\n### 3.2")}, level="prototype")
                 self.assertIn("FR-5 cannot be read", self.open())
-        self.fill({3: REQUIREMENTS.replace("### 3.2", "FR-1 and FR-2 belong together.\n\n### 3.2")})
+        self.fill({3: REQUIREMENTS.replace("### 3.2", "FR-1 and FR-2 belong together. FR-9 was finished in v0.1.\n\nFR-9 still holds.\n\n### 3.2")})
+        self.assertEqual(self.open(), "")
+        for row in ("- FR-2 and FR-1, since later", "- **FR-2**, NFR-1: later", "FR-1 waits, since it is late."):
+            self.fill({3: REQUIREMENTS.replace("- FR-2, since the first show sells few seats", ("" if "FR-2" in row else "- FR-2, since few\n\n") + row)})
+            self.assertIn("under 3.3 as a row of its own", self.open(), row)
+
+    def test_a_comment_in_code_hides_nothing(self):
+        self.fill({9: "A comment begins with `<!--`.", 16: WRITTEN[16] + "\n\n<!-- checked -->"}, level="standard")
         self.assertEqual(self.open(), "")
 
     def test_usual_ways_to_write_the_same(self):
@@ -156,7 +163,8 @@ class Document(Documents):
                    15: WRITTEN[15].replace("Decide by:", "**Decide by:**") + "\n- **Q-2**: More? Until then: no. **Decide by**: M3"}, level="standard")
         self.assertEqual(self.open(), "")
         self.assertEqual(list(spec.in_scope(self.doc.read_text(encoding="utf-8"))), ["FR-1", "NFR-1"])
-        self.assertEqual(spec.tokens("## 2. Color\n\n| Token | Dark | Light |\n|---|---|---|\n| text | #111111 | — |\n")[1], [])
+        made, wrong = spec.tokens("## 2. Color\n\n| Token | Dark | Light |\n|---|---|---|\n| text | #111111 | — |\n| line | #222222 | #EEEEEE |\n| shadow | #000000 |\n")
+        self.assertEqual((wrong, *(sorted(made["color"][theme]) for theme in ("dark", "light"))), ([], ["$type", "line", "shadow", "text"], ["$type", "line"]))
 
     def test_a_chapter_can_be_open_too(self):
         self.fill({8: "See [formats](specification/formats.md)."}, level="standard")
@@ -225,7 +233,8 @@ class Document(Documents):
         for name in ("style-guide.png", "style-guide-narrow.png"):
             own = self.root / "docs" / name
             own.write_bytes(b"Ours")
-            self.assertIn(f"docs/{name} of its own", self.spec("style", level="prototype")["error"])
+            self.assertIn(f"There is a docs/{name} already", self.spec("style", level="prototype")["error"])
+            self.assertEqual(spec.stranger(self.root), "")
             own.unlink()
         self.spec("style", level="prototype")
         (self.root / "docs/style-guide.png").write_bytes(png())
@@ -615,6 +624,12 @@ class Design(Documents):
     def test_a_changed_picture_is_a_changed_document(self):
         self.fill({8: "![Plan](plan.png) ![Far](https://example.com/x.png)"}, level="standard")
         (self.root / "docs/plan.png").write_bytes(png())
+        self.doc.write_text(self.doc.read_text(encoding="utf-8") + "\n![Root](/docs/root.png)\n", encoding="utf-8")
+        (self.root / "docs/root.png").write_bytes(png())
+        before = spec.digest(self.root)
+        (self.root / "docs/root.png").write_bytes(png(5))
+        self.assertNotEqual(spec.digest(self.root), before)
+        self.assertTrue(spec.belongs(self.root, "docs/root.png"))
         before = spec.digest(self.root)
         (self.root / "docs/plan.png").write_bytes(png(5))
         self.assertNotEqual(spec.digest(self.root), before)
@@ -760,7 +775,7 @@ class Late(Documents):
         self.doc.unlink(missing_ok=True)
         self.spec(level="prototype")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
-        self.assertEqual((list(found), later), (["FR-1", "FR-3", "NFR-2"], ["FR-3"]))
+        self.assertEqual((list(found), later), (["FR-1", "FR-3", "FR-7", "NFR-2"], ["FR-3", "FR-7"]))  # FR-7 waited since the last release
         self.assertEqual((found["FR-1"].check, found["NFR-2"].check), ("By hand.", ""))  # the second one says nothing
         self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.2"), ("FR-9", "Pay", "", "v0.10")])
         self.assertTrue((self.root / spec.FINISHED).read_text(encoding="utf-8").startswith("# Finished requirements"))
@@ -1005,6 +1020,10 @@ class Plugins(Documents):
                 self.assertIn(f"read {own}", asked)
                 answer, asked = self.call("overlord-work", "overlord_work", action="resume")
                 self.assertIn("- FR-1: ", answer["accepted_scope"])
+                self.info.write_text(re.sub(r"- Tech Stack:.*", "- Tech Stack: Python", self.info.read_text(encoding="utf-8")), encoding="utf-8")
+                told = self.call("overlord-intake", "", "approve requirements")[0]["told"]
+                self.assertEqual("docs/specification.md first" in told, not older)
+                self.assertEqual("concrete interfaces and persistence" in told, older)
                 for more in (asked, self.call("overlord-work", "overlord_work", action="gate", verify=True)[1], self.call("overlord-intake", "", "approve requirements")[1]):
                     self.assertIn("read docs/specification.md", more)  # also the project's own: Python looks whether it is Overlord's
 
@@ -1047,7 +1066,8 @@ class Plugins(Documents):
         set_cursor(self.info, "2.1", "overlord/2_architecture_and_planning/1_user_flows/skills.md", "Go on.")
         self.spec(outcome="passed", markdown="Read.")
         design = "Interface: nonvisual\n\nNew.\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
-        answer = self.call("overlord-work", "overlord_work", action="save_design", markdown=design, stack_needs=["script"])[0]
+        answer, asked = self.call("overlord-work", "overlord_work", action="save_design", markdown=design, stack_needs=["script"])
+        self.assertNotIn("edit docs/specification.md", asked)
         self.assertEqual((answer.get("error"), answer.get("step")), (None, "2.6"))
         self.modules(" | covers: FR-1, NFR-1")
         self.assertEqual(self.call("overlord-work", "overlord_work", "approve design", action="approve_design")[0]["step"], "2.7")
@@ -1065,6 +1085,11 @@ class Plugins(Documents):
         (self.root / "run.mjs").write_text(self.RUN.replace('[{ type: "text", text: "Done." }]', json.dumps(said)), encoding="utf-8")
         self.assertIn("edit overlord/docs/status.html", self.call("overlord-continue", "", "finish the approved plan")[1])
         self.assertEqual(intake.resume(self.info)["step"], "5.1")
+        set_cursor(self.info, "5.3", "", "", status="Complete")
+        roadmap = self.root / "overlord/docs/roadmap.md"
+        roadmap.write_text(roadmap.read_text(encoding="utf-8").replace("Version: 0.0.0.0", "Version: 0.1.0.0"), encoding="utf-8")
+        answer = self.call("overlord-work", "overlord_work", action="next_release")[0]
+        self.assertEqual((answer.get("error"), answer["step"]), (None, "1.3"))
 
     def test_a_picture_goes_where_the_style_guide_is(self):
         (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")

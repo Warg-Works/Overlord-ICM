@@ -28,7 +28,7 @@ NOTE = re.compile(r"<!-- (prototype|standard|technical): (.*?) -->\n?", re.S)
 MARK = re.compile(r"<!-- write: .*?-->", re.S)  # still open
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?|\|[ \t]*)[*_`[]*(N?FR-?\d[^\W_]*)"
-                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*)[*_`]*:", re.I)
+                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*)[*_`]*(?::|[ \t]+[—–-][ \t])", re.I)
 ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b:?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
 LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b", re.M)
 UNSAID = re.compile(r"\bTBD\b|\bTODO:|\?\?\?")
@@ -99,11 +99,9 @@ def stranger(root, kind=SPEC):
     """What to say when a file of the project's own stands where the standard document belongs, or ""."""
     if exists(root, kind):
         return ""
-    for name in (PICTURE, NARROW) if kind == STYLE else ():
-        if (Path(root) / name).exists():
-            return f"The project has a {name} of its own. Ask the user to let you rename it."
     if not file(root, kind).is_file():
-        return ""
+        there = [name for name in (PICTURE, NARROW) if kind == STYLE and (Path(root) / name).exists()]
+        return f"There is a {there[0]} already, but no standard style guide. When it is the user's, ask them to let you rename it. When Overlord made it, delete it." if there else ""
     return (f"The project has a docs/{kind}.md of its own. Ask the user to let you rename it, such as to docs/{kind}-original.md, "
             f"then make the standard document from it: work.py {'spec' if kind == SPEC else 'style'} --level LEVEL --file docs/{kind}-original.md.")
 
@@ -120,7 +118,12 @@ def _hidden(text):
         elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
             fence, line = mark[1], " " * len(line)
         out.append(line)
-    return COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), "\n".join(out))
+    return _uncommented("\n".join(out))
+
+
+def _uncommented(text):
+    """The text with its comments blanked out. A “<!--” inside code begins none."""
+    return COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), CODE.sub(lambda m: m[0].replace("<!--", "    "), text))
 
 
 def _split(text):
@@ -200,7 +203,7 @@ def grown(text, kind, to, name=""):
 
 def _written(body):
     """Whether something stands there besides headings, marks, lines and the heads of tables."""
-    lines = [line.strip() for line in COMMENT.sub("", body).splitlines()]
+    lines = [line.strip() for line in _uncommented(body).splitlines()]
     heads = {n for n, line in enumerate(lines) if n + 1 < len(lines) and re.fullmatch(r"\|[-:| ]+\|", lines[n + 1])}
     return any(re.search(r"\w", line) and not line.startswith("#") and n not in heads for n, line in enumerate(lines))
 
@@ -272,8 +275,9 @@ def requirements(text):
         raise ValueError(f"Write the IDs {', '.join(odd[:5])} like FR-1 or NFR-12, with no zero in front and nothing behind the number.")
     if unread:
         raise ValueError(f"{', '.join(unread[:5])} cannot be read. Write each requirement as a row of its own: “- **{unread[0]}**: what it does”, with “  - Check: ...” below it. One that an earlier release finished is named in a sentence, not in a row.")
-    if put := [m[1] or m[2] for line in _hidden(off).split("\n") if (m := ROW_LIKE.match(line)) and (m[1] or m[2]) not in later]:
-        raise ValueError(f"Write {', '.join(put[:5])} under 3.3 as a row: “- {put[0]}, since ...”.")
+    begins = r"(?!\s)\W*((?:\d+[.)]\W+)?N?FR-?\d[^\W_]*(?:\W*(?:,|&|/|\band\b)\W*(N?FR-\d+))?)"
+    if put := [m[2] or m[1] for line in _hidden(off).split("\n") if (m := re.match(begins, line, re.I)) and (m[2] or m[1].split()[-1] not in later)]:
+        raise ValueError(f"Write {', '.join(put[:5])} under 3.3 as a row of its own: “- {put[0]}, since ...”. Or name it inside a sentence.")
     if unknown := sorted(set(later) - set(found)):
         raise ValueError(f"3.3 names {', '.join(unknown)}, which no list above has.")
     return found, later
@@ -307,7 +311,7 @@ def finished(root):
 
 def words(root, kind=SPEC):
     """How many words the document has, and those that it was made from."""
-    count = lambda docs: sum(len(COMMENT.sub("", read(doc)).split()) for doc in docs)  # noqa: E731
+    count = lambda docs: sum(len(_uncommented(read(doc)).split()) for doc in docs)  # noqa: E731
     old = {Path(root) / row[0] for row in sources(root, kind) if row[0] != BRIEF}
     return count([file(root, kind), *chapters(root, kind)]), count(p for p in old if p.suffix.lower() in (".md", ".markdown", ".txt") and p.is_file())
 
@@ -381,7 +385,6 @@ def tokens(text):
             if rows[0][0].lower() != "token" or not kind and "value" not in map(str.lower, rows[0]):
                 continue  # such as a table that says which component uses which token
             head = [cell.lower() for cell in rows[0]]
-            themes = {theme for theme, *cells in zip(head, *rows[1:]) if not NOTES.match(theme) and (theme in ("dark", "light") or any(HEX.match(cell) for cell in cells))}
             for row in rows[1:]:
                 name, cells = row[0], dict(zip(head, row))
                 if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
@@ -389,8 +392,8 @@ def tokens(text):
                     continue
                 note = {"$description": cells["used for"]} if cells.get("used for") else {}
                 if kind == "color":
-                    for theme, cell in zip(head[1:], row[1:]):
-                        if theme not in themes or cell in ("", "-", "–", "—"):
+                    for theme, cell in ((head[n], row[n]) for n in _themes(rows)):
+                        if cell in ("", "-", "–", "—"):
                             continue
                         if not (color := HEX.fullmatch(cell.split()[0])) or re.search(r"\d ?%|alpha|opacity", cell, re.I):
                             wrong.append(f"{number}. {name} ({theme}): write the color as #12AB34, or as #12AB3480 when it lets light through.")
@@ -481,7 +484,12 @@ def _whole(root):
 def _tables(body):
     """The rows of every table in a text, each with its head."""
     blocks = [_rows("\n".join(lines)) for is_table, lines in groupby(_hidden(body).split("\n"), lambda line: line.lstrip().startswith("|")) if is_table]
-    return [[[cell.strip("*") for cell in row] for row in rows] for rows in blocks if rows]
+    return [[[cell.strip("*") for cell in row] + [""] * (len(rows[0]) - len(row)) for row in rows] for rows in blocks if rows]
+
+
+def _themes(rows):
+    """Which columns of a table of colors are themes, such as dark and light."""
+    return [n for n, name in enumerate(rows[0]) if n and not NOTES.match(name) and (name.lower() in ("dark", "light") or any(HEX.match(row[n]) for row in rows[1:]))]
 
 
 def _colors(text):
@@ -497,11 +505,10 @@ def _colors(text):
     themes, problems = {}, []
     for rows in colored:
         for row in rows[1:]:
-            for theme, cell in zip(rows[0][1:], row[1:]):
-                if not NOTES.match(theme) and (theme.lower() in ("dark", "light") or any(HEX.match(one[rows[0].index(theme)]) for one in rows[1:] if len(one) > rows[0].index(theme))):
-                    values = themes.setdefault(theme, {})
-                    if color := HEX.search(cell):
-                        values[row[0].lower()] = _long(color[0])
+            for n in _themes(rows):
+                values = themes.setdefault(rows[0][n], {})
+                if color := HEX.search(row[n]):
+                    values[row[0].lower()] = _long(color[0])
     if not any(themes.values()):
         return ["2. Color: the tokens need values like #12AB34 in a column for each theme."]
     problems += [f"2. Color: the column {theme} has no value like #12AB34." for theme, values in themes.items() if not values]
@@ -551,7 +558,12 @@ def belongs(root, name):
         return own_tokens(root)
     here, kinds = (Path(root) / name).resolve(), [kind for kind in (SPEC, STYLE) if name.startswith("docs/") and exists(root, kind)]
     return any(name == f"docs/{kind}.md" or name.startswith(f"docs/{kind}/") and name.endswith(".md")
-               or any((doc.parent / unquote(picture)).resolve() == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)) for kind in kinds)
+               or any(aim(root, doc, picture) == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)) for kind in kinds)
+
+
+def aim(root, doc, link):
+    """Where a link or a picture in a document leads. “/” at its start means the project's folder."""
+    return ((Path(root) if link[:1] == "/" else doc.parent) / unquote(link).lstrip("/")).resolve()
 
 
 def pictures(doc):
@@ -598,8 +610,8 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             target, anchor = link[0] or link[2], link[1] or link[3]
             if re.match(r"[a-z][a-z+.-]*:", target, re.I) or not (target or anchor):
                 continue
-            aim = (Path(root) if target[:1] == "/" else doc.parent) / unquote(target).lstrip("/") if target else doc
-            if not aim.exists() or (anchor and aim.suffix == ".md" and unquote(anchor) not in _anchors(read(aim))):
+            there = aim(root, doc, target) if target else doc
+            if not there.exists() or (anchor and there.suffix == ".md" and unquote(anchor) not in _anchors(read(there))):
                 found.append(f"The link to {target}{'#' + anchor if anchor else ''} in {doc.name} leads nowhere.")
     if kind == SPEC:
         more, vague = _quality(text, at, "how" not in parts, finished(root))
@@ -660,7 +672,7 @@ def add_source(root, kind, name):
 def _statements(text):
     """Every sentence, list item and cell of a table, with the heading above it, and its telling words."""
     heading, code = "", False
-    for line in COMMENT.sub("", text).splitlines():
+    for line in _uncommented(text).splitlines():
         if re.match(r"\s*(```|~~~)", line):
             code = not code
         elif found := re.match(r"#{1,6}[ \t]+(.+?)[ \t#]*$", line):
@@ -788,7 +800,7 @@ def digest(root):
     """What the user reads: the document, its chapters and the pictures in the project that they show."""
     docs = (file(root), *chapters(root))
     shown = sorted({place for doc in docs for picture in pictures(doc) if "://" not in picture
-                    and (place := (doc.parent / unquote(picture.split("#")[0])).resolve()).is_file() and place.is_relative_to(Path(root).resolve())})
+                    and (place := aim(root, doc, picture.split("#")[0])).is_file() and place.is_relative_to(Path(root).resolve())})
     data = b"".join(doc.read_bytes().replace(b"\r\n", b"\n") for doc in docs) + b"".join(place.read_bytes() for place in shown)
     return hashlib.sha256(data).hexdigest()[:12]
 

@@ -182,8 +182,8 @@ class Update(unittest.TestCase):
         self.put("overlord/docs/roadmap.md", "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Mine | depends: none\n")
         self.put("overlord/tooling/my_helper.py", "mine = 1\n")
         self.put("app.py", "print(1)  # planned with Overlord\n")
-        for folder in ("docs", "overlord/tooling/__pycache__"):
-            (self.project / folder).mkdir(exist_ok=True)
+        for folder in ("docs", "overlord/tooling/__pycache__", ".opencode/skills"):  # the last one stays empty after an update from v0.8
+            (self.project / folder).mkdir(exist_ok=True, parents=True)
         self.put("overlord/tooling/__pycache__/work.cpython-314.pyc", "x")
         self.put("docs/specification.md", "# Mine\n")
         self.save(self.project)
@@ -199,7 +199,7 @@ class Update(unittest.TestCase):
         self.assertEqual(done["own_files"], ["overlord/tooling/my_helper.py"])
         self.assertIn("overlord/docs/roadmap.md", done["records_kept"])
         self.assertEqual(done["still_mentioned_in"], ["app.py"])
-        for name, there in (("overlord/agent.md", False), ("overlord/tooling/work.py", False), (".claude", False), ("overlord/tooling/__pycache__", False),
+        for name, there in (("overlord/agent.md", False), ("overlord/tooling/work.py", False), (".claude", False), (".opencode", False), ("overlord/tooling/__pycache__", False),
                             ("overlord/docs/roadmap.md", True), ("overlord/tooling/my_helper.py", True), ("docs/specification.md", True), ("app.py", True)):
             self.assertEqual((self.project / name).exists(), there, name)
         self.git(self.project, "checkout", "--", ".")  # git brings all of it back

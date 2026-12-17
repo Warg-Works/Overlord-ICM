@@ -1,11 +1,9 @@
 """Check the review files for an Overlord visual interface."""
 
 import hashlib
-import json
 from pathlib import Path
 import re
 import sys
-from urllib.parse import unquote
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
@@ -55,7 +53,7 @@ def _style_digest(root):
     docs = root / "docs"
     guide, preview = _read_file(docs, "style-guide.md", "docs/"), (docs / "style-guide.png").resolve()
     chapters = spec.chapters(root, spec.STYLE)
-    shown = {(doc.parent / unquote(name)).resolve(): name for doc in (docs / "style-guide.md", *chapters) for name in spec.pictures(doc)}
+    shown = {spec.aim(root, doc, name): name for doc in (docs / "style-guide.md", *chapters) for name in spec.pictures(doc)}
     if preview not in shown:
         raise ValueError("Show the picture in section 12 of docs/style-guide.md: ![What it shows](style-guide.png), with its file docs/style-guide.png.")
     for picture, name in shown.items():
@@ -94,20 +92,3 @@ def review_digest(docs):
         review.append(narrow)
     # Hash each artifact separately so changing file boundaries cannot preserve the stamp.
     return hashlib.sha256(b"".join(hashlib.sha256(file).digest() for file in review)).hexdigest()
-
-
-def main():
-    docs = Path(__file__).resolve().parent.parent / "docs"
-    try:
-        digest = review_digest(docs)
-    except (ValueError, OSError) as error:
-        print(json.dumps({"error": str(error)}))
-        return 1
-    style = spec.exists(docs.parent.parent, spec.STYLE)
-    print(json.dumps({"plan": "docs/style-guide.md" if style else "overlord/docs/" + PLAN,
-                      "preview": spec.PICTURE if style else "overlord/docs/" + PREVIEW, "digest": digest[:12]}))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -48,6 +48,7 @@ function wantsRevision(text: string) {
     !/\b(?:do not|don't|don’t|never)\s+(?:revise|correct|update|change|fix|replace|rewrite|add|remove|clarify|edit)\b/i.test(text)
 }
 const designFormat = "Return one concise project design in markdown. Start with three plain lines: Entry point: `relative file`, Working directory: `relative directory`, Launch command: `exact local command`. Then give the chosen modules and filenames, flows and access rules, concrete interfaces and persistence, and build/test order. Honor all accepted scope, including access restrictions. Write project decisions only. Omit workflow instructions, source material, repeated content and placeholders."
+const recordFormat = "Return the short Design Record of this release that Stage 2 describes. Start with three plain lines: Entry point: `relative file`, Working directory: `relative directory`, Launch command: `exact local command`."
 const designApproval = /^approve (?:the )?design[.!]?$/i
 const designFile = fileURLToPath(new URL("../../../overlord/docs/design-record.md", import.meta.url))
 const work = fileURLToPath(new URL("../../../overlord/tooling/work.py", import.meta.url))
@@ -139,12 +140,12 @@ export default Plugin.define({
           action = saved.stack_defaults ? "propose_stack" : "save_design"
           text = saved.stack_defaults
             ? "Call overlord_work propose_stack now. Select every relevant stack_needs category from the approved scope, including the user interface when applicable."
-            : "Finish the design for the accepted scope. For visual interfaces, write the 2.5 plan and mockup, capture it with overlord_ui_preview or the native browser, then call overlord_work save_design. Link the actual preview for review."
+            : saved.next_action
         } else if (revision && state.step === "2.6" && !later.some(m => m.type === "assistant" && m.finish === "tool-calls")) {
           const answer = reply.content.flatMap(p => p.type === "text" ? [p.text] : []).join(" ")
           if (/\?|\b(?:blocked|awaiting|cannot proceed|need your)\b/i.test(answer)) return
           action = "revise_design"
-          text = "The user's design revisions are unsaved. Call overlord_work save_design with the corrected complete plan. Wait for a separate approval."
+          text = "The user's design revisions are unsaved. " + (requirementsFile(state) === specification ? "Write them into docs/specification.md first. " : "") + "Call overlord_work save_design with the corrected complete plan. Wait for a separate approval."
         } else if (acceptDesign && state.step === "2.6" && (await design(sessionID, reply.agent)).design_file) {
           action = "approve_design"
           text = "The user explicitly approved the saved design. Call overlord_work approve_design now, then follow its returned setup action."
@@ -183,7 +184,9 @@ export default Plugin.define({
             const action = accepted ? "approve_design" : saved.stack_defaults ? "propose_stack" : "save_design"
             const tool = request.tools.overlord_work
             const fields = { ...tool.input.properties as Record<string, object> }
-            if (action === "save_design") fields.markdown = { type: "string", description: designFormat }
+            const specified = requirementsFile(state) === specification
+            const format = specified ? recordFormat : designFormat
+            if (action === "save_design") fields.markdown = { type: "string", description: format }
             const parameter = action === "propose_stack" ? "stack_needs" : action === "save_design" ? "markdown" : ""
             const designTools = action === "save_design"
               ? Object.fromEntries(Object.entries(request.tools).filter(([name]) => !name.startsWith("overlord_") || name === "overlord_ui_preview"))
@@ -215,8 +218,9 @@ export default Plugin.define({
               }
               const context = { project: saved.project, proposed_stack: saved.proposed_stack, requirements,
                 prior_design: previous, reference_skills_and_graph: sources }
-              const instruction = "For a visual interface, write the 2.5 plan and mockup first. Call overlord_ui_preview with the local HTML path, or use a native browser capture. Do not call save_design until the plan and preview exist. Set Interface: visual and link the actual capture for review. " +
-                "Then call overlord_work save_design. " + designFormat +
+              const instruction = (specified ? "Write the design, or its change, into docs/specification.md first, and into docs/style-guide.md what users see, until work.py spec and work.py style name nothing open. "
+                : "For a visual interface, write the 2.5 plan and mockup first. Call overlord_ui_preview with the local HTML path, or use a native browser capture. Do not call save_design until the plan and preview exist. Set Interface: visual and link the actual capture for review. ") +
+                "Then call overlord_work save_design. " + format +
                 " Run from the stated directory, without a second cd. For a single-server UI and API, name the server entry file and start it to serve the built UI. Honor explicit deployment choices. Include concrete interface paths."
               request.system.push({ type: "text", text: `${instruction}\nReference only: ${JSON.stringify(context)}\nUser request: ${body}` })
             } else {
