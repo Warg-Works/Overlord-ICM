@@ -19,6 +19,7 @@ f1a687868adf578114ad9312e5a9e06799bcf324 .opencode/plugins/overlord-continue/ind
 54f97e46b8b2f38e3449f0b91d502e4499547bf8 .opencode/plugins/overlord-intake/index.ts
 68985cbf6b0614adbc6cbc8144fdbd599aca35c2 .opencode/plugins/overlord-intake/index.ts
 782e4803b914780f83eccfa1985f2daf21f4f6b9 .opencode/plugins/overlord-intake/index.ts
+ab1cc134e3d17dc64038910769b42f094da8f5fc .opencode/plugins/overlord-intake/index.ts
 ad302174e8a4fcaa3b3cc209037720f0303bf556 .opencode/plugins/overlord-intake/index.ts
 b243bbb0c6719d49b8a14542c1c7c70420334257 .opencode/plugins/overlord-intake/index.ts
 b5e9319b8d3ce03684ccdbdd83f15ed39f210cb8 .opencode/plugins/overlord-intake/index.ts
@@ -43,6 +44,7 @@ abaa7f45777fb72e6d38806efb3b078c293b97fd .opencode/plugins/overlord-setup/index.
 78b64035b11d693a22f4e1b51de7a0e3424865cd .opencode/plugins/overlord-work/index.ts
 82c7c98e88ef4cdf042ee4191e186e0412b267a0 .opencode/plugins/overlord-work/index.ts
 a285032b4567574a22767ba187ee2a570baf35da .opencode/plugins/overlord-work/index.ts
+cf9c7ba37b0efbf1774c500433862aa758ce57bb .opencode/plugins/overlord-work/index.ts
 d3648200eb654a1a945d525268e8cc30f483d109 .opencode/plugins/overlord-work/index.ts
 dc2765aa30cbcb3607118adbaf63354ab972c98c .opencode/plugins/overlord-work/index.ts
 defcc0fc182fab964878a236c9d2c6b97de70f93 .opencode/plugins/overlord-work/index.ts
@@ -413,6 +415,7 @@ b21f4abd32b926262c6d0e94f01a67c813dded83 overlord/guides/patterns.md
 22c69c16836738dc3c8474c1ad8cb6bbdac270bd overlord/guides/refactor.md
 b83c6fd2ef6b065bac0c6c6cafabd1d751d217b6 overlord/guides/security.md
 0f6f2532ec5deeaa5a41978f51f11f3051396cda overlord/guides/specification.md
+296bee192a80dd87e4df34f0f54295f545d2564c overlord/guides/specification.md
 43d14dd8e4dd44e3c5da6c24d6155fbed6e4f5c1 overlord/guides/specification.md
 79b9dd6362d3a7b13aa61a077999cf9ee71f622d overlord/guides/specification.md
 7a6e18bfc898c404cfa2bb58ec651f7539825526 overlord/guides/specification.md
@@ -487,6 +490,7 @@ af6da0e61ac9c4b820c72b4f9b4dd31c28d89e5c overlord/tooling/intake.py
 b9a510dac76e79097e31d7425a971361cdb8c248 overlord/tooling/intake.py
 bd518a3dcb8339d4ea79f78f8b635c3d4f809ee5 overlord/tooling/intake.py
 c1a90be88e7d0fd733ff753d56f44bc7d96c41b5 overlord/tooling/intake.py
+c4083c5137a36d548fc215c234aadc10b7f7cce1 overlord/tooling/intake.py
 d014b3923401097de8055b593b8e6b785fe2375d overlord/tooling/intake.py
 d69a2ddc42d2e863de32c54c1490a040ad6f0634 overlord/tooling/intake.py
 f186356d70bbe1f530e1a5c79f58eee3ab8c6ca5 overlord/tooling/intake.py

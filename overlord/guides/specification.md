@@ -44,7 +44,7 @@ Make the standard document from it, at the level that the user chose. Their own 
 5. Do not smooth over contradictions and gaps. Collect them and ask, as in the interview, only about what their document does not answer. Sections of this level that it has nothing for are written new. What the user cannot answer now becomes an open question in section 15, with your recommended answer as “Until then”.
 6. `work.py spec` names rows without a place, and as `not_found_again` the statements of the old document that nothing in the new one resembles. Look at each: lost, said in other words, or left out on purpose? It also counts the words. Much more than before means that things stand twice.
 7. A project with accepted requirements has them in the new document already, with their IDs. Their words and checks may become better; leaving one out or changing its meaning is for the user to decide.
-8. In a project that is being built, add `| covers: ...` to each module, also to finished ones, so that `resume` shows it its requirements.
+8. In a project that is being built, add `| covers: ...` to each module. `resume` then shows the requirements of the module in work, and every requirement in scope needs a module, finished or not.
 
 Then the standard document counts. Ask the user whether the old one may move to `docs/old/` with a line at its top that says so. Correct what still points to it: the README, `Reference documents` in info.md, the session notes.
 

@@ -3,7 +3,9 @@ import json
 import os
 import re
 import shutil
+from pathlib import Path
 import struct
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -374,6 +376,7 @@ class Intake(Documents):
         self.approve()
         filled = self.doc.read_text(encoding="utf-8").replace("\n## 6.", "\n- **FR-1**: the visitor gets a code\n\n## 6.")
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.1.0.0\n\n### [x] M1 Seats | depends: none | gate: x | signoff: 2026-12-01\n", encoding="utf-8")
+        self.spec(outcome="passed", markdown="Read.")
         set_cursor(self.info, "5.3", "", "", status="Complete")
         good = self.doc.read_text(encoding="utf-8")
         (self.root / spec.FINISHED).parent.mkdir()
@@ -407,6 +410,7 @@ class Intake(Documents):
             self.doc.write_text(good, encoding="utf-8")
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
+        self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # the next release is read again
         self.assertIn("v0.1 handed off; its records are in overlord/docs/releases/v0.1/.", self.info.read_text(encoding="utf-8"))
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.requirements(text)[0]), ["FR-2", "FR-3"])
@@ -755,6 +759,10 @@ class Late(Documents):
         self.assertIn("requirements_changed", self.spec())
         self.assertTrue(self.spec(approved=True)["requirements_accepted"])
         self.assertNotIn("requirements_note", work.work("resume", path=self.info))
+        text = self.doc.read_bytes()
+        self.doc.unlink()
+        self.assertIn("Bring docs/specification.md back", work.work("resume", path=self.info)["requirements_note"])
+        self.doc.write_bytes(text)
         set_cursor(self.info, "5.3", "", "", status="Complete")
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
@@ -850,6 +858,84 @@ class Templates(unittest.TestCase):
                 with self.subTest(kind=kind, section=section.number):
                     self.assertIn(section.level, section.notes)
                     self.assertTrue(set(section.notes) <= set(spec.LEVELS[spec.LEVELS.index(section.level):]))
+
+
+NODE = shutil.which("node")
+
+
+@unittest.skipUnless(NODE and subprocess.run([NODE, "-e", "process.exit(process.features.typescript ? 0 : 1)"]).returncode == 0, "needs a Node.js that runs TypeScript")
+class Plugins(Documents):
+    """The OpenCode plugins, run in Node.js with a stand-in for OpenCode that notes which files they ask for."""
+    RUN = """
+        const [, , name, tool, text, input] = process.argv
+        const plugin = (await import(`./.opencode/plugins/${name}/index.ts`)).default, asked = [], tools = {}
+        await plugin.setup({
+          permission: { assert: async ({ action, resources }) => { asked.push(...resources.map((file) => `${action} ${file.replaceAll("\\\\", "/")}`)) } },
+          session: { hook: async () => {}, context: async () => [{ type: "user", text }] },
+          tool: { transform: async (change) => change({ add: (made) => { tools[made.name] = made } }) },
+        })
+        const { content } = await tools[tool].execute(JSON.parse(input), { sessionID: "s", agent: "overlord", messageID: "m", id: "i" })
+        console.log(JSON.stringify([JSON.parse(content), asked]))"""
+
+    def setUp(self):
+        super().setUp()
+        shutil.copytree(Path(__file__).resolve().parents[1] / ".opencode", self.root / ".opencode", ignore=shutil.ignore_patterns("node_modules"))
+        stand_in = self.root / "node_modules/@opencode/plugin"
+        stand_in.mkdir(parents=True)
+        (stand_in / "package.json").write_text('{"type": "module", "exports": "./index.js"}', encoding="utf-8")
+        (stand_in / "index.js").write_text("export const Plugin = { define: (plugin) => plugin }", encoding="utf-8")
+        (self.root / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+        (self.root / "run.mjs").write_text(self.RUN, encoding="utf-8")
+
+    def call(self, plugin, tool, text="", **data):
+        """What the tool answers, and the project's files that it asked for."""
+        done = subprocess.run([NODE, "run.mjs", plugin, tool, text, json.dumps(data)], cwd=self.root, capture_output=True, encoding="utf-8",
+                              env={**os.environ, "OVERLORD_BROWSER": "no-browser"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        answer, asked = json.loads(done.stdout)
+        return answer, {one.replace(self.root.as_posix() + "/", "") for one in asked}
+
+    def test_the_requirements_go_into_the_document_that_the_project_uses(self):
+        brief = {"action": "advance", "step": "1.1", "answer": "new", "purpose": "Seats for a theatre", "requirements": ["Visitors can book a seat"], "constraints": []}
+        for older, own, other in ((False, "docs/specification.md", intake.DRAFT_FILE), (True, intake.DRAFT_FILE, "docs/specification.md")):
+            with self.subTest(older=older):
+                if older:
+                    self.doc.write_text("# What we want\n", encoding="utf-8")  # a file of the project with the same name
+                    self.info.write_bytes(before.replace(spec.REQUIRED.encode(), b""))
+                before = self.info.read_bytes()
+                answer, asked = self.call("overlord-intake", "overlord_intake", "Book a seat", **brief)
+                self.assertNotIn("error", answer)
+                self.assertIn(f"edit {own}", asked)
+                self.assertNotIn(f"edit {other}", asked)
+                if not older:
+                    self.fill(level="prototype")
+                    listed = self.root / "overlord/docs/specification-sources.md"
+                    listed.write_text(re.sub(r"\|[^|\n]*\|$", "| 3 |", listed.read_text(encoding="utf-8"), flags=re.M), encoding="utf-8")
+                    self.spec()
+                answer, asked = self.call("overlord-intake", "overlord_intake", "approve requirements", action="advance", step="1.5", answer="approve")
+                self.assertEqual((answer.get("error"), answer["step"]), (None, "2.1"))
+                self.assertIn("- FR-1: ", answer["accepted_scope"])
+                self.assertIn("# 2.1", answer["step_instructions"])
+                self.assertIn(f"read {own}", asked)
+
+    def test_a_picture_goes_where_the_style_guide_is(self):
+        set_cursor(self.info, "2.5", "overlord/2_architecture_and_planning/5_ui_and_ux/skills.md", "Draw it.")
+        (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
+        guide = self.root / "docs/style-guide.md"
+        guide.parent.mkdir(exist_ok=True)
+        guide.write_text("# Our colors\n", encoding="utf-8")  # the project's own
+        for narrow, old, new in ((False, "ui-ux-preview.png", "style-guide.png"), (True, "ui-ux-preview-narrow.png", "style-guide-narrow.png")):
+            self.assertIn(f"edit overlord/docs/{old}", self.call("overlord-work", "overlord_ui_preview", path="look.html", narrow=narrow)[1])
+            guide.rename(self.root / "own.md")
+            self.spec("style", level="prototype")
+            self.assertIn(f"edit docs/{new}", self.call("overlord-work", "overlord_ui_preview", path="look.html", narrow=narrow)[1])
+            guide.unlink()
+            (self.root / "own.md").rename(guide)
+
+    def test_only_python_knows_the_marks_of_a_document(self):
+        for plugin in (self.root / ".opencode/plugins").glob("*/index.ts"):
+            for mark in (spec.MADE, spec.REQUIRED):
+                self.assertNotIn(mark, plugin.read_text(encoding="utf-8"), plugin.parent.name)
 
 
 if __name__ == "__main__":

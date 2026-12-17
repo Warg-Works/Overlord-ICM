@@ -456,16 +456,12 @@ export default Plugin.define({
             sessionID: context.sessionID, agent: context.agent, action, resources,
             source: { type: "tool", messageID: context.messageID, id: context.id },
           })
-          const guide = resolve(workspace, "docs/style-guide.md")
-          if (await lstat(guide).catch(() => null)) await permit("read", [guide])
-          const standard = await readFile(guide, "utf8").then((text) => text.includes("<!-- overlord:standard-document -->"), () => false)
-          const output = standard ? resolve(workspace, "docs", narrow ? "style-guide-narrow.png" : "style-guide.png")
-            : resolve(workspace, "overlord/docs", narrow ? "ui-ux-preview-narrow.png" : "ui-ux-preview.png")
           await permit("read", [info, source])
-          const cursor = await readFile(info, "utf8")
-          if (!/^- Current step and substep: 2\.[1-6]$/m.test(cursor) || !/^- Status: Active$/m.test(cursor)) {
+          const state = JSON.parse((await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 })).stdout)
+          if (!/^2\.[1-6]$/.test(state.step) || state.status !== "Active") {
             return fail("Capture a design preview while Step 2 design is active.")
           }
+          const output = resolve(workspace, (state.documents.includes("docs/style-guide.md") ? "docs/style-guide" : "overlord/docs/ui-ux-preview") + (narrow ? "-narrow.png" : ".png"))
           const args = ["-B", previewScript, `--width=${width ?? (narrow ? 400 : 1280)}`, `--height=${height}`, ...(narrow ? ["--narrow"] : []), "--", path]
           await permit("edit", [output])
           await permit("shell", [commandResource(["python3", ...args])])
