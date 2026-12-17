@@ -316,8 +316,7 @@ def finished(root):
 def words(root, kind=SPEC):
     """How many words the document has, and those that it was made from."""
     count = lambda docs: sum(len(_uncommented(read(doc)).split()) for doc in docs)  # noqa: E731
-    old = {Path(root) / row[0] for row in sources(root, kind) if row[0] != BRIEF}
-    return count([file(root, kind), *chapters(root, kind)]), count(p for p in old if p.suffix.lower() in (".md", ".markdown", ".txt") and p.is_file())
+    return count([file(root, kind), *chapters(root, kind)]), count(path for name, path in originals(root, kind)[0].items() if name != BRIEF)
 
 
 def in_scope(text):
@@ -638,6 +637,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
     if open_rows := [f"{row[0]}: {row[1]}" for row in sources(root, kind) if not re.match(r"\d|left out: *\S|\S+\.md\b", row[2], re.I)]:
         found.append(f"{len(open_rows)} parts of the user's own document have no place yet in overlord/docs/{kind}-sources.md: "
                      + "; ".join(open_rows[:5]) + ("; ..." if len(open_rows) > 5 else ""))
+    hints += [f"{name} in overlord/docs/{kind}-sources.md lies outside of the project, so it is not read. Copy it into the project and name the copy there." for name in originals(root, kind)[1]]
     return found, hints
 
 
@@ -649,6 +649,13 @@ def sources(root, kind=SPEC):
     """[file, heading, where it is now] for each part of the documents that the user brought."""
     doc = sources_file(root, kind)
     return [(row + ["", "", ""])[:3] for row in _rows(read(doc))[1:]] if doc.is_file() else []
+
+
+def originals(root, kind=SPEC):
+    """The texts in that list by name, and the names that lie outside of the project: those are never opened."""
+    paths = {row[0]: (Path(root) / row[0]).resolve() for row in sources(root, kind)}
+    outside = [name for name, path in paths.items() if not path.is_relative_to(Path(root).resolve())]
+    return {name: path for name, path in paths.items() if name not in outside and path.suffix.lower() in (".md", ".markdown", ".txt") and path.is_file()}, outside
 
 
 def source(root, kind, name):
@@ -717,10 +724,7 @@ def lost(root, kind=SPEC, least=0.7):
         for word in words:
             places.setdefault(word, []).append(n)
     gone = {}
-    for name in dict.fromkeys(row[0] for row in sources(root, kind)):
-        path = Path(root) / name
-        if path.suffix.lower() not in (".md", ".markdown", ".txt") or not path.is_file():
-            continue
+    for name, path in originals(root, kind)[0].items():
         skipped = {row[1] for row in sources(root, kind) if row[0] == name and re.match(r"left out: *\S", row[2], re.I)}
         for heading, part, words in _statements(read(path)) if "the whole text" not in skipped else ():
             if len(words) < 4 or _cell(heading) in skipped:
