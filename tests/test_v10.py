@@ -1,9 +1,11 @@
 """The specification and the style guide: made, grown, converted, checked, and used by the steps."""
+import json
 import os
 import re
 import shutil
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zlib
 
@@ -412,23 +414,40 @@ class Design(Documents):
     def test_a_visual_project_needs_the_style_guide(self):
         self.spec(outcome="passed", markdown="Read.")
         visual = "Interface: visual\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
+        self.assertIn("everybody can use it", self.save(visual)["error"])
+        text = self.doc.read_text(encoding="utf-8")
+        seen = text.replace("### 3.3", "- **NFR-2**: Everybody can use it: WCAG 2.2, level AA.\n  - Check: The automatic test finds nothing.\n\n### 3.3")
+        self.doc.write_text(seen.replace("- FR-2, since", "- NFR-2, since only we use it\n- FR-2, since"), encoding="utf-8")
+        self.assertEqual(spec.accessible(self.root), "later")  # the user may leave it out
+        self.assertIn("Make the style guide", self.save(visual)["error"])
+        self.doc.write_text(seen, encoding="utf-8")
+        self.assertEqual(spec.accessible(self.root), "yes")
         self.assertIn("Make the style guide", self.save(visual)["error"])
         self.assertIn("2. Color is open", " ".join(self.spec("style", level="prototype")["open"]))
         guide = self.root / "docs" / "style-guide.md"
         head, sections, rest = spec._split(guide.read_text(encoding="utf-8"))
         for section in sections.values():
             section.body = "Plain and calm."
-        sections[2].body = ("### Roles\n\n| Role | Dark | Light | Used for |\n|---|---|---|---|\n| Canvas | #12101D | #F5F3FB | Window |\n| Text | #FFFFFF | #8A8A8A | Words, as on #FFF |\n\n"
-                            "### Readable pairs\n\n| Text | Background | Least |\n|---|---|---|\n| Text | Canvas | 4.5 |")
+        sections[2].body = ("### Tokens\n\n| Token | Dark | Light | Used for |\n|---|---|---|---|\n| canvas | #12101D | #F5F3FB | Window |\n| text | #FFFFFF | #8A8A8A | Words, as on #FFF |\n\n"
+                            "### Contrast pairs\n\n| Foreground | Background | Least |\n|---|---|---|\n| text | canvas | 4.5 |")
+        guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
+        self.assertIn("3. Typography needs the table", self.save(visual)["error"])
+        sections[3].body = ("| Token | Typeface | Weight | Size | Line height | Used for |\n|---|---|---|---|---|---|\n| heading-l | Tektur, Segoe UI | 700 | 28 px | 36 px | Page title |\n"
+                            "| body | Inter | 400 | 14 px | 21 px | |\n\nTektur and Inter: SIL OFL 1.1.")
+        sections[4].body = "| Token | Value | Used for |\n|---|---|---|\n| space-1 | 4 px | |\n| radius-control | `0.5 rem` | Buttons |"
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
         good = guide.read_text(encoding="utf-8")
-        for old, new, says in (("Light |", "Forest |", "(Forest) has a contrast"), ("#8A8A8A", "rgb(0,0,0)", "Text has no color"), ("| #", "| no ", "need values like")):
+        for old, new, says in (("Light |", "Forest |", "(Forest) has a contrast"), ("#8A8A8A", "rgb(0,0,0)", "text (light): write the color as"), ("| #", "| no ", "need values like")):
             guide.write_text(good.replace(old, new), encoding="utf-8")
             self.assertIn(says, self.save(visual)["error"])
         guide.write_text(good.replace("#8A8A8A", "dark"), encoding="utf-8")
-        self.assertIn("Text has no color like #12AB34 in the column Light", self.save(visual)["error"])
+        self.assertIn("text has no color like #12AB34 in the column Light", self.save(visual)["error"])
+        for old, new, says in (("| canvas | 4.5", "| canvas | 2", "WCAG 2.2 asks"), ("| body |", "| Body Text |", "in lower case"), ("| body |", "| heading-l |", "stands twice"),
+                               ("| 14 px |", "| small |", "body needs a typeface"), ("| 4 px |", "| tiny |", "space-1 needs a value such as 8 px")):
+            guide.write_text(good.replace("#8A8A8A", "#12101D").replace(old, new), encoding="utf-8")
+            self.assertIn(says, self.save(visual)["error"])
         guide.write_text(good, encoding="utf-8")
-        self.assertIn("Text on Canvas (Light) has a contrast of 3.14, and needs 4.5", self.save(visual)["error"])
+        self.assertIn("text on canvas (Light) has a contrast of 3.14, and needs 4.5", self.save(visual)["error"])
         guide.write_text(guide.read_text(encoding="utf-8").replace("#8A8A8A", "#12101D"), encoding="utf-8")
         self.assertIn("style-guide.png", self.save(visual)["error"])
         (self.root / "assets").mkdir()
@@ -441,7 +460,30 @@ class Design(Documents):
         (self.root / "docs" / "style-guide.png").write_bytes(png())
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
-        self.modules(" | covers: FR-1, NFR-1")
+        made = json.loads((self.root / spec.TOKENS).read_text(encoding="utf-8"))
+        self.assertEqual(made["color"]["dark"], {"$type": "color", "canvas": {"$value": {"colorSpace": "srgb", "components": [0.0706, 0.0627, 0.1137], "hex": "#12101d"}, "$description": "Window"},
+                                                 "text": {"$value": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff"}, "$description": "Words, as on #FFF"}})
+        self.assertEqual(made["text"]["heading-l"]["$value"], {"fontFamily": ["Tektur", "Segoe UI"], "fontWeight": 700, "fontSize": {"value": 28, "unit": "px"},
+                                                               "letterSpacing": {"value": 0, "unit": "px"}, "lineHeight": 1.2857})
+        self.assertEqual(made["size"], {"$type": "dimension", "space-1": {"$value": {"value": 4, "unit": "px"}},
+                                        "radius-control": {"$value": {"value": 0.5, "unit": "rem"}, "$description": "Buttons"}})
+        guide.write_text(guide.read_text(encoding="utf-8").replace("| 4 px |", "| 5 px |"), encoding="utf-8")
+        self.assertTrue(spec.tokens_stale(self.root))
+        chapter = self.root / "docs" / "style-guide" / "type.md"
+        chapter.parent.mkdir()
+        whole = guide.read_text(encoding="utf-8")
+        chapter.write_text("# Type\n\n" + sections[3].body, encoding="utf-8")
+        guide.write_text(whole.replace(sections[3].body, "See [type](style-guide/type.md)."), encoding="utf-8")
+        self.assertEqual(self.spec("style")["open"], [])
+        self.assertIn("heading-l", (self.root / spec.TOKENS).read_text(encoding="utf-8"))
+        self.assertFalse(spec.tokens_stale(self.root))
+        guide.write_text(whole, encoding="utf-8")
+        (self.root / spec.TOKENS).write_text("{}", encoding="utf-8")
+        self.assertIn("project's own", self.spec("style")["error"])
+        (self.root / spec.TOKENS).unlink()
+        self.assertEqual(self.spec("style")["tokens"], spec.TOKENS)
+        self.assertTrue((self.root / spec.TOKENS).is_file())
+        self.modules(" | covers: FR-1, NFR-1, NFR-2")
         (self.root / "docs" / "style-guide.png").write_bytes(png(5))
         self.assertIn("changed", work.work("approve_design", path=self.info, approved=True)["error"])
         self.save(visual)
@@ -463,6 +505,59 @@ class Late(Documents):
         self.fill({3: REQUIREMENTS.replace("is gone.", "is gone.\n  - Done: v0.0.1").replace("on the server.", "on the server.\n  - Done: v0.0.1")}, level="prototype")
         self.assertEqual(self.open(), "")
         self.assertIn("at least one functional", " ".join(spec.problems(self.root, parts=("what",))[0]))  # a release begins with something
+
+
+class Everybody(Documents):
+    def test_a_module_with_screens_is_tried_before_its_review(self):
+        self.fill({3: REQUIREMENTS.replace("### 3.3", "- **NFR-2**: WCAG 2.2, level AA.\n  - Check: Nothing found.\n\n### 3.3")}, level="prototype")
+        module = lambda ui: SimpleNamespace(id="M1", fields={"ui": ui})  # noqa: E731
+        brief = self.root / "overlord/docs/modules/M1.md"
+        brief.parent.mkdir(exist_ok=True)
+        work._tried_by_hand(self.info, module("none"))
+        for text in ("# M1\n", "# M1\n\n## Accessibility\n\n## Patterns\n\nNone\n"):
+            brief.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "what nobody tested"):
+                work._tried_by_hand(self.info, module("planned"))
+        brief.write_text("# M1\n\n## Accessibility\n\n- Keyboard: Tab goes from seat to seat.\n", encoding="utf-8")
+        work._tried_by_hand(self.info, module("planned"))
+        brief.unlink()
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("- FR-2, since", "- NFR-2, only we use it\n- FR-2, since"), encoding="utf-8")
+        work._tried_by_hand(self.info, module("planned"))
+
+
+class Tokens(unittest.TestCase):
+    def guide(self, **sections):
+        return "# A\n\nLevel: standard\n\n" + "".join(f"## {number[1:]}. Title\n\n{body}\n\n" for number, body in sections.items())
+
+    def test_colors_that_let_light_through(self):
+        text = self.guide(_2="| Token | Dark | Notes |\n|---|---|---|\n| **canvas** | #000000 | As #FFF |\n| muted | #FFFFFF80 | |\n| shade | #00000080 | |\n\n"
+                             "### More\n\n| Token | Light | Dark |\n|---|---|---|\n| error | #B00020 | #FF929E |\n\n"
+                             "### Contrast pairs\n\n| Foreground | Background | Least |\n|---|---|---|\n| muted | canvas | 4.5 |\n| muted | canvas | 6 |\n| error | shade | 4.5 |")
+        made, wrong = spec.tokens(text)
+        self.assertEqual((wrong, list(made["color"])), ([], ["dark", "light"]))
+        self.assertEqual(made["color"]["dark"]["muted"]["$value"], {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff", "alpha": 0.502})
+        self.assertEqual(made["color"]["dark"]["error"]["$value"]["hex"], "#ff929e")  # each table in its own order
+        said = " ".join(spec._colors(text))
+        self.assertIn("muted on canvas (Dark) has a contrast of 5.32, and needs 6", said)
+        self.assertNotIn("needs 4.5", said)
+        self.assertIn("shade (Dark) lets through", said)
+        for cell in ("#000000 at 60 %", "rgba(0, 0, 0, 0.5)", "black"):
+            self.assertIn("write the color as", " ".join(spec.tokens(text.replace("#00000080", cell))[1]))
+
+    def test_type_and_sizes(self):
+        row = "| Token | Typeface | Weight | Size | Line height | Letter spacing |\n|---|---|---|---|---|---|\n| body | Inter | 400 | {} | {} | {} |"
+        for size, line, spacing, value, factor, apart in (
+            ("14 px", "1.5", "0.5 px", 14, 1.5, 0.5), ("0.875 rem", "1.4", "", 0.875, 1.4, 0), ("16px", "24px", "-0.2px", 16, 1.5, -0.2), ("1 rem", "1.25 rem", "0", 1, 1.25, 0)):
+            with self.subTest(size=size, line=line):
+                made, wrong = spec.tokens(self.guide(_3=row.format(size, line, spacing)))
+                self.assertEqual(wrong, [])
+                body = made["text"]["body"]["$value"]
+                self.assertEqual((body["fontSize"]["value"], body["lineHeight"], body["letterSpacing"]["value"]), (value, factor, apart))
+        for size, line in (("0 px", "20 px"), ("14", "20 px"), ("14 px", "1 rem")):
+            self.assertIn("body needs a typeface", " ".join(spec.tokens(self.guide(_3=row.format(size, line, "")))[1]))
+        made, wrong = spec.tokens(self.guide(_4="| Token | Value |\n|---|---|\n| radius-none | 0 |\n\nAnd:\n\n| Token | Value |\n|---|---|\n| space-1 | 4px |",
+                                             _10="| Token | Value |\n|---|---|\n| icon | 16 px |"))
+        self.assertEqual((wrong, {name: one["$value"]["value"] for name, one in made["size"].items() if name[0] != "$"}), ([], {"radius-none": 0, "space-1": 4, "icon": 16}))
 
 
 class Contrast(unittest.TestCase):

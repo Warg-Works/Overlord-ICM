@@ -81,6 +81,7 @@ class Update(unittest.TestCase):
         r = self.run_update()
         self.assertEqual((r["status"], r["problems"]), ("Updated", []), r)
         self.assertIn(self.version, self.read("overlord/agent.md"))
+        self.assertIn("standard specification", r["offer"])
         self.assertEqual(r["remove"], ["overlord/tooling/old_tool.py"])
         self.assertFalse((self.project / "overlord/tooling/old_tool.py").exists())
         self.assertEqual(r["own_files"], ["overlord/tooling/agent_helper.py"])

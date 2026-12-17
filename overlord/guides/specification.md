@@ -28,7 +28,7 @@ Take what the user said already, look at what is there, and write down what foll
 2. **What it does:** the main tasks from beginning to end; what happens when something goes wrong; the first release and what can wait.
 3. **Limits:** platforms, technology that is fixed, people and amounts (how many, how big, how often, how fast), licence, money, dates.
 4. **Trust:** personal data, accounts, secrets, what must never be lost.
-5. **Looks:** only whether there is an interface, and whether a logo, colors or a style guide exist.
+5. **Looks:** only whether there is an interface, and whether a logo, colors or a style guide exist. With an interface also: in which countries it is used, whether a government, a school or consumers use it, for [accessibility](accessibility.md#1-the-requirement).
 6. **What worries the user:** the risk that they see, and what they would cut first.
 
 Ask about facts and wishes, not about technology that you can judge better yourself; propose that and give the reason. What the user leaves to you stands in the document as your choice (section 11 or “Assumptions”), so that they see it at the approval. Never invent a number: propose one and write “(proposed)” behind it. At the approval list these numbers.

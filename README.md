@@ -61,7 +61,7 @@ When something waits for you, or a milestone is complete, you also get a notific
 
 ### The two standard documents
 
-`docs/specification.md` and `docs/style-guide.md` belong to your project and can be read without Overlord. Their sections have the same numbers in every project ([specification](overlord/templates/specification.md), [style guide](overlord/templates/style-guide.md)). The form follows what professionals use: [arc42](https://arc42.org/overview), the [C4 model](https://c4model.com/), requirements that can be verified as in ISO/IEC/IEEE 29148, and the non-goals and rejected options of design docs.
+`docs/specification.md` and `docs/style-guide.md` belong to your project and can be read without Overlord. Their sections have the same numbers in every project ([specification](overlord/templates/specification.md), [style guide](overlord/templates/style-guide.md)). The form follows what professionals use: [arc42](https://arc42.org/overview), the [C4 model](https://c4model.com/), requirements that can be verified as in ISO/IEC/IEEE 29148, and the non-goals and rejected options of design docs. The style guide has the topics that public design systems share, such as [Atlassian's](https://atlassian.design/foundations), [Carbon](https://carbondesignsystem.com/) and the [GOV.UK Design System](https://design-system.service.gov.uk/), and the limits of [WCAG 2.2 AA](https://www.w3.org/TR/WCAG22/). Its colors, type and sizes are also written as [design tokens](https://www.w3.org/community/reports/design-tokens/CG-FINAL-format-20251028/), the format of the W3C's community group for design programs and build tools.
 
 | Level | For | Adds |
 | --- | --- | --- |
@@ -70,6 +70,10 @@ When something waits for you, or a milestone is complete, you also get a notific
 | Technical | What others build on, or where mistakes are expensive | Exact contracts, performance, required test results |
 
 A level can be raised later without losing anything. If you have an outline, a specification or a style guide already, Overlord converts it: your file stays as it is, a list says where each part of it went, and numbers and names that got lost are reported. From the standard level on, a second agent reads the specification without help and reports contradictions and gaps before you see it. Every requirement has to be covered by a module of the roadmap. Colors in the style guide are checked for enough contrast.
+
+### Accessibility
+
+When people see a screen, [accessibility](overlord/guides/accessibility.md) is a requirement: WCAG 2.2 AA, tested automatically with every check and by hand with every module and release. A design with screens is refused without it, and only you can leave it out. Overlord also asks where the product is used and names the laws that may apply, such as the ADA in the USA and the European Accessibility Act. It shows what was tested and what was not. It cannot promise that a product meets a law, and no tool can.
 
 ### The development loop
 
@@ -193,7 +197,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 
 Tell the agent to update Overlord, or run `python3 overlord/tooling/work.py update` yourself, best between two modules. It gets the newest version from GitHub, or from a folder with `--source PATH`. `--dry-run` only says what would change.
 
-Your settings, records, roadmap and the handwritten parts of the graph stay as they are. If a workflow file was changed in your project, the update stops and names it. Nothing is committed, so you can look first. From a version before v0.6, run the new one on your project: `python3 path/to/overlord-ICM/overlord/tooling/update.py path/to/project`.
+Your settings, records, roadmap and the handwritten parts of the graph stay as they are. If a workflow file was changed in your project, the update stops and names it. Nothing is committed, so you can look first. Your own outline or specification is not changed either: the agent offers to make the [standard document](#the-two-standard-documents) from it. From a version before v0.6, run the new one on your project: `python3 path/to/overlord-ICM/overlord/tooling/update.py path/to/project`.
 
 ## Local models
 

@@ -4,7 +4,7 @@ For a module with something that a user sees, in a project with an interface. Pl
 
 ## Inputs
 
-- **ref**: the style guide, `docs/style-guide.md` (before v0.10 `overlord/docs/ui-ux-plan.md`): colors, type, shared parts, navigation, words. What to avoid: [ui-ux.md](../../../guides/ui-ux.md).
+- **ref**: the style guide, `docs/style-guide.md` (before v0.10 `overlord/docs/ui-ux-plan.md`): colors, type, components, navigation, words, with the values for the code in `docs/style-guide.tokens.json`. What to avoid: [ui-ux.md](../../../guides/ui-ux.md).
 - **work**: the features in `docs/modules/M<n>.md`, the screens that exist already (`docs/pictures/`).
 
 ## Process
@@ -13,7 +13,7 @@ Write two sections into `docs/modules/M<n>.md`.
 
 ### `## User experience`
 
-How it works for the user. For each feature that they see: where they come from, what they want, the steps to it, what they see after each, and how they get back. What happens with nothing there yet, while it loads, when it fails and after a mistake. The way with the keyboard alone. Count the steps and take away those that help nobody.
+How it works for the user. For each feature that they see: where they come from, what they want, the steps to it, what they see after each, and how they get back. What happens with nothing there yet, while it loads, when it fails and after a mistake. The way with the keyboard alone, and what a screen reader says at each step ([accessibility](../../../guides/accessibility.md#2-build-it-in)). Count the steps and take away those that help nobody.
 
 ### `## User interface`
 

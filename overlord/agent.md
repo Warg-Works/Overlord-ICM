@@ -33,7 +33,7 @@ For every harness, as plain files. Read one when its subject comes up, not befor
 
 - [specification.md](guides/specification.md): the interview, the levels, converting the user's own document, and the cold reading.
 - [architecture.md](guides/architecture.md): choose a structure, with a second agent that argues against it. [patterns.md](guides/patterns.md): which pattern for which problem, with its price.
-- [read-a-codebase.md](guides/read-a-codebase.md), [diagnose.md](guides/diagnose.md), [refactor.md](guides/refactor.md), [tidy.md](guides/tidy.md), [security.md](guides/security.md), [ui-ux.md](guides/ui-ux.md).
+- [read-a-codebase.md](guides/read-a-codebase.md), [diagnose.md](guides/diagnose.md), [refactor.md](guides/refactor.md), [tidy.md](guides/tidy.md), [security.md](guides/security.md), [accessibility.md](guides/accessibility.md), [ui-ux.md](guides/ui-ux.md).
 
 Every tool of Overlord is a command that any harness can run from a shell. The `overlord_…` tools in OpenCode call the same commands.
 

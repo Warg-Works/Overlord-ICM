@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import _atomic_write, _lock
 from project_files import git
+import spec
 
 SOURCE = "https://github.com/Warg-Works/overlord-ICM.git"
 # Everything below these belongs to Overlord. The cursor and the graph hold the project's own state.
@@ -180,6 +181,10 @@ def update(source, project, *, dry=False, replace=False):
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))
     _run_work(project, "status")
+    if old < (0, 10, 0) and not spec.exists(project):
+        result["offer"] = ("Nothing of the project's own documents was changed. Ask the user once whether to make the standard specification of v0.10 from "
+                           "the outline or specification that they have, and the style guide in the same way when there are screens: "
+                           "overlord/guides/specification.md, part 3. Their document stays as it is. Without it everything goes on as before.")
     return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}",
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
 

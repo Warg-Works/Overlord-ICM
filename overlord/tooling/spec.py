@@ -5,6 +5,8 @@ Both are plain Markdown in the project's own docs/ folder and need no Overlord t
 from dataclasses import dataclass, field
 from datetime import date
 import hashlib
+from itertools import groupby
+import json
 from collections import Counter
 from pathlib import Path
 import re
@@ -15,6 +17,7 @@ SPEC, STYLE = "specification", "style-guide"
 MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the project with the same name
 REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of projects that began with v0.10 or later
 PICTURE = "docs/style-guide.png"
+TOKENS = "docs/style-guide.tokens.json"
 FINISHED = "docs/specification/finished.md"
 BRIEF = "overlord/docs/brief.md"  # the first words of the user
 AGAIN = "<!-- overlord-spec-review again -->"
@@ -31,7 +34,8 @@ LATE = re.compile(r"\bto be (?:decided|defined|determined)\b", re.I)
 VAGUE = re.compile(r"\b(?:fast|quick(?:ly)?|slow|easy|easily|simple|intuitive|user-friendly|scalable|robust|secure|modern|efficient(?:ly)?|appropriate|as needed|etc)\b", re.I)
 LINK = re.compile(r"\]\((?:<([^>#]*)(?:#([^>]*))?>|([^)#\s]*)(?:#([^)\s]*))?)[^)]*\)")
 CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
-HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+NOTES = re.compile(r"(?:used?|for|where|notes?|why)\b", re.I)  # columns that are no theme
 
 
 @dataclass
@@ -262,6 +266,13 @@ def requirements(text):
     return found, later
 
 
+def accessible(root):
+    """Whether a requirement says that everybody can use it: "yes", "later" when the user left it out of this release, or ""."""
+    found, later = requirements(read(file(root)))
+    own = [i for i, r in {**finished(root), **found}.items() if re.search(r"WCAG|accessib|screen reader", f"{r.text} {r.check}", re.I)]
+    return "yes" if any(i not in later for i in own) else "later" if own else ""
+
+
 def finished(root):
     """Requirements of earlier releases, which have a file of their own so that the document stays readable."""
     doc = Path(root) / FINISHED
@@ -327,37 +338,160 @@ def contrast(one, two):
     return (high + 0.05) / (low + 0.05)
 
 
+def _long(color):
+    return color if len(color) > 4 else "#" + "".join(2 * c for c in color[1:])
+
+
+def tokens(text):
+    """The tables that begin with “Token”, in the format 2025.10 of the W3C's Design Tokens Community Group, and what is wrong in them."""
+    sections, made, wrong = _split(text)[1], {}, []
+    for number, section in sections.items():
+        if MARK.search(section.body):
+            continue
+        kind = {2: "color", 3: "text", 4: "size", 9: "motion", 11: "color"}.get(number, "size")
+        for rows in _tables(section.body):
+            if rows[0][0].lower() != "token":
+                continue
+            head = [cell.lower() for cell in rows[0]]
+            for row in rows[1:]:
+                name, cells = row[0], dict(zip(head, row))
+                if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+                    wrong.append(f"{number}. Write the token {name or '(none)'} in lower case with hyphens, such as text-muted.")
+                    continue
+                note = {"$description": cells["used for"]} if cells.get("used for") else {}
+                if kind == "color":
+                    for theme, cell in zip(head[1:], row[1:]):
+                        if NOTES.match(theme) or cell in ("", "-", "–"):
+                            continue
+                        if not (color := HEX.fullmatch(cell.split()[0])) or re.search(r"\d ?%|alpha|opacity", cell, re.I):
+                            wrong.append(f"{number}. {name} ({theme}): write the color as #12AB34, or as #12AB3480 when it lets light through.")
+                            continue
+                        color = _long(color[0])
+                        value = {"colorSpace": "srgb", "components": [round(int(color[n:n + 2], 16) / 255, 4) for n in (1, 3, 5)], "hex": color[:7].lower()}
+                        if len(color) == 9:
+                            value["alpha"] = round(int(color[7:], 16) / 255, 4)
+                        _put(made, ["color", theme], "color", name, value, note, wrong)
+                elif kind == "text":
+                    size, weight = _length(cells.get("size", "")), re.match(r"\d{3}", cells.get("weight", ""))
+                    line = re.fullmatch(r"(\d+(?:\.\d+)?) ?(px|rem)?", cells.get("line height", ""))
+                    spacing = _length(cells.get("letter spacing", "") or "0")
+                    if not (size and size["value"] and weight and line and spacing and cells.get("typeface")) or line[2] not in (None, size["unit"]):
+                        wrong.append(f"{number}. {name} needs a typeface, a weight such as 600, a size such as 14 px, and a line height such as 20 px or 1.4.")
+                        continue
+                    faces = [face.strip(" \"'") for face in cells["typeface"].split(",")]
+                    _put(made, ["text"], "typography", name, {
+                        "fontFamily": faces if len(faces) > 1 else faces[0], "fontWeight": int(weight[0]), "fontSize": size, "letterSpacing": spacing,
+                        "lineHeight": round(float(line[1]) / (size["value"] if line[2] else 1), 4)}, note, wrong)
+                elif value := _length(cells.get("value", ""), "ms|s" if kind == "motion" else "px|rem"):
+                    _put(made, [kind], "dimension" if kind == "size" else "duration", name, value, note, wrong)
+                else:
+                    wrong.append(f"{number}. {name} needs a value such as {'8 px' if kind == 'size' else '120 ms'}.")
+        if number in (3, 4) and kind not in made and not any(said.startswith(f"{number}.") for said in wrong):
+            wrong.append(f"{number}. {section.title} needs the table that begins with “Token”.")
+    return made, wrong
+
+
+def _length(text, units="px|rem"):
+    """{"value": 8, "unit": "px"} of “8 px”, or None. Zero needs no unit."""
+    found = re.fullmatch(rf"(-?\d+(?:\.\d+)?) ?({units})?", text.strip())
+    if not found or (not found[2] and float(found[1])):
+        return None
+    return {"value": float(found[1]) if "." in found[1] else int(found[1]), "unit": found[2] or units.split("|")[0]}
+
+
+def _put(made, path, kind, name, value, note, wrong):
+    for part in path:
+        made = made.setdefault(re.sub(r"\W+", "-", part).strip("-"), {})
+    made["$type"] = kind
+    if name in made:
+        wrong.append(f"The token {name} stands twice under {' '.join(path)}.")
+    made[name] = {"$value": value, **note}
+
+
+def _token_file(root):
+    """The file for code and design programs, made from the tables of the style guide and its chapters."""
+    made = tokens(_whole(root))[0]
+    made["$extensions"] = {"overlord": {"madeFrom": "style-guide.md"}}  # tells it from a file of the project's own
+    return json.dumps(made, indent=2, ensure_ascii=False) + "\n"
+
+
+def tokens_stale(root):
+    """Whether the style guide says something else than the file that code takes its values from."""
+    path = Path(root) / TOKENS
+    return exists(root, STYLE) and path.is_file() and '"madeFrom"' in read(path) and read(path) != _token_file(root)
+
+
+def write_tokens(root):
+    path = inside(root, Path(root) / TOKENS)
+    if path.is_file() and '"madeFrom"' not in read(path):
+        raise ValueError(f"{TOKENS} is a file of the project's own. Ask the user to let you give it another name; this one is made from the style guide.")
+    path.write_text(_token_file(root), encoding="utf-8", newline="\n")
+
+
+def _whole(root):
+    """The style guide with the tables of its chapters in the sections that link to them."""
+    head, sections, rest = _split(read(file(root, STYLE)))
+    for section in sections.values():
+        for chapter in chapters(root, STYLE):
+            if f"{STYLE}/{chapter.relative_to(file(root, STYLE).with_suffix('')).as_posix()}" in section.body:
+                section.body += "\n\n" + "\n".join(line for line in _hidden(read(chapter)).split("\n") if not re.match(r"##? ", line))
+    return _joined(head, sections, rest)
+
+
+def _tables(body):
+    """The rows of every table in a text, each with its head."""
+    blocks = [_rows("\n".join(lines)) for is_table, lines in groupby(_hidden(body).split("\n"), lambda line: line.lstrip().startswith("|")) if is_table]
+    return [[[cell.strip("*") for cell in row] for row in rows] for rows in blocks if rows]
+
+
 def _colors(text):
-    """Pairs of the style guide that cannot be read well enough, or that name a role without a color."""
+    """Pairs of the style guide that cannot be read well enough, or that name a token without a color."""
     section = _split(text)[1].get(2)
     if not section or MARK.search(section.body):
         return []
-    roles, pairs = _rows(_sub(section.body, "Roles")), _rows(_sub(section.body, "Readable pairs"))
-    if len(roles) < 2 or len(pairs) < 2:
-        return ["2. Color needs rows under “Roles” and under “Readable pairs”."]
-    themes = {}
-    for row in roles[1:]:
-        for theme, cell in zip(roles[0][1:], row[1:]):
-            if not re.match(r"(?:used?|for|where|notes?)\b", theme, re.I) and (color := HEX.search(cell)):
-                color = color[0] if len(color[0]) == 7 else "#" + "".join(2 * c for c in color[0][1:])
-                themes.setdefault(theme, {})[row[0].lower()] = color
-    if not themes:
-        return ["2. Color: the roles need values like #12AB34 in a column for each theme."]
-    problems = [f"2. Color: the column {theme} has no value like #12AB34." for theme in roles[0][1:]
-                if theme not in themes and not re.match(r"(?:used?|for|where|notes?)\b", theme, re.I)]
-    for row in pairs[1:]:
+    tables = _tables(section.body)
+    pairs = [row for rows in tables if rows[0][0].lower() == "foreground" for row in rows[1:]]
+    colored = [rows for rows in tables if rows[0][0].lower() == "token"]
+    if not any(rows[1:] for rows in colored) or not pairs:
+        return ["2. Color needs the table that begins with “Token”, and under “Contrast pairs” the one that begins with “Foreground”."]
+    themes, problems = {}, []
+    for rows in colored:
+        for row in rows[1:]:
+            for theme, cell in zip(rows[0][1:], row[1:]):
+                if not NOTES.match(theme):
+                    values = themes.setdefault(theme, {})
+                    if color := HEX.search(cell):
+                        values[row[0].lower()] = _long(color[0])
+    if not any(themes.values()):
+        return ["2. Color: the tokens need values like #12AB34 in a column for each theme."]
+    problems += [f"2. Color: the column {theme} has no value like #12AB34." for theme, values in themes.items() if not values]
+    for row in pairs:
         if len(row) < 3 or not re.match(r"\d", row[2]):
-            problems.append(f"2. The pair {' / '.join(row)} needs a text role, a background role and the least contrast.")
+            problems.append(f"2. The pair {' / '.join(row)} needs two tokens and the least contrast.")
             continue
-        least = float(re.match(r"[\d.]+", row[2])[0].rstrip("."))
+        least = float(re.match(r"\d+(?:\.\d+)?", row[2])[0])
+        if least < 3:
+            problems.append(f"2. {row[0]} on {row[1]}: WCAG 2.2 asks for at least 3, and for 4.5 when it is text of usual size.")
         for theme, colors in themes.items():
             if missing := [name for name in row[:2] if name.lower() not in colors]:
                 problems.append(f"2. {' and '.join(missing)} has no color like #12AB34 in the column {theme}.")
-            else:
-                has = contrast(colors[row[0].lower()], colors[row[1].lower()])
-                if has < least - 0.005:
-                    problems.append(f"2. {row[0]} on {row[1]} ({theme}) has a contrast of {has:.2f}, and needs {least:g}.")
+                continue
+            front, back = (colors[name.lower()] for name in row[:2])
+            if len(back) == 9:
+                problems.append(f"2. {row[1]} ({theme}) lets through what lies under it. Name the color that comes out, or pair {row[0]} with the surface below.")
+                continue
+            has = contrast(_over(front, back), back)
+            if has < least - 0.005:
+                problems.append(f"2. {row[0]} on {row[1]} ({theme}) has a contrast of {has:.2f}, and needs {least:g}.")
     return problems
+
+
+def _over(front, back):
+    """The color that comes out when a color that lets light through lies on another."""
+    if len(front) == 7:
+        return front
+    share = int(front[7:], 16) / 255
+    return "#" + "".join(f"{round(int(front[n:n + 2], 16) * share + int(back[n:n + 2], 16) * (1 - share)):02X}" for n in (1, 3, 5))
 
 
 def _anchors(text):
@@ -397,9 +531,9 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
         elif not _written(own.body):
             found.append(f"{name} is empty.")
         elif number != 15 and (word := UNSAID.search(_hidden(own.body))):
-            found.append(f"{name} says “{word[0]}”. Decide it, or make it an open question in 15.")
+            found.append(f"{name} says “{word[0]}”. Decide it{', or make it an open question in 15' if kind == SPEC else ''}.")
         elif number != 15 and (word := LATE.search(_hidden(own.body))):
-            hints.append(f"{name} says “{word[0]}”. If that is about this project, decide it or make it an open question in 15.")
+            hints.append(f"{name} says “{word[0]}”. If that is about this project, decide it{' or make it an open question in 15' if kind == SPEC else ''}.")
     for doc in (file(root, kind), *chapters(root, kind)):
         for parts in LINK.findall(CODE.sub("", _hidden(read(doc)))):
             target, anchor = parts[0] or parts[2], parts[1] or parts[3]
@@ -414,7 +548,8 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
         early = [p for p in more if not p.startswith(("6.", "14."))]
         found += more if "how" in parts else early
     else:
-        found += _colors(text)
+        whole = _whole(root)
+        found += _colors(whole) + tokens(whole)[1]
     if open_rows := [f"{row[0]}: {row[1]}" for row in sources(root, kind) if not re.match(r"\d|left out: *\S|\S+\.md\b", row[2], re.I)]:
         found.append(f"{len(open_rows)} parts of the user's own document have no place yet in overlord/docs/{kind}-sources.md: "
                      + "; ".join(open_rows[:5]) + ("; ..." if len(open_rows) > 5 else ""))

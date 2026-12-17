@@ -452,6 +452,8 @@ def _pending(text, path, *, include_context=False):
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
             if found := _covered(path, rm, rm.module_of(item)):
                 result["requirements"] = found
+            if spec.tokens_stale(path.parent.parent.parent):
+                result["tokens_note"] = f"The style guide was changed. Bring {spec.TOKENS} up to it before code uses its values: work.py style."
     if step and (step == SETUP_STEP or step[0] in "345") and result["status"] == "Active":
         if _requires_checks(text):
             result["verification_required"] = True
@@ -583,10 +585,15 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                                        "The accepted requirements stay as they are until the user agrees. Show them these changes, then run work.py spec --approved.")
         if spec.reviewed(root, part) == ("passed", False):
             hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")
+        if early and not spec.accessible(root):
+            hints.append("No requirement says that everybody can use it. When people see a screen, propose the one in overlord/guides/accessibility.md, part 1.")
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
     shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
     if hints:
         shown["hints"] = hints
+    if kind == spec.STYLE and not missing:
+        spec.write_tokens(root)
+        shown["tokens"] = spec.TOKENS
     if spec.sources(root, kind) and not missing and (gone := spec.lost(root, kind)):
         shown["not_found_again"] = {heading: [part[:160] for part in parts[:6]] + ([f"... and {len(parts) - 6} more"] if len(parts) > 6 else [])
                                     for heading, parts in list(gone.items())[:25]}
@@ -1523,9 +1530,21 @@ def _tidy(text, path, item, outcome, markdown, approved):
     }}
 
 
+def _tried_by_hand(path, module):
+    """A module with screens says how it was tried without a mouse, with a screen reader and with large text, when the project asks for it."""
+    root, brief = path.parent.parent.parent, path.parent.parent / "docs" / "modules" / f"{module.id}.md"
+    if module.fields.get("ui") != "planned" or not spec.exists(root) or spec.accessible(root) != "yes":
+        return
+    if not (brief.is_file() and re.search(r"^## Accessibility[ \t]*\n+(?!#)\S", spec.read(brief), re.M)):
+        raise ValueError(f"Try the screens of {module.id} as overlord/guides/accessibility.md, part 3, says, and write what you saw and what nobody tested "
+                         f"under ## Accessibility in overlord/docs/modules/{module.id}.md.")
+
+
 def _review(text, path, item, outcome, markdown, approved, hunting=False):
     """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
+    if not hunting and outcome in ("", "passed") and item in rm.items:
+        _tried_by_hand(path, rm.items[item])
     if not outcome:
         if item not in rm.items or rm.items[item].kind != "module":
             raise ValueError("Pass --id with a module.")
@@ -1980,6 +1999,9 @@ def _work(
                     return refused("Send stack_needs with the applicable keys: " + ", ".join(defaults) + ".")
             body = REVIEW_STAMP.sub("", body).strip()
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
+            if visual and spec.exists(root) and not spec.accessible(root):
+                return refused("People will see this interface, and no requirement says that everybody can use it. Propose the one in overlord/guides/accessibility.md, "
+                               "part 1, to the user. When they leave it out, its ID stands under 3.3 of the specification with the reason.")
             if visual:
                 try:
                     stamp = review_digest(doc.parent)
@@ -1988,6 +2010,8 @@ def _work(
                 if review_link(doc.parent) not in body:
                     body += f"\n\n{review_link(doc.parent)}"
                 body += f"\n\n<!-- overlord:ui-review {stamp} -->"
+                if spec.exists(root, spec.STYLE):
+                    spec.write_tokens(root)
             decision = "Visual design drafted for review." if visual else "Design drafted for review."
             updated = _move(text, DESIGN_REVIEW_STEP, decision)
             records = [(doc, _design_text(body, proposed))]

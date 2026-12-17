@@ -28,6 +28,10 @@ Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `c
 
 For a module with `platforms:`, run this check on each listed system. Commit `overlord/docs/` and the code before switching machines. Gate once at the end: the gate names any platform still missing. The gate rebuilds the component pages. Check that the data flow and layers in the [architecture graph](../../tooling/graph.md) still hold, and give every file in `undescribed` and component in `without_layer` its line. The gate refuses a module when components use each other in a circle, or use one in a layer above them. Look at `worth_a_look` too: these places are often wrong, not always. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
 
+### Try it as everybody
+
+For a module with screens, when the specification asks for accessibility: go through the list in [part 3](../../guides/accessibility.md#3-test-it) with the running program. Write under `## Accessibility` in the brief what you saw at each point, and what nobody tested. What fails becomes a task with a test. The review does not begin without this section.
+
 ### Review with fresh eyes
 
 After the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it. When `3.6-review` belongs to another harness than the one that built the module, hand it over: that harness follows the named file itself.
