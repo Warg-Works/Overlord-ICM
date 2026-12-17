@@ -364,12 +364,7 @@ def _scope_update(info_path, selected_ids, requirements):
     if unknown:
         raise ValueError("Unknown requirement IDs: " + ", ".join(sorted(unknown)))
 
-    doc = _project_doc(info_path, "scope-and-acceptance.md")
-    text = doc.read_bytes().decode("utf-8")
-    newline = "\r\n" if "\r\n" in text else "\n"
-    start = "<!-- overlord-scope:start -->"
-    end = "<!-- overlord-scope:end -->"
-    lines = [start, "## In Scope", ""]
+    lines = ["## In Scope", ""]
     for identifier, requirement in requirements.items():
         if identifier in selected:
             lines.extend((
@@ -378,8 +373,17 @@ def _scope_update(info_path, selected_ids, requirements):
             ))
     lines.extend(("", "## Deferred", ""))
     lines.extend([f"- {identifier}: {value}" for identifier, value in requirements.items() if identifier not in selected] or ["None."])
-    lines.extend(("", end))
-    section = newline.join(lines)
+    return _scope_section(info_path, [*lines, ""])
+
+
+def _scope_section(info_path, lines):
+    """scope-and-acceptance.md with these lines as Overlord's part of it. What the user wrote around it stays."""
+    doc = _project_doc(info_path, "scope-and-acceptance.md")
+    text = doc.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    start = "<!-- overlord-scope:start -->"
+    end = "<!-- overlord-scope:end -->"
+    section = newline.join((start, *lines, end))
     if start in text or end in text:
         if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
             raise ValueError("The managed scope section is malformed.")
@@ -387,7 +391,7 @@ def _scope_update(info_path, selected_ids, requirements):
     else:
         missing_breaks = 2 if not text.endswith(newline) else int(not text.endswith(newline * 2))
         updated = text + newline * missing_breaks + section + newline
-    return (doc, updated) if updated != text else None
+    return doc, updated
 
 
 def _id_floors(info_path):
@@ -498,9 +502,8 @@ def _unaccepted(info_path):
 def _accept(info_path):
     """What the user accepted, as a digest of each requirement: their words stay in the specification alone."""
     marks = " ".join(f"{i}={digest}" for i, digest in spec.accepted(spec.read(spec.file(_root(info_path)))).items())
-    return _project_doc(info_path, "scope-and-acceptance.md"), (
-        "# Scope and Acceptance\n\nThe requirements are section 3 of [the specification](../../docs/specification.md), as the user accepted it.\n\n"
-        f"<!-- overlord:accepted {marks} -->\n")
+    return _scope_section(info_path, ["The requirements are section 3 of [the specification](../../docs/specification.md), as the user accepted it.",
+                                      f"<!-- overlord:accepted {marks} -->"])
 
 
 def resume(info_path=INFO_PATH):

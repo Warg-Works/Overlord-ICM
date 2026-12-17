@@ -548,6 +548,13 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 made = spec.add(made, **{group: [(i, row[0]) for i, row in accepted.items() if i.startswith(prefix)]})
             later = [i for i, row in accepted.items() if not row[2]]
             made = spec.put_off(made, later) if later else made
+        if kind == spec.SPEC and not before and not (root / spec.FINISHED).is_file():  # and what earlier releases finished
+            now, rows = spec.requirements(made)[0], {}
+            for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md")):
+                rows.update({i: f"- **{i}**: {words}\n  - Check: {check}\n  - Done: {old.parent.name}"
+                             for i, (words, check, ready) in _scope_rows(spec.read(old)).items() if ready and i not in now})
+            if rows:
+                _atomic_write(*_finish(root, "\n".join(rows.values())))
         if before and kind == spec.SPEC and spec.level(before) != to:
             spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)
@@ -1606,6 +1613,15 @@ def _review_pending(rm):
     return {"review_pending": waiting} if waiting else {}
 
 
+def _finish(root, rows):
+    """finished.md with these rows more."""
+    store = root / spec.FINISHED
+    spec.inside(root, store).parent.mkdir(parents=True, exist_ok=True)
+    before = spec.read(store) if store.is_file() else "# Finished requirements\n\nOf earlier releases. They still hold.\n"
+    store.touch()
+    return store, f"{before.rstrip()}\n\n{rows}\n"
+
+
 def _next_release(text, path):
     """Archive the finished milestone's scope, design and results, then reopen intake at requirements."""
     done = _roadmap(path)[1].milestone()
@@ -1642,11 +1658,7 @@ def _next_release(text, path):
         if not rows and rest != spec.read(document):
             records.append((document, spec.like(document, rest)))
         if rows:
-            store = root / spec.FINISHED
-            spec.inside(root, store).parent.mkdir(parents=True, exist_ok=True)
-            before = spec.read(store) if store.is_file() else "# Finished requirements\n\nOf earlier releases. They still hold.\n"
-            store.touch()
-            records += [(store, f"{before.rstrip()}\n\n{rows}\n"), (document, spec.like(document, rest))]
+            records += [_finish(root, rows), (document, spec.like(document, rest))]
     results = _project_doc(path, "test-results.md")
     # Checks before this mark belong to the finished release and cannot back a new checkpoint.
     records.append((results, _record(results.read_text(encoding="utf-8"), f"<!-- overlord-release {done} -->")))

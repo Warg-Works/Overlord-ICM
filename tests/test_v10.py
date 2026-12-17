@@ -683,12 +683,24 @@ class Late(Documents):
     def test_a_late_specification_begins_with_what_was_accepted(self):
         (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
             "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n\n"
-            "## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n", encoding="utf-8")
+            "## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n\nMy own note.\n", encoding="utf-8")
+        for release, rows in (("v0.1", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n"), ("v0.2", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n")):
+            old = self.root / "overlord/docs/releases" / release / "scope-and-acceptance.md"
+            old.parent.mkdir(parents=True)
+            old.write_text(f"# Scope\n\n## In Scope\n\n{rows}", encoding="utf-8")
         set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none\n", encoding="utf-8")
         self.spec(level="prototype")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
         self.assertEqual((list(found), later), (["FR-1", "FR-3", "NFR-2"], ["FR-3"]))
+        self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.1"), ("FR-9", "Pay", "", "v0.2")])
+        self.assertEqual(self.open().count("finished.md"), 0)
+        self.assertIn("has not accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"])  # the new document counts from now on
+        for _ in range(2):
+            intake._atomic_write(*intake._accept(self.info))
+        scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
+        self.assertRegex(scope, r"(?s)^# Scope\n\n<!-- overlord-scope:start -->\n.*<!-- overlord:accepted FR-1=\w+ NFR-2=\w+ -->\n<!-- overlord-scope:end -->\n\nMy own note\.\n$")
+        self.assertNotIn("Book a seat", scope)
 
     def test_everything_may_be_finished_later_on(self):
         self.fill({3: REQUIREMENTS.replace("is gone.", "is gone.\n  - Done: v0.0.1").replace("on the server.", "on the server.\n  - Done: v0.0.1")}, level="prototype")
