@@ -157,144 +157,69 @@ export default Plugin.define({
         pending.delete(sessionID)
       }
     })
+    // What the user's message asks for, said to the model for the whole turn. The tools stay the same, and a tool itself refuses a wrong step:
+    // Claude Code runs a turn with the tools of its first request, and OpenCode stops it, also in the middle of a call, when a hook takes them away.
+    const advice = async (sessionID: string, agent: string) => {
+      const state = await cursor(sessionID, agent)
+      if (state.status !== "Active") return ""
+      const history = await ctx.session.context({ sessionID })
+      const messages = Array.isArray(history) ? history : history.data
+      const user = messages.findLast(m => m.type === "user")
+      const body = user?.type === "user" ? user.text.trim() : ""
+      const approved = reviewApproval.test(body)
+      const read = async (paths: string[]) => {
+        await ctx.permission.assert({ sessionID, agent, action: "read", resources: paths })
+        return Promise.all(paths.map(path => readFile(path, "utf8")))
+      }
+      const current = requirementsFile(state)
+      const route = state.step === "1.1" && intakeIntent(body)
+      if (route) {
+        const [skill] = await read([stepSkill])
+        return `The user supplied a project brief. Begin with overlord_intake: action advance, step 1.1, answer ${route}, and the user's supplied name, purpose, requirements and constraints. Save the brief before replying. Omit an unspecified stack.\n${skill.replace(/Ask “[^”]+” only when no project brief is present\.\s*/, "")}`
+      }
+      if (state.draft_file && (changeIntent.test(body) || scopeIntent.test(body) || approved)) {
+        const [savedDraft] = await read([current]).catch(() => [null])
+        if (savedDraft === null) return ""  // the tool says what is wrong
+        if (!approved && current === specification) {
+          return "The user requested changes. Edit docs/specification.md itself and keep everything else in it. " +
+            "Then run python3 overlord/tooling/work.py spec, correct what it names as open, and show the review link again. Approve nothing."
+        }
+        return (approved
+          ? "The user approved this draft. Call overlord_intake advance on 1.5 with approve:true, then follow what it returns."
+          : "The user requested draft edits. Call overlord_intake advance on 1.5 with answer revise and approve:false. For additions, send only new items. To replace or remove items, send the full revised list for that section and its replace flag. Keep every other requirement. Then show the review link.") + "\n" + savedDraft
+      }
+      const accepted = state.step === "2.6" && designApproval.test(body)
+      const revision = state.step === "2.6" && wantsRevision(body)
+      if (!accepted && !revision && !(state.step === "2.1" && approved)) return ""
+      const saved = await design(sessionID, agent)
+      if (accepted && !saved.design_file) return ""
+      if (accepted || saved.stack_defaults) {
+        return `Begin with overlord_work ${accepted ? "approve_design" : "propose_stack"}, then follow what it returns. The saved project:\n${JSON.stringify(saved)}`
+      }
+      const guide = new URL("../../../overlord/2_architecture_and_planning/skills.md", import.meta.url)
+      const [steps] = await read([await realpath(fileURLToPath(guide))])
+      const links = Array.from(steps.matchAll(/\]\((\.\/[1-7]_[a-z_]+\/skills\.md)\)/g), match => new URL(match[1], guide))
+      const sources = await read(await Promise.all([...links, new URL("../tooling/graph.md", guide)].map(url => realpath(fileURLToPath(url)))))
+      const requirements = String(saved.accepted_scope || "").split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
+      let previous = revision ? await readFile(designFile, "utf8") : ""
+      if (/\b(?:launch|start(?:up)?|entry point|working directory)\b/i.test(body)) {
+        previous = previous.split("\n").filter(line =>
+          !/^(?:entry point|working directory|launch command):|\b(?:launch path|starts with the command)\b/i.test(line)
+        ).join("\n")
+      }
+      const specified = current === specification
+      return (specified ? "Write the design, or its change, into docs/specification.md first, and into docs/style-guide.md what users see, until work.py spec and work.py style name nothing open. "
+        : "For a visual interface, write the 2.5 plan and mockup first. Call overlord_ui_preview with the local HTML path, or use a native browser capture. Do not call save_design until the plan and preview exist. Set Interface: visual and link the actual capture for review. ") +
+        "Then call overlord_work save_design. " + (revision ? "The prior design below replaces earlier drafts. " : "") + (specified ? recordFormat : designFormat) +
+        " Run from the stated directory, without a second cd. For a single-server UI and API, name the server entry file and start it to serve the built UI. Honor explicit deployment choices. Include concrete interface paths." +
+        `\nReference only: ${JSON.stringify({ project: saved.project, proposed_stack: saved.proposed_stack, requirements, prior_design: previous, reference_skills_and_graph: sources })}\nUser request: ${body}`
+    }
+    const told = new Map<string, string>()
     await ctx.session.hook("context", async (request) => {
       if (request.agent !== "overlord") return
-      const latest = request.messages.at(-1)
-      if (request.tools.overlord_intake) {
-        const state = await cursor(request.sessionID, request.agent)
-        const greeted = request.messages.some(m => m.role === "assistant" &&
-          (typeof m.content === "string" ? m.content.startsWith("Hello, I am Overlord") :
-            m.content.some(p => p.type === "text" && p.text.startsWith("Hello, I am Overlord"))))
-        if (greeted) {
-          for (const part of request.system) {
-            if (part.type !== "text" || !part.text.includes("# Overlord ICM")) continue
-            part.text = part.text.replace(/^Begin your first visible reply with .+$/m, "Use the saved step. Omit the one-time greeting and startup question.")
-          }
-        }
-        if (state.status === "Active" && ["2.1", "2.6"].includes(state.step) && request.tools.overlord_work) {
-          const history = await ctx.session.context({ sessionID: request.sessionID })
-          const messages = Array.isArray(history) ? history : history.data
-          const user = messages.findLast(m => m.type === "user")
-          const body = user?.type === "user" ? user.text.trim() : ""
-          const accepted = state.step === "2.6" && designApproval.test(body)
-          const revision = state.step === "2.6" && latest?.role === "user" && wantsRevision(body)
-          if (accepted || revision || (state.step === "2.1" && reviewApproval.test(body))) {
-            const saved = await design(request.sessionID, request.agent)
-            if (accepted && !saved.design_file) return
-            const action = accepted ? "approve_design" : saved.stack_defaults ? "propose_stack" : "save_design"
-            const tool = request.tools.overlord_work
-            const fields = { ...tool.input.properties as Record<string, object> }
-            const specified = requirementsFile(state) === specification
-            const format = specified ? recordFormat : designFormat
-            if (action === "save_design") fields.markdown = { type: "string", description: format }
-            const parameter = action === "propose_stack" ? "stack_needs" : action === "save_design" ? "markdown" : ""
-            const designTools = action === "save_design"
-              ? Object.fromEntries(Object.entries(request.tools).filter(([name]) => !name.startsWith("overlord_") || name === "overlord_ui_preview"))
-              : {}
-            request.tools = { ...designTools, overlord_work: { ...tool, input: { ...tool.input, properties: {
-              action: { type: "string", enum: [action] }, ...(parameter ? { [parameter]: fields[parameter] } : {}),
-            }, required: parameter ? ["action", parameter] : ["action"] } } }
-            if (action === "save_design") {
-              const guide = new URL("../../../overlord/2_architecture_and_planning/skills.md", import.meta.url)
-              const index = await realpath(fileURLToPath(guide))
-              await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [index] })
-              const steps = await readFile(index, "utf8")
-              const links = Array.from(steps.matchAll(/\]\((\.\/[1-7]_[a-z_]+\/skills\.md)\)/g), match => new URL(match[1], guide))
-              const paths = await Promise.all([...links, new URL("../tooling/graph.md", guide)].map(url => realpath(fileURLToPath(url))))
-              await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: paths })
-              const sources = await Promise.all(paths.map(path => readFile(path, "utf8")))
-              const requirements = String(saved.accepted_scope || "").split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
-              let previous = revision ? await readFile(designFile, "utf8") : ""
-              if (revision) {
-                const start = request.messages.findLastIndex(m => m.role === "user" &&
-                  (typeof m.content === "string" ? m.content.trim() === body : m.content.some(p => p.type === "text" && p.text.trim() === body)))
-                // Keep the user's earlier decisions, replacing stale model drafts with the saved design.
-                if (start > 0) request.messages.splice(0, start, ...request.messages.slice(0, start).filter(m => m.role === "user"))
-                if (/\b(?:launch|start(?:up)?|entry point|working directory)\b/i.test(body)) {
-                  previous = previous.split("\n").filter(line =>
-                    !/^(?:entry point|working directory|launch command):|\b(?:launch path|starts with the command)\b/i.test(line)
-                  ).join("\n")
-                }
-              }
-              const context = { project: saved.project, proposed_stack: saved.proposed_stack, requirements,
-                prior_design: previous, reference_skills_and_graph: sources }
-              const instruction = (specified ? "Write the design, or its change, into docs/specification.md first, and into docs/style-guide.md what users see, until work.py spec and work.py style name nothing open. "
-                : "For a visual interface, write the 2.5 plan and mockup first. Call overlord_ui_preview with the local HTML path, or use a native browser capture. Do not call save_design until the plan and preview exist. Set Interface: visual and link the actual capture for review. ") +
-                "Then call overlord_work save_design. " + format +
-                " Run from the stated directory, without a second cd. For a single-server UI and API, name the server entry file and start it to serve the built UI. Honor explicit deployment choices. Include concrete interface paths."
-              request.system.push({ type: "text", text: `${instruction}\nReference only: ${JSON.stringify(context)}\nUser request: ${body}` })
-            } else {
-              request.system.push({ type: "text", text: `Execute overlord_work ${action} now. Use the saved project below.\n${JSON.stringify(saved)}` })
-            }
-          }
-        }
-        const intakeStep = /^(?:1\.|established$)/.test(state.step || "")
-        if (intakeStep && state.status === "Active") {
-          delete request.tools.overlord_work
-          delete request.tools.overlord_check
-          delete request.tools.overlord_checkpoint
-          delete request.tools.overlord_file
-          if (latest?.role === "user" && (state.step === "1.1" || state.draft_file)) {
-            const history = await ctx.session.context({ sessionID: request.sessionID })
-            const messages = Array.isArray(history) ? history : history.data
-            const user = messages.findLast(m => m.type === "user")
-            if (user?.type !== "user") return
-            const route = state.step === "1.1" && intakeIntent(user.text)
-            if (route) {
-              await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [stepSkill] })
-              const skill = (await readFile(stepSkill, "utf8")).replace(/Ask “[^”]+” only when no project brief is present\.\s*/, "")
-              const tool = request.tools.overlord_intake
-              const properties = tool.input.properties as Record<string, object>
-              request.tools = { overlord_intake: { ...tool, input: { ...tool.input, properties: {
-                action: { type: "string", enum: ["advance"] }, step: { type: "string", enum: ["1.1"] },
-                answer: { type: "string", enum: [route] }, name: properties.name, audience: properties.audience,
-                purpose: properties.purpose, stack: properties.stack, requirements: properties.requirements, constraints: properties.constraints,
-              } } } }
-              request.system.push({ type: "text", text: `The user supplied a project brief. Your next response is an overlord_intake tool call. Use action advance, step 1.1, answer ${route}, and the user's supplied name, purpose, requirements and constraints. Save the brief before replying. Omit an unspecified stack.
-${skill}` })
-            } else if (state.draft_file && (changeIntent.test(user.text) || scopeIntent.test(user.text) || reviewApproval.test(user.text.trim()))) {
-              const current = requirementsFile(state)
-              await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [current] })
-              const savedDraft = await readFile(current, "utf8").catch(() => null)
-              if (savedDraft === null) return  // the tool says what is wrong
-              const approved = reviewApproval.test(user.text.trim())
-              if (!approved && current === specification) {
-                // The specification is edited as a file, so the tools for files and the shell stay.
-                request.system.push({ type: "text", text: "The user requested changes. Edit docs/specification.md itself and keep everything else in it. " +
-                  "Then run python3 overlord/tooling/work.py spec, correct what it names as open, and show the review link again. Approve nothing." })
-                return
-              }
-              const tool = request.tools.overlord_intake
-              const properties = tool.input.properties as Record<string, object>
-              request.tools = { overlord_intake: { ...tool, input: { ...tool.input, properties: {
-                action: { type: "string", enum: ["advance"] }, step: { type: "string", enum: ["1.5"] },
-                answer: { type: "string", enum: [approved ? "approve" : "revise"] },
-                requirements: properties.requirements, constraints: properties.constraints,
-                ...(approved ? { approve: properties.approve } : {
-                  replace_requirements: properties.replace_requirements, replace_constraints: properties.replace_constraints,
-                  ...(scopeIntent.test(user.text) ? { in_scope: properties.in_scope, scope_all: properties.scope_all } : {}),
-                }),
-              } } } }
-              const action = approved
-                ? "The user approved this draft. Call overlord_intake advance on 1.5 with approve:true."
-                : "The user requested draft edits. Call overlord_intake advance on 1.5 with answer revise and approve:false. For additions, send only new items. To replace or remove items, send the full revised list for that section and its replace flag. Keep every other requirement. Then show the review link."
-              request.system.push({ type: "text", text: action + "\n" + savedDraft })
-            }
-          }
-        }
-      }
-      if (latest?.role !== "tool" || latest.content.length !== 1) return
-      const part = latest.content[0]
-      if (part.type !== "tool-result" || part.name !== "overlord_intake") return
-      const payload = part.result
-      const text = payload.type === "text" ? payload.value
-        : payload.type === "content" && payload.value[0]?.type === "text" ? payload.value[0].text : null
-      if (typeof text !== "string") return
-      let saved
-      try { saved = JSON.parse(text) } catch { return }
-      if (saved?.error || saved?.status !== "Active" || saved?.step !== "1.5" || saved?.user_reply !== reviewReply(saved?.draft_file)) return
-      request.tools = {}
-      request.system.push({ type: "text", text: `The draft is saved. Send this review request now and wait for the user: ${reviewReply(saved.draft_file)}` })
+      if (request.messages.at(-1)?.role === "user") told.set(request.sessionID, await advice(request.sessionID, request.agent))
+      const text = told.get(request.sessionID)
+      if (text) request.system.push({ type: "text", text })
     })
     await ctx.tool.transform((tools) => {
       tools.add({
@@ -443,7 +368,7 @@ ${skill}` })
           if (result.draft_file && step === "1.5" && action === "advance" && !result.error && !userApproved) {
             result.saved_draft = await readContext(fileURLToPath(new URL(`../../../${result.draft_file}`, import.meta.url)))
           }
-          if (result.draft_file) {
+          if (result.draft_file && result.assigned?.approval !== "auto") {  // with auto the turn goes on
             result.user_reply = reviewReply(result.draft_file)
             output = JSON.stringify(result)
           }

@@ -537,7 +537,7 @@ def advance(
     path = path.resolve()
     with _lock(path):
         text = path.read_bytes().decode("utf-8")
-        pending = _read_cursor(text, path)
+        pending = assignments.attach(_read_cursor(text, path), path)
         step = pending["step"]
         collecting_requirements = step == FIRST_REQUIREMENTS_STEP and "handoff_prompt" in pending
         reviewing_draft = "draft_file" in pending
@@ -710,7 +710,7 @@ def advance(
             if update:
                 _atomic_write(update[0], spec.like(*update))
         _atomic_write(path, text)
-        return _shown(result, path, text)
+        return assignments.attach(_shown(result, path, text), path)
 
 
 def main():

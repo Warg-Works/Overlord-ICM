@@ -152,7 +152,7 @@ class Document(Documents):
         self.fill({3: REQUIREMENTS.replace("### 3.2", "FR-1 and FR-2 belong together. FR-9 was finished in v0.1.\n\nFR-9 still holds.\n\n### 3.2")})
         self.assertEqual(self.open(), "")
         (self.root / spec.FINISHED).unlink()
-        self.assertIn("mentions FR-9", self.open())
+        self.assertIn("mentions FR-9", str(spec.problems(self.root)))
         for rows in ("- FR-2 and FR-1, since later", "1. **FR-2**–FR-1", "- FR-2, since few\n\nFR-1 waits, since it is late."):
             self.fill({3: REQUIREMENTS.replace("- FR-2, since the first show sells few seats", rows)})
             self.assertEqual((self.open(), [said for said in self.spec()["hints"] if said.startswith("3.3 mentions FR-1")] != []), ("", True), rows)
@@ -297,9 +297,13 @@ class Document(Documents):
         good = self.doc.read_text(encoding="utf-8")
         self.doc.write_text(good.replace("Not in this release", "Later"), encoding="utf-8")
         self.assertIn("needs the heading “### Not in this release”, in exactly these words", self.open())
-        for row in ('<a id="fr-5"></a>**FR-5**: Pay', "**FR\u20115**: Pay", "**FR 5**: Pay", "(FR-5) Pay", "**Pay (FR-5)**: By card"):
+        for row, says in (('<a id="fr-5"></a>**FR-5**: Pay', "FR-5 cannot be read"), ("**FR\u20115**: Pay", "like FR-1"), ("**FR 5**: Pay", "like FR-1"), ("(FR-5) Pay", "FR-5 cannot be read")):
             self.doc.write_text(good.replace("- **FR-1**", f"- {row}\n  - Check: Paid.\n- **FR-1**"), encoding="utf-8")
-            self.assertIn("mentions FR-5, but no row defines it", self.open())
+            self.assertIn(says, self.open())
+        self.doc.write_text(good.replace("- **FR-1**", "- **Pay (FR-5)**: By card.\n- **FR-1**"), encoding="utf-8")
+        self.assertEqual([said for said in spec.problems(self.root)[1] if "FR-5, but no row defines it" in said] != [], True)
+        self.doc.write_text(good.replace("- **FR-1**", "Pays from FR76 3000 in fr-FR 12,5 %. See [report](https://x.org/FR-2024.pdf).\n\n- **FR-1**"), encoding="utf-8")
+        self.assertNotIn("no row defines", str(spec.problems(self.root)))
         self.doc.write_text(good.replace("- **FR-1**", "Such as FR-1, FR-2 and NFR-1.\n\n- **FR-1**").replace("  - Check:", "  - FR-1.1: by card\n  - Check:", 1), encoding="utf-8")
         self.assertEqual(self.open(), "")  # steps of a requirement, and IDs that are there
         for wrong in ("FR-1.1", "FR-1.2.3"):
@@ -1024,7 +1028,36 @@ class Plugins(Documents):
         })
         const request = { sessionID: "s", agent: "overlord", messages: [{ role: "user", content: text }], system: [], tools: { overlord_work: { input: { properties: {} } }, ...tools, shell: {} } }
         const { content } = tool ? await tools[tool].execute(JSON.parse(input), { ...request, messageID: "m", id: "i" }) : await (hooks.context?.(request) ?? hooks["experimental.idle"]({ sessionID: "s", background: [] })) ?? {}
-        console.log(JSON.stringify([content ? JSON.parse(content) : { tools: Object.keys(request.tools), told: request.system.map((part) => part.text).join() }, asked]))"""
+        console.log(JSON.stringify([content ? JSON.parse(content) : { told: request.system.map((part) => part.text).join() }, asked]))"""
+    TURNS = """
+        import { readdirSync } from "node:fs"
+        const [, , provider, turns] = process.argv, hooks = [], tools = {}, history = [], messages = [], seen = []
+        for (const name of readdirSync(".opencode/plugins").sort()) await (await import(`./.opencode/plugins/${name}/index.ts`)).default.setup({
+          permission: { assert: async () => {} },
+          session: { hook: async (name, run) => { if (name === "context") hooks.push(run) }, synthetic: async () => {}, context: async () => history },
+          tool: { transform: async (change) => change({ add: (made) => { tools[made.name] = made } }) },
+        })
+        for (const [text, calls] of JSON.parse(turns)) {
+          const turn = { tools: [], system: [], messages: [], answers: [] }
+          const ask = async () => {
+            const request = { sessionID: "s", agent: "overlord", model: { id: "m", providerID: provider }, messages: structuredClone(messages), system: [{ type: "text", text: "# Overlord ICM" }],
+              tools: { ...Object.fromEntries(Object.values(tools).map(({ name, description, input }) => [name, structuredClone({ description, input })])), shell: {} } }
+            for (const run of hooks) await run(request)
+            for (const part of ["tools", "system", "messages"]) turn[part].push(JSON.stringify(request[part]))
+            if (turn.messages.at(-1) !== JSON.stringify(messages)) throw new Error("A hook changed the messages.")
+          }
+          history.push({ type: "user", text }), messages.push({ role: "user", content: text })
+          await ask()
+          for (const [name, input] of calls) {
+            const { content } = await tools[name].execute(input, { sessionID: "s", agent: "overlord", messageID: "m", id: "i" })
+            history.push({ type: "assistant", agent: "overlord", finish: "tool-calls", content: [{ type: "tool", name, state: { status: "completed", input, content: [{ type: "text", text: content }] } }] })
+            messages.push({ role: "assistant", content: [{ type: "text", text: "Hello, I am Overlord." }] }, { role: "tool", content: [{ type: "tool-result", name, result: { type: "text", value: content } }] })
+            turn.answers.push(content[0] === "{" ? JSON.parse(content) : { error: content })
+            await ask()
+          }
+          seen.push(turn)
+        }
+        console.log(JSON.stringify(seen))"""
     LOG = """if 1:
         import os, sys
         log = open(os.path.join(os.path.dirname(__file__), "opened"), "a", encoding="utf-8")
@@ -1086,7 +1119,7 @@ class Plugins(Documents):
                     self.spec()
                 told, asked = self.call("overlord-intake", "", "Please change FR-1")
                 self.assertEqual(asked, {f"read {info}", f"read {own}"})
-                self.assertEqual(("shell" in told["tools"], "Edit docs/specification.md itself" in told["told"]), (not older, not older))
+                self.assertEqual("Edit docs/specification.md itself" in told["told"], not older)
                 told, asked = self.call("overlord-intake", "", "approve requirements")
                 self.assertIn("The user approved this draft", told["told"])
                 self.assertIn("Visitors can book a seat" if older else "A visitor can book a seat", told["told"])
@@ -1125,6 +1158,40 @@ class Plugins(Documents):
                 self.assertEqual("concrete interfaces and persistence" in told, older)
                 for more in (asked, self.call("overlord-work", "overlord_work", action="gate", verify=True)[1], self.call("overlord-intake", "", "approve requirements")[1]):
                     self.assertIn("read docs/specification.md", more)  # also the project's own: Python looks whether it is Overlord's
+
+    def test_the_tools_stay_the_same_so_that_no_turn_is_interrupted(self):
+        """Claude Code runs a whole turn with the tools and the system text of its first request, and OpenCode stops it when they are gone or when the messages change."""
+        (self.root / "turns.mjs").write_text(self.TURNS, encoding="utf-8")
+        before = {place: place.read_bytes() for place in (self.info, self.root / "overlord/_config/assignments.md", self.root / "overlord/docs/roadmap.md")}
+        design = "Interface: nonvisual\n\nEntry point: `app.py`\nWorking directory: `.`\nLaunch command: `python app.py`\n\n## Patterns\n\nNone\n\n## Decisions\n\n## Assumptions\n"
+        brief = ("I want to build a theatre site in Python", ["overlord_intake", {"action": "advance", "step": "1.1", "answer": "new", "purpose": "Seats", "stack": "Python", "requirements": ["Book a seat"], "constraints": []}])
+        accept = ("approve requirements", ["overlord_intake", {"action": "advance", "step": "1.5", "answer": "approve", "approve": True, "requirements": [], "constraints": []}])
+        save, approve = ["overlord_work", {"action": "save_design", "markdown": design}], ("approve design", ["overlord_work", {"action": "approve_design"}])
+        early = [["overlord_work", {"action": "save_design", "markdown": design}], ["overlord_checkpoint", {"summary": "Done"}], ["overlord_ui_preview", {"path": "look.html"}], ["overlord_setup", {}]]
+        (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
+        for provider in ("claude-agent", "ollama"):
+            for turns in ([(brief[0], [*early, brief[1], accept[1], save, approve[1]])],
+                          [(brief[0], [brief[1]]), (accept[0], [accept[1], save]), ("Change the launch command", [save]), (approve[0], [approve[1]]), ("resume", [["overlord_work", {"action": "resume"}]])]):
+                with self.subTest(provider=provider, turns=len(turns)):
+                    for place, content in before.items():
+                        place.write_bytes(content)
+                    self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
+                    self.modules("")
+                    if len(turns) == 1:
+                        work.work("assign", path=self.info, approvals=["1=auto", "2.6=auto"])
+                    done = subprocess.run([NODE, "turns.mjs", provider, json.dumps(turns)], cwd=self.root, capture_output=True, encoding="utf-8")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    seen = json.loads(done.stdout)
+                    self.assertEqual(len({tools for turn in seen for tools in turn["tools"]}), 1)
+                    self.assertTrue(all(len(set(turn["system"])) == 1 for turn in seen), [turn["system"] for turn in seen])
+                    answers = [answer for turn in seen for answer in turn["answers"]]
+                    if len(turns) == 1:
+                        refused, answers = answers[:4], answers[4:]
+                        self.assertTrue(all("error" in answer for answer in refused), refused)  # each says what is wrong, though it could be called
+                        self.assertFalse([answer for answer in answers if "user_reply" in answer])  # nobody is asked, and the turn goes on
+                        self.assertIn("lets you approve", answers[0]["next_action"])
+                    self.assertEqual([(answer.get("error"), answer["step"]) for answer in answers][:4], [(None, step) for step in (("1.5", "2.1", "2.6", "2.7") if len(turns) == 1 else ("1.5", "2.1", "2.6", "2.6"))])
+                    self.assertEqual(answers[-1]["step"], "2.7")
 
     def test_an_established_project_has_no_specification_yet(self):
         asked = self.call("overlord-intake", "overlord_intake", "It exists", action="advance", step="1.1", answer="established")[1]

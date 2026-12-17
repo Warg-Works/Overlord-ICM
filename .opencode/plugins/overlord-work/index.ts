@@ -134,66 +134,38 @@ export default Plugin.define({
         }
       }
     }
+    // The saved step, said to the model for the whole turn. The tools stay the same within it; overlord-intake says why.
+    const advice = async (sessionID: string, agent: string) => {
+      const read = (path: string) => ctx.permission.assert({ sessionID, agent, action: "read", resources: [path] })
+      await read(info)
+      let state
+      try {
+        state = JSON.parse((await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 })).stdout)
+      } catch { return "" }  // the tool says what is wrong
+      const phase = phaseOf(state.step)
+      const loop = String(state.step).startsWith("3.")
+      if (!(phase || loop || state.step === "2.7") || state.status !== "Active" || typeof state.step_file !== "string") return ""
+      const path = await realpath(resolve(root, state.step_file)).catch(() => null)
+      if (!path?.startsWith(await realpath(resolve(root, "overlord")) + sep)) return ""
+      await read(path)
+      const evidence = phase ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result."
+        : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
+      const a = state.assigned
+      // In Stage 3 the saved cursor can lag the roadmap; there only overlord_work resume says who owns the step.
+      const who = " You are opencode." + (a?.error ? ` assignments.md: ${a.error}` : "") + (loop ? " Check assigned in overlord_work resume."
+        : a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : "")
+      return `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}.${who} Use the saved project. On resume, call overlord_work resume. ${evidence}\n${await readFile(path, "utf8")}`
+    }
+    const told = new Map<string, string>()
     await ctx.session.hook("context", async (request) => {
-      const tool = request.tools.overlord_work
       if (request.agent !== "overlord") {
         delete request.tools.overlord_checkpoint
         delete request.tools.overlord_ui_preview
         return
       }
-      if (!tool && !request.tools.overlord_file && !request.tools.overlord_checkpoint && !request.tools.overlord_ui_preview) return
-      await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [info] })
-      let state
-      try {
-        const { stdout } = await python([resolve(dirname(script), "intake.py"), "resume"], { timeout: 5000 })
-        state = JSON.parse(stdout)
-      } catch {
-        delete request.tools.overlord_file
-        delete request.tools.overlord_checkpoint
-        delete request.tools.overlord_ui_preview
-        return
-      }
-      if (!/^2\.[1-6]$/.test(String(state.step)) || state.status !== "Active") delete request.tools.overlord_ui_preview
-      const phase = phaseOf(state.step)
-      const loop = String(state.step).startsWith("3.")
-      const setup = state.step === "2.7"
-      if (!(phase || loop || setup) || state.status !== "Active") {
-        delete request.tools.overlord_file
-        delete request.tools.overlord_checkpoint
-        return
-      }
-      // Stage 3 gates roadmap items instead of checkpointing.
-      const canCheckpoint = !!phase
-      if (!canCheckpoint) delete request.tools.overlord_checkpoint
-      if (!tool) return
-
-      // Some providers reject an empty enum, so phase exists only while a phase is active.
-      const { stack_needs, phase: _phase, ...properties } = tool.input.properties as Record<string, object>
-      request.tools = { ...request.tools, overlord_work: {
-        description: canCheckpoint ? "Read the saved step or checkpoint verified work." : loop ? "Read the saved step or gate roadmap items." : "Resume the active step.",
-        input: { ...tool.input, properties: { ...properties,
-          action: { type: "string", enum: canCheckpoint ? ["resume", "checkpoint", "gate"] : loop ? ["resume", "roadmap", "gate", "map"] : ["resume"] },
-          ...(phase ? { phase: { type: "string", enum: [phase], description: "Use on checkpoint." } } : {}),
-          markdown: { type: "string", description: "Completed work and evidence. For handoff, include run instructions." },
-        } },
-      } }
-      delete request.tools.overlord_intake
-      if (request.messages.at(-1)?.role === "user") {
-        if (typeof state.step_file !== "string") return
-        const path = await realpath(resolve(root, state.step_file)).catch(() => null)
-        const workflow = await realpath(resolve(root, "overlord"))
-        if (!path?.startsWith(workflow + sep)) return
-        await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [path] })
-        let guidance = await readFile(path, "utf8")
-        if (setup && request.tools.overlord_setup) guidance += "\nCall overlord_setup to create the launch files, then run its startup check."
-        const evidence = canCheckpoint ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result."
-          : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
-        const a = state.assigned
-        // In Stage 3 the saved cursor can lag the roadmap; there only overlord_work resume says who owns the step.
-        const who = " You are opencode." + (a?.error ? ` assignments.md: ${a.error}` : "") + (loop ? " Check assigned in overlord_work resume."
-          : a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : "")
-        request.system.push({ type: "text", text: `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}.${who} Use the saved project. On resume, call overlord_work resume. ${evidence}\n${guidance}` })
-      }
+      if (request.messages.at(-1)?.role === "user") told.set(request.sessionID, await advice(request.sessionID, request.agent))
+      const text = told.get(request.sessionID)
+      if (text) request.system.push({ type: "text", text })
     })
     await ctx.tool.transform((tools) => {
       const execute: NonNullable<Parameters<typeof tools.add>[0]["execute"]> = async (input, context) => {
@@ -387,7 +359,7 @@ export default Plugin.define({
           }
           return fail(result.error, "Keep the previous record. Correct the complete design with save_design and ask for review before approval.")
         }
-        if (result.design_file) {
+        if (result.design_file && result.assigned?.approval !== "auto") {  // with auto the turn goes on
           const stackNote = result.proposed_stack ? "Proposed stack: " + result.proposed_stack + "\n\n" : ""
           const ui = result.ui_plan_file === "docs/style-guide.md" ? ", the [style guide](docs/style-guide.md) and its [picture](docs/style-guide.png)"
             : result.ui_plan_file ? ", [UI/UX plan](overlord/docs/ui-ux-plan.md), and [rendered preview](overlord/docs/ui-ux-preview.png)" : ""
@@ -416,7 +388,7 @@ export default Plugin.define({
             result.step_instructions = guidance.join("\n")
           }
         }
-        if (result.step === "1.5" && result.draft_file) {
+        if (result.step === "1.5" && result.draft_file && result.assigned?.approval !== "auto") {
           result.next_tool = {
             name: "overlord_intake",
             input: { action: "advance", step: "1.5", answer: "approve", requirements: [], constraints: [], approve: true },

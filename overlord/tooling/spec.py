@@ -28,11 +28,11 @@ OTHER = re.compile(r"^## (?!\d+\. )", re.M)
 NOTE = re.compile(r"<!-- (prototype|standard|technical): (.*?) -->\n?", re.S)
 MARK = re.compile(r"<!-- write: .*?-->", re.S)  # still open
 COMMENT = re.compile(r"<!--.*?-->", re.S)
-ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?|\|[ \t]*)[*_`[]*(N?FR-?\d[^\W_]*(?:\.\d+)*)"
+ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?(?:<[^>]*>)*|\|[ \t]*)[*_`[(]*(N?FR[-\u2010-\u2013 ]?\d[^\W_]*(?:\.\d+)*)"
                       r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*)[*_`]*(?::|[ \t]+[—–-][ \t])", re.I)
 ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b(?!\.\d):?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
 LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b(?!\.\d)", re.M)
-NAMED = re.compile(r"\b(N?)FR[-\u2010-\u2013 ]?(\d+)")
+NAMED = re.compile(r"(?<![\w/-])N?FR-\d+")
 UNSAID = re.compile(r"\bTBD\b|\bTODO:|\?\?\?")
 LATE = re.compile(r"\bto be (?:decided|defined|determined)\b", re.I)
 VAGUE = re.compile(r"\b(?:fast|quick(?:ly)?|slow|easy|easily|simple|intuitive|user-friendly|scalable|robust|secure|modern|efficient(?:ly)?|appropriate|as needed|etc)\b", re.I)
@@ -336,9 +336,8 @@ def _quality(text, at, early, before=()):
         return [str(error)], []
     if said := sorted((set(re.findall(r"N?FR-\d+", _hidden(own[slice(*_part(own, "Not in this release"))]))) & set(now)) - set(later)):
         hints.append(f"3.3 mentions {', '.join(said)} without a row of its own, so this stays in the release. When it has to wait, add “- {said[0]}, since ...”.")
-    named = [f"{quality}FR-{number}" for quality, number in NAMED.findall(_hidden(own))]
-    if strange := [i for i in dict.fromkeys(named) if i not in found and i not in before]:
-        problems.append(f"Section 3 mentions {', '.join(strange)}, but no row defines it. Write a requirement as “- **{strange[0]}**: ...”, or take the mention out.")
+    if strange := [i for i in dict.fromkeys(NAMED.findall(_hidden(own))) if i not in found and i not in before]:
+        hints.append(f"Section 3 mentions {', '.join(strange)}, but no row defines it. Write a requirement as “- **{strange[0]}**: ...”.")
     if clash := [i for i, r in found.items() if not r.done and i in before]:
         problems.append(f"{clash[0]} stands in {FINISHED} already, from an earlier release. Give a new requirement an ID of its own. When it replaces the old one, delete the old row there.")
     if not any(i.startswith("FR-") for i in (now if early else found)):  # later all of them may be finished
