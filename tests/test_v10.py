@@ -142,6 +142,22 @@ class Document(Documents):
         self.assertEqual(self.open(), "")
         self.assertEqual(spec.requirements(self.doc.read_text(encoding="utf-8"))[1], ["FR-2"])
 
+    def test_no_requirement_is_left_out_without_a_word(self):
+        for row in ("- [ ] **FR-5**: Pay.", "**FR-5**: Pay.", "FR-5: Pay.", "- `FR-5`: Pay.", "- __FR-5__: Pay.", "- ***FR-5***: Pay.", "- [FR-5](#x): Pay.", "  - [x] FR-5: Pay."):
+            with self.subTest(row=row):
+                self.fill({3: REQUIREMENTS.replace("### 3.2", row + "\n\n### 3.2")}, level="prototype")
+                self.assertIn("FR-5 cannot be read", self.open())
+        self.fill({3: REQUIREMENTS.replace("### 3.2", "FR-1 and FR-2 belong together.\n\n### 3.2")})
+        self.assertEqual(self.open(), "")
+
+    def test_usual_ways_to_write_the_same(self):
+        self.fill({3: REQUIREMENTS.replace("Check:", "**Check**:", 1).replace("prints 80 names.", "prints 80 names.\n  - **Done**: v1").replace("- FR-2, since the first show sells few seats", "None."),
+                   6: "~~~ mermaid\nflowchart LR\n  a --> b\n~~~\n\n[own](/docs/specification.md)",
+                   15: WRITTEN[15].replace("Decide by:", "**Decide by:**") + "\n- **Q-2**: More? Until then: no. **Decide by**: M3"}, level="standard")
+        self.assertEqual(self.open(), "")
+        self.assertEqual(list(spec.in_scope(self.doc.read_text(encoding="utf-8"))), ["FR-1", "NFR-1"])
+        self.assertEqual(spec.tokens("## 2. Color\n\n| Token | Dark | Light |\n|---|---|---|\n| text | #111111 | — |\n")[1], [])
+
     def test_a_chapter_can_be_open_too(self):
         self.fill({8: "See [formats](specification/formats.md)."}, level="standard")
         chapter = self.root / "docs/specification/formats.md"
@@ -203,6 +219,17 @@ class Document(Documents):
         self.assertIn("of its own", self.spec(level="standard", files=["docs/specification.md"])["error"])
         self.assertIn("of its own", intake.advance("new", self.info, "1.1", ["Book"], purpose="Seats")["error"])
         self.assertEqual(self.doc.read_text(encoding="utf-8"), "# My own\n\n## 1. Mine\n")
+
+    def test_a_picture_of_the_project_is_not_overwritten(self):
+        (self.root / "docs").mkdir()
+        for name in ("style-guide.png", "style-guide-narrow.png"):
+            own = self.root / "docs" / name
+            own.write_bytes(b"Ours")
+            self.assertIn(f"docs/{name} of its own", self.spec("style", level="prototype")["error"])
+            own.unlink()
+        self.spec("style", level="prototype")
+        (self.root / "docs/style-guide.png").write_bytes(png())
+        self.assertNotIn("error", self.spec("style", level="standard"))
 
     def test_nothing_is_written_through_a_link(self):
         outside = self.root.parent / (self.root.name + "-outside")
@@ -720,8 +747,8 @@ class Late(Documents):
 
     def test_a_late_specification_begins_with_what_was_accepted(self):
         (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
-            "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n\n"
-            "## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n\nMy own note.\n", encoding="utf-8")
+            "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n"
+            "  - Acceptance check: Verify this in the delivered project: Works on phones\n\n## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n\nMy own note.\n", encoding="utf-8")
         for release, rows in (("v0.2", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n- FR-9: Pay cash\n"), ("v0.10", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n")):
             old = self.root / "overlord/docs/releases" / release / "scope-and-acceptance.md"
             old.parent.mkdir(parents=True)
@@ -734,6 +761,7 @@ class Late(Documents):
         self.spec(level="prototype")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
         self.assertEqual((list(found), later), (["FR-1", "FR-3", "NFR-2"], ["FR-3"]))
+        self.assertEqual((found["FR-1"].check, found["NFR-2"].check), ("By hand.", ""))  # the second one says nothing
         self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.2"), ("FR-9", "Pay", "", "v0.10")])
         self.assertTrue((self.root / spec.FINISHED).read_text(encoding="utf-8").startswith("# Finished requirements"))
         self.assertEqual(self.open().count("finished.md"), 0)
@@ -966,6 +994,13 @@ class Plugins(Documents):
                 self.assertEqual((answer.get("error"), answer["step"]), (None, "2.1"))
                 self.assertIn("- FR-1: ", answer["accepted_scope"])
                 self.assertIn("# 2.1", answer["step_instructions"])
+                self.assertIn("propose_stack first", answer["agent_instruction"])
+                if not older:
+                    self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Tech Stack:", "- Tech Stack: Python"), encoding="utf-8")
+                    set_cursor(self.info, "1.5", intake.STEPS["1.5"][0], intake.HANDOFFS["1.5"])
+                    self.spec()
+                    answer = self.call("overlord-intake", "overlord_intake", "approve requirements", action="advance", step="1.5", answer="approve")[0]
+                    self.assertIn("Write the open sections of part 2", answer["agent_instruction"])
                 self.assertEqual(self.edits(asked), {info, scope, *(lists if older else ())})
                 self.assertIn(f"read {own}", asked)
                 answer, asked = self.call("overlord-work", "overlord_work", action="resume")

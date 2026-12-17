@@ -108,7 +108,7 @@ def plan(source, project):
 def install(source, folder, *, tools=(), dry=False):
     """Add Overlord to a folder that has none, with the entry files of these tools (default: all). Never replaces a file."""
     if (folder / "overlord").exists():
-        raise ValueError(f"{folder} has a folder named overlord already. Update it instead.")
+        raise ValueError(f"{folder} has a folder named overlord already. Update it instead. If it holds only records, move it away, install, and put them back.")
     unknown = sorted(set(tools) - set(TOOLS))
     if unknown:
         raise ValueError(f"Unknown tool {unknown[0]}. Choose from {', '.join(TOOLS)}.")

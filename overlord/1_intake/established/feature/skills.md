@@ -8,7 +8,7 @@
 
 Confirm the requested behavior and run [Established Project Discovery](../discovery/skills.md) for the affected area. Record the current behavior and compatibility constraints in [Established Session Notes](../../../docs/established-session-notes.md).
 
-Define the change and what counts as done in section 3 of `docs/specification.md`, or, when the project has no specification, in [Scope and Acceptance](../../../docs/scope-and-acceptance.md). Record the request in the roadmap as a new module or as features and tasks in an existing unticked module (next free IDs).
+Define the change and what counts as done in section 3 of the [standard specification](../../../guides/specification.md), or, when the project has none, in [Scope and Acceptance](../../../docs/scope-and-acceptance.md). Record the request in the roadmap as a new module or as features and tasks in an existing unticked module (next free IDs).
 
 ## Outputs
 

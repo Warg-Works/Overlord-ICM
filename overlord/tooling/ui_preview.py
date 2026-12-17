@@ -50,7 +50,7 @@ def capture(root, page, width, height, narrow, name=""):
     output = docs / (name or (NARROW_PREVIEW if narrow else PREVIEW))
     if not name and spec.exists(root, spec.STYLE):
         docs = root / "docs"
-        output = docs / ("style-guide-narrow.png" if narrow else "style-guide.png")
+        output = root / (spec.NARROW if narrow else spec.PICTURE)
     if name and (not output.resolve().is_relative_to(docs.resolve()) or output.suffix != ".png"):
         raise ValueError("Pass --output as a .png below overlord/docs/, such as modules/M1-ui.png.")
     if name and docs.is_dir():

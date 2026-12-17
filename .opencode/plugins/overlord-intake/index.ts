@@ -446,13 +446,14 @@ ${skill}` })
           if (result.status === "Active" && ["1.3", "2.1"].includes(result.step)) {
             result.step_instructions = await readContext(fileURLToPath(new URL(`../../../${result.step_file}`, import.meta.url)))
             if (result.step === "2.1") {
-              result.accepted_scope = (await design(context.sessionID, context.agent)).accepted_scope
+              const state = await design(context.sessionID, context.agent)
+              result.accepted_scope = state.accepted_scope
               result.architecture_guidance = await readContext(architecture)
               delete result.next_action
               const savedStack = /^- Tech Stack:[ \t]*([^\r\n]*)/m.exec(await readContext(info))?.[1].trim()
               if (savedStack) {
                 result.confirmed_stack = savedStack
-                result.agent_instruction = "Save a brief design with overlord_work save_design using confirmed_stack."
+                result.agent_instruction = state.next_action
               } else {
                 result.stack_defaults = JSON.parse(await readContext(stackDefaults))
                 result.next_tool = { name: "overlord_work", input: { action: "propose_stack" } }

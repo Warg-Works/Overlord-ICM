@@ -17,6 +17,7 @@ SPEC, STYLE = "specification", "style-guide"
 MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the project with the same name
 REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of new projects, and of those that made a specification
 PICTURE = "docs/style-guide.png"
+NARROW = "docs/style-guide-narrow.png"
 TOKENS = "docs/style-guide.tokens.json"
 FINISHED = "docs/specification/finished.md"
 BRIEF = "overlord/docs/brief.md"  # the first words of the user
@@ -26,7 +27,8 @@ OTHER = re.compile(r"^## (?!\d+\. )", re.M)
 NOTE = re.compile(r"<!-- (prototype|standard|technical): (.*?) -->\n?", re.S)
 MARK = re.compile(r"<!-- write: .*?-->", re.S)  # still open
 COMMENT = re.compile(r"<!--.*?-->", re.S)
-ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+|\|[ \t]*)\*{0,2}(N?FR-?\d\w*)|^[ \t]+(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-?\d\w*)\*{0,2}:", re.I)
+ROW_LIKE = re.compile(r"^(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+(?:\[.\][ \t]+)?|\|[ \t]*)[*_`[]*(N?FR-?\d[^\W_]*)"
+                      r"|^(?:[ \t]+(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?)?[*_`[]*(N?FR-?\d[^\W_]*)[*_`]*:", re.I)
 ROW = re.compile(r"^[-*+][ \t]+\*{0,2}(N?FR-[1-9]\d*)\b:?\*{0,2}[ \t]*[:—–-]?[ \t]*(.*)$")
 LATER = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+\*{0,2}(N?FR-[1-9]\d*)\b", re.M)
 UNSAID = re.compile(r"\bTBD\b|\bTODO:|\?\?\?")
@@ -95,7 +97,12 @@ def exists(root, kind=SPEC):
 
 def stranger(root, kind=SPEC):
     """What to say when a file of the project's own stands where the standard document belongs, or ""."""
-    if not file(root, kind).is_file() or exists(root, kind):
+    if exists(root, kind):
+        return ""
+    for name in (PICTURE, NARROW) if kind == STYLE else ():
+        if (Path(root) / name).exists():
+            return f"The project has a {name} of its own. Ask the user to let you rename it."
+    if not file(root, kind).is_file():
         return ""
     return (f"The project has a docs/{kind}.md of its own. Ask the user to let you rename it, such as to docs/{kind}-original.md, "
             f"then make the standard document from it: work.py {'spec' if kind == SPEC else 'style'} --level LEVEL --file docs/{kind}-original.md.")
@@ -234,7 +241,7 @@ def _requirements_in(body):
     for identifier, numbers in _requirement_lines(body):
         last, part = Requirement(identifier, ROW.match(raw[numbers[0]])[2].strip()), "text"
         for n in numbers[1:]:
-            if extra := re.match(r"[ \t]*[-*+][ \t]+\*{0,2}(Check|Done):\*{0,2}[ \t]*(.*)$", seen[n]):
+            if extra := re.match(r"[ \t]*[-*+][ \t]+[*_]{0,2}(Check|Done)[*_]{0,2}:[*_]{0,2}[ \t]*(.*)$", seen[n]):
                 part = extra[1].lower()
                 setattr(last, part, raw[n][extra.start(2):].strip())
             else:
@@ -335,9 +342,9 @@ def _quality(text, at, early, before=()):
             hints.append(f"{i} says “{word[0]}” without a number.")
     sections = _split(text)[1]
     for line in re.split(r"\n(?=-[ \t])", _sub(sections[15].body if 15 in sections else "", "Open questions").strip()):
-        if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide by:[ \t]*\w", line):
+        if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide by[*_]{0,2}:[*_]{0,2}[ \t]*\w", line):
             problems.append(f"15. {line.strip('- ')[:40]}…: say “Decide by:” with a module or a date.")
-    if at != "prototype" and 6 in sections and _written(sections[6].body) and not re.search(r"```mermaid|!\[", sections[6].body):
+    if at != "prototype" and 6 in sections and _written(sections[6].body) and not re.search(r"(?:```|~~~)[ \t]*mermaid|!\[|<img", sections[6].body):
         problems.append("6. System overview has no diagram.")
     if at == "technical" and 14 in sections and _written(sections[14].body):
         if missing := [i for i in now if not re.search(rf"\b{i}\b", sections[14].body)]:
@@ -383,7 +390,7 @@ def tokens(text):
                 note = {"$description": cells["used for"]} if cells.get("used for") else {}
                 if kind == "color":
                     for theme, cell in zip(head[1:], row[1:]):
-                        if theme not in themes or cell in ("", "-", "–"):
+                        if theme not in themes or cell in ("", "-", "–", "—"):
                             continue
                         if not (color := HEX.fullmatch(cell.split()[0])) or re.search(r"\d ?%|alpha|opacity", cell, re.I):
                             wrong.append(f"{number}. {name} ({theme}): write the color as #12AB34, or as #12AB3480 when it lets light through.")
@@ -591,7 +598,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             target, anchor = link[0] or link[2], link[1] or link[3]
             if re.match(r"[a-z][a-z+.-]*:", target, re.I) or not (target or anchor):
                 continue
-            aim = doc.parent / unquote(target) if target else doc
+            aim = (Path(root) if target[:1] == "/" else doc.parent) / unquote(target).lstrip("/") if target else doc
             if not aim.exists() or (anchor and aim.suffix == ".md" and unquote(anchor) not in _anchors(read(aim))):
                 found.append(f"The link to {target}{'#' + anchor if anchor else ''} in {doc.name} leads nowhere.")
     if kind == SPEC:
@@ -692,20 +699,20 @@ def lost(root, kind=SPEC, least=0.7):
 
 
 def add(text, functional=(), quality=(), floors=None):
-    """Put requirements into section 3 with the next free IDs, or with their own as (ID, text). Their checks are still to be written."""
+    """Put requirements into section 3 with the next free IDs, or with their own as (ID, text, check). An empty check is still to be written."""
     head, sections, rest = _split(text)
     found, _ = requirements(text)
     for values, prefix, title in ((functional, "FR", "Functional requirements"), (quality, "NFR", "Quality requirements")):
         number = max([int(i.split("-")[1]) for i in found if i.startswith(prefix + "-")] + [(floors or {}).get(prefix, 0)])
         rows = []
         for value in values:
-            identifier, value = value if isinstance(value, tuple) else ("", value)
+            identifier, value, check = value if isinstance(value, tuple) else ("", value, "")
             if identifier in found or any(r.text.casefold() == value.casefold() for r in found.values()):
                 continue
             if not identifier:
                 number += 1
                 identifier = f"{prefix}-{number}"
-            rows.append(f"- **{identifier}**: {value}\n  - Check:")
+            rows.append(f"- **{identifier}**: {value}\n  - Check: {check}".rstrip())
         if rows:
             sections[3].body = _under(sections[3].body, title, lambda old: "\n".join(filter(None, [old, *rows])))
     return _joined(head, sections, rest)

@@ -544,12 +544,13 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         made = spec.grown(before, kind, to, _project_fields(text)["name"])
         if early and not before:  # what was drafted before the project had a specification
             draft = _draft_parts(_project_doc(path, "requirements-and-scope.md").read_text(encoding="utf-8"))
-            made = spec.add(made, list(draft.functional.items()), list(draft.nonfunctional.items()))
+            made = spec.add(made, *([(i, words, "") for i, words in rows.items()] for rows in (draft.functional, draft.nonfunctional)))
             made = spec.put_off(made, draft.deferred) if draft.deferred else made
         elif kind == spec.SPEC and not before:  # and what was accepted before
             accepted = _scope_rows(spec.read(_project_doc(path, "scope-and-acceptance.md")))
             for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
-                made = spec.add(made, **{group: [(i, row[0]) for i, row in accepted.items() if i.startswith(prefix)]})
+                made = spec.add(made, **{group: [(i, words, "" if check.startswith("Verify this in the delivered project") else check)
+                                              for i, (words, check, _) in accepted.items() if i.startswith(prefix)]})
             later = [i for i, row in accepted.items() if not row[2]]
             made = spec.put_off(made, later) if later else made
         if kind == spec.SPEC and not before and not spec.finished(root):  # and what earlier releases finished
