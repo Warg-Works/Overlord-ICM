@@ -11,7 +11,7 @@ Run `python3 overlord/tooling/work.py spec`. It names what is still open. From `
 
 Show the user the link to the document and, in at most ten lines: what it will do, what it will not do, what is in this release, and everything that you decided for them. Ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Their changes go into the document, also those that they made in the file themselves. Then run `work.py spec` again: an approval counts for the text as it was at that moment.
 
-On approval, Overlord copies the requirements of this release with their checks to [Scope and Acceptance](../../docs/scope-and-acceptance.md), which its tools read. Do not edit that copy.
+On approval, Overlord writes a digest of section 3 to [Scope and Acceptance](../../docs/scope-and-acceptance.md): the requirements stay in the specification alone.
 
 ## Outputs
 

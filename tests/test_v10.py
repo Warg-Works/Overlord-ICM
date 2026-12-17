@@ -305,11 +305,14 @@ class Intake(Documents):
         good = self.doc.read_text(encoding="utf-8")
         self.doc.write_text(good.replace("Payment, since the theatre takes cash.", "TBD"), encoding="utf-8")
         self.assertIn("not ready", self.approve()["error"])
+        self.doc.write_text(good.replace("today by phone", "today by mail"), encoding="utf-8")
+        self.assertIn("after the user saw it", self.approve()["error"])  # complete, and not what was shown
         self.doc.write_text(good, encoding="utf-8")
         self.assertEqual(self.approve()["step"], "2.1")
         scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
-        self.assertIn("Acceptance check: With one seat left, two visitors book at once. One gets it, the other reads that it is gone.", scope)
-        self.assertIn("- FR-2", scope.partition("## Deferred")[2])
+        self.assertIn(f"<!-- overlord:accepted {spec.accepted(good)} -->", scope)
+        for copy in ("scope-and-acceptance.md", "functional-requirements.md", "nonfunctional-requirements.md"):  # the requirements stand in one place
+            self.assertNotIn("FR-1", (self.root / "overlord/docs" / copy).read_text(encoding="utf-8"))
         work.work("propose_stack", path=self.info, stack_needs=["web_ui"])
         self.assertIn("part 2", work.work("resume", path=self.info)["next_action"])
 
@@ -334,13 +337,11 @@ class Intake(Documents):
                          ([("FR-1", "Visitors can book"), ("FR-2", "Visitors can cancel"), ("NFR-1", "Works on phones")], ["FR-2"]))
 
     def test_an_id_of_a_finished_release_keeps_its_meaning(self):
-        folder = self.root / "overlord/docs/releases/v0.1"
-        folder.mkdir(parents=True)
-        (folder / "scope-and-acceptance.md").write_text("## In Scope\n\n- FR-1: Book a seat\n\n## Deferred\n", encoding="utf-8")
         self.brief()
         self.fill(level="prototype")
-        self.spec()
-        self.assertIn("earlier release", self.approve()["error"])
+        (self.root / spec.FINISHED).parent.mkdir()
+        (self.root / spec.FINISHED).write_text("# Finished\n\n- **FR-1**: Book a seat.\n  - Check: By hand.\n  - Done: v0.1\n", encoding="utf-8")
+        self.assertIn("FR-1 stands in docs/specification/finished.md", " ".join(self.spec()["open"]))  # before anybody approves it
 
     def test_a_prototype_needs_no_second_reader(self):
         self.brief()
@@ -369,10 +370,9 @@ class Intake(Documents):
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.1.0.0\n\n### [x] M1 Seats | depends: none | gate: x | signoff: 2026-12-01\n", encoding="utf-8")
         set_cursor(self.info, "5.3", "", "", status="Complete")
         good = self.doc.read_text(encoding="utf-8")
-        for old, new, says in (("a seat that is free", "two seats", "FR-1 said “A visitor can book a seat that is free.”"), ("Within 200 ms", "Within 2 s", "NFR-1 had the check"),
-                               ("- FR-2, since", "- NFR-1, since it is hard\n- FR-2, since", "NFR-1 is left out")):
+        for old, new in (("a seat that is free", "two seats"), ("Within 200 ms", "Within 2 s"), ("- FR-2, since", "- NFR-1, since it is hard\n- FR-2, since")):
             self.doc.write_text(good.replace(old, new), encoding="utf-8")
-            self.assertIn(says, work.work("next_release", path=self.info)["error"])
+            self.assertIn("what the user accepted", work.work("next_release", path=self.info)["error"])
             self.assertFalse((self.root / "overlord/docs/releases/v0.1").exists())
         self.doc.write_text(good, encoding="utf-8")
         result = work.work("next_release", path=self.info)
@@ -387,13 +387,6 @@ class Intake(Documents):
         intake.advance("", self.info, "1.3", ["Visitors can cancel"])
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.in_scope(text)), ["FR-2", "FR-3"])
-        self.doc.write_text(text.replace("print the list", "print a list").replace("- Check:\n", "- Check: A code of today is refused tomorrow.\n"), encoding="utf-8")
-        for update in intake._approved_specification(self.info):
-            if update:
-                update[0].write_text(update[1], encoding="utf-8")
-        listed = (self.root / "overlord/docs/functional-requirements.md").read_text(encoding="utf-8")
-        self.assertIn("- FR-2: The theatre can print a list of visitors.", listed)  # new words for what nobody built yet
-        self.assertEqual(listed.count("FR-1:"), 1)
         store = self.root / spec.FINISHED
         store.write_text(store.read_text(encoding="utf-8") + "- **FR-9**: Of long ago.\n  - Check: Yes.\n  - Done: before\n", encoding="utf-8")
         self.assertEqual(intake._id_floors(self.info)["FR"], 9)
@@ -403,9 +396,7 @@ class Design(Documents):
     def setUp(self):
         super().setUp()
         self.fill(level="standard")
-        for update in intake._approved_specification(self.info):
-            if update:
-                update[0].write_text(update[1], encoding="utf-8")
+        intake._atomic_write(*intake._accept(self.info))
         set_cursor(self.info, "2.1", "overlord/2_architecture_and_planning/1_user_flows/skills.md", "Map the flows.")
         self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Tech Stack:", "- Tech Stack: Python"), encoding="utf-8")
 
@@ -441,74 +432,48 @@ class Design(Documents):
         self.assertIn("changed after the user saw it", approve()["error"])
         record.write_text(saved, encoding="utf-8")
         self.assertEqual(approve()["step"], "2.7")
-        self.assertIn("- FR-3: Visitors can cancel.", (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8"))  # the copy follows
+        scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
+        self.assertIn(f"<!-- overlord:accepted {spec.accepted(self.doc.read_text(encoding='utf-8'))} -->", scope)  # FR-3 came with the design
+        self.assertNotIn("FR-3", scope)
         self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
-        set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
-        accepted = self.root / "overlord/docs/scope-and-acceptance.md"
-        before, good = accepted.read_bytes(), self.doc.read_text(encoding="utf-8")
-        self.doc.write_text(good.replace("Visitors can cancel.", "Visitors can cancel until noon.").replace("- **FR-1**: A visitor can book a seat that is free.\n", "- **FR-1**: A visitor can book a seat that is free.\n  - Done: v0.0.1\n")
-                            .replace("- FR-2, since", "- NFR-1\n- FR-2, since"), encoding="utf-8")
-        result = self.spec()
-        self.assertEqual(result["scope_changes"], ["FR-3 says “Visitors can cancel until noon.” instead of “Visitors can cancel.”",
-                                                   "NFR-1 leaves this release: The plan of seats appears quickly."])
-        self.assertEqual(accepted.read_bytes(), before)
-        told = " ".join(work.work("resume", path=self.info)["requirements"])
-        self.assertIn("FR-3: Visitors can cancel. Check", told)  # what was accepted, until the user agrees
-        self.assertIn("NFR-1", told)
-        shown = self.doc.read_text(encoding="utf-8")
-        self.doc.write_text(shown.replace("until noon", "until midnight"), encoding="utf-8")
-        refused = self.spec(approved=True)
-        self.assertIn("not shown yet", refused["error"])
-        self.assertIn("until midnight", refused["scope_changes"][0])
-        self.assertEqual(accepted.read_bytes(), before)
-        self.doc.write_text(shown, encoding="utf-8")
-        self.assertIn("error", self.spec(approved=True))  # these were replaced by the others
-        self.assertEqual(self.spec(approved=True)["scope_changed"], result["scope_changes"])
-        self.assertNotIn("shown-changes", self.info.read_text(encoding="utf-8"))
-        self.assertIn("- FR-1: A visitor can book", accepted.read_text(encoding="utf-8").partition("## Deferred")[0])  # finished, and still of this release
-        self.assertNotIn("scope_changes", self.spec())
-        now, kept = self.doc.read_text(encoding="utf-8"), accepted.read_bytes()
-        self.doc.write_text(now.replace("### 3.2", "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"), encoding="utf-8")
-        self.assertIn("No open module covers FR-4", self.spec()["scope_note"])
-        self.assertIn("Check: The money is there.", self.spec()["scope_changes"][0])
-        self.assertIn("No open module covers FR-4", self.spec(approved=True)["error"])
-        self.assertEqual(accepted.read_bytes(), kept)
-        self.modules(" | covers: FR-1, NFR-1, FR-3, FR-4")
-        self.assertIn("FR-4 is new", self.spec(approved=True)["scope_changed"][0])  # shown before, and planned now
-        accepted.write_text(re.sub(r"Acceptance check: The money is there\.", "Acceptance check: Verify this in the delivered project: Visitors can pay.", accepted.read_text(encoding="utf-8")), encoding="utf-8")
-        self.spec()
-        self.assertEqual(self.spec(approved=True)["scope_changed"], ["FR-4 gets the check “The money is there.” instead of the general one"])
-        self.assertIn("The money is there.", accepted.read_text(encoding="utf-8"))
-        agreed = self.doc.read_text(encoding="utf-8")
-        self.doc.write_text(agreed.replace("Visitors can pay.", "Visitors can pay by card."), encoding="utf-8")
+
+    def test_a_change_after_the_approval_waits_for_the_user(self):
+        self.spec(outcome="passed", markdown="Read.")
+        self.save()
+        self.modules(" | covers: FR-1, NFR-1")
+        self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
+        accepted, good = self.root / "overlord/docs/scope-and-acceptance.md", self.doc.read_text(encoding="utf-8")
+        (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n## Milestone A First\n\n### [ ] M1 Seats | depends: none | covers: FR-1, NFR-1\n- [x] M1.1 F Book | gate: x\n\n## Backlog\n", encoding="utf-8")
+        set_cursor(self.info, "3.7", "overlord/3_development_loop/7_user_check/skills.md", "Show it.")
+        self.assertNotIn("requirements_note", work.work("resume", path=self.info))
+        self.doc.write_text(good.replace("a seat that is free", "a free seat"), encoding="utf-8")
+        before = accepted.read_bytes()
+        self.assertIn("what the user accepted", self.spec()["requirements_changed"])
+        self.assertIn("what the user accepted", work.work("resume", path=self.info)["requirements_note"])
+        self.assertIn("what the user accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"])
         cursor = self.info.read_text(encoding="utf-8")
         for step, phase, place in (("4.3", "validation", "4_finalization/3*"), ("5.1", "handoff", "5_handoff_and_deployment/1*")):
             folder = next((self.root / "overlord").glob(place))
             set_cursor(self.info, step, (folder / "skills.md").relative_to(self.root).as_posix(), "Go on.")
             with mock.patch.object(work, "_requires_checks", return_value=False):
-                said = work.work("checkpoint", path=self.info, phase=phase, outcome="passed", markdown="Fine.", approved=True)["error"]
-            self.assertIn("FR-4 says “Visitors can pay by card.”", said)
+                self.assertIn("what the user accepted", work.work("checkpoint", path=self.info, phase=phase, outcome="passed", markdown="Fine.", approved=True)["error"])
         self.info.write_text(cursor, encoding="utf-8")
-        rest, moved = spec.finish(agreed, ["FR-4"], "v0.0.1")  # finished halfway through a release that began before the document
-        (self.root / spec.FINISHED).parent.mkdir(exist_ok=True)
-        (self.root / spec.FINISHED).write_text("# Finished\n\n" + moved + "\n", encoding="utf-8")
-        self.doc.write_text(rest, encoding="utf-8")
-        self.assertNotIn("scope_changes", self.spec())
-        (self.root / spec.FINISHED).unlink()
-        self.doc.write_text(good, encoding="utf-8")
+        self.doc.write_text(good.replace("a seat that is free", "any free seat"), encoding="utf-8")
+        self.assertIn("not shown", self.spec(approved=True)["error"])  # other words than those shown
+        self.assertEqual(accepted.read_bytes(), before)
+        self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # shown by the call before
+        self.assertNotIn("requirements_changed", self.spec())
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("### 3.2", "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"), encoding="utf-8")
         self.spec()
-        self.assertIn("scope_changed", self.spec(approved=True))
-        self.spec(level="technical")
-        self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
-        self.assertEqual(work.work("resume", path=self.info)["requirements"][0],
-                         "FR-1: A visitor can book a seat that is free. Check: With one seat left, two visitors book at once. One gets it, the other reads that it is gone.")
+        self.assertIn("No module covers FR-4", self.spec(approved=True)["error"])
+        self.modules(" | covers: FR-1, NFR-1, FR-4")
+        self.assertTrue(self.spec(approved=True)["requirements_accepted"])
 
     def test_a_design_from_before_the_specification_is_shown_again(self):
         self.spec(outcome="passed", markdown="Read.")
         self.save()
         self.modules(" | covers: FR-1, NFR-1")
-        record = self.root / "overlord/docs/design-record.md"
-        record.write_text(work.SHOWN.sub("", record.read_text(encoding="utf-8")), encoding="utf-8")
+        self.info.write_text(intake.SHOWN.sub("", self.info.read_text(encoding="utf-8")), encoding="utf-8")
         self.assertIn("changed after the user saw it", work.work("approve_design", path=self.info, approved=True)["error"])
 
     def test_a_changed_picture_is_a_changed_document(self):
@@ -630,7 +595,7 @@ class Late(Documents):
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Seats | depends: none | covers: FR-1, NFR-1\n", encoding="utf-8")
         told = work._covered(self.info, work._roadmap(self.info)[1], "M1")
         self.assertTrue(told[0].startswith("FR-1: A visitor can book a seat that is free. Check: With one seat left"))
-        self.assertIn("not accepted this one yet", told[1])
+        self.assertTrue(told[1].startswith("NFR-1: The plan of seats appears quickly. Check:"))
 
     def test_a_broken_style_guide_does_not_stop_the_work(self):
         self.fill(level="prototype")
@@ -664,8 +629,6 @@ class Everybody(Documents):
     def test_a_module_with_screens_is_tried_before_its_review(self):
         self.fill({3: REQUIREMENTS.replace("### 3.3", "- **NFR-2**: WCAG 2.2, level AA.\n  - Check: Nothing found.\n\n### 3.3")}, level="prototype")
         module = lambda ui: SimpleNamespace(id="M1", fields={"ui": ui})  # noqa: E731
-        work._tried_by_hand(self.info, module("planned"))  # nobody accepted it yet
-        work._refresh_scope(self.info)
         brief = self.root / "overlord/docs/modules/M1.md"
         brief.parent.mkdir(exist_ok=True)
         work._tried_by_hand(self.info, module("none"))
@@ -678,11 +641,11 @@ class Everybody(Documents):
         brief.unlink()
         (self.root / "overlord/docs/roadmap.md").write_text("# Roadmap\n\nVersion: 0.0.0.0\n\n### [x] M1 Seats | depends: none | ui: planned\n- [x] M1.1 F Book\n", encoding="utf-8")
         set_cursor(self.info, "3.6", "overlord/3_development_loop/6_validate_module/skills.md", "Review.")
+        intake._atomic_write(*intake._accept(self.info))
         self.assertIn("what nobody tested", work.work("review", path=self.info, item="M1")["error"])  # before the reviewer begins
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("- FR-2, since", "- NFR-2, only we use it\n- FR-2, since"), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "what nobody tested"):  # until the user agrees
-            work._tried_by_hand(self.info, module("planned"))
-        work._refresh_scope(self.info)
+        self.assertIn("what the user accepted", work.work("review", path=self.info, item="M1")["error"])  # until the user agrees
+        intake._atomic_write(*intake._accept(self.info))
         work._tried_by_hand(self.info, module("planned"))
 
     def test_only_the_standard_documents_are_committed_by_themselves(self):

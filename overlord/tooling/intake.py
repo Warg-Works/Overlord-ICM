@@ -355,10 +355,7 @@ def _recorded_requirements(text, prefix):
     return requirements
 
 
-GENERAL_CHECK = "Verify this in the delivered project:"  # what a requirement had before it had a check
-
-
-def _scope_update(info_path, selected_ids, requirements, checks=None):
+def _scope_update(info_path, selected_ids, requirements):
     if not requirements:
         raise ValueError("Record at least one requirement before confirming scope.")
 
@@ -377,7 +374,7 @@ def _scope_update(info_path, selected_ids, requirements, checks=None):
         if identifier in selected:
             lines.extend((
                 f"- {identifier}: {requirement}",
-                f"  - Acceptance check: {(checks or {}).get(identifier) or f'{GENERAL_CHECK} {requirement}'}",
+                f"  - Acceptance check: Verify this in the delivered project: {requirement}",
             ))
     lines.extend(("", "## Deferred", ""))
     lines.extend([f"- {identifier}: {value}" for identifier, value in requirements.items() if identifier not in selected] or ["None."])
@@ -395,7 +392,7 @@ def _scope_update(info_path, selected_ids, requirements, checks=None):
 
 def _id_floors(info_path):
     """Highest FR and NFR numbers already recorded, so a later release never reuses an ID."""
-    floors, before = {}, " ".join(_finished_before(_root(info_path)))
+    floors, before = {}, " ".join(spec.finished(_root(info_path)))
     for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
         text = _project_doc(info_path, f"{category}-requirements.md").read_text(encoding="utf-8")
         floors[prefix] = max(map(int, re.findall(rf"\b{prefix}-(\d+)\b", f"{text} {before}", re.I)), default=0)
@@ -446,49 +443,8 @@ def _added(info_path, functional, quality, text=None):
     return spec.add(spec.read(spec.file(_root(info_path))) if text is None else text, functional, quality, _id_floors(info_path))
 
 
-def _finished_before(root):
-    """{ID: text} of what earlier releases had in scope."""
-    found = {i: r.text for i, r in spec.finished(root).items()}
-    for doc in sorted(Path(root).glob("overlord/docs/releases/*/scope-and-acceptance.md")):
-        found.update(re.findall(r"^- (N?FR-\d+):[ \t]*(.+?)[ \t]*$", spec.read(doc).partition("## In Scope")[2].partition("## Deferred")[0], re.M))
-    return found
-
-
-def _approved_specification(info_path):
-    """Like an approved draft, from the specification. Where it words a requirement anew that is not done yet, the new words count."""
-    root = _root(info_path)
-    text = spec.read(spec.file(root))
-    found, _ = spec.requirements(text)
-    old = _finished_before(root)
-    if taken := [i for i, r in found.items() if not r.done and i in old and " ".join(r.text.split()) != " ".join(old[i].split())]:
-        floors = _id_floors(info_path)
-        raise ValueError(f"{taken[0]} was finished in an earlier release and said “{old[taken[0]]}”. Keep it with “- Done:”, and give the new one an ID "
-                         f"above FR-{floors['FR']} or NFR-{floors['NFR']}.")
-    now = spec.in_scope(text)
-    open_ones = {i: r.text for i, r in found.items() if not r.done}
-    accepted = _scope_rows(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
-    # What this release finished already belongs to it until its handoff, in the words that were accepted.
-    ready = {i: row for i, row in accepted.items() if row[2] and (i not in old and found[i].done if i in found else i in spec.finished(root))}
-    updates = []
-    for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
-        doc = _project_doc(info_path, f"{category}-requirements.md")
-        before = doc.read_bytes().decode("utf-8")
-        mine = {i: words for i, words in open_ones.items() if i.startswith(prefix + "-")}
-        known = _recorded_requirements(before, prefix)
-        after = re.sub(rf"^([-*][ \t]+\*{{0,2}})({prefix}-\d+)(\*{{0,2}}[ \t]*[:—–-][ \t]*)[^\r\n]+",
-                       lambda m: f"{m[1]}{m[2]}{m[3]}{mine.get(m[2], known.get(m[2]))}", before, flags=re.M)
-        newline = "\r\n" if "\r\n" in before else "\n"
-        added = [f"- {i}: {words}" for i, words in mine.items() if i not in known]
-        if added:
-            after = after.rstrip() + newline * 2 + newline.join(added) + newline
-        updates.append((doc, after) if after != before else None)
-    updates.append(_scope_update(info_path, [*now, *ready], {**{i: row[0] for i, row in ready.items()}, **open_ones},
-                                 {**{i: r.check for i, r in found.items()}, **{i: row[1] for i, row in ready.items()}}))
-    return updates
-
-
 def _scope_rows(text):
-    """{ID: (text, acceptance check, in scope)} of scope-and-acceptance.md."""
+    """{ID: (text, acceptance check, in scope)} of scope-and-acceptance.md in a project that began without a specification."""
     rows = {}
     inside, _, later = text.partition("## In Scope")[2].partition("## Deferred")
     for part, now in ((inside, True), (later, False)):
@@ -497,29 +453,39 @@ def _scope_rows(text):
     return rows
 
 
-def scope_changes(info_path):
-    """What the specification would change in the accepted requirements, one line each."""
-    doc = _project_doc(info_path, "scope-and-acceptance.md")
-    update = _approved_specification(info_path)[-1]
-    if not update:
-        return []
-    before, after = _scope_rows(spec.read(doc)), _scope_rows(update[1].replace("\r\n", "\n"))
-    said, general = [], []
-    for i in {**before, **after}:
-        old, new = before.get(i), after.get(i)
-        if not new:
-            said.append(f"{i} is gone: {old[0]}")
-        elif not old:
-            said.append(f"{i} is new{'' if new[2] else ', not in this release'}: {new[0]}" + (f" Check: {new[1]}" if new[2] and new[1] else ""))
-        else:
-            said += [f"{i} {'comes into' if new[2] else 'leaves'} this release: {new[0]}"] if old[2] != new[2] else []
-            said += [f"{i} says “{new[0]}” instead of “{old[0]}”"] if old[0] != new[0] else []
-            if old[2] and new[2] and old[1] != new[1]:
-                if old[1].startswith(GENERAL_CHECK):
-                    general.append(i)
-                else:
-                    said.append(f"{i} has another check: “{new[1]}” instead of “{old[1]}”")
-    return said + [f"{i} gets the check “{after[i][1]}” instead of the general one" for i in general]
+SHOWN = re.compile(r"^<!-- overlord:shown (\w+) -->\n?", re.M)
+ACCEPTED = re.compile(r"<!-- overlord:accepted (\w+) -->")
+
+
+def _shown_digest(info_path, design=None):
+    """A digest of what the user is asked to approve: the specification with its chapters and pictures, and the design record."""
+    design = _project_doc(info_path, "design-record.md").read_text(encoding="utf-8") if design is None else design
+    return hashlib.sha256((spec.digest(_root(info_path)) + design.replace("\r\n", "\n")).encode("utf-8")).hexdigest()[:16]
+
+
+def _show(text, info_path, design=None):
+    """info.md with the mark of what the user is shown now. Each approval compares it with the files."""
+    return SHOWN.sub("", text).rstrip("\n") + f"\n\n<!-- overlord:shown {_shown_digest(info_path, design)} -->\n"
+
+
+def _was_shown(text, info_path):
+    return bool(found := SHOWN.search(text)) and found[1] == _shown_digest(info_path)
+
+
+def _accepted(info_path):
+    """Whether section 3 is still what the user accepted."""
+    try:
+        found = ACCEPTED.search(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
+        return bool(found) and found[1] == spec.accepted(spec.read(spec.file(_root(info_path))))
+    except (OSError, ValueError):
+        return False
+
+
+def _accept(info_path):
+    """What the user accepted, as a digest of section 3: the requirements stay in the specification alone."""
+    return _project_doc(info_path, "scope-and-acceptance.md"), (
+        "# Scope and Acceptance\n\nThe requirements are section 3 of [the specification](../../docs/specification.md), as the user accepted it.\n\n"
+        f"<!-- overlord:accepted {spec.accepted(spec.read(spec.file(_root(info_path))))} -->\n")
 
 
 def resume(info_path=INFO_PATH):
@@ -593,9 +559,9 @@ def advance(
                     missing = spec.problems(root, parts=("what",))[0] or list(filter(None, [spec.unread(root, "what")]))
                     if missing:
                         return {**pending, "error": "The specification is not ready for approval: " + " ".join(missing[:8])}
-                    if (seen := re.search(r"is ready for review \((\w+)\)", text)) and seen[1] != spec.digest(root):
+                    if not _was_shown(text, path):
                         return {**pending, "error": "The specification was changed after the user saw it. Run work.py spec, say what changed, and ask for approval again."}
-                    updates.extend(_approved_specification(path))
+                    updates.append(_accept(path))
                     text = _complete_substeps(
                         _complete_step(text, 1), FIRST_REQUIREMENTS_STEP, NEXT_REQUIREMENTS_STEP, SCOPE_STEP,
                     )

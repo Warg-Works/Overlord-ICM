@@ -212,8 +212,7 @@ export default Plugin.define({
               const paths = await Promise.all([...links, new URL("../tooling/graph.md", guide)].map(url => realpath(fileURLToPath(url))))
               await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: paths })
               const sources = await Promise.all(paths.map(path => readFile(path, "utf8")))
-              const requirements = (await readFile(scope, "utf8")).split(/^## Deferred/m)[0]
-                .split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
+              const requirements = String(saved.confirmed_scope || "").split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
               let previous = revision ? await readFile(designFile, "utf8") : ""
               if (revision) {
                 const start = request.messages.findLastIndex(m => m.role === "user" &&

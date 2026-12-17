@@ -285,6 +285,12 @@ def for_everybody(words):
     return bool(re.search(r"\bWCAG\b|\bEN 301 549\b|\bSection 508\b|accessibility\.md", words, re.I))
 
 
+def accepted(text):
+    """A digest of what the user agrees to: the rows of section 3 and what 3.3 leaves out."""
+    found, later = requirements(text)
+    return hashlib.sha256(json.dumps([[r.id, r.text, r.check, r.done] for r in found.values()] + [later]).encode()).hexdigest()[:16]
+
+
 def finished(root):
     """Requirements of earlier releases, which have a file of their own so that the document stays readable."""
     doc = Path(root) / FINISHED
@@ -304,7 +310,7 @@ def in_scope(text):
     return {i: r for i, r in found.items() if not r.done and i not in later}
 
 
-def _quality(text, at, early):
+def _quality(text, at, early, before=()):
     """What a machine can see is missing in the requirements and what hangs on them."""
     problems, hints = [], []
     try:
@@ -312,6 +318,8 @@ def _quality(text, at, early):
         now = in_scope(text)
     except ValueError as error:
         return [str(error)], []
+    if clash := [i for i, r in found.items() if not r.done and i in before]:
+        problems.append(f"{clash[0]} stands in {FINISHED} already, from an earlier release. Give the new requirement an ID of its own.")
     if not any(i.startswith("FR-") for i in (now if early else found)):  # later all of them may be finished
         problems.append("3. Requirements: name at least one functional requirement for this release, such as “- **FR-1**: ...”.")
     for i, r in found.items():
@@ -586,7 +594,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             if not aim.exists() or (anchor and aim.suffix == ".md" and unquote(anchor) not in _anchors(read(aim))):
                 found.append(f"The link to {target}{'#' + anchor if anchor else ''} in {doc.name} leads nowhere.")
     if kind == SPEC:
-        more, vague = _quality(text, at, "how" not in parts)
+        more, vague = _quality(text, at, "how" not in parts, finished(root))
         hints += vague
         early = [p for p in more if not p.startswith(("6.", "14."))]
         found += more if "how" in parts else early

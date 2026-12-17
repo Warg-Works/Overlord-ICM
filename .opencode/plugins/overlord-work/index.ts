@@ -183,13 +183,6 @@ export default Plugin.define({
         await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [path] })
         let guidance = await readFile(path, "utf8")
         if (setup && request.tools.overlord_setup) guidance += "\nCall overlord_setup to create the launch files, then run its startup check."
-        if (phase === "validation") {
-          const scopePath = await realpath(resolve(root, "overlord/docs", scope))
-          await ctx.permission.assert({ sessionID: request.sessionID, agent: request.agent, action: "read", resources: [scopePath] })
-          const inScope = (await readFile(scopePath, "utf8")).split(/^## In Scope\s*$/m)[1]?.split(/^## /m)[0] || ""
-          const criteria = inScope.split("\n").filter(line => /^- [A-Z]+-\d+:/.test(line))
-          if (criteria.length) guidance += "\nAccepted criteria\n" + criteria.join("\n")
-        }
         const evidence = canCheckpoint ? "With a saved full suite, overlord_check repeat:true runs it in this phase. Use overlord_checkpoint to record the verified result."
           : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
         const a = state.assigned
@@ -270,10 +263,10 @@ export default Plugin.define({
           await assertDoc(design, action === "save_design" || action === "propose_stack")
         }
         if (action === "resume") await assertDoc(phaseDocs.testing)
-        // The standard documents and Overlord's copies of the accepted requirements. Missing ones are asked for too, since they may be made.
+        // The standard documents. Missing ones are asked for too, since they may be made.
         if (["save_design", "approve_design", "next_release"].includes(action)) {
           for (const name of ["docs/specification.md", "docs/specification", "docs/style-guide.md", "docs/style-guide", "docs/style-guide.tokens.json",
-            "overlord/docs/specification-reviews.md", "overlord/docs/functional-requirements.md", "overlord/docs/nonfunctional-requirements.md"]) {
+            "overlord/docs/specification-reviews.md"]) {
             await assert("read", resolve(root, name))
             await assert("edit", resolve(root, name))
           }
