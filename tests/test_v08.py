@@ -330,6 +330,15 @@ class Look(test_v07.Loop):
             done = self.gate(item)
         self.assertIn("No feature of M1", done["without_pictures"])
 
+    def test_a_project_without_screens_is_not_told(self):
+        board = self.board()
+        board.write_text(board.read_text(encoding="utf-8").replace(" | look: empty, Small window", ""), encoding="utf-8")
+        (board.parent / "design-record.md").write_text("Interface: nonvisual\n", encoding="utf-8")
+        for item in ("M1.1", "M1"):
+            self.check(item)
+            done = self.gate(item)
+        self.assertNotIn("without_pictures", done)
+
 
 class Essential(unittest.TestCase):
     def test_what_is_implied_goes_and_a_big_component_is_quick(self):

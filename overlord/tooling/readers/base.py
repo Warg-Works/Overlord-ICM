@@ -298,3 +298,14 @@ def angle_type(text, lists, tables, wrappers, optionals=frozenset(), noise=r"", 
     if inside and name in wrappers:
         return again(inside[0])
     return name, [(name, many)] + [h for p in inside for h in again(p)[1]]
+
+
+def common(paths):
+    """The deepest folder that holds all paths."""
+    folders = [p.split("/")[:-1] for p in paths]
+    shared = []
+    for parts in zip(*folders):
+        if len(set(parts)) > 1:
+            break
+        shared.append(parts[0])
+    return "/".join(shared)
