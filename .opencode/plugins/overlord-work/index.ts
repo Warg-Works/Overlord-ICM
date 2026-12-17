@@ -153,7 +153,7 @@ export default Plugin.define({
         : loop ? "Run overlord_check with id and kind behavior, then use overlord_work gate with the item id." : "Setup requires a passing startup check."
       const a = state.assigned
       // In Stage 3 the saved cursor can lag the roadmap; there only overlord_work resume says who owns the step.
-      const who = " You are opencode." + (a?.error ? ` assignments.md: ${a.error}` : "") + (loop ? " Check assigned in overlord_work resume."
+      const who = (a?.error ? ` assignments.md: ${a.error}` : "") + (loop ? " Check assigned in overlord_work resume."
         : a ? ` Assigned (${a.key}): ${a.harness}${a.model ? " " + a.model : ""}; if not you, hand off per agent.md.` : "")
       return `Saved Overlord step ${state.step}${phase ? ` (${phase})` : ""}.${who} Use the saved project. On resume, call overlord_work resume. ${evidence}\n${await readFile(path, "utf8")}`
     }
@@ -164,6 +164,7 @@ export default Plugin.define({
         delete request.tools.overlord_ui_preview
         return
       }
+      request.system.push({ type: "text", text: "You run in OpenCode: your harness is `opencode`." })
       if (request.messages.at(-1)?.role === "user") told.set(request.sessionID, await advice(request.sessionID, request.agent))
       const text = told.get(request.sessionID)
       if (text) request.system.push({ type: "text", text })

@@ -50,6 +50,7 @@ CHECK_TIMEOUT = 25
 CHECK_TIMEOUT_MAX = 300
 CHECK_TIMEOUT_CEILING = 86400
 CHECK_CONFIG = "overlord/_config/checks.json"
+BRANCH_CONFIG = "overlord/_config/branches.json"
 LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release ([\d.]+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
 # Reset to these when a new milestone starts; the previous copies move to docs/releases/v<RELEASE>.<MILESTONE>/.
@@ -72,7 +73,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-SPEC_STYLE = " With screens, finish the style guide and its picture (2.5)."
+SPEC_STYLE = " When this release builds screens, finish the style guide and its picture (2.5)."
 SPEC_READ = f"Write the open sections of part 2 in docs/specification.md (work.py spec names them).{SPEC_STYLE} Then call overlord_work save_design."
 SECTION_3 = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
 PROPOSE_STACK = (
@@ -533,6 +534,16 @@ def _taken_over(made, rows):
         made = spec.add(made, **{group: [(i, words, check) for i, (words, check, _) in rows.items() if i.startswith(prefix)]})
     later = [i for i, row in rows.items() if not row[2] and i in spec.requirements(made)[0]]
     return spec.put_off(made, later) if later else made
+
+
+def _left_out(root, rm):
+    """Which milestones of the specification the roadmap does not name, or ""."""
+    section = spec._split(spec.read(spec.file(root)))[1].get(16)
+    letters = re.compile(r"(?:Milestone )?([A-Z]{1,2}|Omega)\b")
+    named = {m[1] for heading, _ in (*rm.milestones(), *rm.planned()) if (m := letters.match(heading))}
+    missing = [row[0] for rows in spec._tables(section.body) for row in rows[1:] if (m := letters.match(row[0])) and m[1] not in named] if section else []
+    return (f"The roadmap does not have {', '.join(missing)} from section 16 of the specification. Begin each row there with the letter of its milestone, and give each a heading in the roadmap, such as "
+            "“## Milestone B Tickets”, with one line about what one can do when it is finished. Its modules follow when its turn comes.") if missing else ""
 
 
 def _documents(text, path, kind, to, files, outcome, markdown, approved):
@@ -1269,6 +1280,15 @@ def _branch(root, rm, item):
     return f"{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
 
 
+def _branch_settings(root):
+    """(whether the agent merges into dev without asking, whether it asks Copilot for reviews). Anything unclear means no. For main there is no such setting."""
+    try:
+        config = json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8"))
+        return config.get("merge_into_dev") == "auto", config.get("copilot_review") is True
+    except (OSError, ValueError, AttributeError):
+        return False, False
+
+
 def _merges(root, rm, done="signoff", version=""):
     """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
     lines = _lines(root)
@@ -1281,7 +1301,15 @@ def _merges(root, rm, done="signoff", version=""):
         steps.append(f"{dev} into {main}, as the milestone is complete")
     if not steps:
         return {}
-    return {"merge": f"Commit the {done} first. Then ask the user, and open a pull request for " + ", and after that merge for ".join(steps) + "."
+    itself, copilot = _branch_settings(root)
+    ask = "Then ask the user, and open a pull request for "
+    if steps[0].endswith(f" into {dev}") and itself:
+        own = f"Then push, open a pull request for {steps.pop(0)} and merge it without asking, by overlord/guides/merging.md."
+    else:
+        own = ""
+    person = f" Merging into {main} always needs the user." if own and steps else ""
+    person += " Ask Copilot for a review of each pull request as soon as it is open (overlord/guides/merging.md)." if copilot else ""
+    return {"merge": " ".join(filter(None, (f"Commit the {done} first.", own, ask + ", and after that merge for ".join(steps) + "." if steps else ""))) + person
             + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
 
 
@@ -2050,7 +2078,8 @@ def _work(
             if spec.exists(root):
                 try:
                     plan, rm = _roadmap(path)
-                    missing = _uncovered(path, rm)
+                    rm.check_milestones()
+                    missing = _uncovered(path, rm) or _left_out(root, rm)
                 except (OSError, ValueError) as error:
                     missing = str(error)
                 if missing:
