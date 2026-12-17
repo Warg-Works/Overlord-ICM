@@ -171,7 +171,8 @@ def _root(info_path):
 def _shown(result, info_path):
     """Names the specification instead of the draft file in projects that have one."""
     if "draft_file" in result and spec.exists(_root(info_path)):
-        result.update(draft_file=SPEC_FILE, **{key: result[key].replace(DRAFT_FILE, SPEC_FILE) for key in ("next_action", "handoff_prompt")})
+        result.update(draft_file=SPEC_FILE, **{key: result[key].replace(DRAFT_FILE, SPEC_FILE).replace(
+            "Edit it or tell me what to change,", "Edit it and tell me, or tell me what to change,") for key in ("next_action", "handoff_prompt")})
     return result
 
 

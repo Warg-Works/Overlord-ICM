@@ -264,7 +264,7 @@ def requirements(text):
     if odd := [i for i in unread if not re.fullmatch(r"N?FR-[1-9]\d*", i)]:
         raise ValueError(f"Write the IDs {', '.join(odd[:5])} like FR-1 or NFR-12, with no zero in front and nothing behind the number.")
     if unread:
-        raise ValueError(f"{', '.join(unread[:5])} cannot be read. Write each requirement as a row of its own: “- **{unread[0]}**: what it does”, with “  - Check: ...” below it.")
+        raise ValueError(f"{', '.join(unread[:5])} cannot be read. Write each requirement as a row of its own: “- **{unread[0]}**: what it does”, with “  - Check: ...” below it. One that an earlier release finished is named in a sentence, not in a row.")
     if put := [m[1] or m[2] for line in _hidden(off).split("\n") if (m := ROW_LIKE.match(line)) and (m[1] or m[2]) not in later]:
         raise ValueError(f"Write {', '.join(put[:5])} under 3.3 as a row: “- {put[0]}, since ...”.")
     if unknown := sorted(set(later) - set(found)):
