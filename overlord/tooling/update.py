@@ -157,11 +157,21 @@ def _blob(data):
 
 def shipped(root):
     """The lines of the list: every file of Overlord in the history of this copy, and as it is now. The list names no version of itself."""
-    log = git(root, "-c", "log.showRoot=true", "log", "-m", "--no-renames", "--no-abbrev", "--raw", "--format=", "-z", "HEAD", "--", *PLACES) or ""
+    log = git(root, "-c", "log.showRoot=true", "log", "-m", "--no-renames", "--no-abbrev", "--raw", "--format=", "-z", "HEAD", "--", *PLACES)
+    names = git(root, "ls-files", "-z", "--", *PLACES)
+    if log is None or names is None:
+        raise ValueError(f"git cannot read the history of {root}.")
     parts = iter(log.replace("\n", "").split("\0"))  # “:<mode> <mode> <id before> <id after> <letter>”, then the name
     pairs = {(change.split()[3], name) for change, name in zip(parts, parts)}
-    pairs |= {(_blob(_text((root / name).read_bytes())), name) for name in (git(root, "ls-files", "-z", "--", *PLACES) or "").split("\0") if name}
-    return [f"{blob} {name}" for blob, name in sorted(pairs, key=lambda pair: pair[::-1]) if name != SHIPPED and blob.strip("0")]
+    pairs |= {(_blob(_text((root / name).read_bytes())), name) for name in names.split("\0") if name}
+    return {f"{blob} {name}" for blob, name in pairs if name != SHIPPED and blob.strip("0")}
+
+
+def ship(root):
+    """Write the list. It keeps the lines that it had, since a shallow clone knows less history."""
+    listed = root / SHIPPED
+    lines = shipped(root) | set(listed.read_text(encoding="utf-8").splitlines() if listed.is_file() else ())
+    listed.write_text("".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[::-1])), encoding="utf-8", newline="\n")
 
 
 def _saved(project, *places):
@@ -337,7 +347,7 @@ def main():
     try:
         source, project = Path(__file__).resolve().parents[2], Path(args.project).resolve()
         if args.shipped:
-            return (project / SHIPPED).write_text("\n".join(shipped(project)) + "\n", encoding="utf-8", newline="\n")
+            return ship(project)
         result = uninstall(source, project, records=args.records, force=args.force, dry=args.dry_run) if args.uninstall else install(
             source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
             source, project, dry=args.dry_run, replace=args.replace)

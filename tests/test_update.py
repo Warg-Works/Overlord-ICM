@@ -297,11 +297,30 @@ class Update(unittest.TestCase):
         self.assertIn("needs v0.6", update.fetch(info, str(self.new / "overlord"))["error"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Shipped(unittest.TestCase):
+    git, save = Update.git, Update.save
+
     def test_the_list_holds_every_file_of_this_release(self):
         listed = set((REPO / update.SHIPPED).read_text(encoding="utf-8").splitlines())
         self.assertEqual([line for line in update.shipped(REPO) if line not in listed], [], "Run python overlord/tooling/update.py --shipped .")
+
+    def test_writing_the_list_keeps_every_line_and_needs_git(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root = Path(folder)
+            (root / "overlord/tooling").mkdir(parents=True)
+            (root / "overlord/agent.md").write_text("# Agent\n", encoding="utf-8")
+            self.git(root, "init", "-q")
+            self.save(root)
+            update.ship(root)
+            listed = root / update.SHIPPED
+            gone = "f" * 40 + " overlord/old.md\n"
+            listed.write_text(listed.read_text(encoding="utf-8") + gone, encoding="utf-8")  # as if from a deeper clone
+            update.ship(root)
+            self.assertIn(gone, listed.read_text(encoding="utf-8"))
+            self.assertIn(" overlord/agent.md\n", listed.read_text(encoding="utf-8"))
+            with mock.patch.object(update, "git", return_value=None), self.assertRaisesRegex(ValueError, "git"):
+                update.ship(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
