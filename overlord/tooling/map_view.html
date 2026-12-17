@@ -591,8 +591,19 @@ function card(one) {
   if (many) box.append(make("span", { className: "many", textContent: "•".repeat(many), ariaHidden: "true" }))
   if (one.types?.length) box.append(row())
   cards.set(one, box)
+  box.one = one
   return box
 }
+
+// The first click of a double click may open the panel, which covers or moves the picture. The second one still means the same card or hub.
+let first = null
+board.parentNode.addEventListener("click", event => {
+  const own = event.target.closest(".card > button")?.parentNode.one, { tap } = web
+  web.tap = null
+  if (tap && !event.target.closest("#web")) event.stopPropagation()  // the web has dealt with it, and then the panel opened under the finger
+  if (event.detail < 2) first = own || tap?.one
+  else if (first && own !== first && !tap) { event.stopPropagation(); first.press() }
+}, true)
 
 // The buttons in a card stay the same ones as long as they say the same: somebody may be pressing one.
 function fill(row, buttons) {
@@ -603,7 +614,7 @@ function fill(row, buttons) {
 }
 
 function lightLayers(one, roles) {
-  floorsBox.classList.toggle("lit", Boolean(hits || roles.size))
+  floorsBox.classList.toggle("lit", Boolean(hits && !only || roles.size))
   floorsBox.classList.toggle("pointing", Boolean(pointed))  // then nothing may move away from under the pointer
   const on = new Map(), file = known.get(chosen + "\n" + openFile)
   if (hits) for (const name of hits) if (cards.has(star.get(name))) roles.set(star.get(name), "hit")
@@ -687,7 +698,7 @@ function ofParts(group) {
 
 // Groups are the hubs, components the points.
 function ofGroups() {
-  const hubs = grouped().map(({ name, members }) => ({ id: "group " + name, kind: "group", name, label: name, about: `${members.length} components`, fan: [...members], press: () => { ask = { group: name }; show() } }))
+  const hubs = grouped().map(({ name, members }) => ({ id: "group " + name, kind: "group", name, label: name, about: `${members.length} components`, fan: [...members], press: () => { ask = { group: name }; members.some(one => one.name === chosen) ? show() : choose("") } }))
   const home = new Map(hubs.flatMap(hub => hub.fan.map(one => [one, hub]))), links = [...new Map(pairs.map(([a, b]) => [home.get(a), home.get(b)]).filter(([a, b]) => a !== b).map(pair => [pair.map(one => one.id).join("\n"), pair])).values()]
   tie(hubs, links)
   return { hubs, sets: hubs.map(hub => ({ name: hub.name, members: [hub] })), lines: (wish.all ? links : steps(hubs, links)).map(([a, b]) => ({ a, b, arrow: true })) }
@@ -1136,15 +1147,18 @@ function listen() {
     const frame = svg.getBoundingClientRect()
     return [event.clientX - frame.left - frame.width / 2, event.clientY - frame.top - frame.height / 2]
   }
-  let held = null, start = null, moved = false
+  let start = null, moved = false, last = 0
   svg.addEventListener("wheel", event => { event.preventDefault(); zoom(Math.exp(-event.deltaY * (event.deltaMode ? .05 : .0016)), ...middle(event)) }, { passive: false })
   svg.onpointerdown = event => {
     if (event.button) return
     if (event.pointerType !== "mouse") svg.setPointerCapture(event.pointerId)  // a panel may open under the finger
     fingers.set(event.pointerId, middle(event))
     moved = fingers.size > 1
+    const before = start, soon = event.timeStamp - last < 500
     start = middle(event)
-    held = event.target.closest("[role=button]")?.one
+    last = event.timeStamp
+    // The second press of a double click means the same hub, also when the picture has moved aside.
+    if (!web.held || !soon || Math.hypot(start[0] - before[0], start[1] - before[1]) > 8) web.held = event.target.closest("[role=button]")?.one
   }
   svg.onpointermove = event => {
     const before = fingers.get(event.pointerId), now = middle(event)
@@ -1159,8 +1173,11 @@ function listen() {
   }
   svg.onpointerup = svg.onpointercancel = event => {
     if (!fingers.delete(event.pointerId) || fingers.size) return
-    if (!moved && event.type === "pointerup") held ? held.press() : choose(level.part || "")
-    held = null
+    if (!moved && event.type === "pointerup") {
+      web.tap = { one: web.held }
+      web.held ? web.held.press() : choose(level.part || "")
+    }
+    if (moved) web.held = null
   }
   svg.addEventListener("keydown", event => {
     const way = { ArrowLeft: [-80, 0], ArrowRight: [80, 0], ArrowUp: [0, -80], ArrowDown: [0, 80] }[event.key]
