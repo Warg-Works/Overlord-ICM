@@ -1,0 +1,24 @@
+# Merging
+
+The user decides in [branches.json](../_config/branches.json), and only they change it. Nothing there covers `main`: the user merges into it, or says yes to exactly that merge. Never get around a rule of the server.
+
+## Copilot reviews
+
+With `"copilot_review": true`, GitHub's Copilot reviews every pull request, also those into `main`.
+
+1. As soon as the pull request is open: `gh pr edit <number> --add-reviewer "@copilot"`.
+2. Wait for the review: `gh pr view <number> --json reviews` lists one by `copilot-pull-request-reviewer` for the commit that you asked about.
+3. Check each finding yourself before you believe it. Repair what is real ([Push](../3_development_loop/6_validate_module/skills.md#push)), and answer the others in one line each.
+4. After repairs, push and ask once more. Repair what is real in the second review too, but do not ask a third time.
+
+Until the last review that you asked for is dealt with, the pull request is not ready to merge. When Copilot refuses, or says nothing for 20 minutes, tell the user and let them decide.
+
+## Merging into dev yourself
+
+With `"merge_into_dev": "auto"`, the user has agreed to this merge for every module that is signed off, for its repairs and for the tidying up.
+
+1. Push the branch, open its pull request into `dev`, and have it reviewed if that is on.
+2. Wait until every check on the server is finished, again after each push, and go through what it found.
+3. Merge it with a merge commit, update your `dev`, and tell the user in one line.
+
+Stop and ask when a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module.

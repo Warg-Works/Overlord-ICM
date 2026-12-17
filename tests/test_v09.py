@@ -443,6 +443,10 @@ class Branches(Fixing):
         self.on("dev")
         self.assertEqual(work._merges(self.root, complete)["merge"],
                          "Commit the signoff first. Then ask the user, and open a pull request for dev into main, as the milestone is complete.")
+        for text, asks in (('{"copilot_review": true}', True), ('{"copilot_review": "no"}', False), ('{"copilot_review": false}', False)):
+            self.write("overlord/_config/branches.json", text)
+            self.assertEqual("Ask Copilot for a review" in work._merges(self.root, complete)["merge"], asks, text)
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "auto"}')
         self.on("m1-tidy")
         self.assertNotIn("ask the user", work._merges(self.root, roadmap.Roadmap.parse("# R\n\nVersion: 0.1.1.0\n\n### [ ] M1 A | depends: none\n"))["merge"])
 
