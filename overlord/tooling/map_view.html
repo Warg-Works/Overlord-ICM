@@ -7,10 +7,10 @@
 <title>Component map</title>
 <style>
 :root { color-scheme: light dark; --canvas: #f5f3fb; --panel: #ffffff; --ink: #1c1630; --quiet: #5c5475; --line: #d6cfe8; --edge: #7b709e;
-  --primary: #7046da; --selected: #e4daff; --uses: #7046da; --used-by: #b32d72; --raised: #ffffff; --wire: #8281a9; --ring: 70%; --on-hub: #1c1630;
+  --primary: #7046da; --selected: #e4daff; --uses: #7046da; --used-by: #b32d72; --row: #eae7f7; --raised: #ffffff; --card-edge: #d6cfe8; --soft: 0 3px 10px rgb(28 22 48 / .12); --wire: #8281a9; --ring: 70%; --on-hub: #1c1630;
   --group-1: #a17ff5; --group-2: #0dc09b; --group-3: #e4ae0b; --group-4: #e969b8; --group-5: #8fc531; --group-6: #f3606d; --group-7: #3ba6f5; --group-8: #ea8839; --group-more: #9f9ab3; }
 @media (prefers-color-scheme: dark) { :root { --canvas: #12101d; --panel: #1b182a; --ink: #ffffff; --quiet: #bdb5d5; --line: #38324f; --edge: #8279a6;
-  --primary: #bca5ff; --selected: #321d67; --uses: #bca5ff; --used-by: #ff9bd3; --raised: #221e33; --wire: var(--edge); --ring: 100%; --on-hub: #12101d;
+  --primary: #bca5ff; --selected: #321d67; --uses: #bca5ff; --used-by: #ff9bd3; --row: #201d30; --raised: #363448; --card-edge: #47445c; --soft: 0 4px 12px rgb(0 0 0 / .45); --wire: var(--edge); --ring: 100%; --on-hub: #12101d;
   --group-1: #bca5ff; --group-2: #63e6c0; --group-3: #ffd166; --group-4: #ff9bd3; --group-5: #c5e17a; --group-6: #ff929e; --group-7: #83c9ff; --group-8: #f0ad7e; --group-more: #a8a1bd; } }
 * { box-sizing: border-box; }
 body { display: flex; flex-direction: column; height: 100vh; min-height: 520px; margin: 0; background: var(--canvas); color: var(--ink); font: 15px/1.5 Inter, system-ui, sans-serif; }
@@ -46,12 +46,12 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template:
 .floors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 4px 12px 10px; overflow: auto; }
 .top .over { position: static; min-height: 38px; padding: 8px 12px 0; }
 .top .over[hidden] { display: flex !important; visibility: hidden; }
-.floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: color-mix(in srgb, var(--panel) 50%, var(--canvas)); }
+.floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: var(--row); }
 .rail { flex: 0 0 92px; align-self: center; margin: 0; font-size: 13px; color: var(--quiet); }
 .floor:first-of-type .rail { color: var(--primary); }
 .rail.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cards { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 18px 26px; }
-.card { position: relative; flex: 1 1 auto; max-width: 340px; min-width: 96px; min-height: 58px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); box-shadow: 0 var(--base) 0 var(--hue); }
+.card { position: relative; flex: 1 1 auto; max-width: 340px; min-width: 96px; min-height: 58px; padding: 7px 11px; border: 1px solid var(--card-edge); border-radius: 9px; background: var(--raised); box-shadow: 0 var(--base) 0 var(--hue), var(--soft); }
 .card, .fan, .colors button { --rim: color-mix(in oklab, var(--hue) var(--ring), #000); }
 .card > button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .card > button::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
