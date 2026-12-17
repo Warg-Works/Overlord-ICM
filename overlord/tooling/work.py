@@ -51,6 +51,7 @@ CHECK_TIMEOUT = 25
 CHECK_TIMEOUT_MAX = 300
 CHECK_TIMEOUT_CEILING = 86400
 CHECK_CONFIG = "overlord/_config/checks.json"
+BRANCH_CONFIG = "overlord/_config/branches.json"
 LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release ([\d.]+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
 # Reset to these when a new milestone starts; the previous copies move to docs/releases/v<RELEASE>.<MILESTONE>/.
@@ -1269,6 +1270,14 @@ def _branch(root, rm, item):
     return f"{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
 
 
+def _merges_itself(root):
+    """Whether the user lets the agent merge into dev without asking. Anything unclear means no. For main there is no such setting."""
+    try:
+        return json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8")).get("merge_into_dev") == "auto"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _merges(root, rm, done="signoff", version=""):
     """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
     lines = _lines(root)
@@ -1281,7 +1290,13 @@ def _merges(root, rm, done="signoff", version=""):
         steps.append(f"{dev} into {main}, as the milestone is complete")
     if not steps:
         return {}
-    return {"merge": f"Commit the {done} first. Then ask the user, and open a pull request for " + ", and after that merge for ".join(steps) + "."
+    ask = "Then ask the user, and open a pull request for "
+    if steps[0].endswith(f" into {dev}") and _merges_itself(root):
+        own = f"Then push, open a pull request for {steps.pop(0)} and merge it without asking, by the rules under “Branches” in overlord/agent.md."
+    else:
+        own = ""
+    person = f" Merging into {main} always needs the user." if own and steps else ""
+    return {"merge": " ".join(filter(None, (f"Commit the {done} first.", own, ask + ", and after that merge for ".join(steps) + "." if steps else ""))) + person
             + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
 
 

@@ -424,6 +424,28 @@ class Branches(Fixing):
         self.assertNotIn("milestone", self.gate("M1", signoff=True, approved=True)["merge"])
         self.assertIn("as the milestone is complete", work._merges(self.root, None, "handoff")["merge"])
 
+    def test_the_user_may_leave_merges_into_dev_to_the_agent_but_never_those_into_main(self):
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
+        self.on("m1-core")
+        complete = roadmap.Roadmap.parse("# R\n\nVersion: 0.1.0.0\n\n## Milestone A Old\n### [x] M1 A | depends: none | gate: x | signoff: 2026-12-01 | version: 0.1.0.0\n"
+                                         "## Milestone B New\n### [ ] M2 B | depends: M1\n")
+        asked = "Commit the signoff first. Then ask the user, and open a pull request for m1-core into dev, and after that merge for dev into main, as the milestone is complete."
+        for text in ('{"merge_into_dev": "user"}', '{"merge_into_dev": true}', '{"merge_into_main": "auto"}', "[]", "{", None):
+            file = self.root / "overlord/_config/branches.json"
+            file.write_text(text, encoding="utf-8") if text else file.unlink()
+            self.assertEqual(work._merges(self.root, complete)["merge"], asked, text)
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "auto", "merge_into_main": "auto"}')
+        merge = work._merges(self.root, complete)["merge"]
+        self.assertIn("open a pull request for m1-core into dev and merge it without asking", merge)
+        self.assertIn("Then ask the user, and open a pull request for dev into main, as the milestone is complete. Merging into main always needs the user.", merge)
+        self.on("dev")
+        self.assertEqual(work._merges(self.root, complete)["merge"],
+                         "Commit the signoff first. Then ask the user, and open a pull request for dev into main, as the milestone is complete.")
+        self.on("m1-tidy")
+        self.assertNotIn("ask the user", work._merges(self.root, roadmap.Roadmap.parse("# R\n\nVersion: 0.1.1.0\n\n### [ ] M1 A | depends: none\n"))["merge"])
+
     def test_without_git_nothing_is_said(self):
         self.gated()
         self.review("passed")
