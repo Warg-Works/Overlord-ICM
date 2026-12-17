@@ -427,9 +427,11 @@ class Design(Documents):
         self.assertEqual((result["step"], result["specification"]), ("2.6", "docs/specification.md"))
         approve = lambda: work.work("approve_design", path=self.info, approved=True)  # noqa: E731
         self.modules("")
-        self.assertIn("No module covers FR-1, NFR-1", approve()["error"])
+        self.assertIn("No open module covers FR-1, NFR-1", approve()["error"])
         self.modules(" | covers: FR-1, NFR-1, FR-7")
         self.assertIn("does not have FR-7 in M1", approve()["error"])
+        self.modules(" | covers: FR-1, NFR-1 | signoff: 2026-12-01\n\n### [ ] M2 Print | depends: M1 | covers: NFR-1")
+        self.assertIn("No open module covers FR-1.", approve()["error"])  # nobody would build it
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
             "### 3.2", "- **FR-3**: Visitors can cancel.\n  - Check: The seat is free again.\n\n### 3.2"), encoding="utf-8")
         self.modules(" | covers: FR-1, NFR-1, FR-3")
@@ -486,11 +488,13 @@ class Design(Documents):
         self.assertIn("not complete", self.spec(approved=True)["error"])
         self.doc.write_text(paying, encoding="utf-8")
         self.spec()
-        self.assertIn("No module covers FR-4", self.spec(approved=True)["error"])
-        self.modules(" | covers: FR-1, NFR-1, FR-4")
+        self.modules(" | covers: FR-1, NFR-1, FR-4 | signoff: 2026-12-01")
+        self.assertIn("No open module covers FR-4.", self.spec(approved=True)["error"])
+        self.modules(" | covers: FR-1, NFR-1 | signoff: 2026-12-01\n\n### [ ] M2 Pay | depends: M1 | covers: FR-4")  # what was accepted before may be built already
         self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # in stage 5 too
         self.assertNotIn("FR-2", work._in_scope(self.info))  # put off
         self.info.write_text(cursor, encoding="utf-8")
+        self.modules("")
         signoff = lambda: work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"]  # noqa: E731
         marks = accepted.read_bytes()
         accepted.write_text("# Scope and Acceptance\n", encoding="utf-8")

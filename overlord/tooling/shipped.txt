@@ -22,6 +22,7 @@ f1a687868adf578114ad9312e5a9e06799bcf324 .opencode/plugins/overlord-continue/ind
 ad302174e8a4fcaa3b3cc209037720f0303bf556 .opencode/plugins/overlord-intake/index.ts
 b243bbb0c6719d49b8a14542c1c7c70420334257 .opencode/plugins/overlord-intake/index.ts
 b5e9319b8d3ce03684ccdbdd83f15ed39f210cb8 .opencode/plugins/overlord-intake/index.ts
+cf4db49a641d57a5f4e1d9525baf127ef263cfdd .opencode/plugins/overlord-intake/index.ts
 d1142c19e1a89f1d195a29c07d24ef59b83cfe4d .opencode/plugins/overlord-intake/index.ts
 d7e2308ca9ddf1e33282dd505334bd7e3c00dcfb .opencode/plugins/overlord-intake/index.ts
 da23ce7479d4718fb03b52fe0a2f08e74f9c1921 .opencode/plugins/overlord-intake/index.ts
@@ -469,6 +470,7 @@ c9618ed16592e216e1288eedc62ff5b733a470bc overlord/tooling/info.md
 76bc698d85e5fed409e15a43c40773dc18ca3570 overlord/tooling/intake.py
 89620708c6daa02d03eb002890f95cbc8a14df90 overlord/tooling/intake.py
 9046f95cdee20e0159ce5a15fb6440e43755a7e8 overlord/tooling/intake.py
+94b610f23a7310a477648e22180dccb1212c23c0 overlord/tooling/intake.py
 9bb78c34776f38c700acd569e1d6ed5383479f9d overlord/tooling/intake.py
 a57b958b39cd1117bf661a11c2bb6f12475d9df2 overlord/tooling/intake.py
 a7fbf739636f7d3bc9f6a843e3304136c0a65919 overlord/tooling/intake.py
@@ -476,6 +478,7 @@ af6da0e61ac9c4b820c72b4f9b4dd31c28d89e5c overlord/tooling/intake.py
 bd518a3dcb8339d4ea79f78f8b635c3d4f809ee5 overlord/tooling/intake.py
 c1a90be88e7d0fd733ff753d56f44bc7d96c41b5 overlord/tooling/intake.py
 d014b3923401097de8055b593b8e6b785fe2375d overlord/tooling/intake.py
+d69a2ddc42d2e863de32c54c1490a040ad6f0634 overlord/tooling/intake.py
 f186356d70bbe1f530e1a5c79f58eee3ab8c6ca5 overlord/tooling/intake.py
 82cf629afb3d1759eb8c7a106805f02b7c8819b7 overlord/tooling/lean.py
 875be854a22e26b97bf7ae28f4f33a9379cb6a85 overlord/tooling/lean.py
@@ -551,6 +554,7 @@ fe87d5fd1a14b99c627c17425fa75bc22c834554 overlord/tooling/roadmap.py
 3d15388d96b8ea9ce0eab06e2765dd805dc79ae7 overlord/tooling/spec.py
 4c8e275e95cddfa385f6c0f7a504177739253a25 overlord/tooling/spec.py
 4f74acd534dde493fa6ce6530bb255f92baea01f overlord/tooling/spec.py
+5032a05797f5475802e8058768f06a729d5481f5 overlord/tooling/spec.py
 50cc59f1673adb6ba52d8d89d3e566c73fd9e800 overlord/tooling/spec.py
 676958532285dc07615eeabc180ae261a3778765 overlord/tooling/spec.py
 9c8d14612964e8f245c7da056d79975596c18154 overlord/tooling/spec.py
@@ -613,6 +617,7 @@ f34ff86aff7d263e36c3e72294789e040c2b3459 overlord/tooling/update.py
 06ea9740338514a3f340487d360e85105943080d overlord/tooling/work.py
 0e1289253974ba003b790b253430a9291130482b overlord/tooling/work.py
 0f492614d79fb73b1b7319a011b2698b9e343a94 overlord/tooling/work.py
+10dbb0152b792ff7488006a5d15b4d06047d728e overlord/tooling/work.py
 14e19fec97c3182fe89e5f6f479010d20a3997ac overlord/tooling/work.py
 19fae7cbe19d3259ac09fead682f4d1d41ece923 overlord/tooling/work.py
 1d748f98c2e502b103761a9ee164d94f70793d1a overlord/tooling/work.py
@@ -624,6 +629,7 @@ f34ff86aff7d263e36c3e72294789e040c2b3459 overlord/tooling/update.py
 4fcc68149cb9b2c03be723c8e6de9b4256f3d359 overlord/tooling/work.py
 53517189a7f0401a06f790dbf318ffe3b7089513 overlord/tooling/work.py
 5f1d053275cf52f307879bd75a7c29b587cb2cc2 overlord/tooling/work.py
+64211d95e0e0136d5e945498379edcd458549189 overlord/tooling/work.py
 683a6b1e06d69346638fab283644a11dafd409e1 overlord/tooling/work.py
 6bd96b34525e6d98eb640aec47b422cbda226253 overlord/tooling/work.py
 7117378a12f5227f73b64c63b3e1692477295a2d overlord/tooling/work.py
@@ -638,9 +644,11 @@ a2c40bb9219ace48ac469cf9a79785e84bbc0b36 overlord/tooling/work.py
 ac6c6d1542ca7d6d874136c9c9dd46cd3028f1b7 overlord/tooling/work.py
 ae71d541c9f34a208a00c51920a52d483c5cbe83 overlord/tooling/work.py
 af083527567c7b8fc85ffbead5b5113607dd5d87 overlord/tooling/work.py
+b0ad521e3667e26dc00b1ac808bd521e11f9e5c3 overlord/tooling/work.py
 b4ee400ebfda440c8a9403a63b36ee89ffccb6a2 overlord/tooling/work.py
 bb9ff663a01df44a134fc1fbe5e9d992fe17033f overlord/tooling/work.py
 be839a3f78ce11df6d595c120d4a96d0887d30c0 overlord/tooling/work.py
+c7de5b20133bbfc56e9d99c427d43221811df1c9 overlord/tooling/work.py
 d0e500d7f5e84d1db99b9bec1ea9b24b03251ea3 overlord/tooling/work.py
 d33556f4638343bdd70c751e65ef33cf12919b68 overlord/tooling/work.py
 d34859cfa8ad60f9b61ff6979dc87132a5237039 overlord/tooling/work.py

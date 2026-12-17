@@ -508,16 +508,17 @@ def _covered(path, rm, module):
     return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
 
 
-def _uncovered(path, rm):
-    """Why the modules do not add up to the requirements of this release, or ""."""
+def _uncovered(path, rm, accepted=()):
+    """Why the modules do not add up to the requirements of this release, or "". One that was accepted before may be built already."""
     if not spec.exists(path.parent.parent.parent):
         return ""
     text = spec.read(spec.file(path.parent.parent.parent))
     known, named = {**spec.finished(path.parent.parent.parent), **spec.requirements(text)[0]}, {i: m.id for m in rm.modules() for i in _covers(m)}
     if unknown := [f"{i} in {named[i]}" for i in named if i not in known]:
         return f"The specification does not have {', '.join(unknown)}."
-    if missing := [i for i in spec.in_scope(text) if i not in named]:
-        return f"No module covers {', '.join(missing)}. Add “| covers: {missing[0]}” to the heading of the module that builds it, with commas between several."
+    planned = {i for m in rm.modules() if "signoff" not in m.fields for i in _covers(m)}
+    if missing := [i for i in spec.in_scope(text) if i not in planned and not (i in accepted and i in named)]:
+        return f"No open module covers {', '.join(missing)}. Add “| covers: {missing[0]}” to the heading of the module that builds it, with commas between several."
     return ""
 
 
@@ -581,7 +582,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             if step[0] == "2" and step != SETUP_STEP:
                 shown["requirements_changed"] = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
             elif approved and not outcome and _was_shown(text, path):
-                if gap := _uncovered(path, _roadmap(path)[1]):
+                if gap := _uncovered(path, _roadmap(path)[1], _accepted(_project_doc(path, "scope-and-acceptance.md"))):
                     raise ValueError(gap)
                 _atomic_write(*_accept(path))
                 shown["requirements_accepted"] = True
