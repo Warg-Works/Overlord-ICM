@@ -21,7 +21,7 @@ Choose the base of section 1 with it. Do not invent what it has solved, such as 
 
 **4. Show it.** Render one page with the palette, the type and the shared parts in their states, and below it the main screen with real content, built from these values and nothing else: `python3 -B overlord/tooling/ui_preview.py path/to/page.html`. It saves `docs/style-guide.png`, and with `--narrow` `docs/style-guide-narrow.png`. Show them in section 12. For native apps, capture the prototype with the platform's tools. When the task is to create or inspect a 3D model, use real 3D geometry and a usable camera.
 
-Open the picture before review. Is the subject recognizable, is the next action obvious, does everything fit, does it look like the identity that the user has? Fix what you see. If you cannot look at pictures, ask the reviewer to check these points.
+Open the picture before review. Is the subject recognizable, is the next action obvious, does everything fit, does it look like the identity that the user has? Go over its texts and controls as [ui-ux.md](../../guides/ui-ux.md#before-you-show-a-screen) says. Fix what you see. If you cannot look at pictures, ask the reviewer to check these points.
 
 **5. Check it:** `python3 overlord/tooling/work.py style` names what is open. Set `Interface: visual` in the design record. The user sees the guide and its picture with the design approval at 2.6.
 

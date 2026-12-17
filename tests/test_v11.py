@@ -7,6 +7,10 @@ import unittest
 from unittest import mock
 
 from tests import test_v10
+from tests.workspace import set_cursor, work
+
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 class Sources(test_v10.Documents):
@@ -38,6 +42,46 @@ class Sources(test_v10.Documents):
         for row in rows:
             self.assertTrue(any(row in hint and "outside of the project" in hint for hint in result["hints"]), row)
         self.assertEqual(result["open"], [])
+
+
+class Milestones(test_v10.Documents):
+    save = test_v10.Design.save
+
+    def setUp(self):
+        super().setUp()
+        self.fill(level="technical")
+        self.spec(approved=True)
+        set_cursor(self.info, "2.6", "overlord/2_architecture_and_planning/6_roadmap/skills.md", "Plan.")
+        self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Tech Stack:", "- Tech Stack: Python"), encoding="utf-8")
+
+    def test_the_design_needs_every_milestone_of_the_specification(self):
+        self.spec(outcome="passed", markdown="Read.")
+        self.assertNotIn("error", self.save())  # A alone is in both
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("| A | Book one seat |", "| A | Book one seat |\n| **B Tickets** | Pay |\n| Omega | All |"), encoding="utf-8")
+        self.assertIn("does not have B Tickets, Omega from section 16", self.save()["error"])
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "## Milestone B Tickets\n\nPay for a seat.\n\n## Milestone Omega Check all\n\n## Backlog"), encoding="utf-8")
+        self.assertIn("one line below 'Milestone Omega", self.save()["error"])
+        board.write_text(board.read_text(encoding="utf-8").replace("Check all\n", "Check all\n\nEverything holds.\n"), encoding="utf-8")
+        self.assertNotIn("error", self.save())
+        self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
+        shown = work.status.collect(self.info, {}, work._roadmap(self.info)[1], "x")["planned"]
+        self.assertEqual(shown, [{"name": "Milestone B Tickets", "about": "Pay for a seat."}, {"name": "Milestone Omega Check all", "about": "Everything holds."}])
+
+
+class Texts(unittest.TestCase):
+    def test_each_step_that_shows_a_screen_sends_the_agent_to_the_check(self):
+        guide = (REPO / "overlord/guides/ui-ux.md").read_text(encoding="utf-8")
+        check = guide.partition("## Before you show a screen")[2].partition("\n## ")[0]
+        for point in ("Once.", "Needed.", "Together and alike.", "Short."):
+            self.assertIn(point, check)
+        for step in ("2_architecture_and_planning/5_ui_and_ux", "3_development_loop/2_features/ux_and_ui", "3_development_loop/5_validate_feature/pictures"):
+            self.assertIn("guides/ui-ux.md#before-you-show-a-screen", (REPO / "overlord" / step / "skills.md").read_text(encoding="utf-8"), step)
+
+    def test_copilot_is_asked_twice_at_most_and_its_findings_are_checked(self):
+        guide = (REPO / "overlord/guides/merging.md").read_text(encoding="utf-8")
+        for says in ("Check each finding yourself", "do not ask a third time", "Never get around a rule of the server"):
+            self.assertIn(says, guide)
 
 
 if __name__ == "__main__":

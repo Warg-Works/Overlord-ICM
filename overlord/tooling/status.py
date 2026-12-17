@@ -88,6 +88,7 @@ def collect(info_path, saved, rm, project, running=None):
             "features": [{"id": f.id, "title": _plain(f.title), "done": f.done,
                           "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
         } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],
+        "planned": [{"name": heading, "about": about} for heading, about in (rm.planned() if rm else [])],
     }
 
 
