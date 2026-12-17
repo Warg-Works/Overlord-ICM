@@ -1,6 +1,6 @@
 # Established Project Intake
 
-Read the [resume cursor](../../tooling/info.md#resume-cursor) without changing it. Use the user’s stated goal when it clearly selects a route. Otherwise ask for one:
+Read the cursor with `work.py resume` without changing it. Use the user’s stated goal when it clearly selects a route. Otherwise ask for one:
 
 - [Resume Previous Work](resume/skills.md)
 - [Add or Change a Feature](feature/skills.md)

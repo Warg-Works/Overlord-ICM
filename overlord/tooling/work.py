@@ -407,6 +407,7 @@ def _pending(text, path, *, include_context=False):
         result["design_file"] = "overlord/docs/design-record.md"
         if spec.exists(_root(path)):
             result["specification"] = spec.file("").as_posix()
+            result["next_action"] = DESIGN_REVIEW.replace("overlord/", "docs/specification.md, overlord/docs/roadmap.md and overlord/", 1)
         if include_context:
             body, stack = _design_parts(_design(path).read_text(encoding="utf-8"))
             if REVIEW_STAMP.search(body):
@@ -527,8 +528,7 @@ def _uncovered(path, rm, still="open "):
 def _taken_over(made, rows):
     """The specification with the rows of an older scope-and-acceptance.md."""
     for prefix, group in (("FR-", "functional"), ("NFR-", "quality")):
-        made = spec.add(made, **{group: [(i, words, "" if check.startswith("Verify this in the delivered project") else check)
-                                         for i, (words, check, _) in rows.items() if i.startswith(prefix)]})
+        made = spec.add(made, **{group: [(i, words, check) for i, (words, check, _) in rows.items() if i.startswith(prefix)]})
     later = [i for i, row in rows.items() if not row[2] and i in spec.requirements(made)[0]]
     return spec.put_off(made, later) if later else made
 
@@ -542,7 +542,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         raise ValueError(stranger)
     spec.inside(root, doc)
     if not doc.is_file() and not to:
-        raise ValueError(f"There is no {doc.relative_to(root).as_posix()} yet. Choose its level: --level {', '.join(spec.LEVELS)}.")
+        ask = "" if kind == spec.STYLE or spec.REQUIRED in text.splitlines() else "Ask the user whether they want one. If not, go on without it. If they do: "
+        raise ValueError(f"There is no {doc.relative_to(root).as_posix()} yet. {ask}Choose its level: --level {', '.join(spec.LEVELS)}.")
     shown = {}
     if to:
         for name in files:  # before anything is written
@@ -560,10 +561,11 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             now, rows, last = spec.requirements(made)[0], {}, {}
             for old in sorted(root.glob("overlord/docs/releases/*/scope-and-acceptance.md"), key=lambda doc: [int(n) for n in re.findall(r"\d+", doc.parent.name)]):
                 last = {i: row for i, row in _scope_rows(spec.read(old)).items() if i not in now}
-                rows.update({i: f"- **{i}**: {words}\n  - Check: {check}\n  - Done: {old.parent.name}" for i, (words, check, ready) in last.items() if ready})
+                rows.update({i: f"- **{i}**: {words}" + (f"\n  - Check: {check}" if check else "") + f"\n  - Done: {old.parent.name}" for i, (words, check, ready) in last.items() if ready})
             made = _taken_over(made, {i: row for i, row in last.items() if i not in rows})
             if rows:
                 _atomic_write(*_finish(root, "\n".join(rows.values())))
+                made = spec.with_finished(made)
         if before and kind == spec.SPEC and spec.level(before) != to:
             spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)
@@ -2070,7 +2072,7 @@ def _work(
                 return refused("Pass the design so far with --markdown-file.")
             updated, records = _move(text, to_step, f"The design goes on at {to_step}.", DESIGN_GOES_ON), [(doc, _design_text(body or before, proposed))]
         elif action == "approve_design":
-            if step != DESIGN_REVIEW_STEP or saved["next_action"] not in (DESIGN_REVIEW, assignments.AUTO["2.6"]):
+            if step != DESIGN_REVIEW_STEP or "design_file" not in saved and saved["next_action"] != assignments.AUTO["2.6"]:
                 return refused("Save the design before seeking approval.")
             if not approved and waits["2.6"] == "user":
                 return refused("Wait for the user's explicit 'approve design' reply.")
@@ -2290,8 +2292,8 @@ def main():
     parser.add_argument("--reopen", action="store_true", help="With gate: reopen a gated module after feedback.")
     parser.add_argument("--verify", action="store_true", help="With gate: report ticked items whose evidence fails.")
     parser.add_argument("--gate", action="store_true", help="With check: gate the item when the check passes.")
-    parser.add_argument("--commit", action="store_true", help="With gate, or check --gate: commit the checked files and "
-                        "Overlord's records. Other changes stay as they are.")
+    parser.add_argument("--commit", action="store_true", help="With gate, or check --gate: commit the checked files, the "
+                        "standard documents and Overlord's records. Other changes stay as they are.")
     parser.add_argument("--trailer", action="append", default=[], help="With --commit: a last line of the message, such as "
                         "'Co-Authored-By: ...'. Repeat for each.")
     parser.add_argument("--since", default="", help="With affected: compare with this commit, tag or branch.")

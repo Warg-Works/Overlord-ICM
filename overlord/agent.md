@@ -104,7 +104,7 @@ Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roa
 
 Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overlord/tooling/work.py` from the project root (`python` on Windows). For checks, use `work.py check --id ITEM --kind=behavior --command=EXECUTABLE --command=ARG --file=PATH` with an option for each argument, file or folder. Quote patterns: `--file='src/**/*.py'`. Tick items with `work.py gate --id ITEM [--signoff --approved | --reopen]` and audit with `work.py gate --verify`. Gate an evaluation task with `work.py gate --id ITEM --approved`. Use `--check-id` on checkpoints. Pass a design or any long text with `--markdown-file PATH`, not `--markdown`. These have no native tool, so run them from a shell in every harness:
 
-- `check ... --gate --commit`: check, gate and commit in one step. It commits the checked files and Overlord's records only. `--trailer 'Co-Authored-By: ...'` adds a last line.
+- `check ... --gate --commit`: check, gate and commit in one step. It commits only the checked files, the specification, the style guide and Overlord's records. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run first.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).

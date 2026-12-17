@@ -277,6 +277,10 @@ class Document(Documents):
 
     def test_a_vague_word_is_a_hint(self):
         self.fill({3: REQUIREMENTS.replace("Within 200 ms with 50 visitors at once, measured on the server.", "It does not feel late.")}, level="prototype")
+        good = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(good.replace("Not in this release", "Later"), encoding="utf-8")
+        self.assertIn("needs the heading “Not in this release”", self.open())
+        self.doc.write_text(good, encoding="utf-8")
         self.assertEqual(spec.problems(self.root), ([], ["NFR-1 says “quickly” without a number."]))
 
     def test_nothing_of_the_users_document_is_lost(self):
@@ -383,7 +387,7 @@ class Intake(Documents):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
         self.brief(requirements=["Visitors can book", "Visitors can cancel"], constraints=["Works on phones"])
         intake.advance("x", self.info, "1.5", in_scope=["FR-1", "NFR-1"])
-        self.assertIn("Choose its level", self.spec()["error"])
+        self.assertIn("Ask the user whether they want one", self.spec()["error"])
         self.assertEqual(self.spec(level="prototype")["step"], "1.3")
         found, later = spec.requirements(self.doc.read_text(encoding="utf-8"))
         self.assertEqual(([(i, r.text) for i, r in found.items()], later),
@@ -463,6 +467,7 @@ class Intake(Documents):
         self.assertIn("v0.1 handed off; its records are in overlord/docs/releases/v0.1/.", self.info.read_text(encoding="utf-8"))
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.requirements(text)[0]), ["FR-2", "FR-3"])
+        self.assertEqual((text.count("[finished.md](specification/finished.md)"), spec.problems(self.root)[0]), (1, []))
         before = spec.finished(self.root)
         self.assertEqual({i: r.done for i, r in before.items()}, {"FR-8": "v0.0.1", "FR-1": "v0.1", "NFR-1": "v0.1"})  # added to what was there
         self.assertTrue(before["FR-1"].check.endswith("reads that it is gone."))
@@ -500,6 +505,7 @@ class Design(Documents):
         self.modules(" | covers: FR-1, NFR-1")
         result = self.save()
         self.assertEqual((result["step"], result["specification"], "requirements_changed" in result), ("2.6", "docs/specification.md", False))
+        self.assertIn("Review docs/specification.md", result["next_action"])
         self.assertIn("docs/specification.md", (self.root / "overlord/docs/status.html").read_text(encoding="utf-8"))
         self.modules(" | covers: FR-1, NFR-1, FR-3")
         self.assertIn("changed after the user saw it", approve()["error"])  # the plan is a part of it
@@ -808,7 +814,7 @@ class Late(Documents):
         (self.root / "overlord/docs/scope-and-acceptance.md").write_text(
             "# Scope\n\n<!-- overlord-scope:start -->\n## In Scope\n\n- FR-1: Book a seat\n  - Acceptance check: By hand.\n- NFR-2: Works on phones\n"
             "  - Acceptance check: Verify this in the delivered project: Works on phones\n\n## Deferred\n\n- FR-3: Cancel\n\n<!-- overlord-scope:end -->\n\nMy own note.\n", encoding="utf-8")
-        for release, rows in (("v0.2", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n- FR-9: Pay cash\n"), ("v0.10", "- FR-9: Pay\n\n## Deferred\n\n- FR-7: Refund\n- FR-6: Book a seat\n")):
+        for release, rows in (("v0.2", "- FR-8: Print\n  - Acceptance check: On paper.\n- FR-1: Book\n- FR-9: Pay cash\n"), ("v0.10", "- FR-9: Pay\n  - Acceptance check: Verify this in the delivered project: Pay\n\n## Deferred\n\n- FR-7: Refund\n- FR-6: Book a seat\n")):
             old = self.root / "overlord/docs/releases" / release / "scope-and-acceptance.md"
             old.parent.mkdir(parents=True)
             old.write_text(f"# Scope\n\n## In Scope\n\n{rows}", encoding="utf-8")
@@ -824,6 +830,7 @@ class Late(Documents):
         self.assertEqual([(r.id, r.text, r.check, r.done) for r in spec.finished(self.root).values()], [("FR-8", "Print", "On paper.", "v0.2"), ("FR-9", "Pay", "", "v0.10")])
         self.assertTrue((self.root / spec.FINISHED).read_text(encoding="utf-8").startswith("# Finished requirements"))
         self.assertEqual(self.open().count("finished.md"), 0)
+        self.assertEqual(self.doc.read_text(encoding="utf-8").count("[finished.md](specification/finished.md)"), 1)
         self.assertIn("has not accepted", work.work("gate", path=self.info, item="M1", signoff=True, approved=True)["error"])  # the new document counts from now on
         self.modules(" | covers: FR-1, NFR-2, FR-8 | signoff: 2026-12-01")  # built before, and FR-8 by an earlier release
         self.fill({3: REQUIREMENTS.replace("NFR-1", "NFR-2").replace("- **FR-2**", "- **FR-3**").replace("- FR-2, since", "- FR-3, since")})

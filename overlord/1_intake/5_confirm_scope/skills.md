@@ -7,6 +7,8 @@
 
 ## Process
 
+A project from before v0.10 without a specification: [Stage 1](../skills.md) says how it goes on.
+
 Run `python3 overlord/tooling/work.py spec`. It names what is still open. From `standard` on let a second agent read it, correct it, and record the result. When nothing is open, the same command moves the cursor here.
 
 Show the user the link to the document and, in at most ten lines: what it will do, what it will not do, what is in this release, and everything that you decided for them. Ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Their changes go into the document, also those that they made in the file themselves. Then run `work.py spec` again: an approval counts only for the text that this command saw last.

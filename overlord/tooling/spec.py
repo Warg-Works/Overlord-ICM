@@ -208,14 +208,16 @@ def _written(body):
     return any(re.search(r"\w", line) and not line.startswith("#") and n not in heads for n, line in enumerate(lines))
 
 
-def _sub(body, title):
-    """The text under a ### heading, found by its words without its number."""
+def _part(body, title, must=True):
+    """(begin, end) of the text under a ### heading, found by its words without its number."""
     seen = _hidden(body)
     start = re.search(rf"^###[ \t]+(?:[\d.]+[ \t]+)?{re.escape(title)}[ \t]*$", seen, re.M | re.I)
     if not start:
-        return ""
+        if must:
+            raise ValueError(f"Section 3 needs the heading “{title}”.")
+        return 0, 0
     stop = re.search(r"^#{1,3} ", seen[start.end():], re.M)
-    return body[start.end():start.end() + stop.start() if stop else len(body)]
+    return start.end(), start.end() + stop.start() if stop else len(body)
 
 
 def _requirement_lines(body):
@@ -258,7 +260,8 @@ def requirements(text):
     section = _split(text)[1].get(3)
     if not section:
         raise ValueError("The specification has no section 3 with requirements.")
-    found, off = {}, _sub(section.body, "Not in this release")
+    found, (begin, end) = {}, _part(section.body, "Not in this release")
+    off, above = section.body[begin:end], section.body[:begin] + section.body[end:]
     again = {r.id for r in _requirements_in(off)}  # 3.3 may name an ID with the reason
     for requirement in _requirements_in(section.body):
         if requirement.id not in found:
@@ -268,7 +271,6 @@ def requirements(text):
         else:
             raise ValueError(f"{requirement.id} stands twice in section 3.")
     later = LATER.findall(off)
-    above = section.body.replace(off, "", 1)
     read_there = {r.id for r in _requirements_in(above)}
     unread = [i for line in _hidden(above).split("\n") if (m := ROW_LIKE.match(line)) and (i := m[1] or m[2]) not in read_there]
     if odd := [i for i in unread if not re.fullmatch(r"N?FR-[1-9]\d*", i)]:
@@ -326,10 +328,10 @@ def _quality(text, at, early, before=()):
     problems, hints = [], []
     try:
         found, later = requirements(text)
-        now = in_scope(text)
+        now, own = in_scope(text), _split(text)[1][3].body
     except ValueError as error:
         return [str(error)], []
-    if said := sorted((set(re.findall(r"N?FR-\d+", _hidden(_sub(_split(text)[1][3].body, "Not in this release")))) & set(now)) - set(later)):
+    if said := sorted((set(re.findall(r"N?FR-\d+", _hidden(own[slice(*_part(own, "Not in this release"))]))) & set(now)) - set(later)):
         hints.append(f"3.3 mentions {', '.join(said)} without a row of its own, so this stays in the release. When it has to wait, add “- {said[0]}, since ...”.")
     if clash := [i for i, r in found.items() if not r.done and i in before]:
         problems.append(f"{clash[0]} stands in {FINISHED} already, from an earlier release. Give the new requirement an ID of its own.")
@@ -346,7 +348,8 @@ def _quality(text, at, early, before=()):
         if (word := VAGUE.search(r.text)) and not re.search(r"\d", r.text + r.check):
             hints.append(f"{i} says “{word[0]}” without a number.")
     sections = _split(text)[1]
-    for line in re.split(r"\n(?=-[ \t])", _sub(sections[15].body if 15 in sections else "", "Open questions").strip()):
+    doubts = sections[15].body if 15 in sections else ""
+    for line in re.split(r"\n(?=-[ \t])", doubts[slice(*_part(doubts, "Open questions", must=False))].strip()):
         if re.match(r"-[ \t]+\*{0,2}Q-\d+", line) and not re.search(r"Decide by[*_]{0,2}:[*_]{0,2}[ \t]*\w", line):
             problems.append(f"15. {line.strip('- ')[:40]}…: say “Decide by:” with a module or a date.")
     if at != "prototype" and 6 in sections and _written(sections[6].body) and not re.search(r"(?:```|~~~)[ \t]*mermaid|!\[|<img", sections[6].body):
@@ -733,11 +736,8 @@ def add(text, functional=(), quality=(), floors=None):
 
 def _under(body, title, change):
     """The section with other text under one of its ### headings."""
-    start = re.search(rf"^###[ \t]+(?:[\d.]+[ \t]+)?{re.escape(title)}[ \t]*$", _hidden(body), re.M | re.I)
-    if not start:
-        raise ValueError(f"Section 3 needs the heading “{title}”.")
-    old = _sub(body, title)
-    return body[:start.end()] + "\n\n" + change(old.strip("\n")) + "\n\n" + body[start.end() + len(old):].lstrip("\n")
+    begin, end = _part(body, title)
+    return body[:begin] + "\n\n" + change(body[begin:end].strip("\n")) + "\n\n" + body[end:].lstrip("\n")
 
 
 def put_off(text, ids):
@@ -790,7 +790,15 @@ def finish(text, ids, version, known=()):
     if not taken:
         return text, ""
     sections[3].body = re.sub(r"\n{3,}", "\n\n", "\n".join(line for n, line in enumerate(lines) if n not in taken)).strip("\n")
-    return _joined(head, sections, rest), _from_chapter("\n".join(mine))
+    return with_finished(_joined(head, sections, rest)), _from_chapter("\n".join(mine))
+
+
+def with_finished(text):
+    """The document with a line in section 3 that says where its finished requirements are."""
+    head, sections, rest = _split(text)
+    if "finished.md" not in sections[3].body:
+        sections[3].body = f"Finished requirements: [finished.md](specification/finished.md).\n\n{sections[3].body}"
+    return _joined(head, sections, rest)
 
 
 def _reviews(root):

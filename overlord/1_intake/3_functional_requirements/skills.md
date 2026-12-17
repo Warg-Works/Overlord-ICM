@@ -7,6 +7,8 @@
 
 ## Process
 
+A project from before v0.10 without a specification: [Stage 1](../skills.md) says how it goes on.
+
 Convert the user's document first, if there is one. Then hold the interview, only about what is still open. Write the answers into the document after each round, so that nothing is lost when the session ends.
 
 Write the sections 1, 2 and 3.1, and from `standard` on 5 and 17. The notes `<!-- write: ... -->` say what belongs there. Delete a note when its section says all that.

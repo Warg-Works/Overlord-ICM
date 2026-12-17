@@ -460,7 +460,7 @@ def _scope_rows(text):
     inside, _, later = text.partition("## In Scope")[2].partition("## Deferred")
     for part, now in ((inside, True), (later, False)):
         for identifier, words, check in re.findall(r"^- (N?FR-\d+):[ \t]*(.+?)[ \t]*(?:\n[ \t]+- Acceptance check:[ \t]*(.+?)[ \t]*)?$", part, re.M):
-            rows[identifier] = (words, check, now)
+            rows[identifier] = (words, "" if check.startswith("Verify this in the delivered project") else check, now)  # which says nothing
     return rows
 
 
