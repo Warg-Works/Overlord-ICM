@@ -2,11 +2,11 @@
 
 ## Inputs
 
-- **work**: [accepted scope](../../docs/scope-and-acceptance.md), draft design, [roadmap](../../docs/roadmap.md).
+- **work**: `docs/specification.md` (without one: [Scope and Acceptance](../../docs/scope-and-acceptance.md)), the [Design Record](../../docs/design-record.md), [roadmap](../../docs/roadmap.md).
 
 ## Process
 
-First finish the specification: section 16 from `standard` on, then `python3 overlord/tooling/work.py spec`, and the cold reading of the whole document ([specification.md](../../guides/specification.md), part 4). `save_design` is refused while something is open.
+First finish the specification: section 16 from `standard` on, then `python3 overlord/tooling/work.py spec`, and let the [second reader](../../guides/specification.md#4-the-second-reader) read the whole document. `save_design` is refused while something is open.
 
 Plan setup first. Split the design into modules in dependency order. Write each module as `### [ ] M<N> <title> | depends: <names or none>`. Say which requirements each one builds: `| covers: FR-1, FR-4, NFR-2`. Every requirement of this release needs a module; a quality that concerns all of them belongs to each module that can break it. Group modules whose interactions are tested together under a heading `## Milestone A <title>`, then B, C and so on, and after Z come AA, AB. `N` goes on over milestones. The last milestone before a full release is `## Milestone Omega <title>`: the final checking of everything, when nothing else in the outline is left. Features and tasks are added later in the loop ([3.2](../../3_development_loop/2_features/skills.md), [3.3](../../3_development_loop/3_tasks/skills.md)). Record the launch command and working directory.
 

@@ -72,7 +72,10 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-SPEC_HOW = "Write the open sections of part 2 in docs/specification.md (work.py spec names them). The Design Record holds only what concerns this release."
+SPEC_READ = (
+    "Write the open sections of part 2 in docs/specification.md (work.py spec names them). With screens, finish the style guide and its picture (2.5). "
+    "Then call overlord_work save_design."
+)
 PROPOSE_STACK = (
     "Select the relevant keys from stack_defaults. Call overlord_work with action "
     "propose_stack and stack_needs, then continue Design."
@@ -412,7 +415,7 @@ def _pending(text, path, *, include_context=False):
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
-        read = f"{SPEC_HOW} {DESIGN_READ}" if spec.exists(_root(path)) else DESIGN_READ
+        read = SPEC_READ if spec.exists(_root(path)) else DESIGN_READ
         result["next_action"] = read if step == "2.1" else DESIGN_GOES_ON + " Then call overlord_work save_design."
         if following := _next_owner(path, step):
             result["next_action"] = (read.rpartition(" Then ")[0] if step == "2.1" else DESIGN_GOES_ON) + (
@@ -569,11 +572,11 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
     if outcome:
         if kind != spec.SPEC:
-            raise ValueError("Only the specification has a cold reading. The user looks at the style guide.")
+            raise ValueError("Only the specification has a second reader. The user looks at the style guide.")
         if outcome == "skipped" and not approved:
-            raise ValueError("Only the user can leave the cold reading out: --approved.")
+            raise ValueError("Only the user can leave the second reader out: --approved.")
         if not markdown.strip():
-            raise ValueError("Pass what the reader found, and what became of it, with --markdown-file.")
+            raise ValueError("Pass what the reader found and what you did about it, or why there was no reader, with --markdown or --markdown-file.")
         if missing:
             raise ValueError("First write what is open, then let somebody read it: " + " ".join(missing[:5]))
         spec.record_review(root, part, outcome, markdown)
@@ -593,9 +596,9 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 if approved and not outcome:
                     shown["error"] = "Nothing was accepted: the user was not shown section 3 as it is now. Show it, and after their yes run the same command again."
         if spec.reviewed(root, part) == ("passed", False):
-            hints.append("The text was changed after the cold reading. Let somebody read larger changes again.")
+            hints.append("The text was changed after the second reader read it. Let them read larger changes again.")
         if not spec.accessible(root) and not re.search(r"^Interface:[ \t]*nonvisual", _design(path).read_text(encoding="utf-8"), re.M | re.I):
-            hints.append("No requirement names a standard for accessibility. When people see a screen, propose the one in overlord/guides/accessibility.md, part 1.")
+            hints.append("No requirement names a standard for accessibility. When people see a screen, propose the one in overlord/guides/accessibility.md.")
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
     shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
     if hints:
@@ -1529,7 +1532,7 @@ def _tried_by_hand(path, module):
         return
     if not (brief.is_file() and (said := re.search(r"^## Accessibility[ \t]*\n(.*?)(?=^## |\Z)", spec.read(brief), re.M | re.S)) and spec._written(said[1])
             and not spec.UNSAID.search(said[1])):
-        raise ValueError(f"Try the screens of {module.id} as overlord/guides/accessibility.md, part 3, says, and write what you saw and what nobody tested "
+        raise ValueError(f"Try the screens of {module.id} as “Test it” in overlord/guides/accessibility.md says, and write what you saw and what nobody tested "
                          f"under ## Accessibility in overlord/docs/modules/{module.id}.md.")
 
 
@@ -2012,8 +2015,8 @@ def _work(
             body = REVIEW_STAMP.sub("", body).strip()
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
             if visual and spec.exists(root) and not spec.accessible(root):
-                return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md, "
-                               "part 1, to the user. When they leave it out, its ID stands under 3.3 of the specification with the reason.")
+                return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md "
+                               "to the user. When they leave it out, its ID stands under 3.3 of the specification with the reason.")
             if visual:
                 try:
                     stamp = review_digest(doc.parent)
@@ -2249,7 +2252,7 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[], help="A file, a folder (every project file below it) "
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
-    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review or hunt, with --approved, and for document and module_ui, with the reason.")
+    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review, a hunt or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")

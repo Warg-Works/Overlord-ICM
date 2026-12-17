@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **work**: [Scope and Acceptance](../../docs/scope-and-acceptance.md), flows in the [Design Record](../../docs/design-record.md).
+- **work**: `docs/specification.md` (without one: [Scope and Acceptance](../../docs/scope-and-acceptance.md) and the flows in the [Design Record](../../docs/design-record.md)).
 
 ## Process
 
@@ -19,7 +19,7 @@ Honor a user-selected or existing stack. If none is selected, pass applicable `s
 
 Match every user-facing screen, form or navigation control to a UI category, alongside any backend or storage.
 
-Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Keep three lists, and write “None” where there is nothing. In a project with a specification, decisions are in its section 11 and assumptions in 15, and the Design Record links to them:
+Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Keep three lists, and write “None” where there is nothing. They go where [Stage 2](../skills.md) says:
 
 - `## Patterns`: the table from [architecture.md](../../guides/architecture.md), with the plain option that was rejected and why.
 - `## Decisions`: each choice that would be costly to reverse. What was chosen, why, the best alternative that was rejected, and when to look at it again.

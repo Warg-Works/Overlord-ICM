@@ -4,7 +4,7 @@ For the reviewer: an agent that did not build this module. You report. You chang
 
 ## Inputs
 
-- **ref**: [accepted scope](../../../docs/scope-and-acceptance.md), [principles.md](../../../_config/principles.md).
+- **ref**: `docs/specification.md` (without one: [Scope and Acceptance](../../../docs/scope-and-acceptance.md)), [principles.md](../../../_config/principles.md).
 - **work**: the module brief and the changes you were given. Find other code through the [architecture graph](../../../tooling/graph.md) and the component pages it links.
 
 ## Process

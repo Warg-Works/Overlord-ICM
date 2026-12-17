@@ -1,4 +1,4 @@
-# <name>: Technical Specification
+# <name>: Specification
 
 Level: <level>
 
@@ -14,7 +14,7 @@ The notes in these marks say what belongs there. They disappear once the section
 
 ## 2. Goals and limits
 <!-- level: prototype; part: what -->
-<!-- prototype: "### Goals": at most five, each so that one can see whether it was reached. "### Not goals": what one could expect and will not get, with the reason. For a prototype also "### The question": what it has to find out, what answer would end the project, and whether the code is thrown away afterwards. -->
+<!-- prototype: "### Goals": at most five, each so that one can see whether it was reached. "### Non-goals": what one could expect and will not get, with the reason. For a prototype also "### The question": what it has to find out, what answer would end the project, and whether the code is thrown away afterwards. -->
 <!-- standard: The rules that decide when two goals collide, most important first. -->
 
 ## 3. Requirements
@@ -40,7 +40,7 @@ None.
 ## 5. Main flows and rules
 <!-- level: standard; part: what -->
 <!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. -->
-<!-- technical: A table of every state against every event for whatever has a life of its own, such as an order, a download or a connection. No empty cell. -->
+<!-- technical: A table of every state against every event for everything that changes its state, such as an order, a download or a connection. No empty cell. -->
 
 ## 6. System overview
 <!-- level: prototype; part: how -->

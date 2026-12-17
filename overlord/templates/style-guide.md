@@ -5,7 +5,7 @@ Level: <level>
 <!-- overlord:standard-document -->
 
 <!-- What all screens share. Screens themselves are planned with their module. Every project has the same numbers.
-The sections are those of public design systems, the limits are those of WCAG 2.2 AA, and the tables that begin with "Token" become docs/style-guide.tokens.json in the W3C community group's format.
+The tables that begin with "Token" become docs/style-guide.tokens.json.
 Token names are lower case with hyphens and say what a value is for, not how it looks: text-muted, not gray-2.
 Exact values only: somebody who never saw the project must get the same result.
 The notes in these marks say what belongs there. They disappear once the section is written. -->

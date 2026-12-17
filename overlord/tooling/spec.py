@@ -575,7 +575,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
         if not own:
             found.append(f"{name} is missing.")
         elif MARK.search(own.body):
-            found.append(f"{name} is open: its mark is still there.")
+            found.append(f"{name} is open: write it, then delete its note <!-- write: ... -->.")
         elif not _written(own.body):
             found.append(f"{name} is empty.")
         elif number != 15 and (word := UNSAID.search(_hidden(own.body))):
@@ -787,7 +787,7 @@ def digest(root):
 
 
 def reviewed(root, part):
-    """(outcome, whether the text is still the one that was read) of the last cold reading since the release began or the level was raised."""
+    """(outcome, whether the text is still the one that was read) of the last second reading since the release began or the level was raised."""
     doc = _reviews(root)
     text = read(doc).rpartition(AGAIN)[2] if doc.is_file() else ""
     found = re.findall(rf"^<!-- overlord-spec-review {part} (passed|failed|skipped) (\w+) -->$", text, re.M)
@@ -803,7 +803,7 @@ def read_again(root):
 
 def record_review(root, part, outcome, markdown):
     doc = inside(root, _reviews(root))
-    before = read(doc) if doc.is_file() else "# Cold readings of the specification\n"
+    before = read(doc) if doc.is_file() else "# What the second reader found in the specification\n"
     doc.write_text(f"{before.rstrip()}\n\n## {date.today()}: {'what and why' if part == 'what' else 'the whole document'}, {outcome}\n\n"
                    f"{markdown.strip()}\n\n<!-- overlord-spec-review {part} {outcome} {digest(root)} -->\n", encoding="utf-8", newline="\n")
 
@@ -814,5 +814,5 @@ def unread(root, part):
         return ""
     outcome, _ = reviewed(root, part)
     if outcome == "failed":
-        return "The cold reading found mistakes. Correct them and have the changes read: work.py spec --outcome passed."
-    return "" if outcome else "Nobody read the specification with fresh eyes yet. Follow overlord/guides/specification.md, part 4."
+        return "The second reader found mistakes. Correct them and have the changes read: work.py spec --outcome passed --markdown-file FINDINGS."
+    return "" if outcome else "No second reader has read the specification yet. Follow “The second reader” in overlord/guides/specification.md."

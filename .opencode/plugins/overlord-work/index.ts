@@ -440,7 +440,7 @@ export default Plugin.define({
             path: { type: "string", description: "Existing workspace-relative .html mockup." },
             width: { type: "integer", minimum: 240, maximum: 4096, description: "Viewport width. Defaults to 1280, or 400 with narrow:true." },
             height: { type: "integer", minimum: 240, maximum: 4096, description: "Viewport height, default 800." },
-            narrow: { type: "boolean", description: "Save a second preview as ui-ux-preview-narrow.png." },
+            narrow: { type: "boolean", description: "Save a second picture for a narrow window." },
           },
           required: ["path"], additionalProperties: false,
         },

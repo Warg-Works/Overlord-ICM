@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **ref**: [specification.md](../../guides/specification.md), parts 1 and 3.
+- **ref**: [The level](../../guides/specification.md#1-the-level), [a document that the user brought](../../guides/specification.md#3-a-document-that-the-user-brought).
 - **work**: the user’s description, and any outline, specification or design that they have.
 
 ## Process
@@ -18,7 +18,7 @@ Run `python3 overlord/tooling/work.py spec --level=LEVEL`, with `--file=PATH` fo
 
 Say which model fits the level and whether it differs from the one that is working. If the user wants to change, `assign` the steps `1`, `2-arch` and `2.6` and [hand over](../../agent.md#handoff) now, before anything is written.
 
-If their document covers more than one release, all of it goes into the specification. Ask which part this release delivers; the rest goes to “3.3 Not in this release”.
+If their document covers more than one release, all of it goes into the specification. Ask which part this release delivers; write the rest in 3.1 and 3.2 too, and put its IDs under “3.3 Not in this release”.
 
 For an engine, simulation, library or command-line tool in a compiled language, also read [native](./native/skills.md).
 

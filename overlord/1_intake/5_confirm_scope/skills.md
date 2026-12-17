@@ -2,16 +2,16 @@
 
 ## Inputs
 
-- **ref**: [specification.md](../../guides/specification.md), part 4.
+- **ref**: [The second reader](../../guides/specification.md#4-the-second-reader).
 - **work**: `docs/specification.md`.
 
 ## Process
 
-Run `python3 overlord/tooling/work.py spec`. It names what is still open. From `standard` on let somebody read it cold, correct it, and record the reading. When nothing is open, the same command moves the cursor here.
+Run `python3 overlord/tooling/work.py spec`. It names what is still open. From `standard` on let a second agent read it, correct it, and record the result. When nothing is open, the same command moves the cursor here.
 
-Show the user the link to the document and, in at most ten lines: what it will do, what it will not do, what is in this release, and everything that you decided for them. Ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Their changes go into the document, also those that they made in the file themselves. Then run `work.py spec` again: an approval counts for the text as it was at that moment.
+Show the user the link to the document and, in at most ten lines: what it will do, what it will not do, what is in this release, and everything that you decided for them. Ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Their changes go into the document, also those that they made in the file themselves. Then run `work.py spec` again: an approval counts only for the text that this command saw last.
 
-On approval, Overlord writes a digest of section 3 to [Scope and Acceptance](../../docs/scope-and-acceptance.md): the requirements stay in the specification alone.
+On approval, Overlord notes in [Scope and Acceptance](../../docs/scope-and-acceptance.md) which wording of each requirement the user accepted. The requirements themselves stay only in the specification.
 
 ## Outputs
 

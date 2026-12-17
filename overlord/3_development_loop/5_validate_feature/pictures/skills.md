@@ -14,7 +14,7 @@ Wait for what the state shows, never for a fixed time. Turn animations off.
 
 ## Look
 
-Open every picture itself with your image tool, not only its name or size. Compare it with the UI/UX plan (`overlord/docs/ui-ux-plan.md`) and ask:
+Open every picture itself with your image tool, not only its name or size. Compare it with the style guide (`docs/style-guide.md`, before v0.10 `overlord/docs/ui-ux-plan.md`) and `## User interface` in the brief, and ask:
 
 1. Is it clear at a glance what this is, and what to do next?
 2. Is anything cut off, overlapping, empty, misaligned or crowded? Does long text fit?

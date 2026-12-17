@@ -31,7 +31,7 @@ DRAFT_REVIEW_PROMPT = (
     "Review overlord/docs/requirements-and-scope.md. Edit it or tell me what to change, then say “approve requirements”."
 )
 SPEC_FILE = "docs/specification.md"
-GONE = f"Bring {SPEC_FILE} back (git), with the comment at its top. It holds the requirements."
+GONE = f"{SPEC_FILE} is missing, or the line {spec.MADE} near its top is. Bring {SPEC_FILE} back from git: it holds the requirements."
 AGAIN = f"{GONE} Or make it again, with its requirements: work.py spec --level LEVEL."
 ASK_LEVEL = (
     "Ask the user how thorough the specification should be (prototype, standard or technical) and whether they have a document already. "

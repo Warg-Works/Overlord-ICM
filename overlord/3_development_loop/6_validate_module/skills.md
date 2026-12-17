@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **ref**: [principles.md](../../_config/principles.md), [accepted scope](../../docs/scope-and-acceptance.md).
+- **ref**: [principles.md](../../_config/principles.md), `docs/specification.md` (without one: [Scope and Acceptance](../../docs/scope-and-acceptance.md)).
 - **work**: the module's ticked features, [roadmap](../../docs/roadmap.md).
 
 ## Process
@@ -28,9 +28,9 @@ Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `c
 
 For a module with `platforms:`, run this check on each listed system. Commit `overlord/docs/` and the code before switching machines. Gate once at the end: the gate names any platform still missing. The gate rebuilds the component pages. Check that the data flow and layers in the [architecture graph](../../tooling/graph.md) still hold, and give every file in `undescribed` and component in `without_layer` its line. The gate refuses a module when components use each other in a circle, or use one in a layer above them. Look at `worth_a_look` too: these places are often wrong, not always. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
 
-### Try it as everybody
+### Test accessibility
 
-For a module with screens, when the specification asks for accessibility: go through the list in [part 3](../../guides/accessibility.md#3-test-it) with the running program. Write under `## Accessibility` in the brief what you saw at each point, and what nobody tested. What fails becomes a task with a test. The review does not begin without this section.
+For a module with screens, when the specification asks for accessibility: go through [the list](../../guides/accessibility.md#3-test-it) with the running program. Write under `## Accessibility` in the brief what you saw at each point, and what nobody tested. What fails becomes a task with a test. The review does not begin without this section.
 
 ### Review with fresh eyes
 

@@ -17,7 +17,7 @@ import roadmap  # noqa: E402
 
 WRITTEN = {
     1: "A booking page for a small theatre. Visitors book seats, today by phone.",
-    2: "### Goals\n\n- No phone calls for bookings.\n\n### Not goals\n\n- Payment, since the theatre takes cash.",
+    2: "### Goals\n\n- No phone calls for bookings.\n\n### Non-goals\n\n- Payment, since the theatre takes cash.",
     4: "Any browser of the last two years.",
     5: "A visitor opens a show, picks a seat and gets a code (FR-1). When the seat is gone meanwhile, the plan shows it and they pick another.",
     6: "```mermaid\nflowchart LR\n  visitor --> page --> database\n```",
@@ -282,7 +282,7 @@ class Intake(Documents):
         result = self.brief(requirements=["Visitors can book a seat"])
         self.assertEqual((result["step"], result["next_action"]), ("1.3", intake.ASK_LEVEL))
         self.assertIn("**FR-1**: Visitors can book a seat", self.doc.read_text(encoding="utf-8"))
-        self.assertIn("# Seats: Technical Specification", self.doc.read_text(encoding="utf-8"))
+        self.assertIn("# Seats: Specification", self.doc.read_text(encoding="utf-8"))
         result = self.spec(level="standard")
         self.assertEqual((result["step"], result["next_action"]), ("1.3", intake.WRITE_SPEC))
         self.assertIn("**FR-1**: Visitors can book a seat", self.doc.read_text(encoding="utf-8"))
@@ -300,7 +300,7 @@ class Intake(Documents):
         self.fill()
         result = self.spec()
         self.assertEqual(result["step"], "1.3")
-        self.assertIn("fresh eyes", result["open"][0])
+        self.assertIn("second reader", result["open"][0])
         self.assertIn("--markdown-file", self.spec(outcome="passed")["error"])
         self.assertIn("mistakes", self.spec(outcome="failed", markdown="Two rules collide.")["open"][0])
         result = self.spec(outcome="passed", markdown="Nothing left.")
@@ -441,7 +441,7 @@ class Design(Documents):
         return work.work("save_design", path=self.info, markdown=text)
 
     def test_the_whole_document_before_the_design_is_approved(self):
-        self.assertIn("fresh eyes", self.save()["error"])
+        self.assertIn("second reader", self.save()["error"])
         self.spec(outcome="passed", markdown="Read.")
         result = self.save()
         self.assertEqual((result["step"], result["specification"]), ("2.6", "docs/specification.md"))
@@ -473,7 +473,7 @@ class Design(Documents):
         scope = (self.root / "overlord/docs/scope-and-acceptance.md").read_text(encoding="utf-8")
         self.assertRegex(scope, r"<!-- overlord:accepted FR-1=\w+ FR-3=\w+ NFR-1=\w+ -->")  # FR-3 came with the design
         self.assertNotIn("requirements_note", work.work("resume", path=self.info))
-        self.assertIn("changed after the cold reading", " ".join(self.spec()["hints"]))
+        self.assertIn("changed after the second reader", " ".join(self.spec()["hints"]))
         self.spec(level="technical")
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # more was asked for, so it is read again
 
@@ -507,7 +507,7 @@ class Design(Documents):
         self.info.write_text(cursor, encoding="utf-8")
         self.doc.write_text(good.replace("a seat that is free", "any free seat"), encoding="utf-8")
         self.assertIn("not shown", self.spec(approved=True)["error"])  # other words than those shown
-        self.spec(approved=True, outcome="passed", markdown="Read.")  # a cold reading accepts nothing
+        self.spec(approved=True, outcome="passed", markdown="Read.")  # a second reader accepts nothing
         self.assertEqual(accepted.read_bytes(), before)
         self.assertTrue(self.spec(approved=True)["requirements_accepted"])  # shown by the call before
         self.assertNotIn("requirements_changed", self.spec())

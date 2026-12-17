@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **ref**: [confirmed plan](../../docs/design-record.md), [accepted scope](../../docs/scope-and-acceptance.md).
+- **ref**: [confirmed plan](../../docs/design-record.md), `docs/specification.md` (without one: [Scope and Acceptance](../../docs/scope-and-acceptance.md)).
 
 ## Process
 
@@ -12,7 +12,7 @@ For a compiled stack, time one cold build, then ask once: "How long may one chec
 
 In a git repository, commit the setup on `main` and make the branch `dev` from it ([Branches](../../agent.md#branches)).
 
-With an interface that everybody has to be able to use, set up the automatic accessibility test now ([part 3](../../guides/accessibility.md#3-test-it)), so that it runs with every check.
+When the specification asks for accessibility, set up its automatic test now ([how](../../guides/accessibility.md#3-test-it)), so that it runs with every check.
 
 In a later release, keep the existing launch files and rerun the startup check.
 

@@ -2,7 +2,7 @@
 
 ## Inputs
 
-- **ref**: [accepted scope](../../docs/scope-and-acceptance.md).
+- **ref**: `docs/specification.md` (without one: [Scope and Acceptance](../../docs/scope-and-acceptance.md)).
 - **work**: implemented project and its tests.
 
 ## Process

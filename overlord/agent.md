@@ -9,7 +9,7 @@ Begin your first visible reply with “Hello, I am Overlord v0.10.0, and I will 
 - Lead with the result or the one blocking question. No preamble, recap, or tool narration.
 - Status line: `v<version> <item> — <passed|failed|blocked>: <one line>`.
 - Reviews (requirements, design, roadmap, module check): ≤10 lines plus file links.
-- Ask only questions that block progress, and related ones together.
+- Outside of the interview (1.2 to 1.4), ask only questions that block progress, and related ones together.
 
 ## Asking the user
 
@@ -25,13 +25,13 @@ Ask with the question tool of your harness whenever it is there: `AskUserQuestio
 
 ## Specification and style guide
 
-Two documents belong to the project itself, in the same standard form everywhere: `docs/specification.md` (what, why and how, [guide](guides/specification.md)) and `docs/style-guide.md` (what all screens share, [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md)). Both have a level: prototype, standard or technical. `work.py spec` and `work.py style` make them with `--level`, raise the level, list the parts of a document that the user brought with `--file`, and without options name what is still open. Everything else in `overlord/docs/` is a record of the work and repeats none of it.
+Two documents belong to the project itself, in the same standard form everywhere: `docs/specification.md` (what, why and how, [guide](guides/specification.md)) and `docs/style-guide.md` (what all screens share, [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md)). Both have a level: prototype, standard or technical. `work.py spec` and `work.py style` make them with `--level`, raise the level, list the parts of a document that the user brought with `--file`, and without options name what is still open. The files in `overlord/docs/` are records of the work and repeat none of it.
 
 ## Guides
 
 For every harness, as plain files. Read one when its subject comes up, not before:
 
-- [specification.md](guides/specification.md): the interview, the levels, converting the user's own document, and the cold reading.
+- [specification.md](guides/specification.md): the interview, the levels, converting the user's own document, and the second reader.
 - [architecture.md](guides/architecture.md): choose a structure, with a second agent that argues against it. [patterns.md](guides/patterns.md): which pattern for which problem, with its price.
 - [read-a-codebase.md](guides/read-a-codebase.md), [diagnose.md](guides/diagnose.md), [refactor.md](guides/refactor.md), [tidy.md](guides/tidy.md), [security.md](guides/security.md), [accessibility.md](guides/accessibility.md), [ui-ux.md](guides/ui-ux.md).
 
@@ -51,9 +51,9 @@ Steps are assigned in [assignments.md](_config/assignments.md); results carry `a
 
 ## Intake
 
-On “resume” or “continue”, use the available resume tool before replying. Use `overlord_intake` through scope approval and `overlord_work` afterward. Follow the saved step. When the brief and saved intake are empty, ask the [1.1 opening question](1_intake/1_determine_project_status/skills.md). For a new goal, call the intake tool with the details provided. Ask only for missing details that block progress.
+On “resume” or “continue”, use the available resume tool before replying. Use `overlord_intake` through scope approval and `overlord_work` afterward. Follow the saved step. When the brief and saved intake are empty, ask the [1.1 opening question](1_intake/1_determine_project_status/skills.md). For a new goal, call the intake tool with the details provided.
 
-- New brief: `overlord_intake` with `action:"advance", step:"1.1", answer:"new"`. Send `name`, `audience`, `purpose`, and as `requirements` and `constraints` only what the user said themselves. Include `stack` only for technology explicitly named in the brief. Then ask for the level and for an existing document ([1.2](1_intake/2_project_brief/skills.md)), and hold the interview. Never write a specification from one sentence without asking. For an existing project use `answer:"established"` and follow the returned step.
+- New brief: `overlord_intake` with `action:"advance", step:"1.1", answer:"new"`. Send `name`, `audience`, `purpose`, and as `requirements` and `constraints` only what the user said themselves. Include `stack` only for technology explicitly named in the brief. Then follow [1.2](1_intake/2_project_brief/skills.md). For an existing project use `answer:"established"` and follow the returned step.
 - `draft_file` returned: link it, say in at most ten lines what is in it and what you decided, and wait. Read the file before editing it, since the user may have changed it, then ask for review again.
 - “Approve requirements”: call `overlord_intake` with `action:"advance", step:"1.5", answer:"approve", requirements:[], constraints:[], approve:true`.
 - Unknown cursor: call `overlord_intake` with `action:"resume", step:"", answer:"", requirements:[], constraints:[]`.
@@ -63,7 +63,7 @@ On “resume” or “continue”, use the available resume tool before replying
 **Act on the tool's next instruction in this turn. Do not repeat tool directions in chat.** Pause for missing input or approval. A tool error means the step is unfinished.
 
 - At 2.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [2.2](2_architecture_and_planning/2_high_level_architecture/skills.md).
-- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the page with `overlord_ui_preview`. The design goes into the specification; the Design Record holds only what concerns this release. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
+- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the page with `overlord_ui_preview`. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
 - On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` if your harness has it, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (`0.0.0.0`) and enter Stage 3.
 
 ## Development Loop
@@ -112,7 +112,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
 - `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
-- `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records the cold reading.
+- `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found.
 - `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.

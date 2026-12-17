@@ -26,7 +26,7 @@ Or copy `overlord/` into the root of your project yourself, with the entry point
 | OpenCode | [`.opencode/`](.opencode/) | Select the `overlord` agent and describe your project. |
 | Codex CLI or desktop | [`.agents/`](.agents/) | Start a prompt with `$overlord` and your goal. |
 
-All of them follow the same [agent prompt](overlord/agent.md), run the same commands and read the same [guides](overlord/guides/): specification, architecture, patterns, reading a codebase, finding causes, refactoring, security, and UI and UX.
+All of them follow the same [agent prompt](overlord/agent.md), run the same commands and read the same [guides](overlord/guides/): specification, architecture, patterns, reading a codebase, finding causes, refactoring, tidying up, security, accessibility, and UI and UX.
 
 ## What you say
 
@@ -69,7 +69,7 @@ When something waits for you, or a milestone is complete, you also get a notific
 | Standard | Software that people use | Flows, diagrams, interfaces, data, security, operation, milestones |
 | Technical | What others build on, or where mistakes are expensive | Exact contracts, performance, required test results |
 
-A level can be raised later without losing anything. If you have an outline, a specification or a style guide already, Overlord converts it: your file stays as it is, a list says where each part of it went, and numbers and names that got lost are reported. From the standard level on, a second agent reads the specification without help and reports contradictions and gaps before you see it. Every requirement has to be covered by a module of the roadmap. Colors in the style guide are checked for enough contrast.
+A level can be raised later without losing anything. If you have an outline, a specification or a style guide already, Overlord converts it: your file stays as it is, a list says where each part of it went, and statements that cannot be found again are listed. From the standard level on, a second agent reads the specification without help and reports contradictions and gaps before you see it. Every requirement has to be covered by a module of the roadmap. Colors in the style guide are checked for enough contrast.
 
 ### Accessibility
 
@@ -180,7 +180,7 @@ The agent runs these for you. From the project root, with `python3 overlord/tool
 | `roadmap` | Shows the current module in full and the others in one line |
 | `gate --verify` | Lists ticked items whose evidence does not hold |
 | `status --open` | Opens the status page |
-| `spec`, `style` | Name what is still open in the specification or the style guide. `--level technical` raises the level, `--file docs/mine.md` converts a document of yours |
+| `spec`, `style` | Name what is still open in the specification or the style guide. `--level technical` raises the level, `--file docs/mine.md` lists the parts of your document, so that the agent can convert it |
 | `affected` | Names the components that a change can break, and the tests to run first |
 | `plant` | Tests the tests with planted bugs |
 | `lean` | Names places that are often bloat: unused code, interfaces with one use, repeated blocks, very long files |
@@ -201,7 +201,9 @@ Your settings, records, roadmap and the handwritten parts of the graph stay as t
 
 ## Removing
 
-`python3 path/to/overlord-ICM/overlord/tooling/update.py --uninstall path/to/project` takes Overlord out of a project. Look first with `--dry-run`. Your code, your documents in `docs/`, branches and tags are not touched. The records of the work in `overlord/` (roadmap, reviews, checks, notes) stay too, unless you add `--records`. It stops when git could not bring something back, and names files that you changed. Nothing is committed. While you are still working on a project, releases already come without Overlord: lines in `.gitattributes` keep it out of `git archive` and of the source downloads on GitHub, and the release step checks other packages. Overlord stores nothing outside of your projects, so when it is out of all of them and this folder is deleted, it is gone from the computer.
+`python3 path/to/overlord-ICM/overlord/tooling/update.py --uninstall path/to/project` takes Overlord out of a project. Look first with `--dry-run`. Your code, your documents in `docs/`, branches and tags are not touched. The records of the work in `overlord/` (roadmap, reviews, checks, notes) stay too, unless you add `--records`. It stops when git has no copy of a file that it would delete. It names files of Overlord that you changed, and leaves them. Nothing is committed. Overlord saves nothing outside of your projects. To remove it from the computer, remove it from each project and delete your copy of Overlord.
+
+While you are still working on a project, releases already come without Overlord: lines in `.gitattributes` keep it out of `git archive` and of the source downloads on GitHub, and the release step checks other packages.
 
 ## Local models
 
