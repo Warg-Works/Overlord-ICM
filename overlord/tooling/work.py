@@ -1205,13 +1205,6 @@ def _refresh_map(path, text):
     return {"map": {key: made[key] for key in ("changed", "undescribed", "without_layer", "broken_rules", "worth_a_look") if key in made}} if made.keys() & {"changed", "broken_rules"} else {}
 
 
-def _shows_something(path, text):
-    try:
-        return visual_interface(_design_parts(_design(path).read_text(encoding="utf-8"))[0], _project_fields(text)["stack"])
-    except (OSError, ValueError):
-        return False
-
-
 def _bare_report(path, name):
     """What an evaluation report lacks, or ""."""
     file = path.parent.parent.parent / name
@@ -2254,7 +2247,7 @@ def _work(
         result = _pending(updated, path, include_context=action in {"save_design", "approve_design"})
         if action == "gate":
             notes = _commit_notes(path, rm, item)
-            if rm.items[item].kind == "module" and not (signoff or reopen) and _shows_something(path, text) and not any(f.states for f in rm.children(item)):
+            if rm.items[item].kind == "module" and not (signoff or reopen) and rm.visual and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
             result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
