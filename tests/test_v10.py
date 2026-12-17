@@ -7,6 +7,7 @@ import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zlib
 
 from tests.workspace import intake, make_workspace, set_cursor, spec, work
@@ -456,6 +457,22 @@ class Design(Documents):
         accepted.write_text(re.sub(r"Acceptance check: The money is there\.", "Acceptance check: Verify this in the delivered project: Visitors can pay.", accepted.read_text(encoding="utf-8")), encoding="utf-8")
         self.assertEqual(self.spec(approved=True)["scope_changed"], ["A check of its own instead of “Verify this in the delivered project: ...” for FR-4"])
         self.assertIn("The money is there.", accepted.read_text(encoding="utf-8"))
+        agreed = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(agreed.replace("Visitors can pay.", "Visitors can pay by card."), encoding="utf-8")
+        cursor = self.info.read_text(encoding="utf-8")
+        for step, phase, place in (("4.3", "validation", "4_finalization/3*"), ("5.1", "handoff", "5_handoff_and_deployment/1*")):
+            folder = next((self.root / "overlord").glob(place))
+            set_cursor(self.info, step, (folder / "skills.md").relative_to(self.root).as_posix(), "Go on.")
+            with mock.patch.object(work, "_requires_checks", return_value=False):
+                said = work.work("checkpoint", path=self.info, phase=phase, outcome="passed", markdown="Fine.", approved=True)["error"]
+            self.assertIn("FR-4 says “Visitors can pay by card.”", said)
+        self.info.write_text(cursor, encoding="utf-8")
+        rest, moved = spec.finish(agreed, ["FR-4"], "v0.0.1")  # finished halfway through a release that began before the document
+        (self.root / spec.FINISHED).parent.mkdir(exist_ok=True)
+        (self.root / spec.FINISHED).write_text("# Finished\n\n" + moved + "\n", encoding="utf-8")
+        self.doc.write_text(rest, encoding="utf-8")
+        self.assertNotIn("scope_changes", self.spec())
+        (self.root / spec.FINISHED).unlink()
         self.doc.write_text(good, encoding="utf-8")
         self.spec(approved=True)
         self.spec(level="technical")
@@ -631,11 +648,11 @@ class Everybody(Documents):
         mine = ["docs/specification.md", "docs/specification-original.md", "docs/specification/notes.md", "docs/style-guide.tokens.json", "docs/style-guide.md"]
         self.assertEqual([name for name in mine if spec.belongs(self.root, name)], [])
         self.doc.unlink()
-        self.fill({8: "![Plan](specification/plan%201.png)"}, level="standard")
+        self.fill({8: "![Plan](specification/plan%201.png) ![Look](look.png)"}, level="standard")
         (docs / "specification").mkdir()
         (docs / "specification/plan 1.png").write_bytes(png())
-        self.assertEqual([name for name in (*mine, spec.FINISHED, "docs/specification/plan 1.png", "docs/specification/other.png") if spec.belongs(self.root, name)],
-                         ["docs/specification.md", "docs/specification/notes.md", spec.FINISHED, "docs/specification/plan 1.png"])
+        self.assertEqual([name for name in (*mine, spec.FINISHED, "docs/specification/plan 1.png", "docs/specification/other.png", "docs/look.png", "docs/other.png", "src/look.png") if spec.belongs(self.root, name)],
+                         ["docs/specification.md", "docs/specification/notes.md", spec.FINISHED, "docs/specification/plan 1.png", "docs/look.png"])
 
 
 class Tokens(unittest.TestCase):

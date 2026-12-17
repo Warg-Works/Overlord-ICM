@@ -468,7 +468,7 @@ def _approved_specification(info_path):
     open_ones = {i: r.text for i, r in found.items() if not r.done}
     accepted = _scope_rows(spec.read(_project_doc(info_path, "scope-and-acceptance.md")))
     # What this release finished already belongs to it until its handoff, in the words that were accepted.
-    ready = {i: row for i, row in accepted.items() if row[2] and i not in old and i in found and found[i].done}
+    ready = {i: row for i, row in accepted.items() if row[2] and (i not in old and found[i].done if i in found else i in spec.finished(root))}
     updates = []
     for category, prefix in (("functional", "FR"), ("nonfunctional", "NFR")):
         doc = _project_doc(info_path, f"{category}-requirements.md")

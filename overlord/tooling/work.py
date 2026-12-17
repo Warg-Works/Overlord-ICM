@@ -2169,6 +2169,9 @@ def _work(
                     if passed or pin_evidence:
                         evidence = _verified_check(path, check_id, step, covered,
                                                    behavior=passed and phase != "handoff", passed=passed)
+                if phase != "testing" and outcome == "passed" and spec.exists(path.parent.parent.parent) and (changes := scope_changes(path)):
+                    raise ValueError("The specification says something else than what the user accepted: " + "; ".join(changes[:8])
+                                     + ". Show them, then accept it with work.py spec --approved, or put the accepted words back.")
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)
                 note = markdown.strip().replace("<!-- overlord-check ", "&lt;!-- overlord-check ")

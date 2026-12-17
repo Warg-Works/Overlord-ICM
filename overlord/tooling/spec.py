@@ -530,15 +530,12 @@ def _anchors(text):
 
 
 def belongs(root, name):
-    """Whether a file is a part of the standard documents: the document, its chapters, their pictures, or the tokens."""
+    """Whether a file is a part of the standard documents: the document, its chapters, the pictures in docs/ that they show, or the tokens."""
     if name == TOKENS:
         return own_tokens(root)
-    for kind in (SPEC, STYLE):
-        if name in (f"docs/{kind}.md", FINISHED if kind == SPEC else "") or name.startswith(f"docs/{kind}/"):
-            here = (Path(root) / name).resolve()
-            return exists(root, kind) and (name.endswith(".md") or any(
-                (doc.parent / unquote(picture)).resolve() == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)))
-    return False
+    here, kinds = (Path(root) / name).resolve(), [kind for kind in (SPEC, STYLE) if name.startswith("docs/") and exists(root, kind)]
+    return any(name == f"docs/{kind}.md" or name.startswith(f"docs/{kind}/") and name.endswith(".md")
+               or any((doc.parent / unquote(picture)).resolve() == here for doc in (file(root, kind), *chapters(root, kind)) for picture in pictures(doc)) for kind in kinds)
 
 
 def pictures(doc):
