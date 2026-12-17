@@ -46,6 +46,7 @@ f746884fc75b1e102344ecf5dc053e25ed5a0423 .opencode/plugins/overlord-intake/index
 63b026664b70377cae9e79e31ff931837ff1d878 .opencode/plugins/overlord-setup/index.ts
 abaa7f45777fb72e6d38806efb3b078c293b97fd .opencode/plugins/overlord-setup/index.ts
 07dd1572297a05eecbbb59bc9b6062ff18a3a6a6 .opencode/plugins/overlord-work/index.ts
+21358a7b9645a637e6896682a8035a3cae8413bb .opencode/plugins/overlord-work/index.ts
 3390500b08c56a8925c0ad98c683fb009c15f927 .opencode/plugins/overlord-work/index.ts
 3622bc2170701dba45206a6ca62136da4365c22c .opencode/plugins/overlord-work/index.ts
 39a8db714f1b83473338c204176d0f571d55d47a .opencode/plugins/overlord-work/index.ts

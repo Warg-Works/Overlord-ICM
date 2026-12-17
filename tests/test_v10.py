@@ -1236,7 +1236,20 @@ class Plugins(Documents):
         answer, asked = self.call("overlord-work", "overlord_work", action="save_design", markdown=design, stack_needs=["script"])
         self.assertNotIn("edit docs/specification.md", asked)
         self.assertEqual((answer.get("error"), answer.get("step")), (None, "2.6"))
-        self.assertEqual(self.call("overlord-work", "overlord_work", "approve design", action="approve_design")[0]["step"], "2.7")
+        work_tool = lambda text, **data: self.call("overlord-work", "overlord_work", text, **data)[0]  # noqa: E731
+        good = self.doc.read_text(encoding="utf-8")
+        self.doc.write_text(good.replace("a seat that is free", "any free seat"), encoding="utf-8")  # by hand, and then the words that the review asks for
+        for answer in (work_tool("approve design", action="approve_design"), work_tool("approve design", action="save_design", markdown=design)):
+            self.assertIn("“save it again”", answer["agent_instruction"])
+        for approval in ("user", "auto"):  # with auto a change of section 3 still waits for the user
+            work.work("assign", path=self.info, approvals=[f"2.6={approval}"])
+            self.assertEqual(work_tool("save it again", action="save_design", markdown=design)["step"], "2.6")
+            before = self.info.read_bytes()
+            self.assertIn("approve design", work_tool("Go on", action="approve_design")["error"])
+            self.assertEqual(work_tool("approve design", action="approve_design")["step"], "2.7")
+            accepted = self.root / "overlord/docs/scope-and-acceptance.md"
+            accepted.write_text(accepted.read_text(encoding="utf-8").replace("FR-1=", "FR-1=0"), encoding="utf-8")
+            self.info.write_bytes(before)
 
     def test_the_validation_that_the_plugin_saves_is_asked_for(self):
         self.fill(level="prototype")

@@ -76,6 +76,7 @@ const resultsApproval = /^approve (?:the )?results[.!]?$/i
 const releaseApproval = /^approve (?:the )?release[.!]?$/i
 // What the user says when Overlord should go on and sign modules off for them.
 const delegation = /\b(?:without me|(?:don'?t|do not|no need to) wait|auto[- ]?approved?|keep going|going to bed)\b/i
+const saveAgain = "When something was changed since the review, tell the user what, and ask them to answer “save it again”. Then call save_design and ask for “approve design”."
 const releaseDocs = ["requirements-and-scope.md", "validation-results.md", "handoff.md", design]
 // What the Python tools read besides info.md: the records, and the standard documents with their chapters and the pictures in docs/.
 const documents = "overlord/docs docs docs/specification.md docs/specification docs/style-guide.md docs/style-guide docs/style-guide.tokens.json".split(" ")
@@ -178,16 +179,17 @@ export default Plugin.define({
           return fail("A new check requires command and files.",
             "Write the behavior test first if it is missing. Pass the finite test command as an argument array and list the actual test and source paths in files. To rerun a saved check, use repeat:true alone.")
         }
+        let designApproved = false
         if (action === "approve_design" || action === "save_design") {
           const history = await ctx.session.context({ sessionID: context.sessionID })
           const messages = Array.isArray(history) ? history : history.data
           const user = messages?.findLast((message) => message.type === "user")
-          const approved = user?.type === "user" && designApproval.test(user.text.trim())
-          if (action === "approve_design" && !approved && !await automatic("2.6", "2")) {
+          designApproved = user?.type === "user" && designApproval.test(user.text.trim())
+          if (action === "approve_design" && !designApproved && !await automatic("2.6", "2")) {
             return fail("Link to the design record and wait for the user's 'approve design' reply.")
           }
-          if (action === "save_design" && approved) {
-            return fail("Call approve_design to accept the saved design. Changing it needs another review.")
+          if (action === "save_design" && designApproved) {
+            return fail("“approve design” accepts only the saved design. Call approve_design.", saveAgain)
           }
         }
         let released = false
@@ -281,7 +283,7 @@ export default Plugin.define({
           // Stage 3 evidence is written to the item's module log.
           await assert("edit", resolve(root, "overlord/docs/checks", id.split(".")[0] + ".md"))
         }
-        if (action === "approve_design" && !await automatic("2.6", "2")) args.push("--approved")
+        if (designApproved) args.push("--approved")
         if (markdown) args.push("--markdown-stdin")  // a design can exceed the command-line limit
         if (action === "resume" || action === "save_design" || action === "propose_stack") {
           await assert("read", await realpath(defaults))
@@ -357,6 +359,7 @@ export default Plugin.define({
           if (/ui-ux-preview(?:-narrow)?\.png/.test(result.error)) {
             return fail(result.error, "Render the local mockup with overlord_ui_preview using its HTML path, or capture the native prototype. Inspect the PNG before retrying save_design.")
           }
+          if (designApproved) return fail(result.error, saveAgain)
           return fail(result.error, "Keep the previous record. Correct the complete design with save_design and ask for review before approval.")
         }
         if (result.design_file && result.assigned?.approval !== "auto") {  // with auto the turn goes on
