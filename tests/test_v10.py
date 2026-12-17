@@ -541,8 +541,8 @@ class Design(Documents):
         paying = "- **FR-4**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2"
         for at, text, covers, leads in (("5.1", good.replace("200 ms", "20 ms"), signed, "4.1"),
                                         ("5.1", good.replace("### 3.2", paying), signed + "\n\n### [ ] M2 Pay | depends: M1 | covers: FR-4", "3.1"),
-                                        ("established", good, signed, "established")):
-            folder = "5_handoff_and_deployment/1_prepare_deliverable" if at == "5.1" else "1_intake/established"
+                                        ("4.3", good, signed, "4.1"), ("established", good.replace("200 ms", "30 ms"), signed, "established")):
+            folder = {"5.1": "5_handoff_and_deployment/1_prepare_deliverable", "4.3": "4_finalization/3_validate_against_scope"}.get(at, "1_intake/established")
             set_cursor(self.info, at, f"overlord/{folder}/skills.md", "Go on.")
             self.doc.write_text(text, encoding="utf-8")
             self.modules(covers)
@@ -552,6 +552,10 @@ class Design(Documents):
                 self.spec(outcome="passed", markdown="Read.")
             result = self.spec(approved=True)
             self.assertEqual((result.get("error"), result.get("requirements_accepted"), result["step"]), (None, True, leads))
+        self.doc.write_text(good, encoding="utf-8")
+        self.modules("")
+        self.assertNotIn("requirements_changed", self.spec())  # the modules come with the route that the user chooses
+        self.assertIn("No module covers", self.spec(approved=True)["error"])
 
     def test_a_change_after_the_approval_waits_for_the_user(self):
         self.spec(outcome="passed", markdown="Read.")

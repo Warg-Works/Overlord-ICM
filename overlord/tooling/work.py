@@ -588,7 +588,10 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and missing and approved and not outcome and not early:
         shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
     if kind == spec.SPEC and not missing:
-        if not early and (wait := _unaccepted(path)):
+        if step == "established" and (gap := _uncovered(path, _roadmap(path)[1], still="")):  # its modules come with the route that the user chooses
+            if approved and not outcome:
+                raise ValueError(gap)
+        elif not early and (wait := _unaccepted(path)):
             if step[:1] == "2" and step != SETUP_STEP:
                 shown["requirements_changed"] = SECTION_3
             elif approved and not outcome and _was_shown(text, path):
