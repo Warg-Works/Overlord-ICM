@@ -27,12 +27,19 @@ const project = (many, groups) => {
   tie(hubs, pairs)
   return arrange({ hubs, sets, lines: steps(hubs, pairs).map(([a, b]) => ({ a, b, arrow: true })) })
 }
-for (const [many, groups] of [[0, 1], [1, 1], [2, 2], [19, 6], [48, 5], [60, 16]]) {
+// Pairs of one color that touch, and that touch the same one. Two touch when nothing stands between them.
+const twice = sets => {
+  const gap = (a, b) => Math.max(0, Math.min(...a.members.flatMap(one => b.members.map(other => Math.hypot(one.x - other.x, one.y - other.y) - one.most - other.most))))
+  const touch = (a, b) => a !== b && sets.every(c => c === a || c === b || gap(a, c) ** 2 + gap(c, b) ** 2 >= gap(a, b) ** 2)
+  const pairs = sets.flatMap((a, i) => sets.slice(i + 1).filter(b => a.hue === b.hue).map(b => [a, b]))
+  return [pairs.filter(([a, b]) => touch(a, b)).length, pairs.filter(([a, b]) => sets.some(c => touch(a, c) && touch(c, b))).length]
+}
+for (const [many, groups] of [[0, 1], [1, 1], [2, 2], [19, 6], [48, 5], [60, 16], [15, 15], [40, 40]]) {
   const begin = seed, run = () => { seed = begin; return project(many, groups) }, made = run(), all = [...made.all.values()]
-  const places = one => JSON.stringify([...one.all.values()].map(({ x, y, r }) => [x, y, r])), close = (a, b) => Math.min(...a.members.flatMap(one => b.members.map(other => Math.hypot(one.x - other.x, one.y - other.y))))
+  const places = one => JSON.stringify([...one.all.values()].map(({ x, y, r }) => [x, y, r]))
   out.cases.push({ many, groups, same: places(made) === places(run()), numbers: all.every(one => Number.isFinite(one.x + one.y + one.r)),
     touching: all.flatMap((a, i) => all.slice(i + 1).filter(b => Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r)).length, outside: all.filter(one => Math.abs(one.x) > made.wide / 2 + 9 || Math.abs(one.y) > made.high / 2 + 9).length,
-    colors: made.sets.filter(set => made.sets.filter(other => other !== set).sort((a, b) => close(set, a) - close(set, b))[0]?.hue === set.hue).length })
+    colors: twice(made.sets) })
 }
 const linked = text => { const all = new Map(); const pairs = text.split(" ").map(pair => [...pair].map(id => all.get(id) || all.set(id, { id, label: id }).get(id))); tie([...all.values()], pairs); return [[...all.values()], pairs] }
 const named = pairs => pairs.map(pair => pair.map(one => one.id).join("")).join()
@@ -52,7 +59,7 @@ out.crossed = boxes.flatMap(from => boxes.filter(to => to !== from).flatMap(to =
 out.rounded = rounded(path(rows, boxes[0], boxes.at(-1), 6))
 console.log(JSON.stringify(out))
 """
-PARTS = ("judge", "tie", "clusters", "steps", "measure", "fits", "arrange", "place", "tangle", "paintSets", "fan", "bend", "floors", "path", "rounded")
+PARTS = ("judge", "tie", "clusters", "steps", "measure", "fits", "arrange", "place", "tangle", "paintSets", "beside", "fan", "bend", "floors", "path", "rounded")
 
 
 def function(name):
@@ -98,7 +105,10 @@ class Layout(unittest.TestCase):
             with self.subTest(many=case["many"], groups=case["groups"]):
                 self.assertTrue(case["same"], "the same code must give the same picture")
                 self.assertTrue(case["numbers"])
-                self.assertEqual((case["touching"], case["outside"], case["colors"]), (0, 0, 0))
+                touching, apart = case["colors"]
+                self.assertEqual((case["touching"], case["outside"], touching), (0, 0, 0))
+                if case["many"] == case["groups"]:  # groups that lie apart: no color twice two steps apart either
+                    self.assertEqual(apart, 0)
         self.assertEqual(out["direct"], "ab,bc,cd")
         self.assertEqual(out["circle"], "ab,bc")  # a circle is cut once
         self.assertEqual(out["clusters"], ["abc", "def"])

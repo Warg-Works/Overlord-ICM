@@ -49,6 +49,7 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template:
 .floor { flex: 0 0 auto; min-height: max(88px, 14%); display: flex; gap: 14px; padding: 9px 10px; border: 1px solid var(--line); border-bottom-width: 5px; border-radius: 12px; background: color-mix(in srgb, var(--selected) 14%, var(--panel)); }
 .rail { flex: 0 0 92px; align-self: center; margin: 0; font-size: 13px; color: var(--quiet); }
 .floor:first-of-type .rail { color: var(--primary); }
+.rail.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cards { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 18px 26px; }
 .card { position: relative; flex: 1 1 auto; max-width: 340px; min-width: 96px; min-height: 58px; padding: 7px 11px; border: 1.5px solid var(--hue); border-radius: 9px; background: color-mix(in srgb, var(--hue) var(--strong), var(--panel)); box-shadow: 0 var(--base) 0 color-mix(in srgb, var(--hue) 55%, var(--canvas)); }
 .card > button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
@@ -117,7 +118,7 @@ summary::after { content: "+"; font: 500 18px/1.3 system-ui, sans-serif; color: 
 [open] > summary::after { content: "−"; }
 #detail details h3 { margin: 10px 0 2px; font-size: 13px; color: var(--quiet); }
 .sign, .pick { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 14px; }
-.sign svg { flex: none; } .sign circle { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.sign svg { flex: none; } .sign circle { fill: none; stroke: var(--ink); stroke-width: 1.5; } .sign .base { stroke: var(--ink); }
 #detail .colors button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 6px; font-size: 14px; font-weight: 400; text-decoration: none; border-radius: 7px; }
 .colors button:hover { background: var(--selected); }
 .colors i { flex: none; width: 13px; height: 13px; border-radius: 50%; background: var(--hue); }
@@ -125,7 +126,7 @@ summary::after { content: "+"; font: 500 18px/1.3 system-ui, sans-serif; color: 
 #least { display: block; width: 100%; height: 26px; accent-color: var(--primary); }
 /* In a small window or the side of another program the picture takes all of it. The panel lies over it, once something is chosen or asked for. */
 @media (max-width: 1200px) {
-  header { padding: 12px 16px; } #help { order: 1; flex-basis: 100%; font-size: 13px; } #search { flex: 1 1 160px; }
+  header { padding: 12px 16px; } #search { flex: 1 1 160px; }
   main { grid-template-columns: minmax(0, 1fr); padding: 0 16px 16px; }
   #detail { position: absolute; z-index: 2; top: 12px; right: 78px; width: min(340px, calc(100% - 110px)); max-height: calc(100% - 40px); box-shadow: 0 4px 24px #0006; }
   .top + #detail { top: 58px; right: 28px; max-height: calc(100% - 86px); }
@@ -144,10 +145,9 @@ summary::after { content: "+"; font: 500 18px/1.3 system-ui, sans-serif; color: 
 <body>
 <header>
   <h1 id="title">Component map</h1>
-  <p id="help"></p>
   <div class="switch" role="group" aria-label="View"><button type="button" id="layers">Layers</button><button type="button" id="webs">Web</button></div>
   <button type="button" id="panel" aria-expanded="false">Legend</button>
-  <input id="search" type="search" placeholder="Find a component, file or item" aria-label="Find a component, file or item">
+  <input id="search" type="search" placeholder="Find" aria-label="Find a component, file or type">
 </header>
 <main>
   <div id="board"></div>
@@ -177,7 +177,7 @@ function draws(tag, options = {}, ...children) {
 
 const push = (textContent, onclick, more = {}) => make("button", { type: "button", textContent, onclick, ...more })
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`
-if (data.project) document.title = document.getElementById("title").textContent = data.project + ": component map"
+if (data.project) document.title = (document.getElementById("title").textContent = data.project) + ": component map"
 
 function choose(name, file = "", type = "") {
   chosen = parts[name] ? name : ""
@@ -225,14 +225,13 @@ function leave() {
   openFile ? choose(chosen) : show()
 }
 
-const crumbs = make("nav", { className: "crumbs", ariaLabel: "Where you are" }), key = make("p", { className: "key" }, make("span", {}, make("i"), "↓ it uses"), make("span", { className: "used-by" }, make("i"), "↑ uses it"))
+const crumbs = make("nav", { className: "crumbs", ariaLabel: "Where you are" }), key = make("p", { className: "key" }, make("span", {}, make("i"), "↓ uses"), make("span", { className: "used-by" }, make("i"), "↑ used by"))
 const over = make("div", { className: "over" }, crumbs, key)
 
 function show(keep = false) {
   if (!keep) hits = null
   level = leveled()
   for (const [id, name] of [["layers", "layers"], ["webs", "web"]]) document.getElementById(id).setAttribute("aria-pressed", view === name)
-  document.getElementById("help").textContent = `${only ? "Choose a file or a type" : "Choose a component"} to see what it uses and what uses it.${only ? "" : " Choose it again to open it."}`
   crumbs.hidden = Boolean(only) || !(level.part || level.group)
   crumbs.replaceChildren(push("All components", () => { ask = {}; choose(openFile ? chosen : "") }), ...level.up ? [push(level.up, () => { ask = { group: level.up }; choose("") })] : [], make("span", { textContent: level.part || level.group || "" }))
   if (chosen) filesOf(star.get(chosen))
@@ -339,7 +338,7 @@ tie(stars, pairs)
 const known = new Map(stars.map(one => [one.id, one])), real = stars.length > 3 ? stars.filter(one => one.part) : []
 const core = real.filter(one => one.users > 1).sort((a, b) => b.weight - a.weight).slice(0, 3), begin = real.filter(one => !one.level && one.needs && !core.includes(one)).sort((a, b) => b.needs - a.needs).slice(0, 3)
 for (const one of core) one.tag = "core"
-for (const one of begin.slice(0, 2)) one.tag = "begin here"
+for (const one of begin.slice(0, 2)) one.tag = "begin"
 const said = one => `${one.name}. ${one.kind === "group" ? "" : `Uses ${one.uses.length}, used by ${one.by.length}. `}${one.kind === "part" && groupNames.length > 1 ? groupOf[one.name] + ". " : ""}${one.about || ""}`
 for (const one of stars) one.press = () => one.part && (chosen === one.name && !openFile ? enter(one.name) : choose(one.name))
 
@@ -357,7 +356,7 @@ function filesOf(one) {
   tie(types, types.flatMap(one => [...new Set([...Object.keys(one.type.holds), ...one.type.extends, ...one.type.implements])].filter(name => typed.has(name) && typed.get(name) !== one).map(name => [one, typed.get(name)])))
   for (const thing of [...one.files, ...types]) known.set(thing.id, thing)
   for (const file of one.files) file.types = types.filter(type => type.owner === file)
-  one.tests = (one.part?.tests || []).map(([file, about]) => ({ id: one.name + "\ntest\n" + file, kind: "test", name: file, label: last(file), about: about || "A test", owner: one, uses: [], by: [], weight: 0 }))
+  one.tests = (one.part?.tests || []).map(([file, about]) => ({ id: one.name + "\ntest\n" + file, kind: "test", name: file, label: last(file), about, owner: one, uses: [], by: [], weight: 0 }))
   return one.files
 }
 
@@ -365,17 +364,18 @@ const folderOf = name => name.includes("/") ? name.slice(0, name.lastIndexOf("/"
 const split = (list, key) => [...list.reduce((map, one) => map.set(key(one), [...map.get(key(one)) || [], one]), new Map())].map(([name, members]) => ({ name, members }))
 
 // The ways to group. Only those that make several groups here are offered.
-const ways = new Map([["uses", "Who uses whom"], ["layer", ordered ? "Layer" : "Language"], ["folder", "Folder"]])
-const byKey = { layer: split(stars, one => groupOf[one.name]), folder: split(stars, one => folderOf(one.name) || "at the top") }
+const ways = new Map([["uses", "Links"], ["layer", ordered ? "Layer" : "Language"], ["folder", "Folder"]])
+const byKey = { layer: split(stars, one => groupOf[one.name]), folder: split(stars, one => folderOf(one.name) || "/") }
 for (const key of ["layer", "folder"]) if (byKey[key].length < 2 || byKey[key].length > stars.length * .6) ways.delete(key)
 wish.by = large && ways.has("folder") ? "folder" : large && ways.has("layer") ? "layer" : "uses"
 
-// The groups in the chosen way. More than 16 cannot be told apart, so the smallest go together.
-function grouped() {
-  const found = wish.by === "uses" ? clusters(stars, pairs) : [...byKey[wish.by]]
-  if (found.length <= 16) return found
-  found.sort((a, b) => b.members.length - a.members.length)
-  return [...found.slice(0, 15), { name: "others", members: found.slice(15).flatMap(one => one.members) }]
+// The groups in the chosen way. Groups of hubs that lie together take eight colors at most, groups as hubs sixteen. The smallest go together, in gray.
+const grouped = () => few(wish.by === "uses" ? clusters(stars, pairs) : [...byKey[wish.by]], large ? 16 : 8)
+
+function few(sets, most) {
+  if (sets.length <= most) return sets
+  const sorted = [...sets].sort((a, b) => Boolean(a.loose) - Boolean(b.loose) || b.members.length - a.members.length), rest = sorted.splice(most - 1)
+  return [...sorted, { name: "others", members: rest.flatMap(set => set.members), loose: rest.every(set => set.loose), rest: true }]
 }
 
 // Clusters form by themselves: two are joined as long as more links run between them than chance would make.
@@ -415,15 +415,17 @@ function steps(things, links) {
 // The panel
 
 const row = (...children) => make("div", { className: "links" }, ...children)
-const links = names => names.length ? row(...names.map(name => push(name, () => choose(name)))) : make("p", { className: "quiet", textContent: "Nothing in this project." })
+const links = names => row(...names.map(name => push(name, () => choose(name))))
 const title = (text, n = "") => make("h3", { textContent: `${text} ${n || ""}` })
+const about = text => text ? [make("p", { textContent: text })] : []
 
 function describe(name, part) {
-  const out = [make("h2", { textContent: name }), make("p", { textContent: part.about || "No description yet." }), ...groupNames.length > 1 ? [make("p", { className: "quiet", textContent: groupOf[name] })] : [], make("code", { className: "quiet", textContent: part.path }),
-    ...level.part ? [] : [row(push("Open it", () => enter(name)))], unnamed, title("Uses", part.uses.length), links(part.uses), title("Used by", part.usedBy.length), links(part.usedBy)]
+  const out = [make("h2", { textContent: name }), ...about(part.about), ...groupNames.length > 1 ? [make("p", { className: "quiet", textContent: groupOf[name] })] : [], make("code", { className: "quiet", textContent: part.path }),
+    ...level.part || !part.files.length ? [] : [row(push("Open", () => enter(name)))]]
+  for (const [text, names] of [["Uses", part.uses], ["Used by", part.usedBy]]) if (names.length) out.push(title(text, names.length), links(names))
   if (part.libraries.length) out.push(title("Libraries"), make("p", { className: "quiet", textContent: part.libraries.join(", ") }))
-  out.push(title("Files", part.files.length), ...part.files.map(file => fileRow(file, name)))
-  if (part.tests.length) out.push(make("details", {}, make("summary", { textContent: `Tests and examples (${part.tests.length})` }), ...part.tests.map(([file, about]) => fileRow([file, about, [], []]))))
+  if (part.files.length) out.push(title("Files", part.files.length), ...part.files.map(file => fileRow(file, name)))
+  if (part.tests.length) out.push(make("details", {}, make("summary", { textContent: `Tests ${part.tests.length}` }), ...part.tests.map(([file, about]) => fileRow([file, about, [], []]))))
   return out
 }
 
@@ -438,14 +440,13 @@ function fileRow([file, about, items, uses], home, marked) {
 
 function describeType(name, type) {
   const one = known.get([name, type.file, type.name].join("\n")), table = type.kind === "table" || type.kind === "view"
-  const out = [make("h2", { textContent: type.name }), make("p", { className: "quiet", textContent: type.kind + (type.public ? "" : ", internal") }), row(push(name, () => choose(name)), push(type.file, () => choose(name, type.file))), unnamed]
-  if (type.about) out.push(make("p", { textContent: type.about }))
+  const out = [make("h2", { textContent: type.name }), make("p", { className: "quiet", textContent: type.kind + (type.public ? "" : ", internal") }), row(push(name, () => choose(name)), push(type.file, () => choose(name, type.file))), ...about(type.about)]
   const list = (text, lines) => lines.length && out.push(title(text), ...lines.map(line => make("code", { textContent: line })))
   list(type.kind === "enum" ? "One of" : table ? "Columns" : "Fields", type.fields.map(([name, short]) => short ? `${name}: ${short}` : name))
   list("Functions", type.functions.map(name => name + "()"))
   list("Extends", type.extends)
   list("Implements", type.implements)
-  list("In other components", type.outside)
+  list("Elsewhere", type.outside)
   for (const [text, others] of [["Uses", one.uses], ["Used by", one.by]]) if (others.length) out.push(title(text, others.length), row(...others.map(other => push(other.name, other.press))))
   return out
 }
@@ -465,11 +466,11 @@ function find() {
   const rank = ([file]) => file[2].some(item => item.toLowerCase() === text) ? 0 : 1
   found.sort((a, b) => rank(a) - rank(b))
   detail.replaceChildren(make("h2", { textContent: plural(found.length, "file") }), ...found.slice(0, 60).map(([file, name]) => fileRow([file[0], file[1], file[2], []], name, text)),
-    ...found.length > 60 ? [make("p", { className: "quiet", textContent: `and ${found.length - 60} more files. Type more letters to narrow it down.` })] : [])
+    ...found.length > 60 ? [make("p", { className: "quiet", textContent: `+${found.length - 60}` })] : [])
   show(true)
 }
 
-// While nothing is chosen: where to begin, what the picture means, and what it shows.
+// While nothing is chosen: the numbers, where to begin, the legend and the controls.
 
 function section(title, ...content) {
   const box = make("details", { open: !wish.shut.has(title) }, make("summary", { textContent: title }), ...content)
@@ -479,46 +480,44 @@ function section(title, ...content) {
 
 function introduce() {
   const all = Object.values(parts), sum = key => all.reduce((sum, part) => sum + part[key].length, 0), web = view === "web"
-  const list = (text, ones, note) => ones.length ? [title(text), make("ul", {}, ...ones.map(one => make("li", {}, push(one.name, () => choose(one.name)), make("span", { className: "quiet", textContent: note(one) }))))] : []
-  const about = only ? [make("p", { textContent: parts[only].about || "No description yet." }), make("code", { className: "quiet", textContent: parts[only].path })] : [], files = only ? [title("Files", parts[only].files.length), ...parts[only].files.map(file => fileRow(file, only))] : []
-  const first = [...list("Begin here", begin, one => `uses ${one.needs}`), ...list("The core", core, one => `used by ${one.users}`)]
-  return [make("h2", { id: "nothing", textContent: only || "At a glance" }), ...about, make("p", { className: "quiet", textContent: `${plural(all.length, "component")}, ${plural(sum("files"), "file")}, ${plural(sum("types"), "type")}.` }),
-    ...first.length ? [section("Where to begin", ...first)] : [], legend(web), ...web && stars.length > 5 ? [least()] : [], ...web && ways.size > 1 ? [grouping()] : [], ...web ? [shows()] : [], ...files]
+  const list = (ones, note) => [make("ul", {}, ...ones.map(one => make("li", {}, push(one.name, () => choose(one.name)), make("span", { className: "quiet", textContent: note(one) }))))]
+  const head = only ? [make("h2", { textContent: only }), ...about(parts[only].about), make("code", { className: "quiet", textContent: parts[only].path })] : [], files = only ? [title("Files", parts[only].files.length), ...parts[only].files.map(file => fileRow(file, only))] : []
+  return [...head, make("p", { id: "nothing", className: "quiet", textContent: [plural(all.length, "component"), plural(sum("files"), "file"), plural(sum("types"), "type")].join(" · ") }),
+    ...begin.length ? [section("Begin", ...list(begin, one => "↓ " + one.needs))] : [], ...core.length ? [section("Core", ...list(core, one => "↑ " + one.users))] : [],
+    legend(web), ...web && stars.length > 5 ? [least()] : [], ...web && ways.size > 1 ? [grouping()] : [], ...web ? [shows()] : [], ...files]
 }
 
-const colors = make("ul", { className: "colors" }), words = make("p"), way = make("h3")
+const colors = make("ul", { className: "colors" })
 
 function legend(web) {
-  const line = className => draws("svg", { width: 40, height: 14, "aria-hidden": "true" }, draws("path", { class: className, d: "M2 7H30" }), draws("path", { class: className === "tie" ? "way" : className.replace("ray", "tip"), d: "M38 7L28 2.5V11.5Z" }))
-  const sign = (mark, text) => make("p", { className: "sign" }, mark, text), sizes = draws("svg", { width: 64, height: 26, "aria-hidden": "true" }, ...[[6, 4], [22, 7.5], [47, 12]].map(([cx, r]) => draws("circle", { cx, cy: 13, r })))
-  return section("Legend", ...web ? [sign(sizes, "more depends on the larger ones")] : [make("p", { textContent: "What uses others stands above them. More depends on the wide ones with a thick base." })], words,
-    ...web ? [sign(line("tie"), wish.all ? "uses" : "uses, only the next steps")] : [], sign(line("ray uses"), "↓ what the chosen one uses"), sign(line("ray used-by"), "↑ what uses the chosen one"), way, colors)
+  const line = className => draws("svg", { width: 40, height: 14, "aria-hidden": "true" }, draws("path", { class: className, d: "M2 7H30" }), draws("path", { class: className.replace("ray", "tip"), d: "M38 7L28 2.5V11.5Z" }))
+  const sign = (mark, text) => make("p", { className: "sign" }, mark, text)
+  const sizes = web ? draws("svg", { width: 64, height: 26, "aria-hidden": "true" }, ...[[6, 4], [22, 7.5], [47, 12]].map(([cx, r]) => draws("circle", { cx, cy: 13, r })))
+    : draws("svg", { width: 64, height: 26, "aria-hidden": "true" }, ...[[1, 12, 1], [16, 18, 3], [37, 26, 5.5]].map(([x, width, base]) => draws("path", { class: "base", d: `M${x} ${24 - base / 2}h${width}`, "stroke-width": base })))
+  return section("Legend", sign(sizes, "depends"), sign(line("ray uses"), "uses"), sign(line("ray used-by"), "used by"), colors)
 }
 
 // The colors that are shown. Pointing at one shows where its group is.
-function tint(heading, text, groups) {
-  words.textContent = text
-  way.textContent = heading
+function tint(groups) {
   colors.replaceChildren(...groups.map(({ name, hue, members, count = members.length }) => {
     const near = on => () => { hits = on ? new Set(members.map(one => one.name)) : null; light() }, one = push("", near(true), { onpointerenter: near(true), onpointerleave: near(false), onfocus: near(true), onblur: near(false) })
     one.style.setProperty("--hue", hue)
     one.append(make("i"), make("span", { textContent: name }), make("span", { className: "quiet", textContent: count }))
     return make("li", {}, one)
   }))
-  way.hidden = !groups.length
 }
 
 function least() {
-  const most = Math.min(20, Math.max(...stars.map(one => one.users + one.needs))), text = make("output"), slide = make("input", { type: "range", min: 0, max: most, value: wish.least, id: "least" })
-  const tell = () => { const hidden = stars.filter(one => one.users + one.needs < wish.least).length; text.textContent = `${wish.least}${hidden ? `, hides ${hidden} of ${stars.length}` : ""}` }
+  const most = Math.min(20, Math.max(...stars.map(one => one.users + one.needs))), text = make("output"), slide = make("input", { type: "range", min: 0, max: most, value: wish.least, id: "least", ariaLabel: "Fewest links of a component" })
+  const tell = () => { const hidden = stars.filter(one => one.users + one.needs < wish.least).length; text.textContent = `≥ ${wish.least}${hidden ? ` · ${hidden} hidden` : ""}` }
   slide.oninput = () => { wish.least = Number(slide.value); tell(); sift(); light() }
   tell()
-  return section("Connections", make("label", { htmlFor: "least" }, "Components with at least this many links: ", text), slide)
+  return section("Links", text, slide)
 }
 
 const pick = (type, text, id, checked, act) => make("label", { className: "pick" }, make("input", { type, name: type, id, checked, onchange: event => { act(event.target.checked); again(id) } }), text)
-const grouping = () => section("Grouping", ...[...ways].map(([key, text]) => pick("radio", text, "by-" + key, wish.by === key, () => { wish.by = key; if (level.group) level = {} })))
-const shows = () => section("Show", ...[["files", "Files"], ["types", "Types, inside a component"], ["tests", "Tests"], ["all", "All links"]].filter(([key]) => key !== "files" || !(large || only)).map(([key, text]) => pick("checkbox", text, "show-" + key, wish[key], on => { wish[key] = on })))
+const grouping = () => section("Group", ...[...ways].map(([key, text]) => pick("radio", text, "by-" + key, wish.by === key, () => { wish.by = key; if (level.group) level = {} })))
+const shows = () => section("Show", ...[["files", "Files"], ["types", "Types"], ["tests", "Tests"], ["all", "All links"]].filter(([key]) => key !== "files" || !(large || only)).map(([key, text]) => pick("checkbox", text, "show-" + key, wish[key], on => { wish[key] = on })))
 
 // After a change in the panel: the same level, drawn again.
 function again(id) {
@@ -544,13 +543,13 @@ function floors(things) {
   for (const one of things) if (part.get(one).length > 1) out[Math.round(one.level / Math.max(steps - 1, ...part.get(one).map(one => one.level)) * (steps - 1))].push(one)
   // What has no links stands where most others are.
   out.reduce((a, b) => b.length > a.length ? b : a).push(...things.filter(one => part.get(one).length === 1))
-  return out.map((list, n) => [steps === 1 ? "" : n === 0 ? "Begin here" : n === steps - 1 ? "Foundation" : "Step " + (n + 1), list]).filter(([, list]) => list.length)
+  return out.map((list, n) => [steps === 1 ? "" : "Step " + (n + 1), list]).filter(([, list]) => list.length)
 }
 
 function showLayers() {
   const things = level.part ? filesOf(star.get(level.part)) : stars, own = known.get(level.part ? chosen + "\n" + openFile : chosen), now = () => JSON.stringify([level.part, [...spread], own?.tucked ? own.id : ""])
-  if (!level.part) tint(`Colors: ${ordered ? "layer" : "language"}`, "Each dot is a type.", groupNames.length > 1 ? groupNames.map((name, n) => ({ name, hue: `var(--group-${n % 8 + 1})`, members: stars.filter(one => groupOf[one.name] === name) })) : [])
-  else tint("", "Each card is a file, with its types.", [])
+  if (!level.part) tint(groupNames.length > 1 ? groupNames.map((name, n) => ({ name, hue: `var(--group-${n % 8 + 1})`, members: stars.filter(one => groupOf[one.name] === name) })) : [])
+  else tint([])
   if (floorsBox.parentNode !== board) board.replaceChildren(over, floorsBox)
   if (now() === built) return
   cards = new Map()
@@ -568,10 +567,10 @@ function showLayers() {
     few.sort((a, b) => aims.get(a) - aims.get(b)).forEach((one, n) => place.set(one, (n + .5) / few.length))
   }
   floorsBox.replaceChildren(...rows.map(({ name, id, few, rest, long }) => {
-    const turn = push(rest.length ? `${rest.length} more` : "Fewer", () => { spread[spread.has(id) ? "delete" : "add"](id); show(Boolean(hits)); cards.get(id)?.querySelector("button").focus() }, { ariaExpanded: String(!rest.length) })
+    const turn = push(rest.length ? "+" + rest.length : "−", () => { spread[spread.has(id) ? "delete" : "add"](id); show(Boolean(hits)); cards.get(id)?.querySelector("button").focus() }, { ariaExpanded: String(!rest.length), ariaLabel: rest.length ? `${rest.length} more` : "Fewer" })
     const more = long && make("div", { className: "card more" }, turn, make("em"), row())
     if (more) for (const one of [id, ...rest]) cards.set(one, more)
-    return make("section", { className: "floor" }, ...name ? [make("h2", { className: "rail", textContent: name })] : [], make("div", { className: "cards" }, ...few.map(card), ...more ? [more] : []))
+    return make("section", { className: "floor" }, ...name ? [make("h2", { className: "rail" + (level.part || !ordered ? " unseen" : ""), textContent: name })] : [], make("div", { className: "cards" }, ...few.map(card), ...more ? [more] : []))
   }), arrows)
   built = now()
 }
@@ -601,11 +600,11 @@ function lightLayers(one, roles) {
     }
     else if (!other.planned) {
       const [own] = lit.filter(([one]) => one === other)
-      box.querySelector("em").textContent = own && signs[own[1]] ? signs[own[1]] + (own[1] === "uses" ? "used by " : own[1] === "both" ? "uses and used by " : "uses ") + one.label : lit.filter(([one]) => one !== other).map(([one, role]) => (signs[role] || "") + one.label).join(", ") || other.tag || ""
+      box.querySelector("em").textContent = own && signs[own[1]] ? signs[own[1]] + one.label : lit.filter(([one]) => one !== other).map(([one, role]) => (signs[role] || "") + one.label).join(", ") || other.tag || ""
       // Of many types the first ones are named, and all of them once the file is chosen.
       if (other.types?.length && !pointed) {
         const few = other === file || other.types.length < 6 ? other.types : other.types.slice(0, 4)
-        box.lastChild.replaceChildren(...few.map(type => push(type.label, type.press, { className: type.name === openType && other === file ? "own" : "", ariaLabel: said(type) })), ...few.length < other.types.length ? [push(`and ${other.types.length - few.length} more`, other.press)] : [])
+        box.lastChild.replaceChildren(...few.map(type => push(type.label, type.press, { className: type.name === openType && other === file ? "own" : "", ariaLabel: said(type) })), ...few.length < other.types.length ? [push(`+${other.types.length - few.length}`, other.press, { ariaLabel: `${other.types.length - few.length} more types` })] : [])
       }
     }
   }
@@ -666,7 +665,7 @@ function scene(level) {
 function ofParts(group) {
   const all = group ? grouped().find(one => one.name === group).members : stars, links = pairs.filter(([a, b]) => all.includes(a) && all.includes(b))
   for (const one of all) one.fan = [...wish.files ? filesOf(one) : [], ...wish.tests ? (filesOf(one), one.tests) : []]
-  return { hubs: all, sets: group ? clusters(all, links) : grouped(), lines: (wish.all ? links : steps(all, links)).map(([a, b]) => ({ a, b, arrow: true })) }
+  return { hubs: all, sets: group ? few(clusters(all, links), 8) : grouped(), lines: (wish.all ? links : steps(all, links)).map(([a, b]) => ({ a, b, arrow: true })) }
 }
 
 // Groups are the hubs, components the points.
@@ -682,7 +681,7 @@ function insideOf(one) {
   const files = filesOf(one), typed = wish.types ? files.filter(file => file.types.length) : [], links = files.flatMap(file => file.uses.map(other => [file, other]))
   for (const file of typed) Object.assign(file, { fan: file.types, crowded: typed.length > 18 })  // with many files the names wait for room
   const middle = { ...one, id: "middle", middle: true, fan: [...files.filter(file => !typed.includes(file)), ...wish.tests ? one.tests : []], uses: [], by: [], press: () => choose(one.name) }
-  const sets = [{ name: one.label, members: [middle] }, ...clusters(typed, links.filter(pair => pair.every(file => typed.includes(file))))]
+  const sets = [{ name: one.label, members: [middle] }, ...few(clusters(typed, links.filter(pair => pair.every(file => typed.includes(file)))), 7)]
   return { hubs: [middle, ...typed], sets, lines: [...typed.map(file => ({ a: middle, b: file })), ...wish.all ? links.filter(pair => pair.every(file => typed.includes(file))).map(([a, b]) => ({ a, b, arrow: true })) : []] }
 }
 
@@ -799,12 +798,28 @@ function tangle(hubs, lines) {
   return sum
 }
 
-// Eight colors. With more clusters than that, the same color lies as far apart as it can.
+// Eight colors. With more clusters than that, no color comes twice where clusters touch or stand two apart.
 function paintSets(sets) {
-  const hues = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `var(--group-${n})`), near = (a, b) => Math.min(...a.members.flatMap(one => b.members.map(other => Math.hypot(one.x - other.x, one.y - other.y) - one.most - other.most)))
-  const free = (set, hue) => Math.min(...sets.filter(other => other !== set && other.hue === hue).map(other => near(other, set)))
-  sets.forEach((set, n) => { set.hue = set.loose ? "var(--group-more)" : n < 8 ? hues[n] : "" })
-  if (sets.length > 8) for (let round = 0; round < 4; round++) for (const set of sets) if (!set.loose) set.hue = hues.reduce((a, b) => free(set, b) > free(set, a) ? b : a, set.hue || hues[0])
+  const hues = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `var(--group-${n})`), some = sets.filter(set => !set.loose && !set.rest)
+  for (const set of sets) set.hue = set.loose || set.rest ? "var(--group-more)" : hues[some.indexOf(set)] || ""
+  if (some.length <= 8) return
+  const [touch, two, d] = beside(some), n = some.length, order = [...some.keys()].sort((a, b) => two[b].length - two[a].length || a - b), hue = Array(n).fill(-1)
+  // The colors used least come first, then those whose nearest use is farthest away.
+  const first = i => hues.map((_, c) => [c, hue.filter(h => h === c).length, Math.min(Infinity, ...d[i].filter((_, j) => hue[j] === c))]).sort((a, b) => a[1] - b[1] || b[2] - a[2] || a[0] - b[0]).map(([c]) => c)
+  // Each tries the colors in turn and goes back when one is stuck. If that takes too long, only touching ones must differ.
+  for (const near of [two, touch]) {
+    let tries = 0
+    const go = m => m === n || (++tries < 20000 && first(order[m]).some(c => !near[order[m]].some(j => hue[j] === c) && (hue[order[m]] = c, go(m + 1))) || (hue[order[m]] = -1, false))
+    if (go(0)) break
+  }
+  some.forEach((set, i) => { set.hue = hues[hue[i] >= 0 ? hue[i] : i % 8] })
+}
+
+// Which clusters touch: nothing stands between them. Two apart: they touch the same one.
+function beside(sets) {
+  const gap = (a, b) => Math.max(0, Math.min(...a.members.flatMap(one => b.members.map(other => Math.hypot(one.x - other.x, one.y - other.y) - one.most - other.most)))), d = sets.map(a => sets.map(b => a === b ? 0 : gap(a, b)))
+  const touch = sets.map((_, i) => [...sets.keys()].filter(j => j !== i && sets.every((_, k) => k === i || k === j || d[i][k] ** 2 + d[k][j] ** 2 >= d[i][j] ** 2)))
+  return [touch, touch.map((list, i) => [...new Set([...list, ...list.flatMap(k => touch[k])])].filter(j => j !== i)), d]
 }
 
 // The points stand evenly on their ovals, and leave the ways free on which lines come to the hub.
@@ -861,7 +876,7 @@ function around(a, b, hub, size, aside) {
 
 // Drawing a scene, and lighting things in it.
 
-const web = { svg: null, scene: null, level: {}, lit: {} }, unnamed = make("p", { className: "quiet" }), note = make("p", { className: "note" })
+const web = { svg: null, scene: null, level: {}, lit: {} }, note = make("p", { className: "note" })
 
 // Makes a drawn thing a button for mouse, keyboard and screen reader.
 function button(element, one, tab) {
@@ -884,7 +899,7 @@ function paint() {
   }
   const fans = hubs.map(hub => {
     const spokes = hub.fan.map(({ x, y, r }) => { const away = Math.hypot(x - hub.x, y - hub.y), c = (x - hub.x) / away, s = (y - hub.y) / away; return `M${(hub.x + c * hub.r).toFixed(1)} ${(hub.y + s * hub.r).toFixed(1)}L${(x - c * r).toFixed(1)} ${(y - s * r).toFixed(1)}` }).join("")
-    hub.shape = draws("circle", { class: `hub ${hub.planned ? "planned" : ""}`, cx: hub.x, cy: hub.y, r: hub.r }, draws("title", {}, `${hub.name}: ${hub.about || "no description yet"}`))
+    hub.shape = draws("circle", { class: `hub ${hub.planned ? "planned" : ""}`, cx: hub.x, cy: hub.y, r: hub.r }, draws("title", {}, hub.about ? `${hub.name}: ${hub.about}` : hub.name))
     if (!hub.planned) button(hub.shape, hub, 0)
     for (const one of hub.fan) {
       one.shape = draws("circle", { class: `dot ${one.kind}`, cx: one.x, cy: one.y, r: one.r }, draws("title", {}, one.about ? `${one.name}: ${one.about}` : one.name))
@@ -972,13 +987,14 @@ function looked() {
   slider.value = Math.log2(k / eye.fit)
   // Names without room are counted, not left out in silence.
   const lit = one ? [...web.lit.all.keys()].filter(other => !named.has(other)).length : 0, things = level.part ? star.get(level.part).files.filter(() => wish.files) : hubs.filter(hub => !hub.gone), rest = things.filter(other => !named.has(other)).length
-  note.textContent = one ? lit ? `and ${lit} more without a name here` : "" : rest && !hits ? `and ${rest} more ${level.part ? "files" : hubs[0].kind === "group" ? "groups" : "components"}. Come closer to see ${rest === 1 ? "its name" : "their names"}.` : ""
-  note.hidden = !note.textContent
-  if (!pointed) unnamed.textContent = one && lit ? `${lit} of the linked ones below ${lit === 1 ? "has" : "have"} no name in the picture.` : ""
+  const more = one ? lit : hits ? 0 : rest
+  note.textContent = more ? "+" + more : ""
+  note.title = more ? `${more} more without a name` : ""
+  note.hidden = !more
 }
 
 const slider = make("input", { type: "range", min: -.7, max: 3, step: .01, ariaLabel: "Size of the picture", oninput: () => zoom(2 ** slider.value * eye.fit / eye.k) })
-const tool = (text, label, act) => push(text, act, { title: label, ariaLabel: label }), tools = make("div", { className: "tools" }, tool("+", "Closer", () => zoom(1.5)), slider, tool("−", "Farther", () => zoom(1 / 1.5)), tool("Fit", "Fit: show everything", () => overall()))
+const tool = (text, label, act) => push(text, act, { title: label, ariaLabel: label }), tools = make("div", { className: "tools" }, tool("+", "Closer", () => zoom(1.5)), slider, tool("−", "Farther", () => zoom(1 / 1.5)), tool("Fit", "Show everything", () => overall()))
 
 function showWeb() {
   if (!web.svg) {
@@ -996,8 +1012,7 @@ function showWeb() {
     paint()
     arrive(before, left, from)
   }
-  const [hub, points] = large && !level.group && !level.part ? ["group", "components"] : level.part ? ["file", "types"] : ["component", "files"]
-  tint(`Colors: ${ways.get(level.group || level.part ? "uses" : wish.by).toLowerCase()}`, `A large circle is a ${hub}, the points around it are its ${points}.`, next.sets.map(set => ({ ...set, count: set.members[0].kind === "group" ? set.members[0].fan.length : set.members.length })))
+  tint(next.sets.map(set => ({ ...set, count: set.members[0].kind === "group" ? set.members[0].fan.length : set.members.length })))
 }
 
 // In a small window the panel lies over the picture. The chosen one moves out from under it.
