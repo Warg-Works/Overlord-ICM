@@ -41,7 +41,7 @@ Every tool of Overlord is a command that any harness can run from a shell. The `
 
 Steps are assigned in [assignments.md](_config/assignments.md); results carry `assigned` (`key`, `harness`, `model`, `effort`, `approval`). Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
 
-- Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <you> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
+- Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <your harness> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
 - “Hand off to X”: bring your files into a state that another agent can go on from, then the same with `--to X`. It also gives X the step.
 - “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
 - Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
