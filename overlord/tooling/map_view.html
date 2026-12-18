@@ -465,10 +465,10 @@ function find() {
   if (!text) return show()
   chosen = openFile = openType = ""
   const found = []
-  hits = new Set()
+  hits = new Set(everything.filter(name => name.toLowerCase().includes(text)))  // planned ones too
   for (const [name, part] of Object.entries(parts)) {
     const files = part.files.filter(([file, about, items]) => [file, about, ...items].some(one => one.toLowerCase().includes(text)))
-    if (files.length || name.toLowerCase().includes(text) || part.about.toLowerCase().includes(text)) hits.add(name)
+    if (files.length || part.about.toLowerCase().includes(text)) hits.add(name)
     for (const file of files) found.push([file, name])
   }
   // Exact item names first, so a type leads to its file at once.
