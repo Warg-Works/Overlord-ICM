@@ -23,4 +23,4 @@ Try a suspicion before you report it: run the code or a small script in a tempor
 
 ## Outputs
 
-Worst first, one entry for each real defect: `file:line`, what goes wrong, and the inputs that show it. Say what you could not check. "No defects found" is a good result; do not invent any.
+Only a serious defect fails the review: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. Worst first, one entry for each: `file:line`, what goes wrong, and the inputs that show it. Write everything else as one line `- Backlog: <file:line and what>` each, such as tests that prove too little, findings in test code, and defects that need rare input. Say what you could not check. "No defects found" is a good result; do not invent any.
