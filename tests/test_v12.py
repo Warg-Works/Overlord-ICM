@@ -40,6 +40,20 @@ class Finish(test_v09.Fixing):
             self.assertEqual(self.backlog().count(f"\n- (M1) {line}\n"), 1, line)
         self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
 
+    def fail_twice(self):
+        work.work("assign", path=self.info, approvals=["3.7=auto"])
+        self.features()
+        self.assertEqual(self.hunt("failed", "main.py:1 is wrong")["assigned"]["key"], "3-plan")
+        self.add("- [ ] M1.2 F Fix: one\n  - [ ] M1.2.1 T One | test: check_x.py\n")
+        self.build("M1.2.1", "M1.2")
+        return self.hunt("failed", "main.py:2 is wrong")
+
+    def test_after_two_failed_hunts_the_user_is_asked(self):
+        r = self.fail_twice()
+        for said in (r, work.work("resume", path=self.info)):
+            self.assertIn("ask the user", said["next_action"])
+            self.assertIn("Backlog", said["next_action"])
+
 
 if __name__ == "__main__":
     unittest.main()
