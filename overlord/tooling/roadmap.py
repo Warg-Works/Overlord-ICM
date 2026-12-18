@@ -452,10 +452,18 @@ def _tasks(rm):
 def _unfixed(rm, mod):
     """What to do about a hunt that found bugs, as long as no module got a new task for them, or None."""
     before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
+    if before and _tasks(rm) <= int(before[1]) and _failed(mod) > 1:
+        return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times. Stop and ask the user, also when approvals are on auto: fix what the last "
+                               f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
+                               f"(hunt --id {mod.id} --outcome passed --approved).")
     if before and _tasks(rm) <= int(before[1]):
         return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
                                f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
     return None
+
+
+def _failed(mod):
+    return int(mod.fields.get("failed hunts", "0"))
 
 
 def _hunt(module):
@@ -523,12 +531,15 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
+    if it.fields.get("hunted", "").startswith("failed") and _failed(it) > 1 and not approved:
+        raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "failed":
         if "signoff" not in it.fields:
             _reopen(it)
         it.fields["hunted"] = f"failed {_tasks(rm)} {seen}".strip()  # the next hunt is due when there are more tasks
+        it.fields["failed hunts"] = str(_failed(it) + 1)
     else:
         it.fields["hunted"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
 

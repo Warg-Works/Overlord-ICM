@@ -1,0 +1,66 @@
+"""What v0.12 adds: hunts and reviews stop at serious problems, and the user decides after two failed hunts."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import work  # noqa: E402
+import test_v09  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+STEP = REPO / "overlord/3_development_loop/6_validate_module"
+
+
+class Serious(unittest.TestCase):
+    def test_only_serious_problems_fail_a_hunt_or_a_review(self):
+        for name in ("skills.md", "hunt/skills.md", "review/skills.md"):
+            text = " ".join((STEP / name).read_text(encoding="utf-8").split())
+            for words in ("lost data", "a skipped or wrong approval", "a crash", "breaks in normal use", "test code", "rare input", "- Backlog: "):
+                with self.subTest(name, words=words):
+                    self.assertIn(words, text)
+
+
+class Finish(test_v09.Fixing):
+    features = test_v09.Hunt.features
+
+    def backlog(self):
+        return self.roadmap().partition("\n## Backlog")[2]
+
+    def test_backlog_findings_go_into_the_roadmap_and_the_module_goes_on(self):
+        self.features()
+        r = self.hunt("passed", "Nothing serious.\n\n- Backlog: guide.rs:117 trims the output.\n- Backlog: two spaces in `cargo  run` pass.\n")
+        self.assertEqual((r.get("error"), r["assigned"]["key"]), (None, "3.6-docs"))
+        self.document()
+        self.check("M1")
+        self.assertNotIn("error", self.gate("M1"))
+        self.assertEqual(self.review("passed", "- Backlog: the help shows no example.")["step"], "3.7")
+        self.review("passed", "- Backlog: the help shows no example.")
+        for line in ("guide.rs:117 trims the output.", "two spaces in `cargo  run` pass.", "the help shows no example."):
+            self.assertEqual(self.backlog().count(f"\n- (M1) {line}\n"), 1, line)
+        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
+
+    def fail_twice(self):
+        work.work("assign", path=self.info, approvals=["3.7=auto"])
+        self.features()
+        self.assertEqual(self.hunt("failed", "main.py:1 is wrong")["assigned"]["key"], "3-plan")
+        self.add("- [ ] M1.2 F Fix: one\n  - [ ] M1.2.1 T One | test: check_x.py\n")
+        self.build("M1.2.1", "M1.2")
+        return self.hunt("failed", "main.py:2 is wrong")
+
+    def test_after_two_failed_hunts_the_user_is_asked(self):
+        r = self.fail_twice()
+        for said in (r, work.work("resume", path=self.info)):
+            self.assertIn("ask the user", said["next_action"])
+            self.assertIn("Backlog", said["next_action"])
+
+    def test_the_next_hunt_waits_for_the_user(self):
+        self.fail_twice()
+        self.assertIn("--approved", self.hunt("passed", "- Backlog: main.py:2 needs rare input.")["error"])
+        self.assertIn("--approved", self.hunt("failed", "main.py:2 is wrong")["error"])
+        self.assertEqual(self.hunt("passed", "- Backlog: main.py:2 needs rare input.", approved=True)["assigned"]["key"], "3.6-docs")
+        self.assertIn("(M1) main.py:2 needs rare input.", self.backlog())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -35,4 +35,4 @@ Report a part only if the module does the same without it and is easier to read.
 
 ## Outputs
 
-Worst first, one entry for each bug: `file:line`, what goes wrong, and the input that shows it. Then the planted bugs that survived. Then, apart from the bugs, what can go: the place, what to do, and about how many lines it saves. Say what you could not check. "No bugs found" is a good result; do not invent any.
+Only a serious bug fails the hunt: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. Worst first, one entry for each: `file:line`, what goes wrong, and the input that shows it. Write everything else as one line `- Backlog: <file:line and what>` each: planted bugs that survived, findings in test code, and bugs that need rare input. Then, apart from the bugs, what can go: the place, what to do, and about how many lines it saves. Say what you could not check. "No bugs found" is a good result; do not invent any.

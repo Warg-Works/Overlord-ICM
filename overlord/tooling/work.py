@@ -1625,7 +1625,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
     if markdown.strip():
         _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", markdown)
-    _atomic_write(doc, rm.render())
+    _atomic_write(doc, _backlog(rm.render(), item, markdown))
     if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
         return text, rm, {}
     step, _, action = roadmap.position(rm, _checks(path))
@@ -1636,6 +1636,20 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         return updated, rm, {"next_action": f"Check each finding. Reopen {item} (gate --id {item} --reopen), add a task for each real one, "
                              "build them, gate the module again, and let the reviewer look at the fixes."}
     return updated, rm, _tell(path, updated, _news(path, updated, _pending(updated, path), rm, item))
+
+
+def _backlog(text, item, markdown):
+    """The roadmap with the findings of a hunt or a review that wait: its lines `- Backlog: ...`, each once."""
+    have = text.splitlines()
+    new = [line for line in dict.fromkeys(f"- ({item}) {m}" for m in re.findall(r"^- Backlog: *(.*\S)", markdown, re.M)) if line not in have]
+    if not new:
+        return text
+    head, mark, tail = text.partition("\n## Backlog\n")
+    if not mark:
+        head, mark = text.rstrip("\n"), "\n\n## Backlog\n"
+    end = re.search(r"^## ", tail, re.M)
+    at = end.start() if end else len(tail)
+    return head + mark + tail[:at].rstrip("\n") + "\n" + "\n".join(new) + "\n" + ("\n" + tail[at:] if end else "")
 
 
 def _commit_notes(path, rm, item):

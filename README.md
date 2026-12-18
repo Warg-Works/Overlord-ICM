@@ -77,7 +77,7 @@ When people see a screen, [accessibility](overlord/guides/accessibility.md) is a
 
 ### The development loop
 
-A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. When users see something of a module, its UX and UI are planned before its tasks. A finished module is hunted for hidden bugs and documented. Code that changes after the hunt is hunted again, so this is done before you push. Then an agent that did not build the module reviews it, and you try it.
+A module is split into features, and a feature into tasks. Each task starts with a test that fails, then gets the least code that makes it pass. Features and modules are tested again as a whole. When users see something of a module, its UX and UI are planned before its tasks. A finished module is hunted for hidden bugs and documented. Code that changes after the hunt is hunted again, so this is done before you push. Then an agent that did not build the module reviews it, and you try it. Only a serious problem stops a module: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. All else goes into the Backlog of the roadmap. When two hunts of a module failed, the agent asks you how to go on, also when it may sign modules off by itself.
 
 Two commands help the agent to test well. `affected` reads the map and says which components a change can break and which tests to run first, so it need not wait for the full suite to learn that. `plant` plants bugs one at a time and names those that no test noticed.
 
