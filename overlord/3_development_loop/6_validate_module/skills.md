@@ -7,15 +7,20 @@
 
 ## Process
 
+### What blocks
+
+Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. A missing test, a finding in test code or one that needs rare input is not. Each of these is a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
+
 ### Hunt for bugs
 
 When all features are done, `python3 overlord/tooling/work.py hunt --id=<module>` returns what the hunt needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. When `3.6-hunt` in [assignments.md](../../_config/assignments.md) belongs to another harness or model, hand it over: that one follows the named file itself.
 
 Check each finding yourself before you believe it. Save the report, with what became of each finding, as text in a file:
 
-- Nothing real found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
-- Real bugs, or planted ones that survived: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
+- Nothing serious found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
+- Serious bugs: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
 - What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
+- The second failed hunt of a module: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
 ### Write the documentation
@@ -38,8 +43,8 @@ After the gate, `python3 overlord/tooling/work.py review --id=<module>` returns 
 
 Check each finding yourself before you believe it. Save the review, with what became of each finding, as text in a file:
 
-- Nothing real found: `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
-- Real defects: the same with `--outcome=failed`. Add the kinds that your tests missed to `## Missed so far`. Reopen the module, add a task for each, build them, gate again, and have the fixes reviewed.
+- Nothing serious found: `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
+- Serious defects: the same with `--outcome=failed`. Add the kinds that your tests missed to `## Missed so far`. Reopen the module, add a task for each, build them, gate again, and have the fixes reviewed.
 - The user does not want a review: `--outcome=skipped --approved`.
 
 In a git repository, code that changed after the bug hunt is hunted once more before the user sees the module. `hunt --id=<module>` then names only these changes.

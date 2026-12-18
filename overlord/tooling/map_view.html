@@ -465,10 +465,10 @@ function find() {
   if (!text) return show()
   chosen = openFile = openType = ""
   const found = []
-  hits = new Set()
+  hits = new Set(everything.filter(name => name.toLowerCase().includes(text)))  // planned ones too
   for (const [name, part] of Object.entries(parts)) {
     const files = part.files.filter(([file, about, items]) => [file, about, ...items].some(one => one.toLowerCase().includes(text)))
-    if (files.length || name.toLowerCase().includes(text) || part.about.toLowerCase().includes(text)) hits.add(name)
+    if (files.length || part.about.toLowerCase().includes(text)) hits.add(name)
     for (const file of files) found.push([file, name])
   }
   // Exact item names first, so a type leads to its file at once.
@@ -618,7 +618,7 @@ function lightLayers(one, roles) {
   floorsBox.classList.toggle("lit", Boolean(hits && !only || roles.size))
   floorsBox.classList.toggle("pointing", Boolean(pointed))  // then nothing may move away from under the pointer
   const on = new Map(), file = known.get(chosen + "\n" + openFile)
-  if (hits) for (const name of hits) if (cards.has(star.get(name))) roles.set(star.get(name), "hit")
+  if (hits && !one) for (const name of hits) if (cards.has(star.get(name))) roles.set(star.get(name), "hit")  // what is pointed at shows its own links
   for (const [other, role] of roles) { const box = cards.get(other) || cards.get(other.owner); if (box) on.set(box, [...on.get(box) || [], [other, role]]) }
   for (const [other, box] of cards) {
     const lit = on.get(box) || [], hidden = box.classList.contains("more"), first = lit.find(([, role]) => role === "own") || lit[0]
@@ -971,7 +971,7 @@ function lightWeb(one, all) {
   const { scene } = web, { hubs } = scene, roles = new Map([...all].filter(([other]) => scene.all.has(other.id) && !other.gone)), on = new Set(roles.keys())
   if (one && !roles.size) one = null
   if (one) for (const other of one.fan && hubs.includes(one) ? one.fan : [one.hub]) if (other) on.add(other)
-  if (hits) for (const other of scene.all.values()) if (hits.has(other.name)) { roles.set(other, "hit"); for (const near of [other, ...hubs.includes(other) ? other.fan : [other.hub]]) on.add(near) }
+  if (hits && !one) for (const other of scene.all.values()) if (hits.has(other.name)) { roles.set(other, "hit"); for (const near of [other, ...hubs.includes(other) ? other.fan : [other.hub]]) on.add(near) }
   for (const other of web.lit.on) other.shape.setAttribute("class", other.shape.getAttribute("class").replace(/ (on|own|uses|used-by|both|hit)\b/g, ""))
   for (const other of on) other.shape.setAttribute("class", `${other.shape.getAttribute("class")} on ${roles.get(other) || ""}`.trim())
   for (const hub of hubs) hub.group.classList.toggle("kin", on.has(hub) && (hub === one || !roles.has(hub) || Boolean(hits)))
@@ -1190,7 +1190,11 @@ function listen() {
 search.oninput = find
 document.getElementById("layers").onclick = () => change("layers")
 document.getElementById("webs").onclick = () => change("web")
-document.getElementById("panel").onclick = event => event.target.setAttribute("aria-expanded", document.body.classList.toggle("controls"))
+document.getElementById("panel").onclick = event => {  // after a choice or a search it opens the legend, not what was chosen
+  const back = Boolean(chosen || search.value)
+  event.target.setAttribute("aria-expanded", document.body.classList.toggle("controls", back || !document.body.classList.contains("controls")))
+  if (back) choose("")
+}
 floorsBox.onclick = event => event.target.closest("button, .card") || choose(level.part || "")
 new ResizeObserver(() => view !== "web" ? light() : web.scene && resized()).observe(board)  // also when only the board gets its size late
 addEventListener("keydown", event => {
