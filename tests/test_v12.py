@@ -21,5 +21,25 @@ class Serious(unittest.TestCase):
                     self.assertIn(words, text)
 
 
+class Finish(test_v09.Fixing):
+    features = test_v09.Hunt.features
+
+    def backlog(self):
+        return self.roadmap().partition("\n## Backlog")[2]
+
+    def test_backlog_findings_go_into_the_roadmap_and_the_module_goes_on(self):
+        self.features()
+        r = self.hunt("passed", "Nothing serious.\n\n- Backlog: guide.rs:117 trims the output.\n- Backlog: two spaces in `cargo  run` pass.\n")
+        self.assertEqual((r.get("error"), r["assigned"]["key"]), (None, "3.6-docs"))
+        self.document()
+        self.check("M1")
+        self.assertNotIn("error", self.gate("M1"))
+        self.assertEqual(self.review("passed", "- Backlog: the help shows no example.")["step"], "3.7")
+        self.review("passed", "- Backlog: the help shows no example.")
+        for line in ("guide.rs:117 trims the output.", "two spaces in `cargo  run` pass.", "the help shows no example."):
+            self.assertEqual(self.backlog().count(f"\n- (M1) {line}\n"), 1, line)
+        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
+
+
 if __name__ == "__main__":
     unittest.main()
