@@ -381,8 +381,9 @@ wish.by = large && fewer("folder") ? "folder" : large && fewer("layer") ? "layer
 
 // The groups in the chosen way. Groups of hubs that lie together take eight colors at most, groups as hubs sixteen. The smallest go together, in gray.
 const grouped = () => few(wish.by === "uses" ? linked() : [...byKey[wish.by]], large ? 16 : 8)
-// Links that make one group tell nothing apart: then the layers give the colors, or else each component its own.
-const linked = () => { const sets = clusters(stars, pairs); return sets.length > 1 ? sets : byKey.layer.length > 1 ? byKey.layer : byKey.part }
+// Links that put all built components into one group tell nothing apart: then the layers give the colors, or else each component its own.
+const severalBuilt = sets => sets.filter(set => !set.loose && set.members.some(one => one.part)).length > 1
+const linked = () => { const sets = clusters(stars, pairs); return severalBuilt(sets) ? sets : severalBuilt(byKey.layer) ? byKey.layer : byKey.part }
 
 function few(sets, most) {
   if (sets.length <= most) return sets
