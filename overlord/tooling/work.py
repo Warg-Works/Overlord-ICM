@@ -2351,7 +2351,7 @@ def main():
                         f"({', '.join(assignments.KEYS)}). Repeat for each. Without it, only shows them.")
     parser.add_argument("--approval", action="append", default=[], help="With assign: who approves a section, as KEY=user or KEY=auto, "
                         "such as 3.7=auto. Only when the user asks for it.")
-    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness.")
+    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")

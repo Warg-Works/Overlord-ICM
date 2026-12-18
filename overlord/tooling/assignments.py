@@ -135,6 +135,11 @@ def handoff(text, log, sender, receiver, step, next_action, notes, today):
     """Return (assignments, log) after passing the current step on. `notes` are done, next and watch."""
     sender, receiver = sender.strip().lower(), receiver.strip().lower()
     rows, key = parse(text), key_for(step, next_action)
+    if sender in SECTIONS or sender in OLD_KEYS:  # the key of a section: the harness that owns it
+        sender = lookup(rows, sender)["harness"]
+    known = sorted({"claude-code", "codex", "opencode"} | {one["harness"] for one in rows.values()} - {"any"})
+    if sender and sender not in known:
+        raise ValueError(f"--from takes your harness ({', '.join(known)}), or the key of a section that one of them owns, such as 2-arch.")
     row = lookup(rows, key)
     owner = row["harness"]
     receiver = receiver or (owner if owner != "any" else "")

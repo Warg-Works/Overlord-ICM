@@ -205,6 +205,17 @@ class PassingOn(unittest.TestCase):
     def test_a_step_that_anyone_may_do_stays_open(self):
         self.assertEqual(self.run_("handoff", sender="codex", receiver="opencode")["assignments"]["3.4-test"]["harness"], "any")
 
+    def test_a_section_key_hands_over_as_the_harness_that_owns_it(self):
+        self.run_("assign", owners=["2-arch=claude-code"])
+        self.assertEqual(self.run_("handoff", sender="2-arch", receiver="codex")["handed_to"], "codex")
+        self.assertEqual(self.rows()[-1].split("|")[2].strip(), "claude-code")
+        before = self.log.read_bytes()
+        for sender in ("planner", "2.5"):  # neither a harness, nor a section that a harness owns
+            with self.subTest(sender):
+                error = self.run_("handoff", sender=sender, receiver="codex")["error"]
+                self.assertIn("claude-code, codex, opencode", error)
+                self.assertEqual(self.log.read_bytes(), before)
+
     def test_handoff_refuses_and_writes_nothing(self):
         before = self.table.read_bytes(), self.log.read_bytes()
         for options in ({}, {"sender": "codex"}, {"receiver": "codex"}, {"sender": "codex", "receiver": "codex"},

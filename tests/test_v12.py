@@ -97,5 +97,15 @@ What one can do then.
         self.assertEqual([heading for heading, _ in rm.planned()], ["Milestone B Second"])
 
 
+class Greeting(unittest.TestCase):
+    def test_only_the_first_session_of_a_project_greets(self):
+        rules = " ".join((REPO / "overlord/agent.md").read_text(encoding="utf-8").split())
+        self.assertEqual(rules.count("Hello, I am Overlord"), 1)
+        self.assertIn("Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), "
+                      "begin your first visible reply with “Hello, I am Overlord v", rules)
+        self.assertIn("Every other session, also after resume or a handoff, begins without a greeting.", rules)
+        self.assertNotIn("Greet once per chat", rules)
+
+
 if __name__ == "__main__":
     unittest.main()
