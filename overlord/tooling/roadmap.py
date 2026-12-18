@@ -463,7 +463,8 @@ def _unfixed(rm, mod):
 
 
 def _failed(mod):
-    return int(mod.fields.get("failed hunts", "0"))
+    """How often the hunts of a module failed. A roadmap of v0.11 has no count, only the last failure."""
+    return int(mod.fields.get("failed hunts", "1" if mod.fields.get("hunted", "").startswith("failed") else "0"))
 
 
 def _hunt(module):
