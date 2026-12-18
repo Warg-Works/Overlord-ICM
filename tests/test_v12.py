@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import roadmap  # noqa: E402
 import work  # noqa: E402
 import test_v09  # noqa: E402
 
@@ -60,6 +61,28 @@ class Finish(test_v09.Fixing):
         self.assertIn("--approved", self.hunt("failed", "main.py:2 is wrong")["error"])
         self.assertEqual(self.hunt("passed", "- Backlog: main.py:2 needs rare input.", approved=True)["assigned"]["key"], "3.6-docs")
         self.assertIn("(M1) main.py:2 needs rare input.", self.backlog())
+
+
+class Comments(unittest.TestCase):
+    def test_a_milestone_heading_in_a_comment_is_not_a_milestone(self):
+        rm = roadmap.Roadmap.parse("""# Roadmap
+
+Version: 0.1.0.0
+
+## Milestone A First
+
+### [x] M1 Core | depends: none | signoff: 2026-12-01
+
+<!--
+## Milestone B Old plan
+-->
+
+## Milestone B Second
+
+What one can do then.
+""")
+        rm.check_milestones()
+        self.assertEqual([heading for heading, _ in rm.planned()], ["Milestone B Second"])
 
 
 if __name__ == "__main__":
