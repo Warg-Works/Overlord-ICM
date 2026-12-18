@@ -452,14 +452,14 @@ def _tasks(rm):
 def _unfixed(rm, mod):
     """What to do about a hunt that found bugs, as long as no module got a new task for them, or None."""
     before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
-    if before and _tasks(rm) <= int(before[1]) and _failed(mod) > 1:
+    if not before or _tasks(rm) > int(before[1]):
+        return None
+    if _failed(mod) > 1:
         return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times. Stop and ask the user, also when approvals are on auto: fix what the last "
                                f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
                                f"(hunt --id {mod.id} --outcome passed --approved).")
-    if before and _tasks(rm) <= int(before[1]):
-        return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
-                               f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
-    return None
+    return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
+                           f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
 
 
 def _failed(mod):
