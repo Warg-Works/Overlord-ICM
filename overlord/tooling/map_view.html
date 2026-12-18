@@ -1190,7 +1190,11 @@ function listen() {
 search.oninput = find
 document.getElementById("layers").onclick = () => change("layers")
 document.getElementById("webs").onclick = () => change("web")
-document.getElementById("panel").onclick = event => event.target.setAttribute("aria-expanded", document.body.classList.toggle("controls"))
+document.getElementById("panel").onclick = event => {  // after a choice or a search it opens the legend, not what was chosen
+  const back = Boolean(chosen || search.value)
+  event.target.setAttribute("aria-expanded", document.body.classList.toggle("controls", back || !document.body.classList.contains("controls")))
+  if (back) choose("")
+}
 floorsBox.onclick = event => event.target.closest("button, .card") || choose(level.part || "")
 new ResizeObserver(() => view !== "web" ? light() : web.scene && resized()).observe(board)  // also when only the board gets its size late
 addEventListener("keydown", event => {
