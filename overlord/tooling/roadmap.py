@@ -539,8 +539,8 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     if outcome == "failed":
         if "signoff" not in it.fields:
             _reopen(it)
+        it.fields["failed hunts"] = str(_failed(it) + 1)  # counted before `hunted` says failed
         it.fields["hunted"] = f"failed {_tasks(rm)} {seen}".strip()  # the next hunt is due when there are more tasks
-        it.fields["failed hunts"] = str(_failed(it) + 1)
     else:
         it.fields["hunted"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
 
