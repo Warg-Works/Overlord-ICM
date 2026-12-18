@@ -372,14 +372,17 @@ function filesOf(one) {
 const folderOf = name => name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : (parts[name]?.path || "").split("/").slice(0, -1).join("/")
 const split = (list, key) => [...list.reduce((map, one) => map.set(key(one), [...map.get(key(one)) || [], one]), new Map())].map(([name, members]) => ({ name, members }))
 
-// The ways to group. Only those that make several groups here are offered.
+// The ways to group. Only those that make several groups here are offered; a large map begins with one that makes clearly fewer.
 const ways = new Map([["uses", "Links"], ["layer", ordered ? "Layer" : "Language"], ["folder", "Folder"]])
-const byKey = { layer: split(stars, one => groupOf[one.name]), folder: split(stars, one => folderOf(one.name) || "/") }
-for (const key of ["layer", "folder"]) if (byKey[key].length < 2 || byKey[key].length > stars.length * .6) ways.delete(key)
-wish.by = large && ways.has("folder") ? "folder" : large && ways.has("layer") ? "layer" : "uses"
+const byKey = { layer: split(stars, one => groupOf[one.name]), folder: split(stars, one => folderOf(one.name) || "/"), part: split(stars, one => one.name) }
+for (const key of ["layer", "folder"]) if (byKey[key].length < 2) ways.delete(key)
+const fewer = key => ways.has(key) && byKey[key].length <= stars.length * .6
+wish.by = large && fewer("folder") ? "folder" : large && fewer("layer") ? "layer" : "uses"
 
 // The groups in the chosen way. Groups of hubs that lie together take eight colors at most, groups as hubs sixteen. The smallest go together, in gray.
-const grouped = () => few(wish.by === "uses" ? clusters(stars, pairs) : [...byKey[wish.by]], large ? 16 : 8)
+const grouped = () => few(wish.by === "uses" ? linked() : [...byKey[wish.by]], large ? 16 : 8)
+// Links that make one group tell nothing apart: then the layers give the colors, or else each component its own.
+const linked = () => { const sets = clusters(stars, pairs); return sets.length > 1 ? sets : byKey.layer.length > 1 ? byKey.layer : byKey.part }
 
 function few(sets, most) {
   if (sets.length <= most) return sets
