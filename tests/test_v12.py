@@ -54,6 +54,13 @@ class Finish(test_v09.Fixing):
             self.assertIn("ask the user", said["next_action"])
             self.assertIn("Backlog", said["next_action"])
 
+    def test_the_next_hunt_waits_for_the_user(self):
+        self.fail_twice()
+        self.assertIn("--approved", self.hunt("passed", "- Backlog: main.py:2 needs rare input.")["error"])
+        self.assertIn("--approved", self.hunt("failed", "main.py:2 is wrong")["error"])
+        self.assertEqual(self.hunt("passed", "- Backlog: main.py:2 needs rare input.", approved=True)["assigned"]["key"], "3.6-docs")
+        self.assertIn("(M1) main.py:2 needs rare input.", self.backlog())
+
 
 if __name__ == "__main__":
     unittest.main()

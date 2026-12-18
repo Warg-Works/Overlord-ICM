@@ -531,6 +531,8 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
+    if it.fields.get("hunted", "").startswith("failed") and _failed(it) > 1 and not approved:
+        raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "failed":
