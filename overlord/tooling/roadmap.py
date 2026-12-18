@@ -182,7 +182,7 @@ class Roadmap:
         """[(heading, its modules, the text below it)] in order. What stands before any heading has the heading ""."""
         found, modules, hidden = [("", [], [])], {i.line: i for i in self.modules()}, False
         for n, raw in enumerate(self._lines):
-            if raw.startswith("## "):
+            if raw.startswith("## ") and not hidden:
                 found.append((raw[3:].strip(), [], []))
             elif n in modules:
                 found[-1][1].append(modules[n])
