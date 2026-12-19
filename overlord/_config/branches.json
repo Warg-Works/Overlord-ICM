@@ -1,4 +1,5 @@
 {
   "merge_into_dev": "user",
-  "copilot_review": false
+  "copilot_review": false,
+  "parallel_modules": false
 }

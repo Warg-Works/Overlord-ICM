@@ -80,6 +80,8 @@ class Roadmap:
         self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
+        self.focus = ""  # the module that this branch builds while others are built in parallel
+        self.parallel_on = False  # the user turned parallel modules on (branches.json); off, one module is built at a time
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -520,6 +522,33 @@ SECURITY = ("write overlord/docs/security/{mid}.md: what the module trusts (inpu
             "and add what it reports. Each finding that needs a change becomes a fix task.")
 
 
+def owns(mod):
+    """The files and folders that a module declares as its own (`owns: src/print, docs/print.md`)."""
+    return [p.strip().strip("/").replace("\\", "/") for p in mod.fields.get("owns", "").split(",") if p.strip().strip("/")]
+
+
+def _overlap(one, other):
+    return any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in one for b in other)
+
+
+def parallel(rm):
+    """The modules that can be built at the same time, in roadmap order: not signed off, everything they depend on signed off,
+    each with `owns:`, and no two owning the same files. Fewer than two means one after the other."""
+    chosen = []
+    for mod in rm.modules() if rm.parallel_on else ():
+        waits = [d.strip() for d in mod.fields.get("depends", "none").split(",") if d.strip() not in ("", "none")]
+        if "signoff" in mod.fields or not owns(mod) or any("signoff" not in rm.items.get(d, mod).fields for d in waits):
+            continue
+        if not any(_overlap(owns(mod), owns(c)) for c in chosen):
+            chosen.append(mod)
+    return chosen if len(chosen) > 1 else []
+
+
+def owner(rm, name, current):
+    """The other module built in parallel that owns this file, or None."""
+    return next((m for m in parallel(rm) if m.id != current and _overlap([name], owns(m))), None)
+
+
 def light(mod):
     """A small module: one test run for each feature, at most one hunt, no separate review."""
     return mod.fields.get("path") == "light"
@@ -874,8 +903,12 @@ def position(rm, checks):
     if not mods:
         raise RoadmapError("roadmap has no modules")
     log, signed = _log(checks), None
+    together = parallel(rm) if rm.focus else []
+    focus = rm.items.get(rm.focus) if rm.items.get(rm.focus) in together else None
     for mod in mods:
         mid, feats = mod.id, rm.children(mod.id)
+        if focus and mod is not focus and mod in together:
+            continue  # built on its own branch at the same time
         if signed and "signoff" not in mod.fields and (wait := rm.unmerged(signed)):
             return "3.1", mid, wait
         if "signoff" in mod.fields:

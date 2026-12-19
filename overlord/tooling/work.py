@@ -151,6 +151,12 @@ def _roadmap(path):
     rm.unsecured = lambda module: _unsecured(path, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
     try:
+        rm.parallel_on = json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8")).get("parallel_modules") is True
+    except (OSError, ValueError, AttributeError):
+        rm.parallel_on = False
+    if rm.parallel_on and any(roadmap.owns(m) for m in rm.modules()) and (lines := _lines(root)) and (branch := re.match(r"m(\d+)(?!\d)", lines[0], re.I)):
+        rm.focus = f"M{branch[1]}"  # a module's branch builds that module, also while others are built in parallel
+    try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
     except (OSError, ValueError, KeyError):
@@ -1497,6 +1503,11 @@ def _lines(root):
     return (_git(root, "branch", "--show-current") or "").strip(), main, dev, local, known
 
 
+def _branch_name(module):
+    """The branch of a module: its ID and the first words of its title, such as m3-save-the-file."""
+    return "-".join([module.id.lower(), *re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", module.title).lower())[:4]])
+
+
 def _branch(root, rm, item):
     """What to do when the current branch is not the one for this module, or ""."""
     lines, module = _lines(root), rm.module_of(item) if item in rm.items else ""
@@ -2111,9 +2122,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "map", "compact", "assign", "update", "stop"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -2184,6 +2195,14 @@ def guard(path, harness, files):
         owner = assignments.lookup(assignments.read(path), key)["harness"]
     except ValueError:
         return ""
+    try:
+        rm = _roadmap(path)[1]
+        current = rm.module_of(roadmap.position(rm, _checks(path))[1])
+        if other := next((o for n in names if (o := roadmap.owner(rm, n, current))), None):
+            return (f"{other.id} owns {', '.join(roadmap.owns(other))}: it is built in parallel on its own branch. "
+                    "Change it there, or after it is merged.")
+    except (OSError, ValueError):
+        pass
     if harness and owner not in ("any", harness):
         return f"Step {step} belongs to {owner}. Hand it over: work.py handoff --from {harness}."
     return ""
@@ -2436,7 +2455,7 @@ def _work(
     if path.is_symlink():
         raise ValueError("info.md must be a regular file.")
     path = path.resolve()
-    reading = action in {"resume", "roadmap", "affected", "status", "metrics", "assign"} or (action == "gate" and verify)
+    reading = action in {"resume", "roadmap", "affected", "status", "metrics", "parallel", "assign"} or (action == "gate" and verify)
     with _lock(path, read=reading) as running:
         text = path.read_text(encoding="utf-8")
         saved = _pending(text, path, include_context=action == "resume")
@@ -2478,6 +2497,14 @@ def _work(
                 return {**saved, "problems": roadmap.verify(_roadmap(path)[1], _checks(path))}
             except (OSError, ValueError) as error:
                 return refused(str(error))
+        if action == "parallel":
+            try:
+                rm = _roadmap(path)[1]
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            dev = (_lines(_root(path)) or ("", "main", "dev"))[2]
+            return {**saved, "parallel": [{"module": m.id, "owns": roadmap.owns(m), "branch": (name := _branch_name(m)),
+                                           "start": f"git worktree add ../{_root(path).name}-{name} -b {name} {dev}"} for m in roadmap.parallel(rm)]}
         if action == "lesson":
             try:
                 return {**saved, "lessons": _learn(path, markdown, to_step)}

@@ -885,5 +885,47 @@ class Lessons(test_v04.V04):
         self.assertIn("## Lessons from earlier work\n\n- [3.4] Name the tests after the behavior, not the function.\n- Close files", brief)
 
 
+class ParallelModules(test_v04.V04):
+    """Modules that wait for nothing unfinished and own different files are built at once, each on its own branch."""
+    BOARD = ("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Core | depends: none | owns: src/core\n- [ ] M1.1 F Add\n  - [ ] M1.1.1 T Adds | test: check_x.py\n\n"
+             "### [ ] M2 Print | depends: none | owns: {two}\n- [ ] M2.1 F Print\n  - [ ] M2.1.1 T Prints | test: check_y.py\n\n"
+             "### [ ] M3 Save | depends: M1\n## Backlog\n")
+
+    def board(self, two="src/print", on=True):
+        (self.docs / "roadmap.md").write_text(self.BOARD.format(two=two), encoding="utf-8")
+        self.write("overlord/_config/branches.json", json.dumps({"merge_into_dev": "user", "copilot_review": False, "parallel_modules": on}))
+
+    def parse(self, two="src/print", on=True):
+        rm = roadmap.Roadmap.parse(self.BOARD.format(two=two))
+        rm.parallel_on = on
+        return rm
+
+    def test_the_branch_of_a_parallel_module_works_on_that_module(self):
+        self.board()
+        rm = self.parse()
+        self.assertEqual(roadmap.position(rm, [])[1], "M1.1.1")
+        rm.focus = "M2"
+        self.assertEqual(roadmap.position(rm, [])[1], "M2.1.1")
+        clash = self.parse("src/core/print")
+        clash.focus = "M2"
+        self.assertEqual(roadmap.position(clash, [])[1], "M1.1.1")  # it owns files of M1: one after the other
+        off = self.parse(on=False)
+        off.focus = "M2"
+        self.assertEqual(roadmap.position(off, [])[1], "M1.1.1")  # off, as in every project until the user turns it on
+        self.assertEqual([g["module"] for g in work.work("parallel", path=self.info)["parallel"]], ["M1", "M2"])  # M3 waits for M1
+        self.board(on=False)
+        self.assertEqual(work.work("parallel", path=self.info)["parallel"], [])
+
+    def test_a_file_that_a_parallel_module_owns_is_not_changed_from_another(self):
+        self.board()
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+        self.git("switch", "-q", "-c", "m2-print")
+        self.write("src/core/add.py", "x = 1\n")
+        self.assertIn("M1 owns src/core", work.guard(self.info, "opencode", [str(self.root / "src/core/add.py")]))
+        self.assertEqual(work.guard(self.info, "opencode", [str(self.root / "src/print/out.py")]), "")
+
+
 if __name__ == "__main__":
     unittest.main()

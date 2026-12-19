@@ -9,6 +9,8 @@
 
 When `resume` returns `branch`, first go to the module's own branch ([Branches](../../agent.md#branches)).
 
+Parallel modules are off unless the user turns them on (`"parallel_modules": true` in [branches.json](../../_config/branches.json)). Then a module that keeps to its own files declares them: `| owns: src/print, tests/print`. `work.py parallel` lists the modules that can be built at the same time: they wait for nothing unfinished and own different files, so no two edit one file. Each gets its own worktree and branch (the `start` it gives) and its own builder session; on a module's branch `resume` works on that module. Files another of them owns are refused. They pass the same gates and merge in roadmap order, each through its own reviewed pull request.
+
 When the user wants a limit, put `| budget: <minutes>` into the module's heading in the roadmap. Once its work reaches it, `resume` stops and asks them whether to go on. `work.py metrics` shows for each module the minutes of work and of tests, the checks and the hunts, failed or not.
 
 Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Read the module from the `roadmap_slice` (`python3 overlord/tooling/work.py roadmap`, tool: `overlord_work` with `action:"roadmap"`). With a specification, `requirements` in the result of `resume` are what this module has to meet. Read the sections of `docs/specification.md` that they touch, and decide open questions that are due with this module. Pull Backlog items targeting this module (or file them under a later one). `resume` names a wrong `depends:`; reorder the roadmap then. Renumber only unstarted modules; never change a started or signed-off ID.
