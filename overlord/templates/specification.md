@@ -39,8 +39,8 @@ None.
 
 ## 5. Main flows and rules
 <!-- level: standard; part: what -->
-<!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. -->
-<!-- technical: A table of every state against every event for everything that changes its state, such as an order, a download or a connection. No empty cell. -->
+<!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. Last "### Invariants and protocols", in plain words: the rules that must always hold, such as "a seat is sold at most once", and the steps of each protocol, such as sync, locking, retries and handoffs. Tests, hunts and reviews hold the code against them. -->
+<!-- technical: A table of every state against every event for everything that changes its state, such as an order, a download or a connection. No empty cell. A part marked concurrent or protocol-like also gets a TLA+ or PlusCal model in docs/specification/models/, checked by TLC through work.py check before it is built, so that TLC's result is evidence. A few critical pure functions may be marked for a proof, by a verifier that fits the language (Kani or Verus for Rust, Dafny), run the same way; normal code needs none. -->
 
 ## 6. System overview
 <!-- level: prototype; part: how -->

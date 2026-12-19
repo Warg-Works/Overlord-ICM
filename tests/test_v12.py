@@ -827,5 +827,20 @@ class MilestonePipeline(test_release_cycle.ReleaseCycle):
         self.assertIn("The pipeline failed at unit", refused["error"])
 
 
+class Invariants(SpecifiedModule):
+    def brief(self, step, action):
+        return work._brief(self.info, {"step": step, "status": "Active", "next_action": action})
+
+    def test_tests_hunts_and_reviews_get_the_invariants_and_protocols(self):
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
+            "## 6. System overview", "### Invariants and protocols\n\n- A seat is sold at most once.\n- Sync: send, wait for the answer, retry twice.\n\n## 6. System overview", 1),
+            encoding="utf-8")
+        rules = "## Invariants and protocols\n\n- A seat is sold at most once.\n- Sync: send, wait for the answer, retry twice."
+        self.assertIn(rules, self.brief("3.4", "Write a failing test for M1.1.1 at check_x.py and run check."))
+        self.assertIn(rules, self.brief("3.6", "Review module M1"))
+        self.assertIn(rules, self.brief("3.6", "Hunt for bugs in module M1"))
+        self.assertNotIn("sold at most once", self.brief("3.4", "Write least code to make M1.1.1 pass"))
+
+
 if __name__ == "__main__":
     unittest.main()
