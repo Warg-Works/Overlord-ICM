@@ -1092,21 +1092,45 @@ FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): \S+ \(([\w.]+)\)|FAILED (\S+::\S+
 FLAKY = "overlord/docs/flaky.md"
 
 
-def _failed_tests(output):
-    """The tests that a runner names as failed, at most 50."""
+# node --test: the spec reporter marks a failed test "✖ name (1.2ms)", its TAP reporter "not ok 1 - name".
+NODE_FAILED = re.compile(r"^[ \t]*(?:✖|not ok \d+ -)[ \t]+(\S.*?)(?:[ \t]+\(\d[\d.]*m?s\))?(?:[ \t]+#.*)?[ \t]*$", re.M)
+
+
+def _failed_tests(output, command=()):
+    """The tests that a runner names as failed, at most 50. For node --test their names, else what the runner names."""
+    if _runner(command) == "node":
+        names = [m[1] for m in NODE_FAILED.finditer(output) if m[1].rstrip(":") != "failing tests"]
+        return list(dict.fromkeys(names))[:50]
     return list(dict.fromkeys(next(g for g in m.groups() if g) for m in FAILED_TEST.finditer(output)))[:50]
 
 
+def _runner(command):
+    """node, unittest, pytest, or "" for a runner that cannot run single tests by name here."""
+    if not command:
+        return ""
+    name, args = Path(command[0]).name.lower(), list(command[1:])
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?|py(?:\.exe)?", name) and args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
+        return args[1]
+    if name in ("pytest", "pytest.exe"):
+        return "pytest"
+    if name in ("node", "node.exe") and "--test" in args:
+        return "node"
+    return ""
+
+
 def _only(command, failed):
-    """The command that runs only these tests, where the runner allows it, or None."""
-    runner, args = Path(command[0]).name, command[1:]
-    if re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", runner) and args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
-        return [*command[:3], *failed]
-    if runner in ("pytest", "pytest.exe"):
-        return [command[0], *failed]
-    if runner in ("node", "node.exe") and args[:1] == ["--test"]:
-        return [command[0], "--test", *failed]
-    return None
+    """The command that runs only these failed tests, never more than `command` ran, or None.
+    None when no failed test is known: a bare runner would find and run every test of the project."""
+    runner = _runner(command)
+    if not failed or not runner:
+        return None
+    if runner == "node":  # the same files and options, narrowed to the failed names
+        names = "|".join(re.sub(r"[.*+?^${}()|[\]\\/]", lambda m: "\\" + m[0], name) for name in failed)
+        kept = [a for a in command[1:] if not a.startswith("--test-name-pattern")]
+        return [command[0], *kept[:kept.index("--test") + 1], f"--test-name-pattern=^(?:{names})$", *kept[kept.index("--test") + 1:]]
+    # unittest and pytest take the failed tests' own IDs; the original paths and options go, which can only make the run smaller.
+    start = 1 if Path(command[0]).name.lower() in ("pytest", "pytest.exe") else 3
+    return [*command[:start], *failed]
 
 
 def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False):
@@ -1167,7 +1191,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         seconds = round(time.time() - started)
         size = output.tell()
         output.seek(0)
-        failed = _failed_tests(output.read().decode("utf-8", errors="replace")) if exit_code else []
+        failed = _failed_tests(output.read().decode("utf-8", errors="replace"), command) if exit_code else []
         output.seek(0)
         if size <= 3500:
             captured = output.read()
@@ -1180,7 +1204,10 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
     if exit_code == 0 and not detail and (detail := _ran_no_test(command, directory, started, tail)):
         error = "no-tests"
-    flaky = _flaky(path, earlier_checks, command, directory, timeout_seconds, failed) if exit_code and not detail and not rerun else []
+    # A task's test fails until its code exists: such a failure is the point, and is not run again.
+    expected = bool(item) and step[:1] == "3" and item in rm.items and rm.items[item].kind == "task" and not rm.items[item].done and not any(
+        c.get("item") == item and c.get("passed") for c in earlier_checks)
+    flaky = _flaky(path, earlier_checks, command, directory, timeout_seconds, failed) if exit_code and not detail and not rerun and not expected else []
     passed = (exit_code == 0 or bool(flaky)) and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in output_text if char in "\n\t" or char.isprintable())
