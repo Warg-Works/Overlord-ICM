@@ -108,12 +108,14 @@ class Codemap(V04):
     def test_layers_and_planned_parts(self):
         text = self.graph.read_text(encoding="utf-8")
         start, end = text.index("## Layers"), text.index("## Planned")
-        self.graph.write_text(text[:start] + "## Layers\n\n- **Screen**: view, `sound` (planned)\n- World: world\n\n" + text[end:],
+        self.graph.write_text(text[:start] + "## Layers\n\n- **Screen**: view, `sound` (planned)\n- World: world\n- **Edge** (planned): `edge` (planned)\n\n" + text[end:],
                               encoding="utf-8")
         r = self.update()
         self.assertEqual(r["without_layer"], ["game-core"])
         text = self.graph.read_text(encoding="utf-8")
         self.assertRegex(text, r'subgraph \w+\["Screen"\]')
+        self.assertRegex(text, r'subgraph \w+\["Edge \(planned\)"\]')  # no markdown left in a layer's name
+        self.assertNotIn("Edge**", (self.map / "index.html").read_text(encoding="utf-8"))
         self.assertRegex(text, r'\["sound"\]:::planned')
         self.assertIn("| sound | Planned | Screen |", text)
         self.assertIn("- **Layer:** Screen", self.page("view"))
