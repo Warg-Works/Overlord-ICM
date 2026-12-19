@@ -302,7 +302,7 @@ def update(source, project, *, dry=False, replace=False):
                 raise ValueError(f"{name} leads out of the project.")
             file.parent.mkdir(parents=True, exist_ok=True)
             file.touch()
-            _atomic_write(file, data.decode("utf-8")) if b"\0" not in data else file.write_bytes(data)
+            _atomic_write(file, data.decode("utf-8"), exact=True) if b"\0" not in data else file.write_bytes(data)
         for name in found["remove"]:
             (project / name).unlink()
         if write := _keep_out_of_releases(project):

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from intake import _atomic_write
+import private
 
 PAGE = "overlord/docs/status.html"
 DOING = {
@@ -102,5 +103,5 @@ def write(info_path, saved, rm, project, running=None):
     data = json.dumps(shown, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     text = Path(__file__).with_name("status_view.html").read_text(encoding="utf-8").replace("/*DATA*/null", data)
     page.touch()
-    _atomic_write(page, text)
+    _atomic_write(page, private.clean(text))
     return shown

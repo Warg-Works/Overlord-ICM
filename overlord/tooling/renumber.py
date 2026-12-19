@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import re
 
+import private
 from project_files import git
 from roadmap import Roadmap, letters
 
@@ -152,7 +153,7 @@ def _evidence(docs, rm, names, read):
             mark = re.search(r"(?m)^<!-- overlord-check (.+) -->$", part)
             record = full.get(json.loads(mark[1]).get("id")) if mark else None
             if record:  # in full, since the one that it builds on may go elsewhere
-                part = part.replace(mark[1], json.dumps(record, separators=(",", ":"), ensure_ascii=False).replace("--", "\\u002d\\u002d"), 1)
+                part = part.replace(mark[1], json.dumps(private.record(record), separators=(",", ":"), ensure_ascii=False).replace("--", "\\u002d\\u002d"), 1)
             target = moved.get(record.get("item")) if record else None
             if target:
                 home = docs / "checks" / f"{target}.md"

@@ -12,6 +12,8 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
+import private
+
 LEVELS = ("prototype", "standard", "technical")
 SPEC, STYLE = "specification", "style-guide"
 MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the project with the same name
@@ -457,7 +459,7 @@ def _token_file(root):
     """The file for code and design programs, made from the tables of the style guide and its chapters."""
     made = tokens(_whole(root))[0]
     made["$extensions"] = {"overlord": {"madeFrom": "style-guide.md"}}  # tells it from a file of the project's own
-    return json.dumps(made, indent=2, ensure_ascii=False) + "\n"
+    return private.clean(json.dumps(made, indent=2, ensure_ascii=False)) + "\n"
 
 
 def own_tokens(root):
@@ -694,7 +696,7 @@ def add_source(root, kind, name):
         lines = ["# Where the parts of the original document are now", "",
                  f"The last column names the section of docs/{kind}.md, such as 3.1, the file of a chapter, or “left out: ” with the reason. "
                  "The original stays as it is.", "", "| Document | Part | Now in |", "|---|---|---|", *new]
-    doc.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    doc.write_text(private.clean("\n".join(lines)) + "\n", encoding="utf-8", newline="\n")
 
 
 def _statements(text):
@@ -853,6 +855,7 @@ def read_again(root):
 def record_review(root, part, outcome, markdown):
     doc = inside(root, _reviews(root))
     before = read(doc) if doc.is_file() else "# What the second reader found in the specification\n"
+    markdown = private.clean(markdown)
     doc.write_text(f"{before.rstrip()}\n\n## {date.today()}: {'what and why' if part == 'what' else 'the whole document'}, {outcome}\n\n"
                    f"{markdown.strip()}\n\n<!-- overlord-spec-review {part} {outcome} {digest(root)} -->\n", encoding="utf-8", newline="\n")
 

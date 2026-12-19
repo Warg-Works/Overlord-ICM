@@ -33,6 +33,7 @@ import lean
 import notify
 import pipeline
 import planted
+import private
 from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
@@ -222,7 +223,7 @@ def _log_checks(text, *, recent=False):
             entry["files"] = {**{n: h for n, h in base["files"].items() if n not in dropped}, **entry["files"]}
         if isinstance(entry.get("files"), dict):
             known[entry["id"]] = entry
-        found.append(entry)
+        found.append(private.restore(entry))
     return found
 
 
@@ -243,7 +244,64 @@ def _packed(evidence, earlier):
 
 
 def _metadata(evidence):
-    return json.dumps(evidence, separators=(",", ":")).replace("--", r"\u002d\u002d")
+    return json.dumps(private.record(evidence), separators=(",", ":")).replace("--", r"\u002d\u002d")
+
+
+def _alike(one, other, recent=False):
+    """Whether two texts of a log hold the same records, however they write the home folder."""
+    return [list(map(_metadata, _log_checks(text, recent=recent))) for text in (one, other)]
+
+
+def _redact(path, text, dry):
+    """Put ~ for the home folder in the records a project has already. Returns {file: how often}, and the settings that hold it and stay."""
+    workflow, root = path.parent.parent, _root(path)
+    docs, files, left = workflow / "docs", {}, []
+    design, board, plan = (docs / name for name in ("design-record.md", "roadmap.md", PLAN))
+    joined = lambda: spec.read(design) + spec.read(board)  # noqa: E731
+    shown = [given for given in (None, joined) if spec.exists(root) and design.is_file() and board.is_file() and _was_shown(text, path, given and given())]
+    stamp = REVIEW_STAMP.search(spec.read(design)) if design.is_file() and plan.is_file() else None
+    stamped = stamp and _stamp(docs) == stamp[1]
+
+    def flagged(match):  # the command of a check says where its ~ is the home folder
+        try:
+            entry = json.loads(match[1])
+        except json.JSONDecodeError:
+            return match[0]
+        return f"<!-- overlord-check {_metadata(entry)} -->" if isinstance(entry, dict) else match[0]
+
+    for file in [*sorted(docs.rglob("*")), path.with_name("graph.md"), workflow / "_config" / "assignments.md", path]:
+        if not file.is_file() or file.is_symlink() or not file.resolve().is_relative_to(root):
+            continue
+        try:
+            old = file.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            continue  # a picture
+        if "\0" in old or not (found := private.count(old)):
+            continue
+        name = file.relative_to(root).as_posix()
+        new = private.clean(re.sub(CHECK_EVIDENCE.replace("$", r"(?=\r?$)"), flagged, old, flags=re.M))
+        before, after = _alike(old.replace("\r\n", "\n"), new.replace("\r\n", "\n"))
+        if before != after:
+            left.append(name)
+            continue
+        files[name] = found
+        if not dry:
+            _atomic_write(file, new, exact=True)
+    if not dry:
+        if stamped and _stamp(docs) != stamp[1]:
+            _atomic_write(design, spec.like(design, spec.read(design).replace(stamp[1], _stamp(docs))))
+        if shown:
+            _atomic_write(path, spec.like(path, _show(path.read_text(encoding="utf-8"), path, shown[0] and shown[0]())))
+    left += [file.relative_to(root).as_posix() for file in sorted((workflow / "_config").glob("*.json")) if private.count(spec.read(file))]
+    return {"files": files, **({"left_alone": left} if left else {}), "history": "Git's history still holds the old text. Only rewriting the history removes it there, "
+            "which changes every commit since. The user decides about that."}
+
+
+def _stamp(docs):
+    try:
+        return review_digest(docs)
+    except (OSError, ValueError):
+        return ""
 
 
 def _compact(path):
@@ -267,7 +325,7 @@ def _compact(path):
 
         shorter = re.sub(CHECK_EVIDENCE, pack, text, flags=re.M)
         before += len(text.encode("utf-8"))
-        if _log_checks(shorter) != _log_checks(text) or _log_checks(shorter, recent=True) != _log_checks(text, recent=True):
+        if any(one != other for one, other in (_alike(shorter, text), _alike(shorter, text, recent=True))):
             kept.append(log.name)
             shorter = text
         elif len(shorter) < len(text):
@@ -380,7 +438,7 @@ def _launch_conflict(markdown):
             module = target.partition(":")[0].replace(".", "/")
             if entry != cwd / module / "__init__.py":
                 expected = cwd / (module + ".py")
-    if expected and entry != expected and ".." not in expected.parts and not expected.is_absolute():
+    if expected and entry != expected and ".." not in expected.parts and not expected.is_absolute() and expected.parts[0] != "~":
         if expected.relative_to(cwd) == entry:
             return f"The command already names {entry} relative to the workspace. Set Working directory: `.` and keep the same command."
         return f"The command launches {expected} from {cwd}, but Entry point names {entry}. Use one matching path and command."
@@ -849,7 +907,7 @@ def _files(path, values):
 
 def _record(text, note):
     # A retry after a record write should not duplicate the same evidence.
-    trimmed = text.rstrip()
+    trimmed, note = text.rstrip(), private.clean(note)
     return text if trimmed.endswith("\n\n" + note) else trimmed + "\n\n" + note + "\n"
 
 
@@ -1181,6 +1239,20 @@ def _only(command, failed):
     return [*command[:start], *failed]
 
 
+def _ends(output, size, change=lambda part: part):
+    """The output of a program, or its beginning and its end. `change` sees more than is kept, so that no path is cut before it."""
+    output.seek(0)
+    if size <= 60000:
+        head = tail = change(output.read().decode("utf-8", errors="replace"))
+        if len(head) <= 3500:
+            return head.strip()
+    else:
+        head = change(output.read(30000).decode("utf-8", errors="replace"))[:-2000]
+        output.seek(-30000, 2)
+        tail = change(output.read().decode("utf-8", errors="replace"))[2000:]
+    return f"{head[:2200]}\n... output omitted ...\n{tail[-1300:]}".strip()
+
+
 def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False):
     step = saved["step"]
     module = None
@@ -1191,6 +1263,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         if not command:
             raise ValueError("The last check of this item names no failed tests that its runner can run alone. Run the whole command.")
         cwd, inputs, kind = last["cwd"], last.get("inputs") or list(last["files"]), last["kind"]
+    elif any("~" in word for word in command):  # copied from a record, where it may stand for the home folder
+        command = next((c["command"] for c in reversed(earlier_checks) if c.get("home") and private.record(c)["command"] == list(command)), command)
     if not step or not (step == SETUP_STEP or step[0] in "345"):
         raise ValueError("Run checks during project setup (2.7) or Stages 3 to 5.")
     if kind not in {"startup", "behavior"} or not command or not all(command):
@@ -1213,7 +1287,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         raise ValueError(f"Choose a check timeout between 1 and {maximum} seconds. For a longer check, "
                          f"raise max_timeout_seconds in {CHECK_CONFIG}.")
     # The same command took this long last time: twice that, so a long suite is not stopped half way.
-    took = next((c.get("seconds", 0) for c in reversed(earlier_checks) if c.get("command") == command), 0)
+    took = next((c.get("seconds", 0) for c in reversed(earlier_checks) if private.same(c.get("command"), command)), 0)
     timeout_seconds = min(maximum, max(timeout_seconds, 2 * took))
     files = _files(path, inputs)
     if not files:
@@ -1240,14 +1314,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         size = output.tell()
         output.seek(0)
         failed = _failed_tests(output.read().decode("utf-8", errors="replace"), command) if exit_code else []
-        output.seek(0)
-        if size <= 3500:
-            captured = output.read()
-        else:
-            head = output.read(2200)
-            output.seek(-1300, 2)
-            captured = head + b"\n... output omitted ...\n" + output.read()
-        tail = captured.decode("utf-8", errors="replace").strip()
+        tail = _ends(output, size)
+        kept = _ends(output, size, lambda part: private.relative(part, root))
     if before != _hash_files(root, files):
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
     if exit_code == 0 and not detail and (detail := _ran_no_test(command, directory, started, tail)):
@@ -1258,7 +1326,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     flaky = _flaky(path, earlier_checks, command, directory, timeout_seconds, failed) if exit_code and not detail and not rerun and not expected else []
     passed = (exit_code == 0 or bool(flaky)) and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
-    excerpt = "".join(char for char in output_text if char in "\n\t" or char.isprintable())
+    excerpt = "".join(char for char in "\n".join(filter(None, (private.relative(detail, root), kept))) if char in "\n\t" or char.isprintable())
     if len(excerpt) > CHECK_EXCERPT_LENGTH:
         half = (CHECK_EXCERPT_LENGTH - 26) // 2
         excerpt = excerpt[:half] + "\n... output omitted ...\n" + excerpt[-half:]
@@ -1340,7 +1408,7 @@ def _flaky(path, checks, command, directory, seconds, failed):
                 return []
         except (subprocess.TimeoutExpired, OSError):
             return []
-    before = [c.get("flaky", []) for c in checks if c.get("command") == command][-2:]
+    before = [c.get("flaky", []) for c in checks if private.same(c.get("command"), command)][-2:]
     if len(before) == 2 and any(all(test in one for one in before) for test in failed):
         return []  # flaky three times in a row: it fails
     listed, doc = path.parent.parent / "docs" / "flaky.md", path.parent.parent / "docs" / "roadmap.md"
@@ -1726,7 +1794,7 @@ def _commit(path, message, inputs, trailers=()):
         handle.write("\0".join(ours))  # a list of many files would be too long for a command line on Windows
     options = [f"--pathspec-from-file={handle.name}", "--pathspec-file-nul"]
     try:
-        for args in (["add", *options], ["commit", "--quiet", "-m", message, *(f"--trailer={t}" for t in trailers), "--only", *options]):
+        for args in (["add", *options], ["commit", "--quiet", "-m", private.clean(message), *(f"--trailer={t}" for t in trailers), "--only", *options]):
             done = subprocess.run(["git", "--literal-pathspecs", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
             if done.returncode:
                 return {"commit_error": (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-600:]}
@@ -2122,9 +2190,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -2303,6 +2371,8 @@ def _brief(path, saved, notes=("", "", "")):
     ours = {one.id for one in chain[1:]} | {t.id for t in rm.descendants(item)} if it else set()
     if (last := next((c for c in reversed(checks) if c.get("item") in ours), None)) and not tester:
         lines += ["", "## Last check", "", f"{'Passed' if last['passed'] else 'Failed'}: `{' '.join(last['command'])}` ({last.get('item')})"]
+        if last.get("home"):
+            lines.append("`~` in a command is the home folder: check takes it as it stands here.")
         if not last["passed"] and last.get("output_tail"):
             lines += ["", "```", *last["output_tail"].rstrip().splitlines()[-12:], "```"]
     near = list(dict.fromkeys([*(f for f in ((it.fields.get("test"), it.fields.get("report")) if it else ()) if f)] + list((last or {}).get("inputs") or (last or {}).get("files") or [])))[:12]
@@ -2337,7 +2407,7 @@ def _brief(path, saved, notes=("", "", "")):
     if key in ("3.6-hunt", "3.6-review", "3-tidy"):
         needed.append("overlord/_config/principles.md")
     lines += ["", "## Read", "", *[f"- {name}" for name in needed if name], "", "Open other documents only when this brief or the task points there."]
-    return "\n".join(lines) + "\n"
+    return private.clean("\n".join(lines)) + "\n"
 
 
 def _step_brief(path, saved):
@@ -2458,6 +2528,7 @@ def _work(
     if path.is_symlink():
         raise ValueError("info.md must be a regular file.")
     path = path.resolve()
+    markdown, notes = private.deep(markdown), private.deep(notes)
     reading = action in {"resume", "roadmap", "affected", "status", "metrics", "parallel", "assign"} or (action == "gate" and verify)
     with _lock(path, read=reading) as running:
         text = path.read_text(encoding="utf-8")
@@ -2567,6 +2638,11 @@ def _work(
         if action == "compact":
             try:
                 return {**saved, "compacted": _compact(path)}
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        if action == "redact":
+            try:
+                return {**saved, **({"status": "Preview"} if dry else {}), "redact": _redact(path, text, dry)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "gate" and signoff and not delegated:
@@ -3053,7 +3129,7 @@ def main():
                         "--file names a document that the user brought.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
-    parser.add_argument("--dry-run", action="store_true", help="With update and renumber: only say what would change.")
+    parser.add_argument("--dry-run", action="store_true", help="With update, renumber and redact: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     if args.action == "update":
