@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.23, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.24, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -118,7 +118,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 
 - `check ... --gate --commit`: check, gate and commit in one step. It commits only the checked files, the specification, the style guide and Overlord's records. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
-- `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run first.
+- `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.

@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -10,6 +11,14 @@ import tempfile
 # Never part of a check, deliverable or map, and what a walk skips where git cannot say what belongs to it.
 WORKFLOW_ROOTS = {"overlord", ".git", ".opencode", ".agents", ".claude"}
 BUILD_FOLDERS = {"target", "node_modules", "__pycache__", "dist", "build", "venv", "env"}
+
+
+def pattern(value):
+    """A path pattern as a regular expression: `*` and `?` stay in one folder, `**` crosses folders."""
+    parts = re.split(r"(\*\*/|\*\*|\*|\?|\[[^]]+\])", value)
+    special = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    return re.compile("".join(p.replace("[!", "[^") if p.startswith("[") and n % 2 else special.get(p, re.escape(p))
+                              for n, p in enumerate(parts)) + r"\Z")
 
 
 def git(root, *args):

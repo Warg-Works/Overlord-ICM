@@ -142,6 +142,7 @@ class _Reader:
                         found[alias.asname or alias.name] = (home, "")
                     else:
                         self._library(file, alias.name)
+                        self._missing(file, alias.name)
             elif isinstance(node, ast.ImportFrom):
                 base = node.module or ""
                 if node.level:
@@ -162,8 +163,20 @@ class _Reader:
                         found[alias.asname or alias.name] = (home, alias.name)
                     elif not node.level:
                         self._library(file, base)
+                        self._missing(file, base)
+                    else:
+                        file.missing.add((base, True))
+                    if not target:  # a name in the module, unless a file of that name was deleted
+                        file.missing.add((f"{base if node.level else base.replace('.', '/')}/{alias.name}", False))
         self.only_named[path] = found.keys() - real
         return found
+
+    def _missing(self, file, dotted):
+        """Notes an import that leads nowhere. `a.b` can only mean a file of the project when the project has a package `a`."""
+        top, _, rest = dotted.partition(".")
+        home = next((paths[0] for name, paths in self.modules.items() if name.startswith(top + ".")), "") if rest and top not in getattr(sys, "stdlib_module_names", ()) else ""
+        folder = home[:home.rfind(f"/{top}/") + 1] if f"/{top}/" in home else ""
+        file.missing.add((folder + dotted.replace(".", "/"), bool(home)))
 
     @staticmethod
     def _library(file, dotted):

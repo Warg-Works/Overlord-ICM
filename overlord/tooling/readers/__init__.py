@@ -201,9 +201,9 @@ def _without_helpers(project, chosen, others):
     return {reader: paths for reader, paths in chosen.items() if any(not TEST.search(p) for p in paths)}  # these few files are the project
 
 
-def scan(root, name=""):
-    """Every component of the project, sorted by name."""
-    project = Project(root, name)
+def scan(root, name="", project=None, links=None):
+    """Every component of the project, sorted by name. The dictionary `links` gets {file: what the reader found in it}."""
+    project = project or Project(root, name)
     chosen, queries = _sources(project)
     found, taken, entered = [], set(), []
     for folder in _crates(project):
@@ -212,6 +212,8 @@ def scan(root, name=""):
         taken |= {c.name.lower() for c in crates}
     for reader, paths in _without_helpers(project, chosen, bool(found)).items():
         made, owner, files, tests = _components(project, reader, paths, taken)
+        if links is not None:
+            links.update(files)
         for component, members in made:
             _connect(component, members, files, owner)
             found.append(component)

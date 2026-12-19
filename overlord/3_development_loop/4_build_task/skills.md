@@ -41,7 +41,7 @@ Start every source file with one line that says what it does, and describe each 
 
 For visual work, follow the style guide (`docs/style-guide.md`, before v0.10 `overlord/docs/ui-ux-plan.md`) and `## User interface` in the brief. Keep the planned states and keyboard paths with each screen.
 
-Run only the task's test and the tests that `python3 overlord/tooling/work.py affected` names for the changed files; when unsure, run everything. The module runs the tests its changes affect (3.6); the whole suite runs only when a milestone ends (3.8) and in Stage 4.
+Run only the task's test and the tests that `python3 overlord/tooling/work.py affected` names for the changed files; when unsure, run everything. Repair or remove what it calls broken. The module runs the tests its changes affect (3.6); the whole suite runs only when a milestone ends (3.8) and in Stage 4.
 
 The planner writes all failing tests of a module before any of its code, from the criteria and without seeing code; the builder then makes them pass. Never change a test to make it pass: the gate refuses a test that changed since it last failed, and a feature or module whose tests lost tests or gained skips since their task passed. When a test is wrong by the specification, run `python3 overlord/tooling/work.py dispute --id=<task> --markdown "<why>"`: a fresh reviewer, who wrote neither, decides from the specification, and the user when it is unclear. After two failed tries `resume` hands the task to the fixer, a fresh session with a stronger model.
 
