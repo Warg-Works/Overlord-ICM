@@ -146,6 +146,7 @@ def _roadmap(path):
     root = path.parent.parent.parent
     rm.unhunted = lambda module: _unhunted(root, module)
     rm.unmerged = lambda module: _unmerged(root, module)
+    rm.drift = lambda module: _drift(path, rm, module)
     try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
@@ -516,6 +517,71 @@ def _covered(path, rm, module):
         return [str(error)]
     known = {i: r for i, r in {**spec.finished(root), **now}.items() if i not in later}
     return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
+
+
+CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
+NOT_CODE = ("overlord/", "docs/", ".opencode/", ".claude/", ".agents/", "node_modules/", ".git/")
+
+
+def _cited(root, names):
+    """{requirement ID: [files]} for each `@spec FR-1` (or `@spec FR-1, NFR-2`) in these files."""
+    found = {}
+    for name in names:
+        file = root / name
+        try:
+            if file.is_file() and file.stat().st_size < 1_000_000:
+                for listed in CITE.findall(file.read_text(encoding="utf-8", errors="replace")):
+                    for i in re.split(r"[ \t]*,[ \t]*", listed):
+                        found.setdefault(i.upper(), []).append(name)
+        except OSError:
+            continue
+    return found
+
+
+def _known(root):
+    """Requirement IDs of the specification, this release's and finished ones, or None without a specification."""
+    if not spec.exists(root):
+        return None
+    return {**spec.finished(root), **spec.requirements(spec.read(spec.file(root)))[0]}
+
+
+def _drift(path, rm, module):
+    """Where the specification, the module's plan and its tests disagree, before any of its code: "" when they agree."""
+    root = _root(path)
+    known = _known(root)
+    if known is None or module not in rm.items:
+        return ""
+    covers, problems = _covers(rm.items[module]), []
+    if unknown := [i for i in covers if i not in known]:
+        problems.append(f"the specification has no {', '.join(unknown)}, which {module} covers")
+    plan = path.parent.parent / "docs" / "modules" / f"{module}.md"
+    if plan.is_file() and (unnamed := [i for i in covers if not re.search(rf"\b{i}\b", plan.read_text(encoding="utf-8"))]):
+        problems.append(f"{module}.md does not name {', '.join(unnamed)}")
+    tests = sorted({t.fields["test"] for t in rm.descendants(module) if t.kind == "task" and t.fields.get("test")})
+    cited = _cited(root, tests)
+    if uncited := [i for i in covers if i not in cited]:
+        problems.append(f"no test of {module} cites {', '.join(uncited)}: put “@spec {uncited[0]}” in the test that checks it")
+    if wrong := sorted({f"{name} cites {i}" for i, names in cited.items() if i not in known for name in names}):
+        problems.append(f"{', '.join(wrong)}, which the specification does not have")
+    return "; ".join(problems)
+
+
+def _uncited(path, rm, module):
+    """Why a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
+    root = _root(path)
+    known = _known(root)
+    if known is None or module not in rm.items:
+        return ""
+    tests = {t.fields.get("test") for t in rm.items.values() if t.kind == "task"}
+    files = [n for n in _project_files(root) if not n.startswith(NOT_CODE)]
+    in_code = _cited(root, [n for n in files if n not in tests])
+    if missing := [i for i in _covers(rm.items[module]) if i.startswith("FR-") and i not in in_code]:
+        return (f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
+                f"so that a search for {missing[0]} finds it.")
+    if wrong := sorted({f"{name} cites {i}" for i, names in {**in_code, **_cited(root, [n for n in files if n in tests])}.items()
+                        if i not in known for name in names}):
+        return f"{', '.join(wrong[:5])}, which the specification does not have. Correct the ID."
+    return ""
 
 
 def _uncovered(path, rm, still="open "):
@@ -2613,8 +2679,11 @@ def _work(
                     changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
                     if changed:
                         return refused(_stale(changed, "the module check before signoff"))
-                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text)):
+                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item)):
                     return refused(wrong)
+                if (item in rm.items and rm.items[item].kind == "task" and not reopen and module
+                        and not any(t.done for t in rm.descendants(module) if t.kind == "task") and (drift := _drift(path, rm, module))):
+                    return refused(f"Make module {module} agree before any code: {drift}.")
                 if item in rm.items and rm.items[item].evaluation and (bare := _bare_report(path, rm.items[item].fields["report"])):
                     return refused(bare)
                 # Where the user chose automatic approval, they can still look at a module later.

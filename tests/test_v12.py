@@ -15,6 +15,8 @@ import roadmap  # noqa: E402
 import work  # noqa: E402
 import test_v04  # noqa: E402
 import test_v10  # noqa: E402
+from workspace import set_cursor  # noqa: E402
+import intake  # noqa: E402
 import test_v09  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -530,6 +532,47 @@ class EndToEnd(test_v04.V04):
     def test_a_flow_with_an_end_to_end_task_passes(self):
         self.board(" | flow: add two numbers")
         self.assertNotIn("error", self.gate_feature())
+
+
+class Citations(test_v10.Documents):
+    """Tests and code name the requirements they check and build (`@spec FR-1`); before any code the specification,
+    the module's plan and its tests agree."""
+
+    def setUp(self):
+        super().setUp()
+        self.fill(level="standard")
+        intake._atomic_write(*intake._accept(self.info))
+        (self.root / "overlord/docs/roadmap.md").write_text(
+            "# Roadmap\n\nVersion: 0.0.0.0\n\n## Milestone A First\n\n### [ ] M1 Seats | depends: none | covers: FR-1, NFR-1\n"
+            "- [ ] M1.1 F Book\n  - [ ] M1.1.1 T Books a seat | test: check_x.py\n\n## Backlog\n", encoding="utf-8")
+        (self.root / "overlord/docs/modules").mkdir(exist_ok=True)
+        (self.root / "overlord/docs/modules/M1.md").write_text("# M1 Seats\n\nBuilds FR-1 within NFR-1.\n", encoding="utf-8")
+        (self.root / "main.py").write_text("print(1)\n", encoding="utf-8")
+        set_cursor(self.info, "3.4", "overlord/3_development_loop/4_build_task/skills.md", "Continue.")
+
+    def write_test(self, text):
+        (self.root / "check_x.py").write_text(text + "raise SystemExit(1)\n", encoding="utf-8")
+
+    def step(self):
+        return work.work("resume", path=self.info)["next_action"]
+
+    def test_before_any_code_the_tests_cite_what_the_module_covers_and_nothing_unknown(self):
+        self.write_test("")
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
+        self.assertIn("Make module M1 agree before any code: no test of M1 cites FR-1, NFR-1", self.step())
+        self.assertIn("Make module M1 agree", work.work("gate", path=self.info, item="M1.1.1")["error"])  # nor can its first task pass
+        self.write_test("# @spec FR-1, NFR-1, FR-77\n")
+        self.assertIn("check_x.py cites FR-77, which the specification does not have", self.step())
+        self.write_test("# @spec FR-1, NFR-1\n")
+        self.assertTrue(self.step().startswith("Write least code to make M1.1.1 pass"))
+
+    def test_the_module_gate_needs_code_that_cites_its_functional_requirements(self):
+        rm = work._roadmap(self.info)[1]
+        self.assertIn("No code cites FR-1", work._uncited(self.info, rm, "M1"))
+        (self.root / "main.py").write_text("# @spec FR-1\nprint(1)\n", encoding="utf-8")
+        self.assertEqual(work._uncited(self.info, rm, "M1"), "")  # NFR-1 is checked by tests, not cited in code
+        (self.root / "main.py").write_text("# @spec FR-1, FR-9\nprint(1)\n", encoding="utf-8")
+        self.assertIn("main.py cites FR-9", work._uncited(self.info, rm, "M1"))
 
 
 if __name__ == "__main__":

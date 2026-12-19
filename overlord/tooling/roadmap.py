@@ -77,6 +77,7 @@ class Roadmap:
         self._orig_version = version
         self.apart = False  # somebody else writes the tests than the code
         self.planner_tests = False  # the planner writes all tests of a module before any of its code
+        self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -892,6 +893,8 @@ def position(rm, checks):
             bare = next((t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)), None)
             if bare:
                 return "3.4", bare.id, _write_test(bare)[2] + " " + PLANNER_TESTS
+            if drift := rm.drift(mid):
+                return "3.4", mid, f"Make module {mid} agree before any code: {drift}."
         found = _build(rm, checks, feats)
         if found:
             return found
