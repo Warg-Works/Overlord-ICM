@@ -1,5 +1,6 @@
 95cf72610cff99a194cb723eab43880c2c02b4b9 .agents/skills/overlord/SKILL.md
 fae2aac8ab503e9d981c3ffe77a19226d05cae3a .agents/skills/overlord/SKILL.md
+1646a44803b8081a3065f064135182903c25f74a .claude/agents/overlord.md
 20ca44801b5657a990ba952f3471266ffdb0dbc5 .claude/agents/overlord.md
 5903a5942df50fb5f4e002d3d85d9c8aca4920b1 .claude/agents/overlord.md
 e4003c4c7bbe48f224692de5eb1b5df28476f0b4 .claude/agents/overlord.md
@@ -622,6 +623,7 @@ f08c30356ff494094b05b82399c09c3ea17605c5 overlord/tooling/focus_plan.py
 660a5a7856e62c1025366c3c7bc1196e4f0da88e overlord/tooling/graph.md
 900bafa1507f1699111f275ad279fda49135397c overlord/tooling/graph.md
 cadd0e42f9bbcad9a00246a3a9826cec59253668 overlord/tooling/graph.md
+205ce8914155ea4acde8ebcbc4a78a8157897c59 overlord/tooling/guard.py
 92893a0837b2b88c5acd997cf7b9da32f260335e overlord/tooling/guard.py
 1bbb20ef53c59c4ca09aff22819b601619476aed overlord/tooling/info.md
 27a987a0174244ff9fa54c426f902a9656c6968b overlord/tooling/info.md

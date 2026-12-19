@@ -464,11 +464,11 @@ class Guard(test_v04.V04):
         self.run_check("M1.1.1", ["check_x.py", "main.py"])
         guard = self.info.with_name("guard.py")  # the project's own copy, beside its info.md
         event = {"tool_name": "Edit", "tool_input": {"file_path": str(self.root / "check_x.py")}}
-        done = subprocess.run([sys.executable, str(guard), "claude-code"], input=json.dumps(event), capture_output=True, text=True, cwd=self.root)
+        done = subprocess.run([sys.executable, str(guard), "claude-code", "--hook"], input=json.dumps(event), capture_output=True, text=True, cwd=self.root)
         self.assertEqual(done.returncode, 2, done.stderr)
         self.assertIn("check_x.py is the test of M1.1.1", done.stderr)
         event["tool_name"] = "Read"
-        self.assertEqual(subprocess.run([sys.executable, str(guard), "claude-code"], input=json.dumps(event), capture_output=True, text=True,
+        self.assertEqual(subprocess.run([sys.executable, str(guard), "claude-code", "--hook"], input=json.dumps(event), capture_output=True, text=True,
                                         cwd=self.root).returncode, 0)
 
     def test_the_overlord_agent_of_claude_code_and_the_opencode_plugin_ask_the_guard(self):
