@@ -2160,6 +2160,34 @@ BRIEF = "overlord/docs/step-brief.md"
 BRIEF_MARK = r"<!-- overlord-brief (\S+) (\S+) (\S+) (\S*) -->"
 
 
+def _tenets(root):
+    """The ranked tie-breakers under "### Tenets" in section 2 of the specification: "- A over B" lines."""
+    if not spec.exists(root):
+        return []
+    text = spec.read(spec.file(root))
+    found = re.search(r"^### Tenets[ \t]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    return [line.strip() for line in found[1].splitlines() if re.match(r"[ \t]*(?:[-*]|\d+[.)])[ \t]+\S", line)][:7] if found else []
+
+
+def _known_misses(path, docs):
+    """From model-notes.md, what the model that builds is known to miss, without its name: a reviewer judges the work, not who made it."""
+    notes = docs / "model-notes.md"
+    if not notes.is_file():
+        return []
+    try:
+        row = assignments.lookup(assignments.read(path), "3.4-code")
+    except ValueError:
+        return []
+    names = {name.lower() for name in (row["model"], row["harness"]) if name and name != "any"}
+    lines, taken = [], False
+    for line in notes.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            taken = line[3:].strip().lower() in names
+        elif taken and line.strip().startswith(("-", "*")):
+            lines.append(line.strip())
+    return lines[:8]
+
+
 def _brief(path, saved, notes=("", "", "")):
     """The step brief: what the next model needs for its step and nothing else, from the records and the notes of
     the one before. Short enough for one screen. None outside of Stages 3 to 5."""
@@ -2210,6 +2238,10 @@ def _brief(path, saved, notes=("", "", "")):
         rows = [row.split("|")[1:-1] for row in log.read_text(encoding="utf-8").splitlines() if row.startswith("| 20")]
         if rows and rows[-1][3].strip() == step:
             done, following, watch = (cell.strip() for cell in rows[-1][4:7])
+    if tenets := _tenets(root):
+        lines += ["", "## Tenets, the first wins", "", *tenets]
+    if blind and key != "3.4-test" and (missed := _known_misses(path, docs)):
+        lines += ["", "## What the author of this code is known to miss", "", *missed]
     if (done or following or watch) and not blind:
         lines += ["", "## From the one before", "", *[f"- {label}: {text}" for label, text in (("Done", done), ("Next", following), ("Watch", watch)) if text]]
     needed = [saved.get("step_file") or ""]
