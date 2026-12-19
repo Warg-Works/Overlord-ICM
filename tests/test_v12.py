@@ -827,5 +827,38 @@ class MilestonePipeline(test_release_cycle.ReleaseCycle):
         self.assertIn("The pipeline failed at unit", refused["error"])
 
 
+class Invariants(SpecifiedModule):
+    def brief(self, step, action):
+        return work._brief(self.info, {"step": step, "status": "Active", "next_action": action})
+
+    def test_tests_hunts_and_reviews_get_the_invariants_and_protocols(self):
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
+            "## 6. System overview", "### Invariants and protocols\n\n- A seat is sold at most once.\n- Sync: send, wait for the answer, retry twice.\n\n## 6. System overview", 1),
+            encoding="utf-8")
+        rules = "## Invariants and protocols\n\n- A seat is sold at most once.\n- Sync: send, wait for the answer, retry twice."
+        self.assertIn(rules, self.brief("3.4", "Write a failing test for M1.1.1 at check_x.py and run check."))
+        self.assertIn(rules, self.brief("3.6", "Review module M1"))
+        self.assertIn(rules, self.brief("3.6", "Hunt for bugs in module M1"))
+        self.assertNotIn("sold at most once", self.brief("3.4", "Write least code to make M1.1.1 pass"))
+
+
+class TidyPipeline(test_v09.Tidy):
+    """Recording the tidying up (3.8) as passed runs the whole pipeline first."""
+    for name in dir(test_v09.Tidy):
+        if name.startswith("test"):
+            locals()[name] = None  # only the test below, not the tidy tests again
+    del name
+
+    def test_the_tidying_up_runs_the_whole_pipeline(self):
+        self.complete()
+        self.tidy()
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": "unit", "command": ["python3", "-c", "raise SystemExit(1)"], "inputs": ["main.py"]}]}))
+        self.assertIn("The pipeline failed at unit", self.tidy("passed", "Nothing.")["error"])
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": "unit", "command": ["python3", "-c", "pass"], "inputs": ["main.py"]}]}))
+        self.assertEqual(self.tidy("passed", "Nothing.")["step"], "4.1")
+
+
 if __name__ == "__main__":
     unittest.main()

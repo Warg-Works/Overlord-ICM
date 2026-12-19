@@ -2212,13 +2212,18 @@ BRIEF = "overlord/docs/step-brief.md"
 BRIEF_MARK = r"<!-- overlord-brief (\S+) (\S+) (\S+) (\S*) -->"
 
 
-def _tenets(root):
-    """The ranked tie-breakers under "### Tenets" in section 2 of the specification: "- A over B" lines."""
+def _spec_list(root, heading, most):
+    """The list items under "### <heading>" in the specification, at most `most`."""
     if not spec.exists(root):
         return []
     text = spec.read(spec.file(root))
-    found = re.search(r"^### Tenets[ \t]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
-    return [line.strip() for line in found[1].splitlines() if re.match(r"[ \t]*(?:[-*]|\d+[.)])[ \t]+\S", line)][:7] if found else []
+    found = re.search(rf"^### {re.escape(heading)}[ \t]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    return [line.strip() for line in found[1].splitlines() if re.match(r"[ \t]*(?:[-*]|\d+[.)])[ \t]+\S", line)][:most] if found else []
+
+
+def _tenets(root):
+    """The ranked tie-breakers under "### Tenets" in section 2 of the specification: "- A over B" lines."""
+    return _spec_list(root, "Tenets", 7)
 
 
 def _known_misses(path, docs):
@@ -2292,6 +2297,8 @@ def _brief(path, saved, notes=("", "", "")):
             done, following, watch = (cell.strip() for cell in rows[-1][4:7])
     if tenets := _tenets(root):
         lines += ["", "## Tenets, the first wins", "", *tenets]
+    if (tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter")) and (rules := _spec_list(root, "Invariants and protocols", 12)):
+        lines += ["", "## Invariants and protocols", "", *rules]
     if blind and key != "3.4-test" and (missed := _known_misses(path, docs)):
         lines += ["", "## What the author of this code is known to miss", "", *missed]
     if (done or following or watch) and not blind:
