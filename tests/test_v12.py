@@ -551,9 +551,8 @@ class EndToEnd(test_v04.V04):
         self.assertNotIn("error", self.gate_feature())
 
 
-class Citations(test_v10.Documents):
-    """Tests and code name the requirements they check and build (`@spec FR-1`); before any code the specification,
-    the module's plan and its tests agree."""
+class SpecifiedModule(test_v10.Documents):
+    """A project with a specification and module M1 at 3.4, which covers FR-1 and NFR-1."""
 
     def setUp(self):
         super().setUp()
@@ -572,6 +571,11 @@ class Citations(test_v10.Documents):
 
     def step(self):
         return work.work("resume", path=self.info)["next_action"]
+
+
+class Citations(SpecifiedModule):
+    """Tests and code name the requirements they check and build (`@spec FR-1`); before any code the specification,
+    the module's plan and its tests agree."""
 
     def test_before_any_code_the_tests_cite_what_the_module_covers_and_nothing_unknown(self):
         self.write_test("")
@@ -645,6 +649,25 @@ class RerunsNeverWider(test_v04.V04):
         self.assertEqual(work._only(["python", "-m", "unittest", "tests.test_a"], ["tests.test_a.A.test_b"]), ["python", "-m", "unittest", "tests.test_a.A.test_b"])
         self.assertEqual(work._failed_tests("✖ b edge (x) (1.2ms)\n✖ failing tests:\n\ntest at test/b.test.js:3:1\n✖ b edge (x) (1.2ms)\nnot ok 2 - b other\n",
                                             ["node", "--test", "test/b.test.js"]), ["b edge (x)", "b other"])
+
+
+class TenetsAndModelNotes(SpecifiedModule):
+    def brief(self, step, action):
+        return work._brief(self.info, {"step": step, "status": "Active", "next_action": action})
+
+    def test_the_brief_gives_the_tenets_and_a_reviewer_what_the_builder_is_known_to_miss_without_its_name(self):
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
+            "## 3. Requirements", "### Tenets\n\n1. Safety over speed\n2. Plain words over short ones\n\n## 3. Requirements", 1), encoding="utf-8")
+        (self.root / "overlord/docs/model-notes.md").write_text(
+            "# Model notes\n\n## gpt-5\n\n- Leaves files open after an error.\n\n## other\n\n- Something else.\n", encoding="utf-8")
+        work.work("assign", path=self.info, owners=["builder=codex gpt-5 high"])
+        building = self.brief("3.4", "Write least code to make M1.1.1 pass")
+        self.assertIn("## Tenets, the first wins\n\n1. Safety over speed\n2. Plain words over short ones", building)
+        self.assertNotIn("Leaves files open", building)
+        review = self.brief("3.6", "Review module M1")
+        self.assertIn("## What the author of this code is known to miss\n\n- Leaves files open after an error.", review)
+        self.assertNotIn("Something else", review)
+        self.assertNotIn("gpt-5", review)
 
 
 if __name__ == "__main__":

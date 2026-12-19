@@ -15,7 +15,7 @@ The notes in these marks say what belongs there. They disappear once the section
 ## 2. Goals and limits
 <!-- level: prototype; part: what -->
 <!-- prototype: "### Goals": at most five, each so that one can see whether it was reached. "### Non-goals": what one could expect and will not get, with the reason. For a prototype also "### The question": what it has to find out, what answer would end the project, and whether the code is thrown away afterwards. -->
-<!-- standard: The rules that decide when two goals collide, most important first. -->
+<!-- standard: "### Tenets": three to seven tie-breakers for when two goals collide, most important first, each "A over B" where B is a reasonable choice too, such as "- Safety over speed". Every step brief carries them. -->
 
 ## 3. Requirements
 <!-- level: prototype; part: what -->

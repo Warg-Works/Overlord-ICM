@@ -23,6 +23,8 @@ Nobody told you what to expect, on purpose. Read the brief, then every change, a
 
 Try a suspicion before you report it: run the code or a small script in a temporary folder, or follow the code to the exact line. Leave out style, taste and "could be". On a second round, look only at the fixes and at what they touch.
 
+The brief may list what the author of this code is known to miss: look there first. When a confirmed finding is a kind of mistake that author makes again, add one line for it under `## <model>` in `overlord/docs/model-notes.md`, the model of the `builder` role in assignments.md (without a model: its harness). Keep each line about a kind of mistake, not about this module.
+
 ## Outputs
 
 Only a serious defect fails the review: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. Worst first, one entry for each: `file:line`, what goes wrong, and the inputs that show it. Write everything else as one line `- Backlog: <file:line and what>` each, such as tests that prove too little, findings in test code, and defects that need rare input. Say what you could not check. "No defects found" is a good result; do not invent any.

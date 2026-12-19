@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.13, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.14, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -47,6 +47,7 @@ Each step belongs to a role in [assignments.md](_config/assignments.md): planner
 - “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
 - Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
+- When two good choices conflict, follow the tenets in the step brief (section 2 of the specification): the first that applies wins. Name it where you record the decision.
 - OpenCode (plugin `overlord-guard`) and Claude Code (hook of the `overlord` agent) refuse some edits themselves: the evidence that work.py writes, a task's test while its code is built, a step that another harness owns, and everything after a stop. The refusal says what to do instead; on Codex keep these rules yourself.
 - A model provider's filter refuses a request: retry once, worded as a test of the project's own code. Refused again: hand the step to another harness or model (`handoff --to X`) and tell the user why.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first, unless nothing was begun yet: the cursor is at 1.1 and there is no project brief. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
