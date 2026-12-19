@@ -670,5 +670,29 @@ class TenetsAndModelNotes(SpecifiedModule):
         self.assertNotIn("gpt-5", review)
 
 
+class ReviewersAndFixers(SpecifiedModule):
+    def brief(self, action):
+        return work.work(action, path=self.info, item="M1")["reviewer"]
+
+    def test_a_blind_review_gets_the_requirements_and_the_evidence_and_mutation_tests_are_for_the_full_path(self):
+        (self.root / "check_x.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
+        review = self.brief("review")
+        self.assertTrue(review["requirements"] and review["requirements"][0].startswith("FR-1: "), review)
+        self.assertIn("checks/M1.md", review["evidence"])
+        self.assertIn("plant small deliberate bugs", self.brief("hunt")["mutation"])
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("covers: FR-1, NFR-1", "covers: FR-1, NFR-1 | path: light"), encoding="utf-8")
+        self.assertIn("No mutation testing", self.brief("hunt")["mutation"])
+
+    def test_the_fixer_tries_two_to_four_candidate_patches(self):
+        (self.root / "check_x.py").write_text("# @spec FR-1, NFR-1\nraise SystemExit(1)\n", encoding="utf-8")
+        for _ in range(3):
+            work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
+        action = self.step()
+        self.assertTrue(action.startswith("Fix M1.1.1"), action)
+        self.assertIn("2 to 4 candidate patches", action)
+
+
 if __name__ == "__main__":
     unittest.main()

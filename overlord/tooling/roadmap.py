@@ -840,7 +840,8 @@ def _build(rm, checks, features):
             if any(is_red(c, t.id, path) for c in checks):
                 if sum(c.get("item") == t.id and c.get("passed") is False and not c.get("partial") for c in checks) >= 3:
                     return "3.4", t.id, (f"Fix {t.id}: two tries to make its test pass failed. Start fresh with the step brief (the test, its output, the diff), "
-                                         "make the test pass without changing it, then run check, then gate it.")
+                                         "make the test pass without changing it: try 2 to 4 candidate patches, each from the same start "
+                                         "(a git stash or worktree), run check on each and keep the first that passes. Then gate it.")
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
         if light(rm.items[rm.module_of(f.id)]):
