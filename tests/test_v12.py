@@ -927,5 +927,17 @@ class ParallelModules(test_v04.V04):
         self.assertEqual(work.guard(self.info, "opencode", [str(self.root / "src/print/out.py")]), "")
 
 
+class BriefOrder(SpecifiedModule):
+    def test_what_stays_comes_first_and_what_the_records_claim_is_marked_for_checking(self):
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(
+            "## 3. Requirements", "### Tenets\n\n1. Safety over speed\n\n## 3. Requirements", 1), encoding="utf-8")
+        (self.root / "check_x.py").write_text("# @spec FR-1, NFR-1\nraise SystemExit(1)\n", encoding="utf-8")
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
+        brief = work._brief(self.info, {"step": "3.4", "status": "Active", "next_action": "Write least code to make M1.1.1 pass"})
+        order = [brief.index(part) for part in ("## Tenets", "## Claims to verify against", "## Last check")]
+        self.assertEqual(order, sorted(order), brief)
+        self.assertIn("- M1.1.1: open", brief)
+
+
 if __name__ == "__main__":
     unittest.main()
