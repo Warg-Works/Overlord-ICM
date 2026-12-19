@@ -6,7 +6,9 @@
 
 ## Process
 
-In [Handoff](../../docs/handoff.md), record the deliverable, setup and usage, verified targets, and known limitations. Include rollback instructions when applicable.
+In [Handoff](../../docs/handoff.md), record the deliverable, setup and usage, verified targets, and known limitations. Include rollback instructions when applicable. Hand over the build that passed Stage 4, never a new one: record its file name and SHA-256 there.
+
+When the project is deployed somewhere, it goes to staging first and to production after that, each with a written plan to roll back, and each only with the user's yes to exactly that step.
 
 Show the user what is in the release and what is known not to work, and wait for “approve release”, unless this section is on `auto`. Then checkpoint `handoff` with `outcome:"passed"`, `approved:true` and the passing `check_id` to close the cursor. For a failure record `outcome:"failed"` and the exact next action. External delivery requires explicit authorization.
 
