@@ -1,11 +1,12 @@
 """Puts this version of Overlord into a folder, or into a project that has an older one, or takes it out again. Keeps everything that belongs to the project.
 
 The new version does the work: run `python <new Overlord>/overlord/tooling/update.py <project>`, or `work.py update` in the
-project, which fetches the new version and runs it. Nothing is committed.
+project, which fetches the new version and runs it. An update commits Overlord's own files and nothing else.
 """
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -254,6 +255,22 @@ def _run_work(project, *args):
         return {"error": done.stderr.decode("utf-8", errors="replace").strip()[-500:] or "no answer"}
 
 
+def _commit(project, names, gone, message):
+    """Commit these files as they are now, and take `gone` out of git, through an index of its own: what the user changed
+    or staged stays as it was. Returns the commit, or why there is none."""
+    if not names or git(project, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        return None, "the project has no git commit yet"
+    with tempfile.TemporaryDirectory(prefix="overlord-") as folder:
+        own = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+        run = lambda *args, env=own: subprocess.run(["git", *args], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True)  # noqa: E731
+        steps = [("read-tree", "HEAD"), ("add", "-A", "--", *names), *([("rm", "--cached", "--quiet", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
+        for args in steps:
+            if (done := run(*args)).returncode:
+                return None, (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-300:]
+    run("reset", "--quiet", "--", *names, *gone, env=None)  # the user's index now agrees with the commit for these files
+    return (git(project, "rev-parse", "--short", "HEAD") or "").strip(), ""
+
+
 def update(source, project, *, dry=False, replace=False):
     info = project / "overlord/tooling/info.md"
     if not info.is_file() or not (project / "overlord/agent.md").is_file():
@@ -295,6 +312,7 @@ def update(source, project, *, dry=False, replace=False):
             if git(project, "ls-files", "--", name):
                 git(project, "rm", "--cached", "--quiet", "--", name)
                 result.setdefault("out_of_git", []).append(name)
+        committed, why = _commit(project, touched, result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
     made = _run_work(project, "map")
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))
@@ -303,7 +321,10 @@ def update(source, project, *, dry=False, replace=False):
         result["offer"] = ("Nothing of the project's own documents was changed. Ask the user once whether to make the standard specification of v0.10 from "
                            "the outline or specification that they have, and the style guide in the same way when there are screens: "
                            "overlord/guides/specification.md, “A document that the user brought”. Their document stays as it is. Without it everything goes on as before. After a handoff, make them in the next release.")
-    return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}",
+    if committed:
+        return {**result, "status": "Updated", "committed": committed,
+                "next_action": f"Read the new overlord/agent.md. Tell the user what changed. The update is commit {committed}; git revert {committed} undoes it."}
+    return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}", "not_committed": why,
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
 
 

@@ -98,9 +98,24 @@ class Update(unittest.TestCase):
             self.assertEqual(self.read(name), text, name)
         self.assertIn("The renderer is a plugin.", self.read("overlord/_config/principles.md"))
         self.assertFalse((self.project / ".opencode").exists())
-        self.save(self.project)
+        self.assertEqual(self.git(self.project, "log", "-1", "--format=%h %s"), f"{r['committed']} Update Overlord to {self.version}\n")
+        self.assertEqual(self.git(self.project, "status", "--porcelain"), "")  # the update is committed, and nothing else
         again = self.run_update()
         self.assertEqual((again["status"], again["replaced"], again.get("added")), ("Updated", [], None))
+
+    def test_the_update_commits_only_its_own_files(self):
+        self.put("app.py", "one = 1\n")
+        self.put("notes.txt", "mine\n")
+        self.save(self.project)
+        self.put("app.py", "one = 2\n")
+        self.git(self.project, "add", "app.py")  # staged by the user
+        self.put("notes.txt", "still mine\n")  # changed, not staged
+        r = self.run_update()
+        shown = self.git(self.project, "show", "--name-only", "--format=", "HEAD").split()
+        self.assertIn("overlord/agent.md", shown)
+        self.assertFalse({"app.py", "notes.txt"} & set(shown), shown)
+        left = [line for line in self.git(self.project, "status", "--porcelain").splitlines() if not line[3:].startswith("overlord/")]
+        self.assertEqual(sorted(left), [" M notes.txt", "M  app.py"], r)  # the map of the new code is no part of the update
 
     def test_changed_workflow_files_stop_it(self):
         self.put("overlord/agent.md", self.read("overlord/agent.md") + "\nAlways sing.\n")

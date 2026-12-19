@@ -228,8 +228,101 @@ class Reruns(test_v04.V04):
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
         self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)
+        self.assertIn("the whole suite runs only when a milestone ends", build)
         self.assertIn("`check --rerun`", build)
-        self.assertIn("one run of the whole suite", (STEP / "skills.md").read_text(encoding="utf-8"))
+        module = (STEP / "skills.md").read_text(encoding="utf-8")
+        self.assertIn("work.py affected --since", module)
+        self.assertIn("The whole suite runs only when a milestone ends (3.8) and in Stage 4.", module)
+
+
+class LightPath(test_v09.Fixing):
+    def weigh(self, **more):
+        return work.work("weigh", path=self.info, item="M1", **more)
+
+    def test_a_small_plan_takes_the_light_path_with_one_test_run_and_no_review(self):
+        r = self.weigh()
+        self.assertEqual((r.get("error"), r["path"]), (None, "light"), r)
+        self.assertIn("| path: light", self.roadmap())
+        self.green()
+        self.assertNotIn("error", self.gate("M1.1.1"))
+        self.assertNotIn("error", self.gate("M1.1"))  # the check of its last task ran all its tests
+        self.assertEqual(work.work("gate", path=self.info, verify=True)["problems"], [])
+        self.hunt("passed")
+        self.document()
+        self.check("M1")
+        self.assertEqual(self.gate("M1")["step"], "3.7")  # no review of its own
+        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
+        self.assertIn("already signed off", work.work("weigh", path=self.info, item="M1", chosen="full")["error"])
+
+    def test_risky_words_take_the_full_path_unless_the_user_says(self):
+        (self.docs / "roadmap.md").write_text(self.roadmap().replace("Adds two numbers", "Deletes the saved numbers"), encoding="utf-8")
+        r = self.weigh()
+        self.assertEqual(r["path"], "full")
+        self.assertIn("Deletes", r["why"])
+        self.assertIn("Only the user", self.weigh(chosen="light")["error"])
+        self.assertEqual(self.weigh(chosen="light", approved=True)["path"], "light")
+
+    def test_a_light_module_gets_one_hunt(self):
+        self.weigh()
+        self.green()
+        for item in ("M1.1.1", "M1.1"):
+            self.gate(item)
+        self.assertIn("ask the user", self.hunt("failed", "main.py:1 is wrong")["next_action"])
+
+
+class TwoHunts(unittest.TestCase):
+    def test_after_two_hunts_a_change_needs_no_third(self):
+        for fields, again in ((" | hunts: 1 | hunted: 2026-01-01 abc", True), (" | hunts: 2 | hunted: 2026-01-01 abc", False),
+                              (" | failed hunts: 1 | hunted: 2026-01-01 abc", False), (" | path: light | hunts: 1 | hunted: 2026-01-01 abc", False)):
+            rm = roadmap.Roadmap.parse(f"# Roadmap\n\nVersion: 0.0.0.0\n\n### [x] M1 Core | depends: none{fields}\n- [x] M1.1 F Sum\n")
+            rm.unhunted = lambda module: True
+            self.assertEqual(roadmap._rehunt(rm, rm.items["M1"]), again, fields)
+
+
+class TimeAndStop(test_v04.V04):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(work._stop_path(self.info).unlink, missing_ok=True)
+
+    def test_each_step_is_timed_and_the_status_adds_it_up_by_module(self):
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        work.work("status", path=self.info)
+        lines = (self.docs / "time.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line.split()[-2:] for line in lines if line.startswith("- ")], [["3.4", "M1.1.1"]])
+        shown = work.work("status", path=self.info)["dashboard"]["time"]["M1"]
+        self.assertEqual(sorted(shown), ["tests", "work"])
+
+    def test_a_stop_ends_at_the_next_handoff_and_the_next_resume_goes_on(self):
+        self.assertEqual(work.work("stop", path=self.info)["stop"], "Stopping")
+        self.assertEqual(work.work("status", path=self.info)["dashboard"]["doing"], "Stopping")
+        self.assertIn("Finish only the task you are on", self.run_check("M1.1.1", ["check_x.py", "main.py"])["stop"])
+        done = work.work("handoff", path=self.info, sender="claude-code", notes=("Wrote the test.", "", ""))
+        self.assertEqual((done.get("error"), done["handed_to"]), (None, "claude-code"), done)
+        self.assertTrue(done["user_reply"].startswith("Stopped at a safe point."))
+        self.assertEqual(work.work("status", path=self.info)["stop"], "Stopped at a safe point")
+        self.assertNotIn("stop", work.work("resume", path=self.info))
+        self.assertNotIn("stop", work.work("status", path=self.info))
+
+    def test_resume_gives_the_step_brief_and_a_handoff_writes_it_for_the_next_model(self):
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        r = work.work("resume", path=self.info)
+        self.assertEqual(next(iter(r)), "step_brief")
+        brief = r["step_brief"]
+        for part in ("**3.4 M1.1.1**", "- M1.1.1 T Adds two numbers", "Failed: `python3 check_x.py`", "- check_x.py", "## Read", r["step_file"]):
+            self.assertIn(part, brief)
+        self.assertNotIn("style-guide", brief)
+        self.assertLess(len(brief.splitlines()), 50)
+        done = work.work("handoff", path=self.info, sender="claude-code", receiver="codex", notes=("Wrote the test.", "Make it pass.", "main.py prints"))
+        self.assertEqual(done["step_brief"], work.BRIEF)
+        saved = (self.root / work.BRIEF).read_text(encoding="utf-8")
+        self.assertIn("- Done: Wrote the test.\n- Next: Make it pass.\n- Watch: main.py prints", saved)
+        self.assertEqual(work.work("resume", path=self.info)["step_brief"], saved)
+
+    def test_a_stop_can_be_taken_back(self):
+        work.work("stop", path=self.info)
+        work.work("stop", path=self.info, cancel=True)
+        self.assertNotIn("stop", self.run_check("M1.1.1", ["check_x.py", "main.py"]))
 
 
 if __name__ == "__main__":

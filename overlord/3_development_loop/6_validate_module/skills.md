@@ -20,18 +20,19 @@ Check each finding yourself before you believe it. Save the report, with what be
 - Nothing serious found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
 - Serious bugs: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
 - What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
-- The second failed hunt of a module: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
+- A module gets at most two hunts, one on the light path. After that a change needs no new hunt.
+- The second failed hunt of a module, the first on the light path: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
 ### Write the documentation
 
 Follow [document](./document/skills.md). It comes before the review, so that the reviewer can hold it against the code.
 
-### Run everything
+### Run the affected tests
 
-Run the full suite with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths, best given as folders such as `crates`; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. If this module closes a milestone, include the milestone's cross-module tests. Have the suite identify the behaviors it actually checked. List tests that were skipped for a missing device as unverified.
+Run the module's task tests and the tests that `python3 overlord/tooling/work.py affected --since <the commit before the module>` names, in one check with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths, best given as folders such as `crates`; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. The whole suite runs only when a milestone ends (3.8) and in Stage 4. Have the suite identify the behaviors it actually checked. List tests that were skipped for a missing device as unverified.
 
-This is the module's one run of the whole suite, on its final code. A check's time limit is at least twice its last run, up to the maximum in checks.json. A test that fails and then passes alone is flaky: it does not fail the check, but goes into `overlord/docs/flaky.md` and the Backlog. Flaky three times in a row, it fails.
+Run it once, on the module's final code. A check's time limit is at least twice its last run, up to the maximum in checks.json. A test that fails and then passes alone is flaky: it does not fail the check, but goes into `overlord/docs/flaky.md` and the Backlog. Flaky three times in a row, it fails.
 
 For a module with `platforms:`, run this check on each listed system. Commit `overlord/docs/` and the code before switching machines. Gate once at the end: the gate names any platform still missing. The gate rebuilds the component pages. Check that the data flow and layers in the [architecture graph](../../tooling/graph.md) still hold, and give every file in `undescribed` and component in `without_layer` its line. The gate refuses a module when components use each other in a circle, or use one in a layer above them. Look at `worth_a_look` too: these places are often wrong, not always. Then gate: `overlord_work` with `action:"gate"`, `id:"<module>"`, or `python3 overlord/tooling/work.py gate --id=<module>`.
 
@@ -41,7 +42,7 @@ For a module with screens, when the specification asks for accessibility: go thr
 
 ### Review with fresh eyes
 
-After the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it. When `3.6-review` belongs to another harness than the one that built the module, hand it over: that harness follows the named file itself.
+A module on the light path has no review of its own: its hunt is enough. Otherwise, after the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it. When `3.6-review` belongs to another harness than the one that built the module, hand it over: that harness follows the named file itself.
 
 Check each finding yourself before you believe it. Save the review, with what became of each finding, as text in a file:
 

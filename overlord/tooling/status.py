@@ -81,10 +81,11 @@ def collect(info_path, saved, rm, project, running=None):
     done = saved.get("status") == "Complete"
     return {
         "project": project or "This project", "version": rm.version if rm else "", "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "doing": "Finished" if done else DOING.get(step) or DOING.get(step[:1], "Not started"), "where": chain,
+        "doing": saved.get("stop") or ("Finished" if done else DOING.get(step) or DOING.get(step[:1], "Not started")), "where": chain,
+        "time": saved.get("time", {}).get("modules", {}),
         "running": running or {}, "waiting": _waiting(docs, saved, rm), "map": (docs / "map" / "index.html").is_file(),
         "milestones": [{"name": heading, "modules": [{
-            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "version": m.fields.get("version", ""), "gated": m.done,
+            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "version": m.fields.get("version", ""), "gated": m.done, "path": m.fields.get("path", ""),
             "features": [{"id": f.id, "title": _plain(f.title), "done": f.done,
                           "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
         } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],

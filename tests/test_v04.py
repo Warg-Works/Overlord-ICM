@@ -278,7 +278,7 @@ class PlatformWording(unittest.TestCase):
         return roadmap.position(rm, [])[2]
 
     def test_machine_advice_only_with_several_platforms(self):
-        self.assertEqual(self.action("win32"), "Run the full suite on win32, then gate module M1.")
+        self.assertEqual(self.action("win32"), "Run the tests that its changes affect on win32, then gate module M1.")
         self.assertIn("switching machines", self.action("win32, linux"))
 
 
