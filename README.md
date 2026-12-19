@@ -75,6 +75,7 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 | [`assignments.md`](overlord/_config/assignments.md) | Tool, model and approval per section |
 | [`principles.md`](overlord/_config/principles.md) | Coding principles |
 | [`checks.json`](overlord/_config/checks.json) | Check time limits |
+| [`affected.json`](overlord/_config/affected.json) | `inputs`: changed files to the tests they need, `{"src/page/**": ["test/page-*.test.js"]}`. `runners`: the command for a kind of test file, `{".js": ["node", "--test"]}` |
 | [`notifications.json`](overlord/_config/notifications.json) | Desktop notifications |
 | [`branches.json`](overlord/_config/branches.json) | `merge_into_dev`: `user` or `auto`. `copilot_review`: `true` asks Copilot to review pull requests (needs `gh`). Merges into `main` always wait for you |
 

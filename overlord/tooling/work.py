@@ -34,7 +34,7 @@ import notify
 import pipeline
 import planted
 import private
-from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -865,14 +865,6 @@ def _next_owner(path, step, nonvisual=False):
         if not (nonvisual and later == "2.5") and not assignments.goes_on(rows, own, assignments.key_for(later, "")):
             return later
     return ""
-
-
-def _pattern(value):
-    """A path pattern as a regular expression: `*` and `?` stay in one folder, `**` crosses folders."""
-    parts = re.split(r"(\*\*/|\*\*|\*|\?|\[[^]]+\])", value)
-    special = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-    return re.compile("".join(p.replace("[!", "[^") if p.startswith("[") and n % 2 else special.get(p, re.escape(p))
-                              for n, p in enumerate(parts)) + r"\Z")
 
 
 def _files(path, values):
@@ -2522,7 +2514,7 @@ def _work(
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
     delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
-    rerun=False, chosen="", cancel=False,
+    rerun=False, chosen="", cancel=False, tests_from="",
 ):
     path = Path(path)
     if path.is_symlink():
@@ -2613,7 +2605,7 @@ def _work(
             try:
                 root = path.parent.parent.parent
                 names = _files(path, files) if files else affected.changed_files(root, since)
-                return {**saved, "affected": affected.affected(root, _project_fields(text)["name"], names)} if names else refused("Nothing has changed.")
+                return {**saved, "affected": affected.save(root, affected.affected(root, _project_fields(text)["name"], names))} if names else refused("Nothing has changed.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "plant":
@@ -2695,6 +2687,11 @@ def _work(
                 pass  # no roadmap yet, or a broken one that the action itself reports
         if action == "check":
             try:
+                if tests_from:
+                    if cwd != ".":
+                        raise ValueError("The names in the list start at the project's root: leave --cwd out.")
+                    listed = affected.named(_root(path), tests_from)
+                    command, files = [*command, *listed], [*files, *listed]
                 result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun)
             except (OSError, ValueError) as error:
                 return refused(str(error))
@@ -3092,6 +3089,7 @@ def main():
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
+    parser.add_argument("--tests-from", default="", help="With check: a list that affected wrote. Its tests are added to the command and the files.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
     parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path, also against the plan with --approved.")
@@ -3142,7 +3140,7 @@ def main():
             args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,
-            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, chosen=args.chosen, cancel=args.cancel,
+            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, tests_from=args.tests_from, chosen=args.chosen, cancel=args.cancel,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,

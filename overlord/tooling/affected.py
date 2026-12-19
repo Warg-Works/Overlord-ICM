@@ -1,16 +1,20 @@
-"""What a change can break: the changed components, what builds on them, and the tests to run first."""
+"""What a change can break: the changed components, what builds on them, and the tests to run."""
+import json
 from pathlib import PurePosixPath
 import re
 
+import links
 from project_files import git, project_files
-from readers import scan
+from readers import Project, scan
 
-TESTS = 40  # test files that one answer names
+TESTS = 40  # test files that one answer names; the lists in FOLDER always have all of them
+FOLDER = "overlord/docs/affected"
+EXACT = {"Python", "JavaScript", "TypeScript"}  # their imports name files; elsewhere all tests of a component count
 
 
 def changed_files(root, since=""):
     """Project files that differ from the last commit, or from the commit, tag or branch `since`."""
-    listed = git(root, "diff", "--name-only", "-z", "--relative", since or "HEAD", "--")
+    listed = git(root, "diff", "--name-only", "--no-renames", "-z", "--relative", since or "HEAD", "--")
     if listed is None:
         raise ValueError(f"git cannot compare with {since}." if since else "Name the changed files with --file, or use git.")
     new = git(root, "ls-files", "-z", "--others", "--exclude-standard") or ""
@@ -32,30 +36,57 @@ def _tests(component, known):
     return found
 
 
-def _commands(components, tests, known):
-    """One command for each language that can run the tests of single components."""
-    commands = []
-    if crates := [c.name for c in components if c.language == "Rust"]:
-        commands.append(["cargo", "test", *(part for name in crates for part in ("-p", name))])
-    if "go.mod" in known and (folders := sorted({PurePosixPath(t).parent.as_posix() for t in tests if t.endswith("_test.go")})):
-        commands.append(["go", "test", *(f"./{folder}" for folder in folders)])
-    if python := [t for t in tests if re.search(r"(?:^|/)test_[^/]+\.py$|_test\.py$", t)]:
-        commands.append(["pytest", *python])
-    return commands
+def _runners(root, own):
+    """{file ending: command} that runs test files which are named behind it."""
+    found = {".py": ["pytest"]}
+    try:
+        package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        script = str((package.get("scripts") or {}).get("test", ""))
+        has = {**(package.get("dependencies") or {}), **(package.get("devDependencies") or {})}
+    except (OSError, ValueError, AttributeError, TypeError):
+        script, has = "", {}
+    flags = re.search(r"\bnode((?: --[\w-]+(?:=[\w-]+)?)*)", script)
+    javascript = (["npx", "vitest", "run"] if "vitest" in has else ["npx", "jest"] if "jest" in has else
+                  ["node", *flags[1].split()] if flags and "--test" in flags[1].split() else [])
+    if javascript:
+        found.update(dict.fromkeys((".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"), javascript))
+    return {**found, **own}
+
+
+def _by_runner(tests, runners):
+    """[(name, command, tests)], with the tests that no known command takes last."""
+    groups = {}
+    for test in tests:
+        ending = PurePosixPath(test).suffix
+        command = runners.get(ending, [])
+        if command == ["pytest"] and not re.search(r"(?:^|/)test_[^/]+\.py$|_test\.py$", test):
+            command = []
+        groups.setdefault(tuple(command), []).append(test)
+    named = []
+    for command in sorted(groups, key=lambda c: (not c, c)):
+        name = next((PurePosixPath(w).stem for w in command if not w.startswith("-") and w != "npx"), "other")
+        while any(name == one[0] for one in named):
+            name += "-2"
+        named.append((name, list(command), groups[command]))
+    return named
 
 
 def affected(root, project, files):
-    components, known = scan(root, project), set(project_files(root))
+    """The answer for these changed files. `lists` has the names of all tests, which `save` puts into files."""
+    own, inputs = links.settings(root)
+    read = {}
+    whole = Project(root, project)
+    components, known = scan(root, project, whole, read), set(whole.files)
     by_name = {c.name: c for c in components}
     tests = {c.name: _tests(c, known) for c in components}
-    home = {path: c.name for c in components for path in
-            [*tests[c.name], *(f"{c.source}/{f.name}".lstrip("./") for f in c.files)]}
+    source = {f"{c.source}/{f.name}".lstrip("./"): c.name for c in components for f in c.files}
+    home = {**{path: c.name for c in components for path in tests[c.name]}, **source}
     changed, loose = {}, []
     for name in files:
         near = [c for c in components if c.path.strip("./") and name.startswith(c.path.strip("/") + "/")]
-        own = home.get(name) or (max(near, key=lambda c: len(c.path)).name if near else "")
-        if own:
-            changed.setdefault(own, []).append(name)
+        part = home.get(name) or (max(near, key=lambda c: len(c.path)).name if near else "")
+        if part:
+            changed.setdefault(part, []).append(name)
         else:
             loose.append(name)
     seen, rounds = set(changed), [list(changed)]
@@ -63,12 +94,65 @@ def affected(root, project, files):
         rounds.append(sorted({user for name in rounds[-1] for user in by_name[name].used_by if user in by_name} - seen))
         seen.update(rounds[-1])
     first = [by_name[name] for names in rounds[:2] for name in names]
-    run = list(dict.fromkeys(path for c in first for path in tests[c.name]))
-    commands = _commands(first, run, known)
-    covered = {"cargo": ".rs", "go": ".go", "pytest": ".py"}
-    rest = [t for t in run if not t.endswith(tuple(covered[c[0]] for c in commands) or "\0")]
+    graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [f for f in files if f not in known and not (root / f).exists()])
+    of_components = [path for c in first for path in tests[c.name] if c.language not in EXACT]
+    unlinked = {path for c in first for path in tests[c.name] if c.language in EXACT and path in graph.tests}
+    # A change of a test alone says nothing about the other tests of its component.
+    if not any(f in source or f not in graph.side for names in changed.values() for f in names):
+        of_components, unlinked = [], set()
+    linked, through, entries = graph.affected(files, source)
+    named, unfit = links.chosen(inputs, files, sorted(graph.tests))
+    run = list(dict.fromkeys([*sorted(linked | named), *of_components]))
+    commands, lists = [], {}
+    if crates := [c.name for c in first if c.language == "Rust"]:
+        commands.append(["cargo", "test", *(part for name in crates for part in ("-p", name))])
+        run = [t for t in run if not t.endswith(".rs")]
+    if "go.mod" in known and (folders := sorted({PurePosixPath(t).parent.as_posix() for t in run if t.endswith("_test.go")})):
+        commands.append(["go", "test", *(f"./{folder}" for folder in folders)])
+        run = [t for t in run if not t.endswith(".go")]
+    runners, more = _runners(root, own), []
+    for name, command, group in _by_runner(run, runners):
+        lists[name] = (command, group)
+        if command and len(group) <= TESTS:
+            commands.append([*command, *group])
+        elif not command:
+            more = group
+    shared, beside = sorted(through - set(run)), sorted(unlinked - set(run) - through)
+    for kind, rest in (("shared", shared), ("component", beside)):
+        for name, command, group in _by_runner(rest, runners):
+            lists[f"{kind}-{name}"] = (command, group)
     found = {"changed": changed, "uses_it": rounds[1] if len(rounds) > 1 else [],
              "uses_it_indirectly": [name for names in rounds[2:] for name in names], "commands": commands,
-             "more_tests": rest[:TESTS] + ([f"and {len(rest) - TESTS} more"] if len(rest) > TESTS else []),
-             "outside_components": loose, "untouched": len(components) - len(seen)}
+             "more_tests": more[:TESTS] + ([f"and {len(more) - TESTS} more"] if len(more) > TESTS else []),
+             "shared": {"through": entries, "tests": len(shared)} if shared else {}, "same_component": len(beside), "broken_tests": graph.failures(), "in_no_test": graph.alone(files), "settings_without_test": unfit,
+             "outside_components": loose, "untouched": len(components) - len(seen), "lists": lists}
     return {key: value for key, value in found.items() if value or key in {"changed", "untouched"}}
+
+
+def save(root, found):
+    """Write each list of tests into a file of its own, which git ignores, and say how to run exactly that list."""
+    folder, made = root / FOLDER, []
+    if folder.is_symlink():
+        raise ValueError(f"{FOLDER} must be a regular folder inside the project.")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    for old in folder.glob("*.txt"):
+        old.unlink()
+    for name, (command, tests) in found.pop("lists", {}).items():
+        (folder / f"{name}.txt").write_text("".join(f"{test}\n" for test in tests), encoding="utf-8", newline="\n")
+        made.append({"file": f"{FOLDER}/{name}.txt", "tests": len(tests),
+                     **({"check": " ".join([*(f"--command={word}" for word in command), f"--tests-from={FOLDER}/{name}.txt"])} if command else {})})
+    return {**found, **({"lists": made} if made else {})}
+
+
+def named(root, file):
+    """The tests in such a list."""
+    place = root / file
+    if not place.is_file() or not place.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"--tests-from names no file of the project: {file}")
+    names = [line.strip() for line in place.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if gone := [name for name in names if not (root / name).is_file()]:
+        raise ValueError(f"{file} names tests that are not there any more: {', '.join(gone[:5])}. Run affected again.")
+    if not names:
+        raise ValueError(f"{file} names no test.")
+    return names

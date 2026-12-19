@@ -213,6 +213,8 @@ class _Reader:
             home = self.resolve(path, wanted)
             if home:
                 file.uses.add(home)
+            elif wanted.startswith("."):
+                file.missing.add((posixpath.normpath(posixpath.join(path.rpartition("/")[0], wanted)), True))
             elif re.match(r"@?[\w]", wanted) and not wanted.startswith(("node:", "http")):
                 file.libraries.add("/".join(wanted.split("/")[:2 if wanted[0] == "@" else 1]))
             return home

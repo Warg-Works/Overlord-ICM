@@ -57,6 +57,7 @@ class File:
     uses: set = field(default_factory=set)
     libraries: set = field(default_factory=set)
     types: list = field(default_factory=list)
+    missing: set = field(default_factory=set)  # (path, whether only a file of the project can be meant) of imports that lead nowhere
 
 
 # Comments
