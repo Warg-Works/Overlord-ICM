@@ -79,6 +79,7 @@ class Roadmap:
         self.planner_tests = False  # the planner writes all tests of a module before any of its code
         self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
+        self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -904,6 +905,9 @@ def position(rm, checks):
             return "3.3", mid, f"Ask the user to approve the plan of module {mid}. After 'approve plan {mid}', run approve_plan with its name and approval."
         if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
             return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
+        if not mod.done and (spent := rm.over_budget(mid)):
+            return "3.3", mid, (f"{spent}. Ask the user whether to go on. If they do, raise “budget:” in the heading of {mid} "
+                                "in the roadmap to the minutes they give, or remove it.")
         new = next((f for f in feats if grown(rm, log, f)), None)
         if new:
             return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."

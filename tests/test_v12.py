@@ -737,5 +737,27 @@ class SecurityAndRisk(unittest.TestCase):
             self.assertFalse(rm.unsecured("M1"))
 
 
+class MetricsAndBudget(test_v04.V04):
+    def spend(self, minutes):
+        (self.docs / "time.md").write_text(f"# Time\n\n- 2026-12-19T10:00:00 2026-12-19T{10 + minutes // 60:02d}:{minutes % 60:02d}:00 3.4 M1.1.1\n", encoding="utf-8")
+
+    def test_metrics_come_from_the_records(self):
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        self.spend(30)
+        found = work.work("metrics", path=self.info)
+        self.assertEqual({k: found["modules"]["M1"][k] for k in ("work", "checks", "failed_checks", "hunts", "failed_hunts")},
+                         {"work": 30, "checks": 1, "failed_checks": 1, "hunts": 0, "failed_hunts": 0})
+        self.assertIn("tokens", found["cost"])
+
+    def test_a_module_past_its_budget_waits_for_the_user(self):
+        board = self.docs / "roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("### [ ] M1 Core | depends: none", "### [ ] M1 Core | depends: none | budget: 20"), encoding="utf-8")
+        self.spend(10)
+        self.assertFalse(work.work("resume", path=self.info)["next_action"].startswith("Module M1 used"))
+        self.spend(30)
+        action = work.work("resume", path=self.info)["next_action"]
+        self.assertTrue(action.startswith("Module M1 used 30 of its 20 minutes"), action)
+
+
 if __name__ == "__main__":
     unittest.main()
