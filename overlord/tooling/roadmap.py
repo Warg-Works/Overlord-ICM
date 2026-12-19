@@ -81,6 +81,7 @@ class Roadmap:
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.focus = ""  # the module that this branch builds while others are built in parallel
+        self.parallel_on = False  # the user turned parallel modules on (branches.json); off, one module is built at a time
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -534,7 +535,7 @@ def parallel(rm):
     """The modules that can be built at the same time, in roadmap order: not signed off, everything they depend on signed off,
     each with `owns:`, and no two owning the same files. Fewer than two means one after the other."""
     chosen = []
-    for mod in rm.modules():
+    for mod in rm.modules() if rm.parallel_on else ():
         waits = [d.strip() for d in mod.fields.get("depends", "none").split(",") if d.strip() not in ("", "none")]
         if "signoff" in mod.fields or not owns(mod) or any("signoff" not in rm.items.get(d, mod).fields for d in waits):
             continue

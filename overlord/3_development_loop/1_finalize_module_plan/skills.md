@@ -9,7 +9,7 @@
 
 When `resume` returns `branch`, first go to the module's own branch ([Branches](../../agent.md#branches)).
 
-A module that keeps to its own files declares them: `| owns: src/print, tests/print`. `work.py parallel` lists the modules that can be built at the same time: they wait for nothing unfinished and own different files. With the user's yes, each gets its own worktree and branch (the `start` it gives) and its own agent; on a module's branch `resume` works on that module. Files another of them owns are refused, and each merges through its own reviewed pull request.
+Parallel modules are off unless the user turns them on (`"parallel_modules": true` in [branches.json](../../_config/branches.json)). Then a module that keeps to its own files declares them: `| owns: src/print, tests/print`. `work.py parallel` lists the modules that can be built at the same time: they wait for nothing unfinished and own different files, so no two edit one file. Each gets its own worktree and branch (the `start` it gives) and its own builder session; on a module's branch `resume` works on that module. Files another of them owns are refused. They pass the same gates and merge in roadmap order, each through its own reviewed pull request.
 
 When the user wants a limit, put `| budget: <minutes>` into the module's heading in the roadmap. Once its work reaches it, `resume` stops and asks them whether to go on. `work.py metrics` shows for each module the minutes of work and of tests, the checks and the hunts, failed or not.
 

@@ -150,7 +150,11 @@ def _roadmap(path):
     rm.drift = lambda module: _drift(path, rm, module)
     rm.unsecured = lambda module: _unsecured(path, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
-    if any(roadmap.owns(m) for m in rm.modules()) and (lines := _lines(root)) and (branch := re.match(r"m(\d+)(?!\d)", lines[0], re.I)):
+    try:
+        rm.parallel_on = json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8")).get("parallel_modules") is True
+    except (OSError, ValueError, AttributeError):
+        rm.parallel_on = False
+    if rm.parallel_on and any(roadmap.owns(m) for m in rm.modules()) and (lines := _lines(root)) and (branch := re.match(r"m(\d+)(?!\d)", lines[0], re.I)):
         rm.focus = f"M{branch[1]}"  # a module's branch builds that module, also while others are built in parallel
     try:
         design = _design(path).read_text(encoding="utf-8")
