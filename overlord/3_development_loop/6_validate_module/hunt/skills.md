@@ -2,7 +2,9 @@
 
 For the agent that hunts. Its first question: where does this code do something wrong that no test noticed? Its second, shorter one: what is in it that nobody needs? Whether the module does what was promised is the next reviewer's question.
 
-You may add tests and plant bugs. Repair nothing yourself.
+You may add tests and plant small deliberate bugs (mutation testing). Repair nothing yourself.
+
+Everything here tests the project's own code, as regression tests do. Describe each finding as a defect: what the code does wrong, and the test that shows it. Keep each finding about this code: no steps to misuse it, no harmful input meant for other systems. Model providers filter such words and may stop the session.
 
 ## Inputs
 
