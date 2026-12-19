@@ -842,5 +842,23 @@ class Invariants(SpecifiedModule):
         self.assertNotIn("sold at most once", self.brief("3.4", "Write least code to make M1.1.1 pass"))
 
 
+class TidyPipeline(test_v09.Tidy):
+    """Recording the tidying up (3.8) as passed runs the whole pipeline first."""
+    for name in dir(test_v09.Tidy):
+        if name.startswith("test"):
+            locals()[name] = None  # only the test below, not the tidy tests again
+    del name
+
+    def test_the_tidying_up_runs_the_whole_pipeline(self):
+        self.complete()
+        self.tidy()
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": "unit", "command": ["python3", "-c", "raise SystemExit(1)"], "inputs": ["main.py"]}]}))
+        self.assertIn("The pipeline failed at unit", self.tidy("passed", "Nothing.")["error"])
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": "unit", "command": ["python3", "-c", "pass"], "inputs": ["main.py"]}]}))
+        self.assertEqual(self.tidy("passed", "Nothing.")["step"], "4.1")
+
+
 if __name__ == "__main__":
     unittest.main()
