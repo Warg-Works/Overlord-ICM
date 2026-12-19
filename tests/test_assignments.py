@@ -46,7 +46,7 @@ class Assignments(unittest.TestCase):
         old = TABLE + "| `3-validate` | Validate | codex | gpt-5 high |\n"
         rows = assignments.parse(old)
         self.assertEqual([rows[k]["harness"] for k in ("2-arch", "2.5", "2.7", "3.5", "3.6-hunt", "3.6-test", "3.6-review", "4.1", "4.2", "3.4-decide")],
-                         ["claude-code"] * 3 + ["codex"] * 4 + ["any", "any", "claude-code"])
+                         ["claude-code"] * 3 + ["codex"] * 4 + ["codex", "any", "claude-code"])  # 4.1 follows its role, the hunter: codex like 3.6-hunt
         self.assertEqual(assignments.assign(old, {}), old)  # looking changes nothing
         new = assignments.assign(old + "\nMy own note.\n", {"3.6-review": "opencode"}, {"3.7": "auto"})
         self.assertIn(assignments.HEAD, new)
@@ -61,7 +61,7 @@ class Assignments(unittest.TestCase):
             with self.subTest(who):
                 rows = assignments.parse(f"| `2` | x | codex | a high | {who} |\n| `3.6-review` | x | opencode | b | auto |\n"
                                          f"| `4-test` | x | codex | c | auto |\n| `4-validate` | x | codex | d | {who} |\n")
-                self.assertEqual({k: r["approval"] for k, r in rows.items()},
+                self.assertEqual({k: r["approval"] for k, r in rows.items() if k in ("2-arch", "2.5", "2.6", "2.7", "3.6-hunt", "3.6-review", "4.1", "4.2", "4.3")},
                                  {"2-arch": "auto", "2.5": "auto", "2.6": who, "2.7": "auto", "3.6-hunt": "auto", "3.6-review": "auto",
                                   "4.1": "auto", "4.2": "auto", "4.3": who})
                 self.assertEqual([rows[k]["model"] for k in ("2.5", "3.6-hunt", "4.2", "4.3")], ["a", "b", "c", "d"])
@@ -92,7 +92,7 @@ class Assignments(unittest.TestCase):
                  ("3.4", "Write least code to make M1.1.1 pass"): "3.4-code",
                  ("3.4", "Run the comparison for M1.1.1"): "3.4-decide",
                  ("3.5", ""): "3.5", ("3.6", "Run the module's tests"): "3.6-test", ("3.6", "Hunt for bugs in module M1"): "3.6-hunt", ("3.6", "Review module M1 with"): "3.6-review", ("3.7", ""): "3.7",
-                 ("4.1", ""): "4.1", ("4.2", ""): "4.2", ("4.3", ""): "4.3", ("5.1", ""): "5"}
+                 ("4.1", ""): "4.1", ("4.2", ""): "4.2", ("4.3", ""): "4.3", ("5.1", ""): "5-docs", ("5.3", ""): "5"}
         for (step, action), key in cases.items():
             self.assertEqual(assignments.key_for(step, action), key, step)
         self.assertIsNone(assignments.key_for(None, ""))
@@ -100,15 +100,16 @@ class Assignments(unittest.TestCase):
     def test_lookup_defaults_to_any(self):
         rows = assignments.parse(TABLE)
         self.assertEqual(assignments.lookup(rows, "3.4-code"), {"key": "3.4-code", "harness": "codex", "model": "gpt-5", "effort": "", "approval": "auto"})
-        self.assertEqual(assignments.lookup(rows, "5"), {"key": "5", "harness": "any", "model": "", "effort": "", "approval": "user"})
+        self.assertEqual(assignments.lookup(rows, "5"), {"key": "5", "harness": "claude-code", "model": "opus", "effort": "", "approval": "user"})  # as the planner
+        self.assertEqual(assignments.lookup({}, "5"), {"key": "5", "harness": "any", "model": "", "effort": "", "approval": "user"})
 
     def test_shipped_template_is_all_any(self):
         text = (Path(__file__).resolve().parents[1] / "overlord" / "_config" / "assignments.md").read_text(encoding="utf-8")
         rows = assignments.parse(text)
         self.assertEqual(set(rows), set(assignments.KEYS))
         self.assertTrue(all(r["harness"] == "any" and not r["model"] + r["effort"] for r in rows.values()))
-        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "3.7", "5"])
-        self.assertEqual(assignments._table(text, rows), text)
+        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "3.7", "5-docs", "5"])
+        self.assertEqual(assignments._table(text, *assignments._rows(text)), text)
 
 
 
@@ -160,17 +161,58 @@ class PassingOn(unittest.TestCase):
         for owner, (harness, model, effort) in cases.items():
             with self.subTest(owner):
                 result = self.run_("assign", owners=["3.4-test=" + owner])
-                self.assertEqual(result["assigned"], {"key": "3.4-test", "harness": harness, "model": model, "effort": effort, "approval": "auto"})
+                self.assertEqual(result["assigned"], {"key": "3.4-test", "harness": harness, "model": model, "effort": effort, "approval": "auto",
+                                                      "role": "reviewer", "session": "new for each job"})
         self.assertEqual(self.run_("assign", owners=["3.4-test=claude-code"])["assigned"]["model"], "opus[1m]")
         self.assertEqual(self.run_("assign", owners=["3.4-test=codex"])["assigned"]["model"], "")
 
     def test_the_same_harness_goes_on_with_another_model(self):
-        self.run_("assign", owners=["3.4-test=claude-code"])
-        self.assertIn("already", self.run_("handoff", sender="claude-code")["error"])
+        code = assignments.assign(self.table.read_text(encoding="utf-8"), {"3.4-code": "claude-code"})  # the builder's: one session for the module
+        with self.assertRaisesRegex(ValueError, "already"):
+            assignments.handoff(code, "", "claude-code", "", "3.4", "Write least code to make M1.1.1 pass", ("", "", ""), "2026-12-19")
         self.run_("assign", owners=["3.4-test=claude-code sonnet medium"])
         result = self.run_("handoff", sender="claude-code")
         self.assertIn("claude-code (sonnet, effort medium)", result["user_reply"])
         self.assertEqual((len(self.rows()), result["assigned"]["model"]), (1, "sonnet"))
+
+    def test_roles_own_their_steps_and_a_fresh_role_starts_a_new_session(self):
+        before = self.table.read_text(encoding="utf-8")
+        result = self.run_("assign", owners=["builder=codex gpt-5 high", "3.6-docs=claude-code"])
+        own = result["assignments"]
+        self.assertEqual({k: (own[k]["harness"], own[k]["model"], own[k]["effort"]) for k in ("3.4-code", "3.5", "3.7", "3.6-docs", "3.6-review")},
+                         {"3.4-code": ("codex", "gpt-5", "high"), "3.5": ("codex", "gpt-5", "high"), "3.7": ("codex", "gpt-5", "high"),
+                          "3.6-docs": ("claude-code", "", ""), "3.6-review": ("any", "", "")})
+        text = self.table.read_text(encoding="utf-8")
+        self.assertIn("| `builder` | 2.7, 3.4 code and decide, 3.5, 3.6 test, 3.7, 3.8 | codex | gpt-5 high | one for each module |", text)
+        self.assertIn("| `3.5` | 3.5 Test the feature | any | | auto |", text)  # it follows its role
+        self.assertEqual(len([a for a, b in zip(before.splitlines(), text.splitlines()) if a != b]), 2)
+        self.assertIn("approvals belong to sections", self.run_("assign", approvals=["builder=auto"])["error"])
+        # The tester of 3.4 is a reviewer: a new session, also on the same harness.
+        self.run_("assign", owners=["reviewer=claude-code"])
+        handed = self.run_("handoff", sender="claude-code")
+        self.assertEqual((handed.get("error"), handed["handed_to"]), (None, "claude-code"))
+        self.assertEqual((handed["assigned"]["role"], handed["assigned"]["session"]), ("reviewer", "new for each job"))
+
+    def test_a_preset_sets_every_role(self):
+        rows = self.run_("assign", owners=["preset=standard", "hunter=codex"])["assignments"]
+        self.assertEqual([(rows[k]["harness"], rows[k]["model"], rows[k]["effort"]) for k in ("3-plan", "2.5", "3.4-code", "3.4-fix", "3.6-hunt", "3.6-review")],
+                         [("opencode", "claude-fable-5-2", "high"), ("opencode", "gpt-6.3-astra", "high"), ("opencode", "gpt-6.2-sol", "xhigh"),
+                          ("opencode", "claude-opus-5-5", "high"), ("codex", "", ""), ("opencode", "claude-fable-5-2", "high")])
+        self.assertEqual(self.run_("assign", owners=["preset=standard-claude"])["assignments"]["3.4-code"]["model"], "claude-opus-5-5")
+        self.assertEqual(self.run_("assign", owners=["preset=cheapest"])["assignments"]["3.6-docs"]["effort"], "medium")  # an earlier name: low
+        self.assertEqual(self.run_("assign", owners=["preset=max-chatgpt"])["assignments"]["3.4-fix"]["effort"], "xhigh")
+        self.assertIn("Unknown preset", self.run_("assign", owners=["preset=fast"])["error"])
+
+    def test_a_table_from_before_roles_gives_each_role_what_most_of_its_sections_had(self):
+        old = "| Key | Section | Harness | Model | Approval |\n|---|---|---|---|---|\n" + "".join(
+            f"| `{k}` | x | {h} | | auto |\n" for k, h in (("3.4-code", "codex"), ("3.5", "codex"), ("3.7", "claude-code"), ("3.6-review", "opencode")))
+        self.assertEqual(assignments.roles(old)["builder"]["harness"], "codex")
+        new = assignments.assign(old, {"hunter": "opencode"})
+        self.assertIn("| `builder` | 2.7, 3.4 code and decide, 3.5, 3.6 test, 3.7, 3.8 | codex | |", new)
+        self.assertIn("| `3.5` | 3.5 Test the feature | any | | auto |", new)  # now said by its role
+        self.assertIn("| `3.7` | 3.7 Finished module | claude-code | | auto |", new)  # what differs stays with the section
+        rows = assignments.parse(new)
+        self.assertEqual([rows[k]["harness"] for k in ("3.4-code", "3.5", "3.7", "3.6-review", "2.7", "4.1")], ["codex", "codex", "claude-code", "opencode", "codex", "opencode"])
 
     def test_status_returns_the_dashboard_and_the_last_session(self):
         self.addCleanup(lambda: work._last_path(self.info).unlink(missing_ok=True))

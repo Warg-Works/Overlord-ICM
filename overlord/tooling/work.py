@@ -138,7 +138,10 @@ def _roadmap(path):
     rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
     rm.approvals = assignments.approvals(path)
     try:
-        rm.apart = not assignments.goes_on(assignments.read(path), "3.4-test", "3.4-code")
+        rows = assignments.read(path)
+        rm.apart = not assignments.goes_on(rows, "3.4-test", "3.4-code")
+        # A planner of its own writes a module's tests before its code.
+        rm.planner_tests = assignments.lookup(rows, "3-plan")["harness"] != "any" and not assignments.goes_on(rows, "3-plan", "3.4-code")
     except ValueError:
         pass  # a broken table is shown with the step
     root = path.parent.parent.parent
@@ -1923,7 +1926,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "map", "compact", "assign", "update", "stop"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -2003,22 +2006,25 @@ def _brief(path, saved, notes=("", "", "")):
     if module and (plan := docs / "modules" / f"{module}.md").is_file():
         said = [line.strip() for line in plan.read_text(encoding="utf-8").splitlines() if item and re.search(rf"\b{re.escape(item)}\b", line)]
         lines += [f"- In {module}.md: {line}" for line in said[:3]]
+    # Who writes a test sees what it should prove, not the code. Hunters, reviewers and the writer see the work, not the builder's reasons.
+    tester, blind = key == "3.4-test", assignments.ROLE_OF.get(key) in ("reviewer", "hunter", "writer")
     ours = {one.id for one in chain[1:]} | {t.id for t in rm.descendants(item)} if it else set()
-    if last := next((c for c in reversed(checks) if c.get("item") in ours), None):
+    if (last := next((c for c in reversed(checks) if c.get("item") in ours), None)) and not tester:
         lines += ["", "## Last check", "", f"{'Passed' if last['passed'] else 'Failed'}: `{' '.join(last['command'])}` ({last.get('item')})"]
         if not last["passed"] and last.get("output_tail"):
             lines += ["", "```", *last["output_tail"].rstrip().splitlines()[-12:], "```"]
-    files = list(dict.fromkeys([*(f for f in ((it.fields.get("test"), it.fields.get("report")) if it else ()) if f)] + list((last or {}).get("inputs") or (last or {}).get("files") or [])))[:12]
-    pages = sorted({page.relative_to(root).as_posix() for page in (docs / "map").glob("*.md") for name in files
+    near = list(dict.fromkeys([*(f for f in ((it.fields.get("test"), it.fields.get("report")) if it else ()) if f)] + list((last or {}).get("inputs") or (last or {}).get("files") or [])))[:12]
+    files = near[:1] if tester and it else near
+    pages = sorted({page.relative_to(root).as_posix() for page in (docs / "map").glob("*.md") for name in near
                     if Path(name).name in page.read_text(encoding="utf-8")})[:6] if (docs / "map").is_dir() else []
     if files or pages:
         lines += ["", "## Files that matter", "", *[f"- {name}" for name in files], *[f"- {page} (its component)" for page in pages]]
     before = re.search(BRIEF_MARK, (docs / "step-brief.md").read_text(encoding="utf-8")) if (docs / "step-brief.md").is_file() else None
     since = _git(root, "log", "--format=%h %s", "--name-only", "-n", "8", f"{before[4]}..HEAD" if before and before[4] else "-3") or ""
-    if since.strip():
+    if since.strip() and not tester:
         lines += ["", "## Changed since the last brief", "", *[f"- {line}" if not line.startswith(" ") else line for line in since.strip().splitlines()[:20] if line.strip()]]
     ids = [one.id for one in chain]
-    if ids and (kept := docs / "session-notes.md").is_file():
+    if ids and not blind and (kept := docs / "session-notes.md").is_file():
         said = [line for line in kept.read_text(encoding="utf-8").splitlines() if any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
         if said:
             lines += ["", "## From the session notes", "", *said[:6]]
@@ -2027,7 +2033,7 @@ def _brief(path, saved, notes=("", "", "")):
         rows = [row.split("|")[1:-1] for row in log.read_text(encoding="utf-8").splitlines() if row.startswith("| 20")]
         if rows and rows[-1][3].strip() == step:
             done, following, watch = (cell.strip() for cell in rows[-1][4:7])
-    if done or following or watch:
+    if (done or following or watch) and not blind:
         lines += ["", "## From the one before", "", *[f"- {label}: {text}" for label, text in (("Done", done), ("Next", following), ("Watch", watch)) if text]]
     needed = [saved.get("step_file") or ""]
     if module:
@@ -2237,7 +2243,7 @@ def _work(
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
         waits = assignments.approvals(path)
-        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh"}:
+        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh", "dispute"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -2498,6 +2504,18 @@ def _work(
                 roadmap.approve_plan(rm, item, today=str(date.today()), approved=approved)
                 step, _, next_action = roadmap.position(rm, _checks(path))
                 updated, records = _move(text, step, f"User approved the plan of {item}.", next_action), [(doc, rm.render())]
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        elif action == "dispute":
+            try:
+                doc, rm = _roadmap(path)
+                if outcome is None and not markdown.strip():
+                    raise ValueError("Say with --markdown why the test is wrong, by the specification.")
+                roadmap.dispute(rm, item, outcome, approved=approved)
+                if markdown.strip() or outcome:
+                    _review_log(path, rm.module_of(item), f"test of {item}, " + (outcome or "disputed"), markdown or "No words.")
+                next_step, _, next_action = roadmap.position(rm, _checks(path))
+                updated, records = _move(text, next_step, f"Test of {item}: {outcome or 'disputed'}.", next_action), [(doc, rm.render())]
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "weigh":

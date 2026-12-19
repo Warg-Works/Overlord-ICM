@@ -43,6 +43,8 @@ For visual work, follow the style guide (`docs/style-guide.md`, before v0.10 `ov
 
 Run only the task's test and the tests that `python3 overlord/tooling/work.py affected` names for the changed files; when unsure, run everything. The module runs the tests its changes affect (3.6); the whole suite runs only when a milestone ends (3.8) and in Stage 4.
 
+Never change a test to make it pass. When a test is wrong by the specification, run `python3 overlord/tooling/work.py dispute --id=<task> --markdown "<why>"`: a fresh reviewer, who wrote neither, decides from the specification, and the user when it is unclear. After two failed tries `resume` hands the task to the fixer, a fresh session with a stronger model.
+
 On failure, read the first relevant error and the full enclosing function or block. Edit that block in one change. Rerun only the failed tests (`check --rerun`, or `rerun:true` with `overlord_check`), then the task's check before gating. A rerun never counts for a gate.
 
 With local Ollama, give `overlord_file` the path, task and relevant dependencies. For additions, omit `lines` and `function_name`. Use them to replace existing code during repairs.
