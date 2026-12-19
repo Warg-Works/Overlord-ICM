@@ -521,6 +521,28 @@ def _covered(path, rm, module):
 
 CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
 NOT_CODE = ("overlord/", "docs/", ".opencode/", ".claude/", ".agents/", "node_modules/", ".git/")
+SOURCE = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".rs", ".go", ".java", ".kt", ".kts", ".swift", ".c", ".h",
+          ".cc", ".cpp", ".hpp", ".cxx", ".cs", ".fs", ".rb", ".php", ".lua", ".dart", ".scala", ".zig", ".ex", ".exs", ".erl", ".hs", ".ml",
+          ".m", ".mm", ".sh", ".ps1", ".sql", ".html", ".css", ".scss", ".gd", ".glsl", ".hlsl", ".wgsl"}
+CITES_SINCE = (0, 12, 12)  # modules that began before keep the rules they began with
+
+
+def _overlord_version(path):
+    """(0, 12, 12) from the greeting in agent.md, or (0,)."""
+    try:
+        found = re.search(r"Overlord v(\d+)\.(\d+)\.(\d+)", (path.parent.parent / "agent.md").read_text(encoding="utf-8"))
+    except OSError:
+        return (0,)
+    return tuple(map(int, found.groups())) if found else (0,)
+
+
+def _cites_apply(path, module):
+    """Whether a module is held to citing requirements: its first check ran on v0.12.12 or later, or it has none yet.
+    A module that was under way when the project updated goes on as it began."""
+    first = next((c for c in _checks(path) if c.get("item") == module or str(c.get("item", "")).startswith(module + ".")), None)
+    if first is None:
+        return True
+    return tuple(int(n) for n in str(first.get("overlord", "0")).split(".") if n.isdigit()) >= CITES_SINCE
 
 
 def _cited(root, names):
@@ -549,7 +571,7 @@ def _drift(path, rm, module):
     """Where the specification, the module's plan and its tests disagree, before any of its code: "" when they agree."""
     root = _root(path)
     known = _known(root)
-    if known is None or module not in rm.items:
+    if known is None or module not in rm.items or not _cites_apply(path, module):
         return ""
     covers, problems = _covers(rm.items[module]), []
     if unknown := [i for i in covers if i not in known]:
@@ -570,10 +592,10 @@ def _uncited(path, rm, module):
     """Why a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
     root = _root(path)
     known = _known(root)
-    if known is None or module not in rm.items:
+    if known is None or module not in rm.items or not _cites_apply(path, module):
         return ""
     tests = {t.fields.get("test") for t in rm.items.values() if t.kind == "task"}
-    files = [n for n in _project_files(root) if not n.startswith(NOT_CODE)]
+    files = [n for n in _project_files(root) if not n.startswith(NOT_CODE) and (PurePosixPath(n).suffix.lower() in SOURCE or n in tests)]
     in_code = _cited(root, [n for n in files if n not in tests])
     if missing := [i for i in _covers(rm.items[module]) if i.startswith("FR-") and i not in in_code]:
         return (f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
@@ -1170,6 +1192,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
         "files": before, "output_tail": excerpt, "timeout_seconds": timeout_seconds,
         "item": item, "error": error or None, "platform": _platform(), "hash": "lf", "seconds": seconds,
+        "overlord": ".".join(map(str, _overlord_version(path))),
         **({"failed": failed} if failed else {}), **({"flaky": flaky} if flaky else {}), **({"partial": True} if rerun else {}),
     }
     if shown and passed:

@@ -425,6 +425,20 @@ class TamperProof(test_v04.V04):
             work.work("dispute", path=self.info, item="M1.1.1", outcome=outcome, markdown=words)
         self.assertNotIn("error", work.work("gate", path=self.info, item="M1.1.1"))
 
+    def test_a_task_that_passed_before_the_update_is_not_judged_again_by_the_lock(self):
+        roadmap.LOCK_TESTS = False  # as before v0.12.9
+        self.code(False)
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        self.write("check_x.py", "import main\n")
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        self.assertNotIn("error", work.work("gate", path=self.info, item="M1.1.1"))
+        roadmap.LOCK_TESTS = True
+        verify = lambda: " ".join(work.work("gate", path=self.info, item="M1", verify=True).get("problems", []))  # noqa: E731
+        self.assertIn("changed since it last failed", verify())  # it passed on this version
+        log = self.docs / "checks/M1.md"
+        log.write_text(log.read_text(encoding="utf-8").replace('"overlord":"0.12.12",', ''), encoding="utf-8")  # as v0.12.11 wrote it
+        self.assertNotIn("changed since it last failed", verify())
+
     def test_a_test_removed_or_skipped_after_its_task_passed_fails_the_gate(self):
         self.code(False)
         self.write("check_x.py", "import main\ndef test_one(): assert main.OK\ndef test_two(): assert main.OK\ntest_one(); test_two()\n")
@@ -573,6 +587,14 @@ class Citations(test_v10.Documents):
         self.assertEqual(work._uncited(self.info, rm, "M1"), "")  # NFR-1 is checked by tests, not cited in code
         (self.root / "main.py").write_text("# @spec FR-1, FR-9\nprint(1)\n", encoding="utf-8")
         self.assertIn("main.py cites FR-9", work._uncited(self.info, rm, "M1"))
+
+    def test_a_module_under_way_when_the_project_updated_goes_on_as_it_began(self):
+        self.write_test("")
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
+        log = self.root / "overlord/docs/checks/M1.md"
+        log.write_text(log.read_text(encoding="utf-8").replace('"overlord":"0.12.12",', ''), encoding="utf-8")  # as v0.12.11 wrote it
+        self.assertTrue(self.step().startswith("Write least code to make M1.1.1 pass"))
+        self.assertEqual(work._uncited(self.info, work._roadmap(self.info)[1], "M1"), "")
 
 
 if __name__ == "__main__":

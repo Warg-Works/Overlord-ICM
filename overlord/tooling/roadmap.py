@@ -699,8 +699,8 @@ def verify(rm, checks, items=None):
             r, g = log.get(f.get("red")), log.get(f.get("green"))
             if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, (test,))):
                 problems.append("red/green evidence missing or does not match the check log")
-            elif problem := _tampered(rm, checks, it.id, test, g[0], f.get("retest")):
-                problems.append(problem)
+            elif "overlord" in g[1] and (problem := _tampered(rm, checks, it.id, test, g[0], f.get("retest"))):
+                problems.append(problem)  # a task that passed before v0.12.12 recorded no version and keeps the rules it passed under
         elif it.done:
             fixes = later(rm, log, it) if it.kind == "module" else []
             kids = [k for k in rm.children(it.id) if k not in fixes]
