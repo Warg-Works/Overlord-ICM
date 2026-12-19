@@ -15,6 +15,7 @@ import time
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 import assignments
+import private
 import spec
 from requirements_draft import parse_draft, render_draft
 
@@ -318,8 +319,11 @@ def _announce(info_path, command, item):
         note.unlink(missing_ok=True)
 
 
-def _atomic_write(path, text):
+def _atomic_write(path, text, exact=False):
+    """Replace a file at once. New lines name the home folder `~`, except with `exact`: those are Overlord's own files."""
     mode = stat.S_IMODE(path.stat().st_mode)
+    if not exact:
+        text = private.clean_new(text, path.read_bytes().decode("utf-8", errors="replace"))
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
         temporary = Path(handle.name)
         try:
@@ -531,6 +535,8 @@ def advance(
     source_brief=None,
 ):
     """Save one confirmed answer and return the next step."""
+    answer, name, audience, purpose, stack, source_brief = private.deep((answer, name, audience, purpose, stack, source_brief))
+    requirements, constraints = private.deep(requirements), private.deep(constraints)
     path = Path(info_path)
     if path.is_symlink():
         raise ValueError("info.md must be a regular file before updating intake.")

@@ -516,6 +516,7 @@ a0cdfb0a65922679eaefb9804657557acecbf32b overlord/_config/principles.md
 5e779443aefe0dbf7a773b0c5cadbbb16a3170fa overlord/agent.md
 607e86de32ee9a36ca9c014ae39a790a2f4d1533 overlord/agent.md
 65cc5f3a7cdbaf3560444bdfef96fc7e3948ed33 overlord/agent.md
+68db3a4790d20f0abfe3923f9bce90e47e547ded overlord/agent.md
 778abc63b2603b3be87060f6fe81d9d15d051cec overlord/agent.md
 77bf1565dd74e9e79a4323f20b65aa54ec89482e overlord/agent.md
 7c3f64efa52df7a867627f20287ad56ef00e9963 overlord/agent.md
@@ -640,6 +641,7 @@ e6c852f944ff1f1af7e3ac4a6b6ccdc19a522ea7 overlord/tooling/assignments.py
 e9988390513b6b9e9b133998f1ba6c8201f269e2 overlord/tooling/assignments.py
 ebcd419819c1927bc81db9bc8e93e11300daad9d overlord/tooling/assignments.py
 3c9f3df4c87e7212936c237490ee067a8e30e528 overlord/tooling/codemap.py
+4790250b48da2be99de992fa6f81ae7c496f821e overlord/tooling/codemap.py
 644ad669d29f9b5c6424ed502c338640e36b25ca overlord/tooling/codemap.py
 6ade323177d31d0587921aaf9e785a5bda8a6495 overlord/tooling/codemap.py
 a530af4e971de655f6e79d4f66c16cd4d088e8d7 overlord/tooling/codemap.py
@@ -650,6 +652,7 @@ ffbb299eae5d8d8ec71718e9482d371a8bc4c78e overlord/tooling/focus.py
 01917d165875233f65ac97770cdc26d209e14121 overlord/tooling/focus_plan.py
 8f06329a13d485a47ec54e41513854ed7ce0d1cc overlord/tooling/focus_plan.py
 948111a1655edfb850feca9bc4f6099e24dd3e9b overlord/tooling/focus_plan.py
+b42d33b7bffa0767ec0fc6250e78afe53be3fcb1 overlord/tooling/focus_plan.py
 dd09fdd743e9dd2b8a4ab126bef93b0f70fce826 overlord/tooling/focus_plan.py
 f08c30356ff494094b05b82399c09c3ea17605c5 overlord/tooling/focus_plan.py
 43b2c11546c232bc9c4fcb264b4e4de2bc4fb036 overlord/tooling/graph.md
@@ -668,6 +671,7 @@ acb8425e630d82cdb3a57ecb6d33091263e00500 overlord/tooling/info.md
 c9618ed16592e216e1288eedc62ff5b733a470bc overlord/tooling/info.md
 026d92885818f3a64db7743963afdba993923f56 overlord/tooling/intake.py
 047bca25d0f02ee542485a1b01d56c386c0e5ec7 overlord/tooling/intake.py
+062ede9f106200f27dd3aed55a9f4e8fc0b3bc70 overlord/tooling/intake.py
 14994d320beafc1b9965a232268835785116fea1 overlord/tooling/intake.py
 216cd1a1266ef547f312c6b3354632164b4be149 overlord/tooling/intake.py
 29c1c05e68e413a56834bc6fa95e7edf1b8081f2 overlord/tooling/intake.py
@@ -722,9 +726,13 @@ dbddc9f69f94d0bf287b576e90751b0abfe7c9e0 overlord/tooling/map_view.html
 f161cf7e3bcd0605c9bd07ad527ac81706ef5477 overlord/tooling/map_view.html
 fcd5dd9f6c342b687083125206266f7eb6c20fae overlord/tooling/map_view.html
 1e31ece8ab82ac8201592461363bb033c16f72e8 overlord/tooling/notify.py
+591adb0480b0284f4b544b95644a0675d0ca7c12 overlord/tooling/pipeline.py
 5d7d5ca273a2fae97d5884b66059c6a1eeadb526 overlord/tooling/pipeline.py
 a4596f4208ec355a7d7c87692c6e0cd5b02b94af overlord/tooling/pipeline.py
+f06461d70a5b8fa2a4ca32d0bdc31051a2e7cc67 overlord/tooling/pipeline.py
 88d7d59084b6624558eadd68d26d93fef7bb57a3 overlord/tooling/planted.py
+640e81dd9af727c62afd1f6129ce1d9edec787dc overlord/tooling/private.py
+a9563839e5e4337fb80f38b70c0dac2c78aef852 overlord/tooling/private.py
 4def33a84756d141b8983fb87b617a470821be01 overlord/tooling/project_files.py
 a4028d2c0918e614697a81a2c232dfc9e9ad9325 overlord/tooling/project_files.py
 a40eb3ad57d7fe639819c2feed9a96c9cc44ec07 overlord/tooling/project_files.py
@@ -765,6 +773,7 @@ f1c1f46e9b642033d9e8d69cc276b2cbcc85454f overlord/tooling/readers/sql.py
 882e1e6f64bc6064d8bafda0cc86fd66b67688d4 overlord/tooling/renumber.py
 9c323d3716d1c23b0cf96a67dc249dec4d81200a overlord/tooling/renumber.py
 b0e726cde7ed884f5edc7c0747b00dc1b48b9c5a overlord/tooling/renumber.py
+f50a08a28ee832f3b40958c2f38832503bc2fcf1 overlord/tooling/renumber.py
 602c37a8e3bba42d166bb48caa62424771d9663a overlord/tooling/requirements_draft.py
 93f31c1ddd226acb9752b9d5cde68de8869e57ea overlord/tooling/requirements_draft.py
 068ebded2b6711fb9a4838403c4e1fdc3d0aa83d overlord/tooling/roadmap.py
@@ -821,6 +830,7 @@ ffd8fbe1f51d09b8c6cdf2d09a9e70e18110f973 overlord/tooling/roadmap.py
 4f74acd534dde493fa6ce6530bb255f92baea01f overlord/tooling/spec.py
 5032a05797f5475802e8058768f06a729d5481f5 overlord/tooling/spec.py
 50cc59f1673adb6ba52d8d89d3e566c73fd9e800 overlord/tooling/spec.py
+5ba184bd04ec12898a82b3c10af0235d770fec4e overlord/tooling/spec.py
 658a21d9d3cbe8ebf578059b6f18c57c117a0f12 overlord/tooling/spec.py
 676958532285dc07615eeabc180ae261a3778765 overlord/tooling/spec.py
 7c9020349aad2eff132632d89e6f02b053002316 overlord/tooling/spec.py
@@ -837,6 +847,7 @@ e14602dfddd17a2b1490f80ea86203928e1f3b67 overlord/tooling/spec.py
 e6ea16cc4dd6cf04d333244b9c6fb788aaef56e0 overlord/tooling/spec.py
 fe962cfa7195ad81eea2928394e454ad769b16b7 overlord/tooling/spec.py
 8398b8488d68d143fbb35bdf685e125a0172a46f overlord/tooling/stack-defaults.json
+4bdb11aa13ade62a546bb3935e9b8415060a8290 overlord/tooling/status.py
 60991023eae4eabede7118cce4d12959d56626c7 overlord/tooling/status.py
 6d7696854d9971086de1c0590331cd653ace2854 overlord/tooling/status.py
 708a351cccf88f416552a4e35c53066218cff70b overlord/tooling/status.py
@@ -883,6 +894,7 @@ c2e197ecbc496b2669bd2430a87f5383ffe2d109 overlord/tooling/ui_preview.py
 7feafa67a3fa46b39e938a6acbaf0816a6b4de6e overlord/tooling/update.py
 831abbb938d02d79288f23bb9dca775c4b98b2c3 overlord/tooling/update.py
 866c1e6ebe94e94ca188b4b95b9e728626bbc022 overlord/tooling/update.py
+91d4fbfe06e9ca5adb037996d6616a9586729693 overlord/tooling/update.py
 99cb323b4b98d632580c0304b1e915537048c03d overlord/tooling/update.py
 ac33ab8057458bd9c9e74906883f7971507b41ce overlord/tooling/update.py
 b363fbd4bb104d1572e34cc43b224931d2fef28a overlord/tooling/update.py
@@ -918,6 +930,7 @@ f34ff86aff7d263e36c3e72294789e040c2b3459 overlord/tooling/update.py
 2c94f7a9b33b2c0fc5cd8a7362828174c4cd4ac8 overlord/tooling/work.py
 2d11166524eb54942ff7f2d4b28d1060b7e858ca overlord/tooling/work.py
 30c7ced78ff29c720533bbd8691d44c7edefc00b overlord/tooling/work.py
+3171ab7ca655e6aff44ff671b94ca154db112d38 overlord/tooling/work.py
 3407a2c3e041d60c8af0bfe54dab5d698152591e overlord/tooling/work.py
 36ca5b3d94bd904b2b3f926d80b6199e42f73432 overlord/tooling/work.py
 37a3b5d59c4d9536bbe068729188b3a28866e08d overlord/tooling/work.py

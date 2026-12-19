@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from focus import ROOT, active_stage, project_context, project_path, write_file
 from intake import _lock, _read_cursor
+import private
 from work import _check_target, _requires_checks
 
 TEXT = {"type": "string"}
@@ -191,7 +192,7 @@ def run(root, name, task, refs, model, plan_only, *, setup=False, pin_plan=None)
         raise ValueError("Set OVERLORD_OLLAMA_MODEL and give the plan a lowercase slug.")
     if setup and refs != ["overlord/docs/design-record.md"]:
         raise ValueError("Setup reads just the approved design record and project brief.")
-    guard = require_setup if setup else active_stage
+    guard, task = require_setup if setup else active_stage, private.deep(task)
     guard(root)
     journal = project_path(root, f"overlord/docs/focus-plans/{name}.json")
     with _lock(journal, wait=600):
@@ -213,6 +214,7 @@ def run(root, name, task, refs, model, plan_only, *, setup=False, pin_plan=None)
                 context = "\n\n".join(f"{ref}\n{project_path(root, ref).read_text(encoding='utf-8')}" for ref in refs)
                 generated = propose(model, task, project_context(root) + "\n" + context)
                 plan = {key: generated[key] for key in ("contract", "files", "checks")}
+            plan = private.deep(plan)  # it stays in the project's records
             plan.update(model=model, task=task, references=refs, written=[])
         validate(plan, root)
         targets = [item["target"] for item in plan["files"]]

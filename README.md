@@ -66,6 +66,7 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
+| `redact --dry-run` | Lists old records that hold your home folder; without `--dry-run` it writes `~` there |
 
 ## Settings
 

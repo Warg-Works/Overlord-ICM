@@ -20,6 +20,8 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import private  # noqa: E402
+
 CONFIG = "overlord/_config/pipeline.json"
 STATE = "overlord/docs/pipeline-state.json"  # what passed last, on this computer only
 WORKFLOW = ".github/workflows/overlord-pipeline.yml"
@@ -75,8 +77,9 @@ def run(root, ci=False, when=None):
     for step in steps(root):
         if when == "module" and step.get("when", "milestone") != "module":
             continue
+        name = private.clean(step["name"])
         digest = _digest(root, step.get("inputs")) + " " + hashlib.sha256(json.dumps(step["command"]).encode()).hexdigest()[:16]  # a new command runs again
-        if not ci and state.get(step["name"]) == digest:
+        if not ci and state.get(name) == digest:
             done.append({"name": step["name"], "result": "unchanged"})
             continue
         started = time.time()
@@ -89,9 +92,9 @@ def run(root, ci=False, when=None):
         ok = code == 0
         done.append({"name": step["name"], "result": "passed" if ok else "failed", "seconds": round(time.time() - started), **({"error": why} if why else {})})
         if ok:
-            state[step["name"]] = digest
+            state[name] = digest
         else:
-            state.pop(step["name"], None)
+            state.pop(name, None)
             passed = False
             break
     if not ci and (state_file.parent.is_dir()):

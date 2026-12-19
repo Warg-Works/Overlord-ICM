@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from intake import _atomic_write
+import private
 from readers import scan, supported  # noqa: F401  (work.py asks supported())
 
 MAIN_TYPES = 15  # boxes in the diagram of a page
@@ -314,8 +315,9 @@ def update(info_path, project="", nearby=False):
         if name in old and name not in own:
             raise ValueError(f"overlord/docs/map/{name} was written by hand. Move it, then run map again.")
     pages["index.html"] = _browser(components, layers, project)
+    pages = private.deep(pages)
 
-    block = _overview(components, layers)
+    block = private.clean(_overview(components, layers))
     if START in graph:
         new_graph = graph[:graph.index(START)] + block + graph[graph.index(END) + len(END):]
     else:
