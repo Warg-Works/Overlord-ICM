@@ -320,6 +320,14 @@ class TimeAndStop(test_v04.V04):
         self.assertIn("- Done: Wrote the test.\n- Next: Make it pass.\n- Watch: main.py prints", saved)
         self.assertEqual(work.work("resume", path=self.info)["step_brief"], saved)
 
+    def test_who_writes_a_test_gets_a_brief_without_the_code_and_the_notes(self):
+        (self.docs / "session-notes.md").write_text("# Session Notes\n\n- M1.1.1: main.py adds with a trick.\n", encoding="utf-8")
+        work.work("handoff", path=self.info, sender="claude-code", receiver="codex", notes=("Planned M1.", "Write the test.", "The trick in main.py"))
+        brief = work.work("resume", path=self.info)["step_brief"]  # 3.4: a failing test for M1.1.1 is next
+        self.assertIn("- M1.1.1 T Adds two numbers | test: check_x.py", brief)
+        for hidden in ("main.py", "trick", "## Last check", "## Changed since"):
+            self.assertNotIn(hidden, brief)
+
     def test_a_stop_can_be_taken_back(self):
         work.work("stop", path=self.info)
         work.work("stop", path=self.info, cancel=True)
@@ -336,6 +344,57 @@ class Wording(unittest.TestCase):
         for name in ("hunt", "review"):
             self.assertIn("as regression tests do", (STEP / name / "skills.md").read_text(encoding="utf-8"))
         self.assertIn("filter refuses a request: retry once", (REPO / "overlord/agent.md").read_text(encoding="utf-8"))
+
+
+class FixerAndDisputes(test_v04.V04):
+    def red(self):
+        return self.run_check("M1.1.1", ["check_x.py", "main.py"])
+
+    def step(self):
+        r = work.work("resume", path=self.info)
+        return r["next_action"], r["assigned"]["key"], r["assigned"]["role"]
+
+    def test_after_two_failed_tries_the_fixer_takes_over(self):
+        self.red()
+        self.red()
+        self.assertEqual(self.step()[1:], ("3.4-code", "builder"))
+        self.red()
+        action, key, role = self.step()
+        self.assertTrue(action.startswith("Fix M1.1.1: two tries"), action)
+        self.assertEqual((key, role), ("3.4-fix", "fixer"))
+
+    def test_the_planner_writes_the_tests_of_a_module_before_any_code_also_as_the_same_harness(self):
+        self.write("check_y.py", "raise SystemExit(1)\n")
+        board = self.docs / "roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "- [ ] M1.2 F Subtract\n  - [ ] M1.2.1 T Subtracts | test: check_y.py\n## Backlog"), encoding="utf-8")
+        self.assertEqual(self.step()[1:], ("3.4-test", "planner"))  # every role on any
+        self.red()
+        action, key, _ = self.step()
+        self.assertTrue(action.startswith("Write a failing test for M1.2.1"), action)  # also the next feature's, before any code
+        self.assertEqual(key, "3.4-test")
+        work.work("check", path=self.info, command=["python3", "check_y.py"], files=["check_y.py", "main.py"], kind="behavior", item="M1.2.1")
+        self.assertEqual(self.step()[1:], ("3.4-code", "builder"))
+
+    def test_a_disputed_test_is_decided_by_a_reviewer_and_an_unclear_one_by_the_user(self):
+        self.red()
+        dispute = lambda **more: work.work("dispute", path=self.info, item="M1.1.1", **more)  # noqa: E731
+        self.assertIn("--markdown", dispute()["error"])
+        self.assertNotIn("error", dispute(markdown="FR-1 asks for 3, the test wants 4."))
+        self.assertEqual(self.step()[1:], ("3.4-dispute", "reviewer"))
+        self.assertIn("already", dispute(markdown="again")["error"])
+        dispute(outcome="failed", markdown="The test is wrong: FR-1 says 3.")
+        action, key, _ = self.step()
+        self.assertTrue(action.startswith("Change the test of M1.1.1"), action)
+        self.assertEqual(key, "3.4-test")
+        dispute(outcome="passed", markdown="Changed as decided.")
+        self.assertEqual(self.step()[1], "3.4-code")
+        dispute(markdown="Unclear: FR-1 names no number.")
+        dispute(outcome="skipped", markdown="The specification is unclear.")
+        self.assertTrue(self.step()[0].startswith("Ask the user about the test of M1.1.1"))
+        self.assertIn("--approved", dispute(outcome="passed")["error"])
+        dispute(outcome="passed", approved=True, markdown="The user: the test stands.")
+        self.assertEqual(self.step()[1], "3.4-code")
+        self.assertIn("test of M1.1.1, skipped", self.log("reviews/M1.md"))
 
 
 if __name__ == "__main__":

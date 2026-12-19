@@ -26,7 +26,7 @@ Check each finding yourself before you believe it. Save the report, with what be
 
 ### Write the documentation
 
-Follow [document](./document/skills.md). It comes before the review, so that the reviewer can hold it against the code.
+Follow [document](./document/skills.md). The writer does it from the finished module: the diff, its component pages, its part of the specification and the docs that exist, not the builder's session. It comes before the review, so that the reviewer can hold it against the code.
 
 ### Run the affected tests
 

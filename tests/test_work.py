@@ -142,7 +142,7 @@ class WorkFlow(unittest.TestCase):
         self.cursor("3.1", LOOP.format("1_finalize_module_plan"))
         self.assertEqual(intake.resume(self.info)["assigned"]["key"], "3-plan")
         self.assertFalse(self.check("M1.1.1")["passed"])
-        want = {"key": "3.4-code", "harness": "codex", "model": "gpt-5", "effort": "", "approval": "auto"}
+        want = {"key": "3.4-code", "harness": "codex", "model": "gpt-5", "effort": "", "approval": "auto", "role": "builder", "session": "one for each module"}
         self.assertEqual(intake.resume(self.info)["assigned"], want)
         self.assertEqual(work.work("resume", path=self.info)["assigned"], want)
 

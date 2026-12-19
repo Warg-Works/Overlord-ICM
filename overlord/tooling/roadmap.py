@@ -76,6 +76,7 @@ class Roadmap:
         self._orig = {i.id: i._snapshot() for i in items.values()}
         self._orig_version = version
         self.apart = False  # somebody else writes the tests than the code
+        self.planner_tests = False  # the planner writes all tests of a module before any of its code
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -707,6 +708,43 @@ def approve_plan(rm, item_id, *, today, approved=False):
     it.fields["planned"] = today
 
 
+def _disputed(rm, task, argued):
+    """The step of a task whose test somebody holds to be wrong."""
+    where = f"overlord/docs/reviews/{rm.module_of(task.id)}.md"
+    return "3.4", task.id, {
+        "open": f"Decide the dispute about the test of {task.id} ({where}) from the specification: test right (dispute --outcome passed), "
+                "test wrong (--outcome failed) or the specification unclear (--outcome skipped). You wrote neither the test nor the code.",
+        "test": f"Change the test of {task.id} as the reviewer decided ({where}), run check, then close the dispute: dispute --id {task.id} --outcome passed.",
+        "user": f"Ask the user about the test of {task.id}: the specification is unclear ({where}). After their answer: dispute --id {task.id} "
+                "--outcome passed (the test stands) or failed (it changes), with --approved.",
+    }[argued]
+
+
+def dispute(rm, item_id, outcome, *, approved=False):
+    """Hold the test of a task to be wrong, or decide about it. The builder never changes a test; it opens a dispute (no outcome)."""
+    it = rm.items.get(item_id)
+    if it is None or it.kind != "task" or it.evaluation or it.done:
+        raise GateError(f"{item_id} is no open task with a test")
+    now = it.fields.get("dispute", "")
+    if outcome is None:
+        if now:
+            raise GateError(f"the test of {item_id} is already disputed")
+        it.fields["dispute"] = "open"
+    elif now == "user" and not approved:
+        raise GateError("only the user decides this one: record their answer with --approved")
+    elif not now:
+        raise GateError(f"nobody disputes the test of {item_id}")
+    elif outcome == "skipped":
+        it.fields["dispute"] = "user"
+    elif outcome == "failed" and now != "test":
+        it.fields["dispute"] = "test"
+    else:
+        del it.fields["dispute"]  # the test stands, or it was changed as decided
+
+
+PLANNER_TESTS = "The planner writes the module's tests from its criteria before any code."
+
+
 def _write_test(task):
     return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check."
 
@@ -737,8 +775,13 @@ def _build(rm, checks, features):
                                          f"After 'approve decision {t.id}', gate {t.id} with approval.")
                 return "3.4", t.id, (f"Run the comparison for {t.id}, write {report}, "
                                      f"then run check with {report} in files.")
-            path = t.fields.get("test", "")
+            path, argued = t.fields.get("test", ""), t.fields.get("dispute", "")
+            if argued:
+                return _disputed(rm, t, argued)
             if any(is_red(c, t.id, path) for c in checks):
+                if sum(c.get("item") == t.id and c.get("passed") is False and not c.get("partial") for c in checks) >= 3:
+                    return "3.4", t.id, (f"Fix {t.id}: two tries to make its test pass failed. Start fresh with the step brief (the test, its output, the diff), "
+                                         "make the test pass without changing it, then run check, then gate it.")
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
         if light(rm.items[rm.module_of(f.id)]):
@@ -787,6 +830,10 @@ def position(rm, checks):
         new = next((f for f in feats if grown(rm, log, f)), None)
         if new:
             return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
+        if rm.planner_tests and not any(t.done for t in rm.descendants(mid) if t.kind == "task"):
+            bare = next((t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)), None)
+            if bare:
+                return "3.4", bare.id, _write_test(bare)[2] + " " + PLANNER_TESTS
         found = _build(rm, checks, feats)
         if found:
             return found
