@@ -717,6 +717,21 @@ def _record(text, note):
     return text if trimmed.endswith("\n\n" + note) else trimmed + "\n\n" + note + "\n"
 
 
+TEST_DEFINITION = re.compile(r"^[ \t]*(?:async[ \t]+)?def[ \t]+test|^[ \t]*(?:it|test)[ \t]*\(|^[ \t]*#\[test\]|^[ \t]*@Test\b"
+                             r"|^[ \t]*func[ \t]+Test", re.M)
+TEST_SKIP = re.compile(r"\bskip\w*[ \t]*\(|@?(?:unittest|pytest\.mark)\.(?:skip|xfail)|\.(?:skip|only|todo)[ \t]*\(|\bx(?:it|test|describe)[ \t]*\("
+                       r"|@(?:Ignore|Disabled)\b|#\[ignore\]|\bt\.Skip")
+
+
+def _shape(file):
+    """How many tests and skips a test file holds, by the usual words of its runner."""
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return [0, 0]
+    return [len(TEST_DEFINITION.findall(text)), len(TEST_SKIP.findall(text))]
+
+
 def _hash_files(root, files):
     return {relative: _content_hash(root / relative) for relative in files}
 
@@ -1093,6 +1108,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     }
     if shown and passed:
         evidence["pictures"] = _pictures(path, item, earlier)
+    tests = {t.fields.get("test") for t in rm.items.values() if t.kind == "task"} & set(before) if step[:1] == "3" else set()
+    if shape := {name: _shape(root / name) for name in sorted(tests)}:
+        evidence["shape"] = shape  # how many tests and skips each task test held, so none disappears unseen
     if set(inputs) - set(files):  # folders or patterns: the gate reads them again
         evidence["inputs"] = list(dict.fromkeys(inputs))
     # Stage 3 evidence lives with its module so no single log grows with the whole project.
@@ -2022,7 +2040,7 @@ def _brief(path, saved, notes=("", "", "")):
     before = re.search(BRIEF_MARK, (docs / "step-brief.md").read_text(encoding="utf-8")) if (docs / "step-brief.md").is_file() else None
     since = _git(root, "log", "--format=%h %s", "--name-only", "-n", "8", f"{before[4]}..HEAD" if before and before[4] else "-3") or ""
     if since.strip() and not tester:
-        lines += ["", "## Changed since the last brief", "", *[f"- {line}" if not line.startswith(" ") else line for line in since.strip().splitlines()[:20] if line.strip()]]
+        lines += ["", "## Changed since the last brief", "", f"- Now: step {step} {item}".rstrip(), *[f"- {line}" if not line.startswith(" ") else line for line in since.strip().splitlines()[:20] if line.strip()]]
     ids = [one.id for one in chain]
     if ids and not blind and (kept := docs / "session-notes.md").is_file():
         said = [line for line in kept.read_text(encoding="utf-8").splitlines() if any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
@@ -2511,7 +2529,9 @@ def _work(
                 doc, rm = _roadmap(path)
                 if outcome is None and not markdown.strip():
                     raise ValueError("Say with --markdown why the test is wrong, by the specification.")
-                roadmap.dispute(rm, item, outcome, approved=approved)
+                test = rm.items[item].fields.get("test", "") if item in rm.items else ""
+                changed = _hash_files(path.parent.parent.parent, [test]).get(test) if test and outcome == "passed" else ""
+                roadmap.dispute(rm, item, outcome, approved=approved, test_hash=changed or "")
                 if markdown.strip() or outcome:
                     _review_log(path, rm.module_of(item), f"test of {item}, " + (outcome or "disputed"), markdown or "No words.")
                 next_step, _, next_action = roadmap.position(rm, _checks(path))

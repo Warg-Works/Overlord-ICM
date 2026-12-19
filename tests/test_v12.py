@@ -397,5 +397,44 @@ class FixerAndDisputes(test_v04.V04):
         self.assertIn("test of M1.1.1, skipped", self.log("reviews/M1.md"))
 
 
+class TamperProof(test_v04.V04):
+    tasks = "  - [ ] M1.1.1 T Adds | test: check_x.py\n  - [ ] M1.1.2 T Adds more | test: check_x.py\n"
+
+    def setUp(self):
+        super().setUp()
+        roadmap.LOCK_TESTS = True
+        self.addCleanup(setattr, roadmap, "LOCK_TESTS", False)
+
+    def code(self, ok):
+        self.write("main.py", f"OK = {ok}\n")
+        self.write("check_x.py", "import main\nassert main.OK\n")
+
+    def test_a_test_that_changed_after_it_failed_counts_only_after_a_decided_dispute(self):
+        self.code(False)
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        self.write("check_x.py", "import main\n")  # weakened instead of fixing the code
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        self.assertIn("check_x.py changed since it last failed", work.work("gate", path=self.info, item="M1.1.1")["error"])
+        for outcome, words in ((None, "FR-1 asks nothing here."), ("failed", "The test is wrong."), ("passed", "Changed as decided.")):
+            work.work("dispute", path=self.info, item="M1.1.1", outcome=outcome, markdown=words)
+        self.assertNotIn("error", work.work("gate", path=self.info, item="M1.1.1"))
+
+    def test_a_test_removed_or_skipped_after_its_task_passed_fails_the_gate(self):
+        self.code(False)
+        self.write("check_x.py", "import main\ndef test_one(): assert main.OK\ndef test_two(): assert main.OK\ntest_one(); test_two()\n")
+        for item in ("M1.1.1", "M1.1.2"):
+            self.run_check(item, ["check_x.py", "main.py"])
+        self.write("main.py", "OK = True\n")
+        for item in ("M1.1.1", "M1.1.2"):
+            self.run_check(item, ["check_x.py", "main.py"])
+            self.assertNotIn("error", work.work("gate", path=self.info, item=item))
+        self.write("check_x.py", "import main\ndef test_one(): assert main.OK\ntest_one()\n")
+        self.run_check("M1.1", ["check_x.py", "main.py"])
+        self.assertIn("check_x.py has 1 fewer tests than when M1.1.1 passed", work.work("gate", path=self.info, item="M1.1")["error"])
+        self.write("check_x.py", "import main, unittest\ndef test_one(): assert main.OK\n@unittest.skip('later')\ndef test_two(): assert main.OK\ntest_one()\n")
+        self.run_check("M1.1", ["check_x.py", "main.py"])
+        self.assertIn("check_x.py skips more tests", work.work("gate", path=self.info, item="M1.1")["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
