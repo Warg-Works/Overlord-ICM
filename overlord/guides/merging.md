@@ -22,3 +22,5 @@ With `"merge_into_dev": "auto"`, the user has agreed to this merge for every mod
 3. Merge it with a merge commit, update your `dev`, and tell the user in one line.
 
 Stop and ask when a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module.
+
+A merge on your computer alone does not count. On GitHub the next module waits until the pull request of the last one is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge.

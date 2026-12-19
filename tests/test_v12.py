@@ -1,6 +1,8 @@
 """What v0.12 adds: hunts and reviews stop at serious problems, and the user decides after two failed hunts."""
+import json
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
@@ -105,6 +107,62 @@ class Greeting(unittest.TestCase):
                       "begin your first visible reply with “Hello, I am Overlord v", rules)
         self.assertIn("Every other session, also after resume or a handoff, begins without a greeting.", rules)
         self.assertNotIn("Greet once per chat", rules)
+
+
+class MergedOnGitHub(test_v09.Fixing):
+    features = test_v09.Hunt.features
+
+    def setUp(self):
+        super().setUp()
+        work._unmerged.cache_clear()
+        self.addCleanup(work._unmerged.cache_clear)
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
+        self.git("switch", "-q", "-c", "m1-core")
+        self.git("remote", "add", "origin", "https://github.com/someone/project.git")
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "auto"}')
+        self.add("### [ ] M2 Next | depends: M1\n")
+        self.gated()
+        self.review("passed")
+
+    def sign(self, gh):
+        with mock.patch.object(work, "_gh", gh):
+            signed = self.gate("M1", signoff=True, approved=True)
+            self.git("add", "-A")
+            self.git("commit", "-qm", "M1 signed off")
+            work._unmerged.cache_clear()
+            return signed, work.work("resume", path=self.info)
+
+    def test_the_next_module_waits_for_the_pull_request_on_github(self):
+        tip = []
+        def gh(root, *args):
+            if args[:2] == ("pr", "list"):
+                self.assertEqual(args[args.index("--head") + 1], "m1-core")
+                return json.dumps([{"headRefOid": sha} for sha in tip])
+            return ""  # logged in
+        signed, after = self.sign(gh)
+        self.assertNotIn("cannot check", signed["merge"])
+        self.assertEqual(after["step"], "3.1")
+        self.assertIn("m1-core is not merged into dev on GitHub", after["next_action"])
+        self.git("switch", "-q", "dev")
+        self.git("merge", "-q", "--no-ff", "m1-core", "-m", "merged here only")
+        work._unmerged.cache_clear()
+        with mock.patch.object(work, "_gh", gh):
+            self.assertIn("alone does not count", work.work("resume", path=self.info)["next_action"])
+            tip.append(self.asked("rev-parse", "m1-core").strip())
+            work._unmerged.cache_clear()
+            self.assertIn("Plan module M2", work.work("resume", path=self.info)["next_action"])
+
+    def test_without_gh_it_says_so_once_and_waits_for_nothing(self):
+        signed, after = self.sign(lambda root, *args: None)
+        self.assertIn("cannot check that merge here (gh is missing or not logged in)", signed["merge"])
+        self.assertIn("Plan module M2", after["next_action"])
+
+    def test_when_the_user_merges_nothing_is_checked(self):
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "user"}')
+        signed, after = self.sign(lambda root, *args: self.fail("gh was asked"))
+        self.assertIn("Plan module M2", after["next_action"])
 
 
 if __name__ == "__main__":
