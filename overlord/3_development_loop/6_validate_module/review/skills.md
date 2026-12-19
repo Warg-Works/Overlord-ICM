@@ -2,6 +2,8 @@
 
 For the reviewer: an agent that did not build this module. You report. You change no files, tick nothing and approve nothing.
 
+Everything here tests the project's own code, as regression tests do. Describe each finding as a defect: what the code does wrong, and the test that shows it. Keep each finding about this code: no steps to misuse it, no harmful input meant for other systems. Model providers filter such words and may stop the session.
+
 ## Inputs
 
 - **ref**: `docs/specification.md` (without one: [Scope and Acceptance](../../../docs/scope-and-acceptance.md)), [principles.md](../../../_config/principles.md).

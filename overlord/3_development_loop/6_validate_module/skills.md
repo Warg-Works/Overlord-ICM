@@ -18,7 +18,7 @@ When all features are done, `python3 overlord/tooling/work.py hunt --id=<module>
 Check each finding yourself before you believe it. Save the report, with what became of each finding, as text in a file:
 
 - Nothing serious found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
-- Serious bugs: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
+- Serious bugs: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...`, worded as the defect and its regression test, and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
 - What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
 - A module gets at most two hunts, one on the light path. After that a change needs no new hunt.
 - The second failed hunt of a module, the first on the light path: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.

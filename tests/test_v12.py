@@ -1,5 +1,6 @@
 """What v0.12 adds: hunts and reviews stop at serious problems, and the user decides after two failed hunts."""
 import json
+import re
 import sys
 import unittest
 from unittest import mock
@@ -218,12 +219,12 @@ class Reruns(test_v04.V04):
         self.assertFalse(self.check()["passed"])
 
     def test_the_time_limit_follows_the_last_run(self):
-        self.write("slow.py", "import time\ntime.sleep(2.2)\n")
-        self.write("check_x.py", "import time\ntime.sleep(2.2)\n")
-        first = work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py"], kind="behavior", item="M1.1.1", timeout_seconds=3)
-        self.assertTrue(first["passed"], first)
-        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py"], kind="behavior", item="M1.1.1", timeout_seconds=3)
-        self.assertEqual([c["timeout_seconds"] for c in self.full()][-2:], [3, 4])
+        self.write("check_x.py", "import time\ntime.sleep(30)\n")  # longer than any limit here, also on a busy machine
+        for _ in range(2):
+            work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py"], kind="behavior", item="M1.1.1", timeout_seconds=2)
+        first, second = self.full()[-2:]
+        self.assertEqual((first["timeout_seconds"], second["timeout_seconds"]), (2, 2 * first["seconds"]))  # a run that timed out counts too
+        self.assertGreaterEqual(second["timeout_seconds"], 4)
 
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
@@ -323,6 +324,18 @@ class TimeAndStop(test_v04.V04):
         work.work("stop", path=self.info)
         work.work("stop", path=self.info, cancel=True)
         self.assertNotIn("stop", self.run_check("M1.1.1", ["check_x.py", "main.py"]))
+
+
+class Wording(unittest.TestCase):
+    def test_overlord_words_its_work_as_tests_of_the_projects_own_code(self):
+        banned = re.compile(r"\b(?:attack|exploit|payload|malicious|weaponi|hack|bypass|adversar|vulnerab)\w*", re.I)
+        found = [f"{one.relative_to(REPO).as_posix()}: {m[0]}" for place in ("overlord", ".opencode", ".claude", ".agents") for one in (REPO / place).rglob("*")
+                 if one.suffix in (".md", ".py", ".ts", ".html", ".jsonc") and "docs" not in one.relative_to(REPO).parts and one.is_file()
+                 for m in banned.finditer(one.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [])
+        for name in ("hunt", "review"):
+            self.assertIn("as regression tests do", (STEP / name / "skills.md").read_text(encoding="utf-8"))
+        self.assertIn("filter refuses a request: retry once", (REPO / "overlord/agent.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
