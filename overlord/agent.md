@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.8, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.9, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -39,7 +39,7 @@ Every tool of Overlord is a command that any harness can run from a shell. The `
 
 ## Handoff
 
-Each step belongs to a role in [assignments.md](_config/assignments.md): planner, designer, builder, fixer, hunter, reviewer or writer, each with its harness and model; a section's own row may override it. Results carry `assigned` (`key`, `role`, `session`, `harness`, `model`, `effort`, `approval`). A role whose session is `new` starts fresh with only the step brief: in a sub-agent, or by a handoff when the role is assigned to a harness, also to your own. Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
+Each step belongs to a role in [assignments.md](_config/assignments.md): planner, designer, builder, fixer, hunter, reviewer or writer, each with its harness and model; a section's own row may override it. Results carry `assigned` (`key`, `role`, `session`, `harness`, `model`, `effort`, `approval`). A role whose session is `new` starts fresh with only the step brief: in a sub-agent, or by a handoff when the role is assigned to a harness, also to your own. A continuing role goes back to its own earlier session (the builder: one for each module) and reads the step brief's "Changed since the last brief"; compact it when it passes about 200k tokens. Never switch one session to another model: each model keeps its own, which keeps its cache warm. Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
 
 - Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <your harness> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
 - A result with `stop`: the user wants you to stop at a safe point. Finish only the task you are on and record its check, commit, write the session notes, run `handoff --from <your harness>` (it may hand the step to yourself), send its `user_reply` and end your turn.

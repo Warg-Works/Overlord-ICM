@@ -247,6 +247,39 @@ def is_red(check, item_id, test_path):
             and test_path in (check.get("files") or {}))
 
 
+# Tests are held to the version that failed. Overlord's own older tests make a stand-in test pass by rewriting it, and turn this off.
+LOCK_TESTS = True
+
+
+def _tampered(rm, checks, item_id, test, green, retest=None):
+    """Why the test of a task may not count as passed: it changed since the last red run of a task with this test file.
+    Only that version was seen to fail; a test changes only by a decided dispute (`retest`)."""
+    if not LOCK_TESTS:
+        return ""
+    owners = {t.id for t in rm.items.values() if t.kind == "task" and t.fields.get("test") == test}
+    seen = next((c["files"][test] for c in reversed(checks[:green]) if c.get("item") in owners and is_red(c, c["item"], test)), None)
+    now = (checks[green].get("files") or {}).get(test)
+    if seen is not None and now not in (seen, retest):
+        return (f"{test} changed since it last failed. Its code makes it pass, not a change to it. A wrong test is disputed: "
+                f"work.py dispute --id {item_id} --markdown \"<why>\"; after a decided change it has to fail once more.")
+    return ""
+
+
+def _shrunk(rm, log, it, gate):
+    """Why a gate check may not count: one of its task tests has fewer tests or more skips than when its task passed."""
+    if not LOCK_TESTS:
+        return ""
+    shape = gate.get("shape") or {}
+    for task in (t for t in rm.descendants(it.id) if t.kind == "task" and t.done and not t.evaluation):
+        test, green = task.fields.get("test", ""), log.get(task.fields.get("green"), (0, {}))[1]
+        was, now = (green.get("shape") or {}).get(test), shape.get(test)
+        if was and now and now[0] < was[0]:
+            return f"{test} has {was[0] - now[0]} fewer tests than when {task.id} passed. A test is removed only by a decided dispute."
+        if was and now and now[1] > was[1]:
+            return f"{test} skips more tests than when {task.id} passed. Remove the skip, or dispute the test."
+    return ""
+
+
 def _passed(check, item_id, tests=(), platform=None):
     return (check.get("item") == item_id and check.get("passed") is True and not check.get("partial")
             and all(t in (check.get("files") or {}) for t in tests)
@@ -381,6 +414,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         r = next((n for n in range(g - 1, -1, -1) if is_red(checks[n], item_id, test)), None)
         if r is None:
             raise GateError(f"no failing check for {item_id} that ran {test} before the passing one")
+        if problem := _tampered(rm, checks, item_id, test, g, it.fields.get("retest")):
+            raise GateError(problem)
         it.done = True
         it.fields.update(red=checks[r].get("id"), green=checks[g].get("id"))
         return checks[g]
@@ -409,6 +444,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"no passing check for {item_id} on {', '.join(missing)} after its children "
                             f"were gated {ran}")
         found = {p: _last_pass(checks, item_id, after, tests, p) for p in it.platforms}
+        if problem := next(filter(None, (_shrunk(rm, _log(checks), it, checks[n]) for n in found.values())), ""):
+            raise GateError(problem)
         it.done = True
         for platform, key in _gate_fields(it).items():
             it.fields[key] = checks[found[platform]].get("id")
@@ -418,6 +455,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         g = after  # the check of its last task ran all its tests
     if g is None:
         raise GateError(f"no passing check for {item_id} after its children were gated {ran}")
+    if problem := _shrunk(rm, _log(checks), it, checks[g]):
+        raise GateError(problem)
     it.done = True
     it.fields["gate"] = checks[g].get("id")
     if it.kind == "feature" and not it.fields.pop("counted", ""):
@@ -648,6 +687,8 @@ def verify(rm, checks, items=None):
             r, g = log.get(f.get("red")), log.get(f.get("green"))
             if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, (test,))):
                 problems.append("red/green evidence missing or does not match the check log")
+            elif problem := _tampered(rm, checks, it.id, test, g[0], f.get("retest")):
+                problems.append(problem)
         elif it.done:
             fixes = later(rm, log, it) if it.kind == "module" else []
             kids = [k for k in rm.children(it.id) if k not in fixes]
@@ -663,6 +704,8 @@ def verify(rm, checks, items=None):
                     problems.append(f"gate evidence{where} missing or does not match the check log")
                 elif any(log.get(_evidence(k), (-1,))[0] >= c[0] + shared for k in kids if k.done):
                     problems.append(f"gate check{where} is not after every child's evidence")
+                elif problem := _shrunk(rm, log, it, c[1]):
+                    problems.append(problem)
             if it.kind == "feature" and (bare := unshown(it, log)):
                 problems.append(f"its check saved no {', '.join(bare)}. Reopen module {it.parent}, then check and gate the feature again")
         if problems:
@@ -720,7 +763,7 @@ def _disputed(rm, task, argued):
     }[argued]
 
 
-def dispute(rm, item_id, outcome, *, approved=False):
+def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
     """Hold the test of a task to be wrong, or decide about it. The builder never changes a test; it opens a dispute (no outcome)."""
     it = rm.items.get(item_id)
     if it is None or it.kind != "task" or it.evaluation or it.done:
@@ -739,6 +782,8 @@ def dispute(rm, item_id, outcome, *, approved=False):
     elif outcome == "failed" and now != "test":
         it.fields["dispute"] = "test"
     else:
+        if now == "test" and outcome == "passed" and test_hash:
+            it.fields["retest"] = test_hash  # the test as changed by the decision
         del it.fields["dispute"]  # the test stands, or it was changed as decided
 
 
