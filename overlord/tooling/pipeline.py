@@ -5,7 +5,9 @@
     pipeline.py --ci       runs every step, as the server does; exits 1 when one fails
     pipeline.py --github   writes .github/workflows/overlord-pipeline.yml, which runs it on every push and pull request
 
-A step: {"name": "unit", "command": ["python3", "-m", "unittest"], "inputs": ["src", "tests"]}. Inputs are files or folders.
+A step: {"name": "unit", "command": ["python3", "-m", "unittest"], "inputs": ["src", "tests"], "when": "milestone"}. Inputs are files
+or folders. `when` is "module" for quick steps that run no tests (lint, type check, build, audit of dependencies): every module gate
+runs those. Test steps stay at "milestone", the default: the whole pipeline runs at the tidying up (3.8), in Stage 4 and on the server.
 """
 import hashlib
 import json
@@ -35,6 +37,8 @@ def steps(root):
         if not (isinstance(step.get("name"), str) and isinstance(step.get("command"), list) and step["command"]
                 and all(isinstance(a, str) and a for a in step["command"])):
             raise ValueError(f"{CONFIG}: each step needs a name and its command as a list of words, such as [\"npm\", \"test\"].")
+        if step.get("when", "milestone") not in ("module", "milestone"):
+            raise ValueError(f"{CONFIG}: “when” of {step['name']} is module or milestone.")
     return found
 
 
@@ -61,14 +65,17 @@ def _digest(root, inputs):
     return total.hexdigest()
 
 
-def run(root, ci=False):
-    """Run the steps in order. Each result is passed, failed or unchanged (it passed with these inputs before). Stops at the first failure."""
+def run(root, ci=False, when=None):
+    """Run the steps in order, with `when="module"` only the module steps. Each result is passed, failed or unchanged (it passed with
+    these inputs before). Stops at the first failure."""
     root = Path(root)
     state_file = root / STATE
     state = {} if ci or not state_file.is_file() else json.loads(state_file.read_text(encoding="utf-8"))
     done, passed = [], True
     for step in steps(root):
-        digest = _digest(root, step.get("inputs"))
+        if when == "module" and step.get("when", "milestone") != "module":
+            continue
+        digest = _digest(root, step.get("inputs")) + " " + hashlib.sha256(json.dumps(step["command"]).encode()).hexdigest()[:16]  # a new command runs again
         if not ci and state.get(step["name"]) == digest:
             done.append({"name": step["name"], "result": "unchanged"})
             continue

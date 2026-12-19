@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments  # noqa: E402
 import roadmap  # noqa: E402
 import work  # noqa: E402
+import test_release_cycle  # noqa: E402
 import test_v04  # noqa: E402
 import test_v10  # noqa: E402
 import workspace  # noqa: E402
@@ -765,7 +766,8 @@ class Pipeline(test_v04.V04):
 
     def steps(self, *steps):
         self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
-            {"name": name, "command": ["python3", "-c", code], "inputs": inputs} for name, code, inputs in steps]}))
+            {"name": name, "command": ["python3", "-c", code], "inputs": inputs, **({"when": when[0]} if when else {})}
+            for name, code, inputs, *when in steps]}))
 
     def test_steps_run_in_order_stop_at_the_first_failure_and_rerun_only_what_changed(self):
         self.write("src/a.py", "x = 1\n")
@@ -787,11 +789,19 @@ class Pipeline(test_v04.V04):
         self.assertIn("python3 overlord/tooling/pipeline.py --ci", flow)
         self.assertIn("pull_request", flow)
 
-    def test_a_module_gate_runs_the_pipeline_first(self):
-        self.steps(("unit", "raise SystemExit(1)", ["src"]))
+    def test_a_module_gate_runs_only_the_quick_module_steps_and_the_milestone_runs_them_all(self):
+        self.write("ran.txt")
+        self.steps(("lint", "pass", ["src"], "module"), ("unit", "open('ran.txt', 'a').write('unit'); raise SystemExit(1)", ["src"]))
+        self.assertEqual(work._pipeline_problem(self.info, "module"), "")
+        self.assertEqual((self.root / "ran.txt").read_text(encoding="utf-8"), "")  # the test suite waits for the milestone
         self.assertIn("The pipeline failed at unit", work._pipeline_problem(self.info))
+        self.assertEqual([s["result"] for s in pipeline.run(self.root, ci=True)["steps"]], ["passed", "failed"])
+        self.steps(("lint", "raise SystemExit(1)", ["src"], "module"))
+        self.assertIn("The pipeline failed at lint", work._pipeline_problem(self.info, "module"))
         self.steps(("unit", "pass", ["src"]))
-        self.assertEqual(work._pipeline_problem(self.info), "")
+        self.assertEqual(work._pipeline_problem(self.info, "module"), "")  # no module steps: nothing more at a module gate
+        self.steps(("unit", "pass", ["src"], "always"))
+        self.assertIn("module or milestone", work._pipeline_problem(self.info))
         (self.root / "overlord/_config/pipeline.json").unlink()
         self.assertEqual(work._pipeline_problem(self.info), "")  # no pipeline: nothing to run
 
@@ -800,6 +810,21 @@ class Pipeline(test_v04.V04):
         record = work._checks(self.info)[-1]
         self.assertIn("commit", record)
         self.assertTrue(record["tools"]["python3"].startswith("Python 3"), record["tools"])
+
+
+class MilestonePipeline(test_release_cycle.ReleaseCycle):
+    """Stage 4 runs the whole pipeline before the test results count."""
+    for name in dir(test_release_cycle.ReleaseCycle):
+        if name.startswith("test"):
+            locals()[name] = None  # only the test below, not the release cycle again
+    del name
+
+    def test_stage_4_runs_the_whole_pipeline(self):
+        self.build("M1", "check_x.py")
+        (self.root / "overlord/_config/pipeline.json").write_text(json.dumps({"steps": [
+            {"name": "unit", "command": ["python3", "-c", "raise SystemExit(1)"], "inputs": ["main.py"]}]}), encoding="utf-8")
+        refused = self.do("checkpoint", phase="testing", outcome="passed", markdown="ok", check_id=self.check()["check_id"], files=["check_ok.py"])
+        self.assertIn("The pipeline failed at unit", refused["error"])
 
 
 if __name__ == "__main__":

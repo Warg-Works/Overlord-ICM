@@ -547,11 +547,11 @@ def _unsecured(path, module):
     return _begun_since(path, module, (0, 12, 16))
 
 
-def _pipeline_problem(path):
-    """Why a module may not pass: a step of the project's pipeline fails. "" when it passes or there is none. Steps whose inputs
-    did not change since they passed are not run again."""
+def _pipeline_problem(path, when=None):
+    """Why the work may not pass: a step of the project's pipeline fails. "" when it passes or there is none. A module gate runs only the
+    quick module steps; the tidying up and Stage 4 run all. Steps whose inputs did not change since they passed are not run again."""
     try:
-        result = pipeline.run(_root(path))
+        result = pipeline.run(_root(path), when=when)
     except (OSError, ValueError) as error:
         return f"The pipeline cannot run: {error}"
     failed = next((s for s in result["steps"] if s["result"] == "failed"), None)
@@ -1832,6 +1832,8 @@ def _tidy(text, path, item, outcome, markdown, approved):
                                      + (f", with --file for {', '.join(missing[:5])} too." if missing and check else "."))
                 if _code_state(root) and roadmap.last_hunted(it)[0] != now:
                     raise ValueError(f"The code changed. Have the changes hunted first: hunt --id {item}.")
+            if problem := _pipeline_problem(path):  # the milestone's whole pipeline
+                raise ValueError(problem)
         if markdown.strip():
             _review_log(path, item, "tidied up" if outcome == "passed" else "not tidied up", markdown)
         step, _, action = roadmap.position(rm, _checks(path))
@@ -2763,6 +2765,8 @@ def _work(
                                                    behavior=passed and phase != "handoff", passed=passed)
                 if phase != "testing" and outcome != "failed" and (wait := _unaccepted(path)):
                     raise ValueError(wait)
+                if phase == "testing" and outcome == "passed" and (problem := _pipeline_problem(path)):
+                    raise ValueError(problem)
                 if phase == "validation" and outcome == "passed" and _requires_checks(text):
                     _reviewed_criteria(path, markdown, check_id)
                 note = markdown.strip().replace("<!-- overlord-check ", "&lt;!-- overlord-check ")
@@ -2841,7 +2845,7 @@ def _work(
                     changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
                     if changed:
                         return refused(_stale(changed, "the module check before signoff"))
-                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or _pipeline_problem(path)
+                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or _pipeline_problem(path, "module")
                         or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
                             + roadmap.SECURITY.format(mid=item))):
                     return refused(wrong)
