@@ -1846,6 +1846,12 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **({"changes": changes} if changes else {}),
+            # Blind: the diff, what it must meet and the evidence; no transcript and no names of models.
+            **({"requirements": covered} if (covered := _covered(path, rm, item)) else {}),
+            **({"evidence": f"overlord/docs/checks/{item}.md"} if {item, *(d.id for d in rm.descendants(item))} & {c.get("item") for c in _checks(path)} else {}),
+            **({"mutation": "No mutation testing: the module is on the light path." if roadmap.light(rm.items[item]) else
+                "Full path: plant small deliberate bugs in the module's code (mutation testing), run its tests on each and undo it. "
+                "A bug that no test catches is a finding: name the missing test."} if hunting else {}),
             **({"also": [f"git -C {shlex.quote(name)} diff HEAD, and its new files" for name in inner]} if (inner := _open_submodules(root)) else {}),
             **({"lean": found} if hunting and (found := _lean(root, base)) else {}),
             **({"without_patterns": f"{item}.md has no ## Patterns. Judge the structure of new parts by yourself and report that it is missing."}
