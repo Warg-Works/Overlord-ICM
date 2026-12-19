@@ -265,6 +265,15 @@ def _tampered(rm, checks, item_id, test, green, retest=None):
     return ""
 
 
+def _no_flow_test(rm, feature):
+    """Why a feature that users go through may not pass: none of its tasks tests that flow end to end."""
+    flow = feature.fields.get("flow", "")
+    if not flow or any(t.fields.get("flow") == flow for t in rm.children(feature.id) if t.kind == "task" and not t.evaluation):
+        return ""
+    return (f"{feature.id} carries the flow “{flow}”: add a task whose test goes through it end to end, from the real entry point "
+            f"(the interface, the command or the API) to what the user gets, with `| flow: {flow}`.")
+
+
 def _shrunk(rm, log, it, gate):
     """Why a gate check may not count: one of its task tests has fewer tests or more skips than when its task passed."""
     if not LOCK_TESTS:
@@ -425,6 +434,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         raise GateError(f"{item_id} has no {'tasks' if it.kind == 'feature' else 'features'}")
     if unticked:
         raise GateError(f"{item_id} has unticked items: {', '.join(unticked)}")
+    if problem := _no_flow_test(rm, it):
+        raise GateError(problem)
     bad = verify(rm, checks, desc)
     if bad:
         raise GateError(f"{item_id} refused, {bad[0]}")
@@ -706,6 +717,8 @@ def verify(rm, checks, items=None):
                     problems.append(f"gate check{where} is not after every child's evidence")
                 elif problem := _shrunk(rm, log, it, c[1]):
                     problems.append(problem)
+            if problem := _no_flow_test(rm, it) if it.kind == "feature" else "":
+                problems.append(problem)
             if it.kind == "feature" and (bare := unshown(it, log)):
                 problems.append(f"its check saved no {', '.join(bare)}. Reopen module {it.parent}, then check and gate the feature again")
         if problems:

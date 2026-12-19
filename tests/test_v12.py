@@ -509,5 +509,28 @@ class GuardPlugin(test_v04.V04):
         self.assertIn("only work.py writes", denied["message"])
 
 
+class EndToEnd(test_v04.V04):
+    """A feature that users go through (`flow:`) passes only with a task that tests the flow end to end."""
+
+    def board(self, task_fields):
+        board = self.docs / "roadmap.md"
+        text = board.read_text(encoding="utf-8").replace("- [ ] M1.1 F Add numbers", "- [ ] M1.1 F Add numbers | flow: add two numbers")
+        board.write_text(text.replace("| test: check_x.py", "| test: check_x.py" + task_fields), encoding="utf-8")
+
+    def gate_feature(self):
+        self.green()
+        self.assertNotIn("error", work.work("gate", path=self.info, item="M1.1.1"))
+        self.run_check("M1.1", ["check_x.py", "main.py"])
+        return work.work("gate", path=self.info, item="M1.1")
+
+    def test_a_flow_without_an_end_to_end_task_is_refused(self):
+        self.board("")
+        self.assertIn("M1.1 carries the flow “add two numbers”", self.gate_feature()["error"])
+
+    def test_a_flow_with_an_end_to_end_task_passes(self):
+        self.board(" | flow: add two numbers")
+        self.assertNotIn("error", self.gate_feature())
+
+
 if __name__ == "__main__":
     unittest.main()
