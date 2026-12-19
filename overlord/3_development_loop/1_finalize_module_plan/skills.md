@@ -9,6 +9,8 @@
 
 When `resume` returns `branch`, first go to the module's own branch ([Branches](../../agent.md#branches)).
 
+When the user wants a limit, put `| budget: <minutes>` into the module's heading in the roadmap. Once its work reaches it, `resume` stops and asks them whether to go on. `work.py metrics` shows for each module the minutes of work and of tests, the checks and the hunts, failed or not.
+
 Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Read the module from the `roadmap_slice` (`python3 overlord/tooling/work.py roadmap`, tool: `overlord_work` with `action:"roadmap"`). With a specification, `requirements` in the result of `resume` are what this module has to meet. Read the sections of `docs/specification.md` that they touch, and decide open questions that are due with this module. Pull Backlog items targeting this module (or file them under a later one). `resume` names a wrong `depends:`; reorder the roadmap then. Renumber only unstarted modules; never change a started or signed-off ID.
 
 If order or scope changed, run `gate --verify` again (same command), show the roadmap diff, and wait for approval. Otherwise continue.

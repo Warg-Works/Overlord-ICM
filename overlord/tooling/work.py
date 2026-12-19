@@ -148,6 +148,7 @@ def _roadmap(path):
     rm.unmerged = lambda module: _unmerged(root, module)
     rm.drift = lambda module: _drift(path, rm, module)
     rm.unsecured = lambda module: _unsecured(path, module)
+    rm.over_budget = lambda module: _over_budget(path, rm, module)
     try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
@@ -2079,9 +2080,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "map", "compact", "assign", "update", "stop"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "map", "compact", "assign", "update", "stop"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -2311,6 +2312,31 @@ def _clock(path, step, item, next_action):
         _atomic_write(ignored, kept.rstrip("\n") + "\n/time.md\n")
 
 
+def _metrics(path, rm):
+    """What Overlord's own records say about each module: minutes of work and of tests, checks and hunts, and its budget."""
+    spent, checks = _time_spent(path, rm)["modules"], _checks(path)
+    found = {}
+    for mod in rm.modules():
+        ids = {mod.id, *(d.id for d in rm.descendants(mod.id))}
+        own = [c for c in checks if c.get("item") in ids and not c.get("partial")]
+        found[mod.id] = {**spent.get(mod.id, {"work": 0, "tests": 0}), "checks": len(own), "failed_checks": sum(c.get("passed") is False for c in own),
+                         "hunts": roadmap._hunts(mod), "failed_hunts": roadmap._failed(mod),
+                         **({"budget": int(mod.fields["budget"])} if mod.fields.get("budget", "").isdigit() else {}),
+                         **({"signoff": mod.fields["signoff"]} if "signoff" in mod.fields else {})}
+    hunts = sum(m["hunts"] for m in found.values())
+    return {"modules": found, "failed_hunt_rate": round(sum(m["failed_hunts"] for m in found.values()) / hunts, 2) if hunts else None,
+            "cost": "Not recorded: no harness reports tokens or money to Overlord yet. Budgets count minutes of work."}
+
+
+def _over_budget(path, rm, module):
+    """Why a module waits for the user: it used its `budget:` of minutes. "" otherwise."""
+    budget = rm.items[module].fields.get("budget", "")
+    if not budget.isdigit():
+        return ""
+    used = _time_spent(path, rm)["modules"].get(module, {}).get("work", 0)
+    return f"Module {module} used {used} of its {budget} minutes" if used >= int(budget) else ""
+
+
 def _time_spent(path, rm):
     """{module: {"work": minutes, "tests": minutes}} from the time log and the checks, and the step now with when it began."""
     spent, log = {}, path.parent.parent / "docs" / "time.md"
@@ -2337,7 +2363,7 @@ def _work(
     if path.is_symlink():
         raise ValueError("info.md must be a regular file.")
     path = path.resolve()
-    reading = action in {"resume", "roadmap", "affected", "status", "assign"} or (action == "gate" and verify)
+    reading = action in {"resume", "roadmap", "affected", "status", "metrics", "assign"} or (action == "gate" and verify)
     with _lock(path, read=reading) as running:
         text = path.read_text(encoding="utf-8")
         saved = _pending(text, path, include_context=action == "resume")
@@ -2377,6 +2403,11 @@ def _work(
         if action == "gate" and verify:  # read-only, so it also audits a finished project
             try:
                 return {**saved, "problems": roadmap.verify(_roadmap(path)[1], _checks(path))}
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        if action == "metrics":
+            try:
+                return {**saved, **_metrics(path, _roadmap(path)[1])}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "status":
@@ -2918,7 +2949,7 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "stop") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(
