@@ -3,7 +3,7 @@
 import argparse
 import functools
 import hashlib
-from datetime import date
+from datetime import date, datetime
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -1293,9 +1293,10 @@ def _against_architecture(path, text):
 def _show_status(path, text, running=None):
     """Keep the page for the user current. It is no record, so a problem with it stops nothing."""
     try:
-        saved = _pending(text, path)
+        saved = {**_pending(text, path), "stop": _stopping(path)}
         try:
             rm = _roadmap(path)[1]
+            saved["time"] = _time_spent(path, rm)
         except (OSError, ValueError):
             rm = None
         return status.write(path, saved, rm, _project_fields(text)["name"], running)
@@ -1875,11 +1876,13 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=())
         if not saved["step"] or saved["status"] == "Complete":
             raise ValueError("There is no step to hand over.")
         log = _project_doc(path, "handoff-log.md")
+        stopping = _stop_path(path).is_file()
         changed, rows, receiver = assignments.handoff(text, log.read_bytes().decode("utf-8"), sender, receiver, saved["step"],
-                                                      saved["next_action"], notes, date.today().isoformat())
+                                                      saved["next_action"], notes, date.today().isoformat(), stopping)
         new = assignments.lookup(assignments.parse(changed), assignments.key_for(saved["step"], saved["next_action"]))
         how = ", ".join(filter(None, (new["model"], new["effort"] and f"effort {new['effort']}"))) if new["harness"] == receiver else ""
-        reply = {"handed_to": receiver, "user_reply": f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. Open it and say resume."}
+        reply = {"handed_to": receiver, "user_reply": ("Stopped at a safe point. " if stopping else "") +
+                 f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. Open it and say resume."}
     if changed != text:
         _atomic_write(table, changed)
     if reply:  # last, since whoever waits for this row goes on right away
@@ -1915,17 +1918,97 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update")
+           "affected", "plant", "status", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop")
+# Commands that only look, or that tools and plugins run: they are no work on a step.
+UNTIMED = {"resume", "roadmap", "affected", "status", "map", "compact", "assign", "update", "stop"}
+STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
+            "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
+STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
 
 
 def work(action, **options):
     """One command. A check with `gate` also ticks its item, as a second command would."""
+    path = Path(options.get("path", INFO_PATH)).resolve()
+    if action == "stop":
+        return _stop(path, options.get("cancel", False))
     result = _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
         gated = _work("gate", **{k: v for k, v in options.items() if k in {"path", "item", "commit", "trailers", "approved"}})
-        return {**gated, **{k: checked[k] for k in ("check_id", "passed", "exit_code")}, **({} if "error" in gated else {"gated": options["item"]})}
+        result = {**gated, **{k: checked[k] for k in ("check_id", "passed", "exit_code")}, **({} if "error" in gated else {"gated": options["item"]})}
+    flag = _stop_path(path)
+    if action != "status" and flag.is_file():
+        if action == "resume" and flag.read_text(encoding="utf-8") == "stopped":
+            flag.unlink()
+        elif action == "handoff" and "error" not in result:
+            flag.write_text("stopped", encoding="utf-8")
+            result["stop"] = STOPPED
+        else:
+            result["stop"] = STOPPED if flag.read_text(encoding="utf-8") == "stopped" else STOPPING
     return result
+
+
+def _stop_path(path):
+    """Says that the user asked to stop: "stopping" until the handoff, then "stopped" until the next resume."""
+    return _lock_path(path).with_suffix(".stop")
+
+
+def _stop(path, cancel):
+    """Ask the agent to stop at the next safe point, or take the request back. It needs no lock: a check may hold it."""
+    flag = _stop_path(path)
+    if cancel:
+        flag.unlink(missing_ok=True)
+    else:
+        flag.write_text("stopping", encoding="utf-8")
+    _show_status(path, path.read_text(encoding="utf-8"))
+    return {"stop": "" if cancel else "Stopping", "next_action": "The stop request is taken back." if cancel else
+            "The agent finishes its task, records it, commits, hands off and stops."}
+
+
+def _stopping(path):
+    """What the status page says while a stop is requested, or ""."""
+    flag = _stop_path(path)
+    return ("Stopped at a safe point" if flag.read_text(encoding="utf-8") == "stopped" else "Stopping") if flag.is_file() else ""
+
+
+TIME = "overlord/docs/time.md"
+
+
+def _clock(path, step, item, next_action):
+    """Write down when work on a step began and when its last command came. Time between sessions is no part of it."""
+    log = path.parent.parent / "docs" / "time.md"
+    if not step or not log.parent.is_dir() or log.is_symlink():
+        return
+    item = item or next(iter(re.findall(r"\bM\d+(?:\.\d+)*\b", next_action or "")), "")
+    now, what = datetime.now().replace(microsecond=0).isoformat(), f"{step} {item}".strip()
+    lines = (log.read_text(encoding="utf-8") if log.is_file() else
+             "# Time\n\nEach line: when work on a step and its item began, and when its last command came.\n").rstrip("\n").split("\n")
+    last = re.fullmatch(r"- (\S+) \S+ (.+)", lines[-1])
+    if last and last[2] == what:
+        lines[-1] = f"- {last[1]} {now} {what}"
+    else:
+        lines.append(f"- {now} {now} {what}")
+    log.touch()
+    _atomic_write(log, "\n".join(lines) + "\n")
+    # It changes with every command: in git it would only cause conflicts between branches.
+    ignored = log.parent / ".gitignore"
+    if ignored.is_file() and "/time.md" not in (kept := ignored.read_text(encoding="utf-8")).split():
+        _atomic_write(ignored, kept.rstrip("\n") + "\n/time.md\n")
+
+
+def _time_spent(path, rm):
+    """{module: {"work": minutes, "tests": minutes}} from the time log and the checks, and the step now with when it began."""
+    spent, log = {}, path.parent.parent / "docs" / "time.md"
+    rows = re.findall(r"^- (\S+) (\S+) (\S+) ?(\S*)$", log.read_text(encoding="utf-8"), re.M) if log.is_file() else []
+    for start, end, _, item in rows:
+        if item in rm.items:
+            took = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
+            spent.setdefault(rm.module_of(item), [0, 0])[0] += took
+    for check in _checks(path):
+        if check.get("item") in rm.items:
+            spent.setdefault(rm.module_of(check["item"]), [0, 0])[1] += check.get("seconds", 0)
+    return {"modules": {m: {"work": round(w / 60), "tests": round(t / 60)} for m, (w, t) in spent.items()},
+            **({"step": {"what": f"{rows[-1][2]} {rows[-1][3]}".strip(), "since": rows[-1][0]}} if rows else {})}
 
 
 def _work(
@@ -1933,7 +2016,7 @@ def _work(
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
     delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
-    rerun=False,
+    rerun=False, chosen="", cancel=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1948,6 +2031,11 @@ def _work(
             saved.update(running_check=running, next_action=running_note(running))
         elif running is None and (restored := planted.restore(_planted_path(path))):
             saved["restored"] = restored  # a run with planted bugs was killed
+        if action not in UNTIMED and not verify and not dry:
+            try:
+                _clock(path, step, item, saved.get("next_action"))
+            except (OSError, ValueError):
+                pass  # the time log is no record that work depends on
         if action == "resume":
             try:
                 rm = _roadmap(path)[1]
@@ -1984,6 +2072,10 @@ def _work(
                 pass  # no roadmap yet
             if (listed := path.parent.parent / "docs" / "flaky.md").is_file():
                 saved["flaky_tests"] = sorted(set(re.findall(r"`([^`]+)`", listed.read_text(encoding="utf-8"))))
+            if stop := _stopping(path):
+                saved["stop"] = stop
+            if data and data.get("time"):
+                saved["time"] = data["time"]
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
@@ -2063,7 +2155,7 @@ def _work(
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
         waits = assignments.approvals(path)
-        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan"}:
+        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -2326,6 +2418,15 @@ def _work(
                 updated, records = _move(text, step, f"User approved the plan of {item}.", next_action), [(doc, rm.render())]
             except (OSError, ValueError) as error:
                 return refused(str(error))
+        elif action == "weigh":
+            try:
+                doc, rm = _roadmap(path)
+                why = roadmap.choose_path(rm, item, chosen or None, approved=approved)
+                chosen = rm.items[item].fields["path"]
+                updated, records = _move(text, step, f"Module {item} takes the {chosen} path.", saved["next_action"]), [(doc, rm.render())]
+                weighed = {"path": chosen, "why": why}
+            except (OSError, ValueError) as error:
+                return refused(str(error))
         elif action == "gate":
             try:
                 doc, rm = _roadmap(path)
@@ -2376,6 +2477,8 @@ def _work(
             _atomic_write(*record)
         _atomic_write(path, updated)
         result = _pending(updated, path, include_context=action in {"save_design", "approve_design"})
+        if action == "weigh":
+            result.update(weighed)
         if action == "gate":
             notes = _commit_notes(path, rm, item)
             if rm.items[item].kind == "module" and not (signoff or reopen) and rm.visual and not any(f.states for f in rm.children(item)):
@@ -2438,6 +2541,9 @@ def main():
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
+    parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path, also against the plan with --approved.")
+    parser.add_argument("--full", dest="chosen", action="store_const", const="full", help="With weigh: the full path.")
+    parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--timeout", type=int, help="Check runtime in seconds. Default and maximum come from "
                         f"{CHECK_CONFIG} (25 and 300 when absent).")
@@ -2476,14 +2582,14 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action != "status" and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "stop") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(
             args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,
-            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun,
+            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, chosen=args.chosen, cancel=args.cancel,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,

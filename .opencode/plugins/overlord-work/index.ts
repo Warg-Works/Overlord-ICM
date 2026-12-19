@@ -238,6 +238,7 @@ export default Plugin.define({
         if (action !== "resume" && action !== "propose_stack" && action !== "roadmap" && action !== "map" && action !== "compact") await assert("edit", info)
         for (const path of documents) await assert("read", path)
         if (action !== "resume" && action !== "roadmap") await assert("edit", resolve(root, "overlord/docs/status.html"))
+        if (!["resume", "roadmap", "map", "compact"].includes(action)) await assert("edit", resolve(root, "overlord/docs/time.md"))  // the time of each step
         const args = [script, action]
         if (!["checkpoint", "check", "gate", "map", "compact"].includes(action)) {
           await assertDoc(scope)

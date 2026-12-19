@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.4, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.5, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -42,6 +42,7 @@ Every tool of Overlord is a command that any harness can run from a shell. The `
 Steps are assigned in [assignments.md](_config/assignments.md); results carry `assigned` (`key`, `harness`, `model`, `effort`, `approval`). Before each step compare it with your harness (`claude-code`, `codex`, `opencode`, …), and its model and effort with those of the step you resumed on. When one differs, the step is not yours. A blank model or effort fits any.
 
 - Finished a step and the next is not yours: write what you learned into the session notes, run `handoff --from <your harness> --done "…" --watch "…"`, send its `user_reply` and stop. Run it last: the app may start the next tool at once.
+- A result with `stop`: the user wants you to stop at a safe point. Finish only the task you are on and record its check, commit, write the session notes, run `handoff --from <your harness>` (it may hand the step to yourself), send its `user_reply` and end your turn.
 - “Hand off to X”: bring your files into a state that another agent can go on from, then the same with `--to X`. It also gives X the step.
 - “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
 - Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.

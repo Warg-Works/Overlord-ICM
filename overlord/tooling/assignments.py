@@ -131,8 +131,9 @@ def assign(text, changes, approvals=None):
     return text
 
 
-def handoff(text, log, sender, receiver, step, next_action, notes, today):
-    """Return (assignments, log) after passing the current step on. `notes` are done, next and watch."""
+def handoff(text, log, sender, receiver, step, next_action, notes, today, stopping=False):
+    """Return (assignments, log) after passing the current step on. `notes` are done, next and watch.
+    When the user asked to stop, the sender may also hand the step on to itself, for its next session."""
     sender, receiver = sender.strip().lower(), receiver.strip().lower()
     rows, key = parse(text), key_for(step, next_action)
     if sender in SECTIONS or sender in OLD_KEYS:  # the key of a section: the harness that owns it
@@ -142,11 +143,11 @@ def handoff(text, log, sender, receiver, step, next_action, notes, today):
         raise ValueError(f"--from takes your harness ({', '.join(known)}), or the key of a section that one of them owns, such as 2-arch.")
     row = lookup(rows, key)
     owner = row["harness"]
-    receiver = receiver or (owner if owner != "any" else "")
+    receiver = receiver or (owner if owner != "any" else sender if stopping else "")
     if not sender or not receiver or "any" in (sender, receiver):
         raise ValueError("Say who hands over and who goes on: --from and --to, each one word such as claude-code or codex.")
     # The same harness goes on in a new session when the step names the model or effort to use.
-    if sender == receiver and not (owner == receiver and (row["model"] or row["effort"])):
+    if sender == receiver and not stopping and not (owner == receiver and (row["model"] or row["effort"])):
         raise ValueError(f"{receiver} already has this step.")
     if owner not in ("any", receiver):
         # Both halves of building a task move together when they had the same owner, or it would come straight back.

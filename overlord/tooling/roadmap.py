@@ -9,6 +9,10 @@ VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
 SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*(?:\d|M\d+\.\d)|^#+ \[.\]\s*(?:\d|M\d)|^Version:")
 GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the user signed it off
+# Words of a plan that need the full path: stored data, security, the network, money, deleting, a public interface.
+RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|log ?ins?|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
+                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|"
+                   r"delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
 OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone of a full release: all the final checking
 OLD_NUMBERS = "This project has the numbers from before v0.7.1. Run work.py renumber, commit, and go on."
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
@@ -330,9 +334,9 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
             if not hunted(rm, it):
                 raise GateError(f"module {item_id} needs a bug hunt before signoff: {_hunt(item_id)}")
-            if "inspected" not in it.fields and not _baseline(it):
+            if "inspected" not in it.fields and not _baseline(it) and not light(it):
                 raise GateError(f"module {item_id} needs a review by fresh eyes before signoff: {_inspect(item_id)}")
-            if rm.unhunted(it):
+            if _rehunt(rm, it):
                 raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
             it.fields["signoff"] = today
             rm.count_module(it)
@@ -409,6 +413,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             it.fields[key] = checks[found[platform]].get("id")
         return checks[max(found.values())]
     g = _last_pass(checks, item_id, after, tests)
+    if g is None and _shared(rm, it, checks[after], tests):
+        g = after  # the check of its last task ran all its tests
     if g is None:
         raise GateError(f"no passing check for {item_id} after its children were gated {ran}")
     it.done = True
@@ -433,6 +439,51 @@ def grown(rm, log, feature):
     return feature.done and any(not t.done or gated is not None and log.get(_evidence(t), (-1,))[0] > gated for t in rm.children(feature.id))
 
 
+def weigh(rm, mod):
+    """("light" or "full", why) from the plan of a module: light when it is small and names nothing risky."""
+    items = [mod, *rm.descendants(mod.id)]
+    tasks = sum(i.kind == "task" for i in items)
+    if found := next((m[0] for i in items if (m := RISKY.search(i.title))), None):
+        return "full", f"its plan names “{found}”"
+    if len(rm.children(mod.id)) > 2 or tasks > 6:
+        return "full", f"it has {len(rm.children(mod.id))} features and {tasks} tasks, more than 2 and 6"
+    return "light", f"it has {len(rm.children(mod.id))} features and {tasks} tasks and names nothing risky"
+
+
+def light(mod):
+    """A small module: one test run for each feature, at most one hunt, no separate review."""
+    return mod.fields.get("path") == "light"
+
+
+def choose_path(rm, item_id, outcome=None, *, approved=False):
+    """Record the path of a module before it is built. Without an outcome its plan decides; light against the plan needs the user."""
+    it = _open_module(rm, item_id)
+    if not rm.children(item_id) or any(not rm.children(f.id) for f in rm.children(item_id)):
+        raise GateError(f"plan module {item_id} first: every feature needs tasks")
+    if any(i.done for i in rm.descendants(item_id)):
+        raise GateError(f"work on module {item_id} has begun; its path stays {it.fields.get('path', 'full')}")
+    chosen, why = weigh(rm, it)
+    if outcome == "light" and chosen == "full" and not approved:
+        raise GateError(f"module {item_id} takes the full path: {why}. Only the user can choose the light one")
+    it.fields["path"] = outcome or chosen
+    return why
+
+
+def _hunts(mod):
+    """How many hunts looked at a module. Roadmaps before v0.12.5 count only the failed ones and the last."""
+    return int(mod.fields.get("hunts", _failed(mod) + (mod.fields.get("hunted", "")[:1].isdigit())))
+
+
+def _cap(mod):
+    """Hunts that a module gets: two, one on the light path. Then the user decides."""
+    return 1 if light(mod) else 2
+
+
+def _rehunt(rm, mod):
+    """Whether the code changed after the last hunt and the module may still be hunted again."""
+    return _hunts(mod) < _cap(mod) and rm.unhunted(mod)
+
+
 def hunted(rm, mod):
     """Whether somebody looked for hidden bugs in a module. Nothing to hunt in one without tests, nor in one reviewed before v0.9."""
     if mod.fields.get("hunted", "").startswith("failed"):
@@ -455,8 +506,8 @@ def _unfixed(rm, mod):
     before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
     if not before or _tasks(rm) > int(before[1]):
         return None
-    if _failed(mod) > 1:
-        return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times. Stop and ask the user, also when approvals are on auto: fix what the last "
+    if _failed(mod) >= _cap(mod):
+        return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times, which is all it gets. Stop and ask the user, also when approvals are on auto: fix what the last "
                                f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
                                f"(hunt --id {mod.id} --outcome passed --approved).")
     return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
@@ -533,10 +584,12 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
-    if it.fields.get("hunted", "").startswith("failed") and _failed(it) > 1 and not approved:
+    if it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(it) and not approved:
         raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
+    if outcome != "skipped" and not tidying(it):
+        it.fields["hunts"] = str(_hunts(it) + 1)
     if outcome == "failed":
         if "signoff" not in it.fields:
             _reopen(it)
@@ -582,7 +635,7 @@ def verify(rm, checks, items=None):
     log = _log(checks)
     msgs = []
     for it in rm.items.values() if items is None else items:
-        f, problems = it.fields, []
+        f, problems, shared = it.fields, [], False
         if "signoff" in f and not it.done:
             problems.append("signoff on an unticked item")
         if it.done and it.evaluation:
@@ -605,15 +658,21 @@ def verify(rm, checks, items=None):
                 where = f" for {platform}" if platform else ""
                 if _baseline(it):
                     pass
-                elif not (c and _passed(c[1], it.id, tests, platform)):
+                elif not (c and (_passed(c[1], it.id, tests, platform) or (shared := _shared(rm, it, c[1], tests)))):
                     problems.append(f"gate evidence{where} missing or does not match the check log")
-                elif any(log.get(_evidence(k), (-1,))[0] >= c[0] for k in kids if k.done):
+                elif any(log.get(_evidence(k), (-1,))[0] >= c[0] + shared for k in kids if k.done):
                     problems.append(f"gate check{where} is not after every child's evidence")
             if it.kind == "feature" and (bare := unshown(it, log)):
                 problems.append(f"its check saved no {', '.join(bare)}. Reopen module {it.parent}, then check and gate the feature again")
         if problems:
             msgs.append(f"{it.id}: {'; '.join(problems)}")
     return msgs
+
+
+def _shared(rm, feature, check, tests):
+    """Whether a feature on the light path is proven by the passing check of one of its tasks that ran all its tests."""
+    return (feature.kind == "feature" and light(rm.items[rm.module_of(feature.id)]) and not check.get("partial")
+            and check.get("item") in {t.id for t in rm.children(feature.id)} and _passed(check, check["item"], tests))
 
 
 def _depends(rm, mod):
@@ -682,6 +741,8 @@ def _build(rm, checks, features):
             if any(is_red(c, t.id, path) for c in checks):
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
+        if light(rm.items[rm.module_of(f.id)]):
+            return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run them, then gate it."
         return "3.5", f.id, f"Run feature {f.id} tests, then gate it."
     return None
 
@@ -746,9 +807,9 @@ def position(rm, checks):
                 return "3.6", mid, (f"Run the full suite on {', '.join(missing)} (commit the roadmap and check "
                                     f"logs before switching machines), then gate module {mid}.")
             return "3.6", mid, f"Run the full suite, then gate module {mid}."
-        if "inspected" not in mod.fields:
+        if "inspected" not in mod.fields and not light(mod):
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
-        if rm.unhunted(mod):
+        if _rehunt(rm, mod):
             return "3.6", mid, f"Hunt for bugs in module {mid} again, only in what changed since the last hunt: {_hunt(mid)}"
         if rm.approvals.get("3.7") == "auto":
             return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."

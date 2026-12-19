@@ -20,7 +20,8 @@ Check each finding yourself before you believe it. Save the report, with what be
 - Nothing serious found: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=passed --markdown-file=PATH`.
 - Serious bugs: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...` and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
 - What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
-- The second failed hunt of a module: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
+- A module gets at most two hunts, one on the light path. After that a change needs no new hunt.
+- The second failed hunt of a module, the first on the light path: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
 ### Write the documentation
@@ -41,7 +42,7 @@ For a module with screens, when the specification asks for accessibility: go thr
 
 ### Review with fresh eyes
 
-After the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it. When `3.6-review` belongs to another harness than the one that built the module, hand it over: that harness follows the named file itself.
+A module on the light path has no review of its own: its hunt is enough. Otherwise, after the gate, `python3 overlord/tooling/work.py review --id=<module>` returns what a reviewer needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. Do not add what you think of the module, where you had doubts or what you expect. Without sub-agents, ask the user to open a new session for it. When `3.6-review` belongs to another harness than the one that built the module, hand it over: that harness follows the named file itself.
 
 Check each finding yourself before you believe it. Save the review, with what became of each finding, as text in a file:
 
