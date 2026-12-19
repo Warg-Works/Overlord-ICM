@@ -8,7 +8,7 @@
 <style>
 :root { color-scheme: light dark; --canvas: #f5f3fb; --panel: #ffffff; --ink: #1c1630; --quiet: #5c5475; --line: #d6cfe8; --edge: #7b709e;
   --primary: #7046da; --selected: #e4daff; --uses: #7046da; --used-by: #b32d72; --row: #eae7f7; --raised: #ffffff; --card-edge: #d6cfe8; --soft: 0 3px 10px rgb(28 22 48 / .12); --wire: #8281a9; --ring: 70%; --on-hub: #1c1630;
-  --group-1: #a17ff5; --group-2: #0dc09b; --group-3: #e4ae0b; --group-4: #e969b8; --group-5: #8fc531; --group-6: #f3606d; --group-7: #3ba6f5; --group-8: #ea8839; --group-more: #9f9ab3; }
+  --group-1: #a17ff5; --group-2: #0dc09b; --group-3: #e4ae0b; --group-4: #e969b8; --group-5: #8fc531; --group-6: #ef4b6a; --group-7: #3ba6f5; --group-8: #e07b00; --group-more: #9f9ab3; }
 @media (prefers-color-scheme: dark) { :root { --canvas: #12101d; --panel: #1b182a; --ink: #ffffff; --quiet: #bdb5d5; --line: #38324f; --edge: #8279a6;
   --primary: #bca5ff; --selected: #321d67; --uses: #bca5ff; --used-by: #ff9bd3; --row: #201d30; --raised: #363448; --card-edge: #47445c; --soft: 0 4px 12px rgb(0 0 0 / .45); --wire: var(--edge); --ring: 100%; --on-hub: #12101d;
   --group-1: #bca5ff; --group-2: #63e6c0; --group-3: #ffd166; --group-4: #ff9bd3; --group-5: #c5e17a; --group-6: #ff929e; --group-7: #83c9ff; --group-8: #f0ad7e; --group-more: #a8a1bd; } }
@@ -752,10 +752,12 @@ function arrange(made) {
   for (const set of sets) for (const one of set.members) Object.assign(one, { set, hub: null })
   const dense = Math.min(1, Math.max(.66, Math.sqrt(260 / hubs.reduce((sum, hub) => sum + hub.fan.length, 0))))  // many points stand closer
   let start = 0
-  for (let round = 0, px = 1; round < 5; round++) {
+  // A large picture gets fewer and shorter rounds: it settles sooner, and each step costs more.
+  const rounds = hubs.length > 60 ? 3 : 5, steps = Math.round(320 * Math.min(1, Math.sqrt(60 / hubs.length)))
+  for (let round = 0, px = 1; round < rounds; round++) {
     for (const hub of hubs) measure(hub, px, dense)
-    if (!round) start = [0, 1, 2, 3, 4, 5].map(start => { place(hubs, sets, lines, start, 150); return [tangle(hubs, lines), start] }).sort((a, b) => a[0] - b[0])[0][1]
-    place(hubs, sets, lines, start, 320)
+    if (!round) start = (hubs.length > 60 ? [0, 1] : [0, 1, 2, 3, 4, 5]).map(start => { place(hubs, sets, lines, start, 150); return [tangle(hubs, lines), start] }).sort((a, b) => a[0] - b[0])[0][1]
+    place(hubs, sets, lines, start, steps)
     const side = (key, reach, how, sign) => how(...hubs.map(hub => hub[key] + sign * (hub[reach] + hub.out))), [l, r, t, b] = [side("x", "ex", Math.min, -1), side("x", "ex", Math.max, 1), side("y", "ey", Math.min, -1), side("y", "ey", Math.max, 1)]
     for (const hub of hubs) { hub.x -= (l + r) / 2; hub.y -= (t + b) / 2 }
     Object.assign(made, { wide: r - l, high: b - t })
@@ -763,7 +765,7 @@ function arrange(made) {
     if (next < px * 1.02) break
     px = next * 1.03
   }
-  paintSets(sets)
+  paintSets(sets, lines)
   // A name stands below its hub, or above it when more lines come from below.
   for (const hub of hubs) {
     const ends = lines.filter(line => line.a === hub || line.b === hub).map(line => line.a === hub ? line.b : line.a).map(other => (other.y - hub.y) / Math.hypot(other.x - hub.x, other.y - hub.y))
@@ -804,14 +806,19 @@ function place(hubs, sets, lines, start, total) {
       }
     }
     if (middle) middle.x = middle.y = 0
-    for (let i = 0; i < hubs.length; i++) for (let j = i + 1; j < hubs.length; j++) {
-      const a = hubs[i], b = hubs[j], x = b.x - a.x || .1, y = b.y - a.y || .1
+    let most = 0  // the longest push of this step: once nothing moves any more, the picture is done
+    // From left to right, each hub only meets those that could reach it: a large picture costs far less than every pair.
+    const row = [...hubs].sort((a, b) => a.x - b.x), reach = Math.max(...hubs.map(hub => hub.most))
+    for (let i = 0; i < row.length; i++) for (let j = i + 1; j < row.length && row[j].x - row[i].x <= row[i].most + reach; j++) {
+      const a = row[i], b = row[j], x = b.x - a.x || .1, y = b.y - a.y || .1
       if (Math.abs(x) > a.most + b.most || Math.abs(y) > a.most + b.most) continue
       const away = Math.hypot(x, y), c = x / away, s = y / away, want = far(a, c, s) + far(b, c, s) + (a.set === b.set || middle ? 12 : 36)
       if (away >= want) continue
       const push = (want - away) * firm, share = a === middle ? 0 : b === middle ? 1 : b.heavy / (a.heavy + b.heavy)
       a.x -= c * push * share; a.y -= s * push * share; b.x += c * push * (1 - share); b.y += s * push * (1 - share)
+      most = Math.max(most, push)
     }
+    if (!calm && most < .05) break
   }
 }
 
@@ -835,11 +842,16 @@ function tangle(hubs, lines) {
 // Alike: below a distance of 15 for normal sight or 8 for red-green blindness, in light or dark mode (OKLab ×100). The first three are all far apart.
 const alike = new Set("03 06 13 14 15 16 24 27 35 36 37 47 57".split(" "))
 
-function paintSets(sets) {
+function paintSets(sets, lines = []) {
   const hues = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `var(--group-${n})`), some = sets.filter(set => !set.loose && !set.rest)
   for (const set of sets) set.hue = set.loose || set.rest ? "var(--group-more)" : hues[some.indexOf(set) % 8]
   if (some.length <= 3) return
   const [touch, two, d] = beside(some), n = some.length, order = [...some.keys()].sort((a, b) => two[b].length - two[a].length || a - b), hue = Array(n).fill(-1)
+  // Groups with a line between them count as touching, so they do not get two colors that look alike either.
+  for (const { a, b } of lines) {
+    const i = some.indexOf(a.set), j = some.indexOf(b.set)
+    if (i >= 0 && j >= 0 && i !== j && !touch[i].includes(j)) { touch[i].push(j); touch[j].push(i) }
+  }
   const near = (a, b) => a === b || alike.has(Math.min(a, b) + "" + Math.max(a, b))
   // The colors used least come first, then those whose nearest use is farthest away.
   const first = i => hues.map((_, c) => [c, hue.filter(h => h === c).length, Math.min(Infinity, ...d[i].filter((_, j) => hue[j] === c))]).sort((a, b) => a[1] - b[1] || b[2] - a[2] || a[0] - b[0]).map(([c]) => c)
@@ -926,7 +938,8 @@ const web = { svg: null, scene: null, level: {}, lit: {} }, note = make("p", { c
 function button(element, one, tab) {
   element.one = one
   for (const [key, value] of Object.entries({ tabindex: tab, role: "button", "aria-label": said(one) + (one.set && one.kind === "part" ? ` Together with ${one.set.name}.` : "") })) element.setAttribute(key, value)
-  Object.assign(element, { onpointerenter: () => point(one), onpointerleave: () => point(null), onfocus: () => { if (element.matches(":focus-visible")) { if (!inView(one)) move(one.x - eye.x, one.y - eye.y); point(one) } }, onblur: () => point(null) })
+  // Arrows show for what is clicked or reached with the keyboard, not for what the pointer passes: small points would flicker.
+  Object.assign(element, { onfocus: () => { if (element.matches(":focus-visible")) { if (!inView(one)) move(one.x - eye.x, one.y - eye.y); point(one) } }, onblur: () => point(null) })
   element.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); one.press() } }
   return element
 }
@@ -987,11 +1000,21 @@ function lightWeb(one, all) {
 }
 
 const apart = (a, b, gap = 2) => a[2] + gap <= b[0] || b[2] + gap <= a[0] || a[3] + gap <= b[1] || b[3] + gap <= a[1]
+// Boxes on the screen, kept in the cells of a grid, so that a free place is found without a look at every other box.
+function spaces() {
+  const cells = new Map(), of = ([l, t, r, b], gap) => {
+    const keys = []
+    for (let x = Math.floor((l - gap) / 64); x <= Math.floor((r + gap) / 64); x++) for (let y = Math.floor((t - gap) / 64); y <= Math.floor((b + gap) / 64); y++) keys.push(x * 1e6 + y)
+    return keys
+  }
+  return { push: box => { for (const key of of(box, 0)) cells.has(key) ? cells.get(key).push(box) : cells.set(key, [box]) },
+    free: (box, gap = 2) => of(box, gap).every(key => (cells.get(key) || []).every(other => apart(other, box, gap))) }
+}
 const inView = one => Math.abs(one.x - eye.x) * eye.k < web.svg.clientWidth / 2 + 40 && Math.abs(one.y - eye.y) * eye.k < web.svg.clientHeight / 2 + 20
 
 // Own links, and all names. Names keep their size, so their places are looked for again when the eye comes closer.
 function looked() {
-  const { k } = eye, { one, roles, on } = web.lit, { hubs } = web.scene, names = [], taken = [], rays = [], named = new Set()
+  const { k } = eye, { one, roles, on } = web.lit, { hubs } = web.scene, names = [], taken = spaces(), rays = [], named = new Set()
   if (one) for (const [other, role] of roles) for (const kind of role === "both" ? ["uses", "used-by"] : role === "own" ? [] : [role]) {
     const [a, b] = kind === "uses" ? [one, other] : [other, one], { d, tip } = route({ a, b, bend: bend(a, b, hubs) }, k, 10, role === "both" ? 4 : 0)
     rays.push(draws("path", { class: "ray " + kind, d }), draws("path", { class: "tip " + kind, d: tip }))
@@ -1011,7 +1034,7 @@ function looked() {
     else {
       const w = wide(sign + hub.label, font(size)), x = hub.x * k, y = hub.y * k, r = hub.r * k, ends = [[x - w / 2, y + r + 3], [x - w / 2, y - r - 19]], sides = [[x + r + 4, y - 8], [x - r - 4 - w, y - 8]]
       if (hub.up) ends.reverse()
-      const free = ([bx, by]) => (!hub.crowded || (bx > frame[0] && bx + w < frame[1])) && taken.every(other => apart(other, [bx, by, bx + w, by + 16], 0)), [bx, by] = [...ends, ...hub.kind === "file" ? sides : []].find(free) || (hub === one ? ends[0] : [])
+      const free = ([bx, by]) => (!hub.crowded || (bx > frame[0] && bx + w < frame[1])) && taken.free([bx, by, bx + w, by + 16], 0), [bx, by] = [...ends, ...hub.kind === "file" ? sides : []].find(free) || (hub === one ? ends[0] : [])
       if (bx === undefined) continue  // without room the name waits until one comes closer
       taken.push([bx, by, bx + w, by + 16])
       write(hub, "name" + dim(hub) + (hub.planned ? " planned" : ""), (bx + w / 2) / k, (by + 12) / k, size, [sign + hub.label], "middle")
@@ -1027,7 +1050,7 @@ function looked() {
     if (!right) sides.reverse()
     if (!down) ends.reverse()
     const more = roles.has(other) ? [12, 24, 40].flatMap(far => [[x + r + far, y - 8 + far * .6, "start"], [x + r + far, y - 8 - far * .6, "start"], [x - r - w - far, y - 8 + far * .6, "end"], [x - r - w - far, y - 8 - far * .6, "end"]]) : []
-    const box = [...first ? [...sides, ...ends] : [...ends, ...sides], ...more].map(([bx, by, end]) => [bx, by, bx + w, by + 16, end]).find((box, n) => (box[0] > frame[0] && box[2] < frame[1] && taken.every(one => apart(one, box))) || (other === one && n === 3))
+    const box = [...first ? [...sides, ...ends] : [...ends, ...sides], ...more].map(([bx, by, end]) => [bx, by, bx + w, by + 16, end]).find((box, n) => (box[0] > frame[0] && box[2] < frame[1] && taken.free(box)) || (other === one && n === 3))
     if (!box) continue
     taken.push(box)
     write(other, "name point", { start: box[0], middle: x, end: box[2] }[box[4]] / k, (box[1] + 12.2) / k, 12, [label], box[4])
@@ -1126,7 +1149,8 @@ function move(x, y, k = eye.k) {
   eye.flight = 0
   Object.assign(eye, { x: eye.x + x, y: eye.y + y, k, whole: false })
   look()
-  looked()
+  // Names are placed once for each picture on the screen, not for each of the many moves of a hand in between.
+  eye.naming ||= requestAnimationFrame(() => { eye.naming = 0; looked() })
 }
 
 function zoom(by, x = 0, y = 0) {  // x and y from the middle of the picture
@@ -1159,7 +1183,7 @@ function listen() {
     if (event.pointerType !== "mouse") svg.setPointerCapture(event.pointerId)  // a panel may open under the finger
     fingers.set(event.pointerId, middle(event))
     moved = fingers.size > 1
-    const before = start, soon = event.timeStamp - last < 500
+    const before = start, soon = web.soon = event.timeStamp - last < 500
     start = middle(event)
     last = event.timeStamp
     // The second press of a double click means the same hub, also when the picture has moved aside.
@@ -1180,7 +1204,9 @@ function listen() {
     if (!fingers.delete(event.pointerId) || fingers.size) return
     if (!moved && event.type === "pointerup") {
       web.tap = { one: web.held }
-      web.held ? web.held.press() : choose(level.part || "")
+      // A second click on the chosen part clears its arrows; a double click goes into it.
+      const again = web.held && !web.soon && web.held.part && chosen === web.held.name && !openFile && !level.part
+      again ? choose("") : web.held ? web.held.press() : choose(level.part || "")
     }
     if (moved) web.held = null
   }

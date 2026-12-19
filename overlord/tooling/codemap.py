@@ -222,7 +222,7 @@ def _layers(graph):
     found = []
     for layer, names in re.findall(r"^[-*] +(.+?) *: *(.+)$", section, re.M):
         parts = [re.fullmatch(r"`?([^`(]+?)`?(?: *\((planned)\))?", n.strip(), re.I) for n in names.split(",")]
-        found.append((layer.strip("* "), [(p[1].strip(), bool(p[2])) for p in parts if p]))
+        found.append((re.sub(r"[*_`]", "", layer).strip(), [(p[1].strip(), bool(p[2])) for p in parts if p]))
     return found
 
 

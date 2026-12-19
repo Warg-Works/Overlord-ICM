@@ -64,7 +64,7 @@ RESIZED = r"""
 // The chosen hub lies right under the panel of a small window.
 const svg = { clientWidth: 0, clientHeight: 0 }, box = (left, top, right, bottom) => ({ getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) })
 const web = { svg, world: { setAttribute() {} }, scene: { wide: 400, high: 300 }, lit: { roles: new Map([[{ shape: box(500, 100, 520, 120) }, "own"]]) } }
-const eye = { x: 0, y: 0, k: 1, fit: 1, whole: true, flight: 0 }, calm = { matches: true }, looked = () => {}, cancelAnimationFrame = () => {}
+const eye = { x: 0, y: 0, k: 1, fit: 1, whole: true, flight: 0 }, calm = { matches: true }, looked = () => {}, cancelAnimationFrame = () => {}, requestAnimationFrame = () => 1
 const getComputedStyle = () => ({ position: "absolute" }), detail = box(400, 0, 600, 300), board = box(0, 0, 600, 300), seen = []
 const size = (wide, high) => { svg.clientWidth = wide; svg.clientHeight = high; resized(); seen.push([eye.x, eye.y, eye.k, eye.whole]) }
 overall(); seen.push(eye.k > 0)
