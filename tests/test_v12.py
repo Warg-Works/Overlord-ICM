@@ -215,6 +215,9 @@ class Reruns(test_v04.V04):
         self.assertNotIn("error", work.work("gate", path=self.info, item="M1.1.1"))
 
     def test_a_test_that_passes_alone_is_flaky_until_the_third_time(self):
+        self.write("test_t.py", TESTS.replace("def test_b", "def skip_b").replace("def test_f", "def skip_f"))
+        self.assertTrue(self.check()["passed"])  # it passed once, so a failure from now on is not the expected red run
+        shutil.rmtree(self.root / "__pycache__", ignore_errors=True)  # the same size within a second: Python would run the old copy
         self.write("test_t.py", TESTS.replace("def test_b", "def skip_b"))
         for time in (1, 2):
             flaky = self.check()
@@ -436,7 +439,7 @@ class TamperProof(test_v04.V04):
         verify = lambda: " ".join(work.work("gate", path=self.info, item="M1", verify=True).get("problems", []))  # noqa: E731
         self.assertIn("changed since it last failed", verify())  # it passed on this version
         log = self.docs / "checks/M1.md"
-        log.write_text(log.read_text(encoding="utf-8").replace('"overlord":"0.12.12",', ''), encoding="utf-8")  # as v0.12.11 wrote it
+        log.write_text(re.sub(r'"overlord":"[\d.]+",', "", log.read_text(encoding="utf-8")), encoding="utf-8")  # as v0.12.11 wrote it
         self.assertNotIn("changed since it last failed", verify())
 
     def test_a_test_removed_or_skipped_after_its_task_passed_fails_the_gate(self):
@@ -592,9 +595,56 @@ class Citations(test_v10.Documents):
         self.write_test("")
         work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
         log = self.root / "overlord/docs/checks/M1.md"
-        log.write_text(log.read_text(encoding="utf-8").replace('"overlord":"0.12.12",', ''), encoding="utf-8")  # as v0.12.11 wrote it
+        log.write_text(re.sub(r'"overlord":"[\d.]+",', "", log.read_text(encoding="utf-8")), encoding="utf-8")  # as v0.12.11 wrote it
         self.assertTrue(self.step().startswith("Write least code to make M1.1.1 pass"))
         self.assertEqual(work._uncited(self.info, work._roadmap(self.info)[1], "M1"), "")
+
+
+@unittest.skipUnless(test_v10.NODE, "needs Node.js")
+class RerunsNeverWider(test_v04.V04):
+    """A failed check runs its failed tests once more alone, never more than the check ran, and never a task's expected red run."""
+    tasks = "  - [ ] M1.1.1 T Edges | test: test/b.test.js\n"
+
+    def setUp(self):
+        super().setUp()
+        self.write("test/a.test.js", "const test = require('node:test')\ntest('a works', () => {})\n")
+        self.write("test/b.test.js", "const test = require('node:test')\nconst assert = require('node:assert')\n"
+                   "test('b edge (x)', () => { assert.strictEqual(require('../main.js'), 2) })\ntest('b other', () => {})\n")
+        self.write("main.js", "module.exports = 1\n")
+        self.runs = []
+        real = work._run
+        self.addCleanup(setattr, work, "_run", real)
+        work._run = lambda command, *rest: (self.runs.append(list(command)), real(command, *rest))[1]
+
+    def check(self):
+        return work.work("check", path=self.info, command=["node", "--test", "test/b.test.js"],
+                         files=["test/b.test.js", "main.js"], kind="behavior", item="M1.1.1")
+
+    def test_a_tasks_first_red_run_is_not_run_again(self):
+        self.assertFalse(self.check()["passed"])
+        self.assertEqual(len(self.runs), 1)
+
+    def test_the_rerun_names_the_failed_test_and_keeps_the_files(self):
+        self.write("main.js", "module.exports = 2\n")
+        self.assertTrue(self.check()["passed"])  # it passed once: a failure now is not expected
+        self.write("main.js", "module.exports = 1\n")
+        self.runs.clear()
+        self.assertFalse(self.check()["passed"])
+        self.assertEqual(len(self.runs), 2, self.runs)
+        rerun = self.runs[1]
+        self.assertEqual(rerun[-1], "test/b.test.js")
+        self.assertIn("--test-name-pattern=^(?:b edge \\(x\\))$", rerun)
+        self.assertNotIn("test/a.test.js", " ".join(rerun))
+
+    def test_without_known_failures_nothing_wider_runs(self):
+        for command in (["node", "--test", "test/b.test.js"], ["python", "-m", "unittest", "tests.test_a"], ["python", "-m", "pytest", "tests/a.py"],
+                        ["pytest"], ["cargo", "test"], ["go", "test", "./..."], ["npx", "vitest", "run", "a.test.ts"], ["dotnet", "test"]):
+            self.assertIsNone(work._only(command, []), command)
+        for command in (["cargo", "test"], ["go", "test", "./a"], ["npx", "jest", "a.test.js"], ["dotnet", "test"]):
+            self.assertIsNone(work._only(command, ["x"]), command)  # their failed names are not rerun here
+        self.assertEqual(work._only(["python", "-m", "unittest", "tests.test_a"], ["tests.test_a.A.test_b"]), ["python", "-m", "unittest", "tests.test_a.A.test_b"])
+        self.assertEqual(work._failed_tests("✖ b edge (x) (1.2ms)\n✖ failing tests:\n\ntest at test/b.test.js:3:1\n✖ b edge (x) (1.2ms)\nnot ok 2 - b other\n",
+                                            ["node", "--test", "test/b.test.js"]), ["b edge (x)", "b other"])
 
 
 if __name__ == "__main__":
