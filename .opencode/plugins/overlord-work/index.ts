@@ -58,6 +58,7 @@ interface WorkInput {
   command?: string[]
   cwd?: string
   timeout_seconds?: number
+  rerun?: boolean
   kind?: "startup" | "behavior"
   check_id?: string
   pin_evidence?: boolean
@@ -92,12 +93,12 @@ async function automatic(...keys: string[]) {  // later keys: its rows before v0
   return row?.length === 5 && row[4].toLowerCase() === "auto"
 }
 
-// The default check timeout; work.py owns the maximum and refuses anything above it.
-async function defaultTimeout() {
+// A check's default time limit, or with "max_timeout_seconds" its maximum; work.py owns both and may raise the limit up to the maximum.
+async function checkLimit(key = "default_timeout_seconds", otherwise = 25) {
   try {
-    const seconds = JSON.parse(await readFile(checkConfig, "utf8")).default_timeout_seconds
-    return Number.isInteger(seconds) && seconds > 0 ? seconds as number : 25
-  } catch { return 25 }
+    const seconds = JSON.parse(await readFile(checkConfig, "utf8"))[key]
+    return Number.isInteger(seconds) && seconds > 0 ? seconds as number : otherwise
+  } catch { return otherwise }
 }
 
 function commandResource(command: string[]) {
@@ -174,9 +175,9 @@ export default Plugin.define({
         const {
           action, markdown, stack_needs = [], phase, files = [], outcome,
           command = [], cwd = ".", kind = "behavior", timeout_seconds, check_id, pin_evidence,
-          id, signoff, reopen, verify, delegated, approved: gateApproved,
+          id, signoff, reopen, verify, delegated, approved: gateApproved, rerun,
         } = input as WorkInput
-        if (action === "check" && (!command.length || !files.length)) {
+        if (action === "check" && !rerun && (!command.length || !files.length)) {
           return fail("A new check requires command and files.",
             "Write the behavior test first if it is missing. Pass the finite test command as an argument array and list the actual test and source paths in files. To rerun a saved check, use repeat:true alone.")
         }
@@ -326,23 +327,24 @@ export default Plugin.define({
           }
         }
 
-        const seconds = timeout_seconds ?? await defaultTimeout()
+        const seconds = timeout_seconds ?? await checkLimit()
         if (action === "check") {
           await assertDoc(phaseDocs.testing, true)
           if (kind === "startup") {
             await assertDoc(design)
             await assertDoc(scope)
           }
-          await assert("shell", commandResource(command))
+          if (!rerun) await assert("shell", commandResource(command))  // a rerun runs part of the item's last command
           if (!Number.isInteger(seconds) || seconds < 1) return fail("Choose a whole number of seconds for the timeout.")
           args.push("--cwd=" + cwd, "--kind=" + kind)
           if (timeout_seconds !== undefined) args.push("--timeout=" + timeout_seconds)
+          if (rerun) args.push("--rerun")
           for (const arg of command) args.push("--command=" + arg)
         }
 
         let result
         try {
-          const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (seconds + 10) * 1000 : 30000, input: markdown || undefined })
+          const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (Math.max(seconds, await checkLimit("max_timeout_seconds", 300)) + 10) * 1000 : 30000, input: markdown || undefined })
           result = JSON.parse(stdout)
         } catch (error) {
           return fail(`Could not run the Overlord work helper: ${(error as { killed?: boolean }).killed ? "it took too long" : (error as Error).message.trim().slice(-200)}`)
@@ -531,6 +533,7 @@ export default Plugin.define({
           type: "object",
           properties: {
             repeat: { type: "boolean", description: "Rerun the latest or suggested check with its saved settings. Omit unchanged arguments." },
+            rerun: { type: "boolean", description: "With id: run only the tests that failed in that item's last check. It never counts for a gate: the whole command runs once more before it." },
             command: {
               type: "array",
               items: { type: "string" },
