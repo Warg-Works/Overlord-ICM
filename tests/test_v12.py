@@ -860,5 +860,30 @@ class TidyPipeline(test_v09.Tidy):
         self.assertEqual(self.tidy("passed", "Nothing.")["step"], "4.1")
 
 
+class Lessons(test_v04.V04):
+    """The user's lessons, kept outside every project: agents read them in each brief and add what they learn, in general words."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.lessons = Path(folder.name) / "lessons.md"
+        self.addCleanup(os.environ.__setitem__, "OVERLORD_LESSONS", os.environ.get("OVERLORD_LESSONS", ""))
+        os.environ["OVERLORD_LESSONS"] = str(self.lessons)
+
+    def learn(self, words, step=""):
+        return work.work("lesson", path=self.info, markdown=words, to_step=step)
+
+    def test_a_lesson_is_kept_once_in_general_words_and_the_brief_gives_those_of_its_step_first(self):
+        self.assertNotIn("error", self.learn("Close files in a finally block, also on errors."))
+        self.assertNotIn("error", self.learn("Name the tests after the behavior, not the function.", "3.4"))
+        self.learn("Close files in a finally block, also on errors.")
+        self.assertEqual(self.lessons.read_text(encoding="utf-8").count("Close files"), 1)
+        self.assertIn("without the project's name", self.learn(f"In {self.root.name} the parser is slow.")["error"])
+        self.assertIn("one line", self.learn("First.\nSecond.")["error"])
+        brief = work._brief(self.info, {"step": "3.4", "status": "Active", "next_action": "Write least code to make M1.1.1 pass"})
+        self.assertIn("## Lessons from earlier work\n\n- [3.4] Name the tests after the behavior, not the function.\n- Close files", brief)
+
+
 if __name__ == "__main__":
     unittest.main()
