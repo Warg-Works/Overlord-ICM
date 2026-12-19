@@ -5,7 +5,7 @@ Who does each role, with which model, and who approves each section. Edit any ti
 - **Harness:** one word, such as `claude-code`, `codex` or `opencode`. `any` is whichever is running. They take turns and never run at once. When the next section is not yours, follow [Handoff](../agent.md#handoff).
 - **Model:** optional, and may end with an effort: `gpt-5 high`, or only `high`. Blank is what the harness uses by itself.
 - **Session:** a role that continues keeps its session; `new` starts a fresh session or sub-agent with only the step brief.
-- **Approval:** `user` waits for the user, `auto` goes on without them. Only the user decides this. Sections whose tests decide are always `auto`.
+- **Approval:** `user` waits for the user, `auto` goes on without them. `risky` waits only for modules whose plan names something risky (stored data, security, the network, money, deleting, a public interface), for 3-plan, 3.4-decide and 3.7: `work.py assign --approval 3.7=risky`. Only the user decides this. Sections whose tests decide are always `auto`.
 
 | Role | Steps | Harness | Model | Session |
 |---|---|---|---|---|

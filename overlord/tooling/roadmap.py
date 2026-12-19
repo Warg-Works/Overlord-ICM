@@ -78,6 +78,7 @@ class Roadmap:
         self.apart = False  # somebody else writes the tests than the code
         self.planner_tests = False  # the planner writes all tests of a module before any of its code
         self.drift = lambda module: ""  # where specification, plan and tests disagree
+        self.unsecured = lambda module: False  # a risky module whose security pass is not written
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -502,6 +503,22 @@ def weigh(rm, mod):
     return "light", f"it has {len(rm.children(mod.id))} features and {tasks} tasks and names nothing risky"
 
 
+def risky(rm, mod):
+    """The first risky word in the plan of a module (stored data, security, the network, money, deleting, a public interface), or ""."""
+    return next((m[0] for i in (mod, *rm.descendants(mod.id)) if (m := RISKY.search(i.title))), "")
+
+
+def asks(rm, key, mod):
+    """Whether the user approves this section for this module: always with `user`, with `risky` only when the module is risky."""
+    approval = rm.approvals.get(key, "auto" if key == "3-plan" else "user")  # without a table: as the sections' defaults
+    return approval == "user" or (approval == "risky" and bool(risky(rm, mod)))
+
+
+SECURITY = ("write overlord/docs/security/{mid}.md: what the module trusts (input, files, other systems, accounts), what could go wrong with each, "
+            "and the test that shows it is handled; then run the stack's audit of dependencies (such as npm audit, pip-audit, cargo audit) "
+            "and add what it reports. Each finding that needs a change becomes a fix task.")
+
+
 def light(mod):
     """A small module: one test run for each feature, at most one hunt, no separate review."""
     return mod.fields.get("path") == "light"
@@ -749,7 +766,7 @@ def _depends(rm, mod):
 
 def unplanned(rm, mod):
     """Whether the user still has to accept the plan of this module. Where work was finished already, they changed the setting later."""
-    return (rm.approvals.get("3-plan") == "user" and not {"planned", "signoff"} & mod.fields.keys()
+    return (asks(rm, "3-plan", mod) and not {"planned", "signoff"} & mod.fields.keys()
             and not any(i.done for i in rm.descendants(mod.id)))
 
 
@@ -827,7 +844,7 @@ def _build(rm, checks, features):
                 continue
             if t.evaluation:
                 report = t.fields["report"]
-                if any(_passed(c, t.id, (report,)) for c in checks) and rm.approvals.get("3.4-decide") == "auto":
+                if any(_passed(c, t.id, (report,)) for c in checks) and not asks(rm, "3.4-decide", rm.items[rm.module_of(t.id)]):
                     return "3.4", t.id, f"Approve the decision in {report}, as the user lets you do: gate {t.id}, and tell them what was decided."
                 if any(_passed(c, t.id, (report,)) for c in checks):
                     return "3.4", t.id, (f"Ask the user to approve the decision in {report}. "
@@ -905,6 +922,8 @@ def position(rm, checks):
             return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
         if not documented(rm, mod):
             return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
+        if not mod.done and (word := risky(rm, mod)) and rm.unsecured(mid):
+            return "3.6", mid, f"Do the security pass of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
         if not mod.done:
             after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
             missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
@@ -920,7 +939,7 @@ def position(rm, checks):
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
         if _rehunt(rm, mod):
             return "3.6", mid, f"Hunt for bugs in module {mid} again, only in what changed since the last hunt: {_hunt(mid)}"
-        if rm.approvals.get("3.7") == "auto":
+        if not asks(rm, "3.7", mod):
             return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
         return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
     return "4.1", None, "All modules signed off: start stage 4."

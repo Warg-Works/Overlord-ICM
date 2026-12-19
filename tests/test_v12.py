@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import tempfile
 import subprocess
 import re
 import sys
@@ -11,10 +12,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import assignments  # noqa: E402
 import roadmap  # noqa: E402
 import work  # noqa: E402
 import test_v04  # noqa: E402
 import test_v10  # noqa: E402
+import workspace  # noqa: E402
 from workspace import set_cursor  # noqa: E402
 import intake  # noqa: E402
 import test_v09  # noqa: E402
@@ -692,6 +695,46 @@ class ReviewersAndFixers(SpecifiedModule):
         action = self.step()
         self.assertTrue(action.startswith("Fix M1.1.1"), action)
         self.assertIn("2 to 4 candidate patches", action)
+
+
+class SecurityAndRisk(unittest.TestCase):
+    """A module that names something risky gets a security pass before its gate, and the user approves only risky modules where they chose `risky`."""
+    BOARD = ("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 {title} | depends: none | hunted: 2026-12-19 | docs: 2026-12-19{more}\n"
+             "- [x] M1.1 F Sign in | gate: g1\n  - [x] M1.1.1 T Checks it | test: t.py | red: r1 | green: g1\n## Backlog\n")
+
+    def position(self, title, more="", unsecured=True, approval="user"):
+        board = self.BOARD.format(title=title, more=more)
+        rm = roadmap.Roadmap.parse(board.replace("### [ ] M1", "### [x] M1") if "gate:" in more else board)
+        rm.unsecured, rm.approvals = (lambda module: unsecured), {"3.7": approval}
+        return roadmap.position(rm, [])
+
+    def test_a_risky_module_gets_a_security_pass_before_its_gate(self):
+        step, item, action = self.position("Passwords")
+        self.assertEqual((step, item), ("3.6", "M1"))
+        self.assertTrue(action.startswith("Do the security pass of module M1, which names “Passwords”"), action)
+        self.assertEqual(assignments.key_for(step, action), "3.6-hunt")
+        self.assertTrue(self.position("Passwords", unsecured=False)[2].startswith("Run the module's tests"))
+        self.assertTrue(self.position("Colors")[2].startswith("Run the module's tests"))  # nothing risky
+
+    def test_risky_approval_asks_the_user_only_for_a_risky_module(self):
+        done = " | gate: g1 | inspected: 2026-12-19"
+        self.assertTrue(self.position("Passwords", done, approval="risky")[2].startswith("Summarize module M1 for the user and wait"))
+        self.assertTrue(self.position("Colors", done, approval="risky")[2].startswith("Sign module M1 off, as the user lets you"))
+        self.assertEqual(assignments._approval("3.7", "risky"), "risky")
+        with self.assertRaises(ValueError):
+            assignments._approval("3.5", "risky")  # its tests decide it
+
+    def test_the_security_pass_is_written_and_older_modules_go_on_as_they_began(self):
+        with tempfile.TemporaryDirectory() as folder:
+            info = workspace.make_workspace(Path(folder))
+            board = info.parent.parent / "docs" / "roadmap.md"
+            board.write_text(self.BOARD.format(title="Passwords", more=""), encoding="utf-8")
+            rm = work._roadmap(info)[1]
+            self.assertTrue(rm.unsecured("M1"))
+            report = info.parent.parent / "docs" / "security" / "M1.md"
+            report.parent.mkdir()
+            report.write_text("# Security pass of M1\n\nIt trusts the password form; a test shows that a wrong one is refused.\n", encoding="utf-8")
+            self.assertFalse(rm.unsecured("M1"))
 
 
 if __name__ == "__main__":
