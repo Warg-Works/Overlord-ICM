@@ -12,6 +12,8 @@ For a compiled stack, time one cold build, then ask once: "How long may one chec
 
 In a git repository, commit the setup on `main` and make the branch `dev` from it ([Branches](../../agent.md#branches)).
 
+Write the project's pipeline into [pipeline.json](../../_config/pipeline.json): its check steps in order, fast first, such as lint, unit tests, build, end-to-end and security (the audit of dependencies), each with its command and its input folders. Every module gate runs the steps whose inputs changed (`python3 overlord/tooling/pipeline.py`). With a GitHub remote, `python3 overlord/tooling/pipeline.py --github` writes a workflow that runs the same steps on every push and pull request; add the setup of other toolchains where it says.
+
 When the specification asks for accessibility, set up its automatic test now ([how](../../guides/accessibility.md#3-test-it)), so that it runs with every check.
 
 In a later release, keep the existing launch files and rerun the startup check.

@@ -20,6 +20,7 @@ import test_v10  # noqa: E402
 import workspace  # noqa: E402
 from workspace import set_cursor  # noqa: E402
 import intake  # noqa: E402
+import pipeline  # noqa: E402
 import test_v09  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -757,6 +758,48 @@ class MetricsAndBudget(test_v04.V04):
         self.spend(30)
         action = work.work("resume", path=self.info)["next_action"]
         self.assertTrue(action.startswith("Module M1 used 30 of its 20 minutes"), action)
+
+
+class Pipeline(test_v04.V04):
+    """The project's pipeline: its check steps in order, fast first, the same on this computer, at every module gate and on GitHub."""
+
+    def steps(self, *steps):
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": name, "command": ["python3", "-c", code], "inputs": inputs} for name, code, inputs in steps]}))
+
+    def test_steps_run_in_order_stop_at_the_first_failure_and_rerun_only_what_changed(self):
+        self.write("src/a.py", "x = 1\n")
+        self.steps(("lint", "pass", ["src"]), ("unit", "raise SystemExit(1)", ["src", "check_x.py"]), ("build", "pass", ["src"]))
+        first = pipeline.run(self.root)
+        self.assertEqual([(s["name"], s["result"]) for s in first["steps"]], [("lint", "passed"), ("unit", "failed")])
+        self.assertFalse(first["passed"])
+        again = pipeline.run(self.root)
+        self.assertEqual([s["result"] for s in again["steps"]], ["unchanged", "failed"])  # a failed step always runs again
+        self.write("src/a.py", "x = 2\n")
+        self.assertEqual(pipeline.run(self.root)["steps"][0]["result"], "passed")
+        self.assertEqual([s["result"] for s in pipeline.run(self.root, ci=True)["steps"]], ["passed", "failed"])  # the server runs everything
+
+    def test_the_same_pipeline_runs_on_github(self):
+        self.steps(("unit", "pass", ["src"]))
+        made = pipeline.github(self.root)
+        flow = (self.root / made).read_text(encoding="utf-8")
+        self.assertEqual(made, ".github/workflows/overlord-pipeline.yml")
+        self.assertIn("python3 overlord/tooling/pipeline.py --ci", flow)
+        self.assertIn("pull_request", flow)
+
+    def test_a_module_gate_runs_the_pipeline_first(self):
+        self.steps(("unit", "raise SystemExit(1)", ["src"]))
+        self.assertIn("The pipeline failed at unit", work._pipeline_problem(self.info))
+        self.steps(("unit", "pass", ["src"]))
+        self.assertEqual(work._pipeline_problem(self.info), "")
+        (self.root / "overlord/_config/pipeline.json").unlink()
+        self.assertEqual(work._pipeline_problem(self.info), "")  # no pipeline: nothing to run
+
+    def test_each_check_records_its_commit_and_the_version_of_its_runner(self):
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        record = work._checks(self.info)[-1]
+        self.assertIn("commit", record)
+        self.assertTrue(record["tools"]["python3"].startswith("Python 3"), record["tools"])
 
 
 if __name__ == "__main__":

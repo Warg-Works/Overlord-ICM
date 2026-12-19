@@ -31,6 +31,7 @@ import assignments
 import codemap
 import lean
 import notify
+import pipeline
 import planted
 from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
@@ -544,6 +545,32 @@ def _unsecured(path, module):
     if report.is_file() and report.read_text(encoding="utf-8").strip():
         return False
     return _begun_since(path, module, (0, 12, 16))
+
+
+def _pipeline_problem(path):
+    """Why a module may not pass: a step of the project's pipeline fails. "" when it passes or there is none. Steps whose inputs
+    did not change since they passed are not run again."""
+    try:
+        result = pipeline.run(_root(path))
+    except (OSError, ValueError) as error:
+        return f"The pipeline cannot run: {error}"
+    failed = next((s for s in result["steps"] if s["result"] == "failed"), None)
+    return (f"The pipeline failed at {failed['name']}. Run python3 overlord/tooling/pipeline.py, repair what it shows, then gate again."
+            if failed else "")
+
+
+@functools.lru_cache(maxsize=None)
+def _tool_version(runner):
+    """What `<runner> --version` prints first, or "": evidence names the tools it ran with. Only known runners: a project's
+    own script is never started just to ask it."""
+    if not re.fullmatch(r"(?:python[\d.]*|py|node|npm|npx|pnpm|yarn|bun|deno|cargo|go|dotnet|java|mvn|gradle|pytest|ruby|php|cmake|ctest|make)(?:\.exe|\.cmd|\.bat)?",
+                        Path(runner).name.lower()):
+        return ""
+    try:
+        done = subprocess.run([runner, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return (done.stdout or done.stderr).strip().splitlines()[0][:80] if done.returncode == 0 and (done.stdout or done.stderr).strip() else ""
 
 
 def _cites_apply(path, module):
@@ -1235,6 +1262,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         "files": before, "output_tail": excerpt, "timeout_seconds": timeout_seconds,
         "item": item, "error": error or None, "platform": _platform(), "hash": "lf", "seconds": seconds,
         "overlord": ".".join(map(str, _overlord_version(path))),
+        "commit": (_git(root, "rev-parse", "HEAD") or "").strip()[:12],
+        **({"tools": {command[0]: version}} if (version := _tool_version(_executable(command, directory)[0])) else {}),
         **({"failed": failed} if failed else {}), **({"flaky": flaky} if flaky else {}), **({"partial": True} if rerun else {}),
     }
     if shown and passed:
@@ -2308,8 +2337,8 @@ def _clock(path, step, item, next_action):
     _atomic_write(log, "\n".join(lines) + "\n")
     # It changes with every command: in git it would only cause conflicts between branches.
     ignored = log.parent / ".gitignore"
-    if ignored.is_file() and "/time.md" not in (kept := ignored.read_text(encoding="utf-8")).split():
-        _atomic_write(ignored, kept.rstrip("\n") + "\n/time.md\n")
+    if ignored.is_file() and (missing := [n for n in ("/time.md", "/pipeline-state.json") if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
+        _atomic_write(ignored, kept.rstrip("\n") + "\n" + "".join(f"{n}\n" for n in missing))
 
 
 def _metrics(path, rm):
@@ -2812,7 +2841,7 @@ def _work(
                     changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
                     if changed:
                         return refused(_stale(changed, "the module check before signoff"))
-                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item)
+                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or _pipeline_problem(path)
                         or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
                             + roadmap.SECURITY.format(mid=item))):
                     return refused(wrong)
