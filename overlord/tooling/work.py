@@ -1978,6 +1978,49 @@ def _stop_path(path):
     return _lock_path(path).with_suffix(".stop")
 
 
+# Only work.py writes these: the evidence of checks and gates.
+EVIDENCE = re.compile(r"overlord/docs/(?:checks/[^/]+\.md|test-results\.md|validation-results\.md|handoff-log\.md)")
+
+
+def guard(path, harness, files):
+    """Why changing `files` now breaks Overlord's rules, or "". The harness asks before each edit: OpenCode through
+    the overlord-guard plugin, Claude Code through the PreToolUse hook of its overlord agent. No lock: a check may hold it."""
+    path = Path(path).resolve()
+    root = path.parent.parent.parent
+    names = []
+    for name in files:
+        try:
+            names.append((root / name).resolve().relative_to(root).as_posix())
+        except ValueError:
+            continue  # outside the project: not Overlord's business
+    if not names or not path.is_file():
+        return ""
+    flag = _stop_path(path)
+    if flag.is_file() and flag.read_text(encoding="utf-8").strip() == "stopped":
+        return "Overlord stopped at a safe point at the user's request. Change nothing until the next resume."
+    if evidence := next((n for n in names if EVIDENCE.fullmatch(n)), None):
+        return f"{evidence} holds evidence that only work.py writes."
+    saved = _read_cursor(path.read_text(encoding="utf-8"), path)
+    step, action = saved["step"] or "", saved["next_action"] or ""
+    if saved.get("status") != "Active" or not step:
+        return ""
+    key = assignments.key_for(step, action)
+    if key in ("3.4-code", "3.4-fix"):
+        rm = _roadmap(path)[1]
+        item = roadmap.position(rm, _checks(path))[1]
+        test = rm.items[item].fields.get("test", "") if item in rm.items else ""
+        if test and test in names:
+            return (f"{test} is the test of {item}; the code makes it pass, not a change to it. If the test is wrong: "
+                    f"work.py dispute --id {item} --markdown \"<why>\".")
+    try:
+        owner = assignments.lookup(assignments.read(path), key)["harness"]
+    except ValueError:
+        return ""
+    if harness and owner not in ("any", harness):
+        return f"Step {step} belongs to {owner}. Hand it over: work.py handoff --from {harness}."
+    return ""
+
+
 def _stop(path, cancel):
     """Ask the agent to stop at the next safe point, or take the request back. It needs no lock: a check may hold it."""
     flag = _stop_path(path)

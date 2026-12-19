@@ -1,5 +1,8 @@
 """What v0.12 adds: hunts and reviews stop at serious problems, and the user decides after two failed hunts."""
 import json
+import os
+import shutil
+import subprocess
 import re
 import sys
 import unittest
@@ -11,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import roadmap  # noqa: E402
 import work  # noqa: E402
 import test_v04  # noqa: E402
+import test_v10  # noqa: E402
 import test_v09  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -434,6 +438,75 @@ class TamperProof(test_v04.V04):
         self.write("check_x.py", "import main, unittest\ndef test_one(): assert main.OK\n@unittest.skip('later')\ndef test_two(): assert main.OK\ntest_one()\n")
         self.run_check("M1.1", ["check_x.py", "main.py"])
         self.assertIn("check_x.py skips more tests", work.work("gate", path=self.info, item="M1.1")["error"])
+
+
+class Guard(test_v04.V04):
+    """The rules for file changes, held by the harness: OpenCode's plugin and Claude Code's hook ask work.guard."""
+
+    def refused(self, *files, harness="opencode"):
+        return work.guard(self.info, harness, [str(self.root / f) for f in files])
+
+    def test_evidence_a_task_test_while_its_code_is_built_another_harness_step_and_a_stop_are_refused(self):
+        self.assertEqual(self.refused("main.py", "check_x.py"), "")  # 3.4: its test is written now
+        self.assertIn("only work.py writes", self.refused("overlord/docs/checks/M1.md"))
+        self.assertEqual(self.refused("../elsewhere.txt"), "")
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])  # red: the code is next
+        self.assertIn("check_x.py is the test of M1.1.1", self.refused("check_x.py"))
+        self.assertEqual(self.refused("main.py"), "")
+        work.work("assign", path=self.info, owners=["builder=codex"])
+        self.assertIn("belongs to codex", self.refused("main.py"))
+        self.assertEqual(self.refused("main.py", harness="codex"), "")
+        work.work("stop", path=self.info)
+        work.work("handoff", path=self.info, sender="opencode", receiver="codex", notes=("", "", ""))
+        self.assertIn("stopped", self.refused("main.py", harness="codex"))
+
+    def test_claude_codes_hook_exits_2_with_the_reason(self):
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        guard = self.info.with_name("guard.py")  # the project's own copy, beside its info.md
+        event = {"tool_name": "Edit", "tool_input": {"file_path": str(self.root / "check_x.py")}}
+        done = subprocess.run([sys.executable, str(guard), "claude-code"], input=json.dumps(event), capture_output=True, text=True, cwd=self.root)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn("check_x.py is the test of M1.1.1", done.stderr)
+        event["tool_name"] = "Read"
+        self.assertEqual(subprocess.run([sys.executable, str(guard), "claude-code"], input=json.dumps(event), capture_output=True, text=True,
+                                        cwd=self.root).returncode, 0)
+
+    def test_the_overlord_agent_of_claude_code_and_the_opencode_plugin_ask_the_guard(self):
+        root = Path(work.__file__).resolve().parents[2]
+        agent = (root / ".claude" / "agents" / "overlord.md").read_text(encoding="utf-8")
+        self.assertIn("PreToolUse", agent)
+        self.assertIn("overlord/tooling/guard.py", agent)
+        plugin = (root / ".opencode" / "plugins" / "overlord-guard" / "index.ts").read_text(encoding="utf-8")
+        self.assertIn('ctx.permission.hook("evaluate"', plugin)
+
+
+@unittest.skipUnless(test_v10.NODE and subprocess.run([test_v10.NODE, "-e", "process.exit(process.features.typescript ? 0 : 1)"]).returncode == 0,
+                     "needs a Node.js that runs TypeScript")
+class GuardPlugin(test_v04.V04):
+    def setUp(self):
+        super().setUp()
+        shutil.copytree(Path(__file__).resolve().parents[1] / ".opencode", self.root / ".opencode", ignore=shutil.ignore_patterns("node_modules"))
+        stand_in = self.root / "node_modules/@opencode/plugin"
+        stand_in.mkdir(parents=True)
+        (stand_in / "package.json").write_text('{"type": "module", "exports": "./index.js"}', encoding="utf-8")
+        (stand_in / "index.js").write_text("export const Plugin = { define: (plugin) => plugin }", encoding="utf-8")
+        (self.root / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    EVALUATE = """
+        const [, , file] = process.argv
+        const hooks = {}
+        await (await import("./.opencode/plugins/overlord-guard/index.ts")).default.setup({ permission: { hook: async (name, run) => { hooks[name] = run } } })
+        const event = { action: "edit", effect: "allow", resources: [file] }
+        await hooks.evaluate(event)
+        console.log(JSON.stringify(event))"""
+
+    def test_opencode_denies_an_edit_that_the_guard_refuses(self):
+        (self.root / "evaluate.mjs").write_text(self.EVALUATE, encoding="utf-8")
+        ask = lambda name: json.loads(subprocess.run([test_v10.NODE, "evaluate.mjs", name], cwd=self.root, capture_output=True,  # noqa: E731
+                                                     encoding="utf-8", check=True).stdout)
+        self.assertEqual(ask("main.py")["effect"], "allow")
+        denied = ask("overlord/docs/test-results.md")
+        self.assertEqual(denied["effect"], "deny")
+        self.assertIn("only work.py writes", denied["message"])
 
 
 if __name__ == "__main__":
