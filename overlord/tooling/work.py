@@ -2289,6 +2289,17 @@ def _brief(path, saved, notes=("", "", "")):
     # Who writes a test sees what it should prove, not the code. Hunters, reviewers and the writer see the work, not the builder's reasons.
     tester = key == "3.4-test"
     blind = tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter", "writer")
+    # What stays the same from step to step comes first; it reads alike each time. What the records claim comes after it.
+    if learned := _lessons(step):
+        lines += ["", "## Lessons from earlier work", "", *learned]
+    if tenets := _tenets(root):
+        lines += ["", "## Tenets, the first wins", "", *tenets]
+    if (tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter")) and (rules := _spec_list(root, "Invariants and protocols", 12)):
+        lines += ["", "## Invariants and protocols", "", *rules]
+    if blind and key != "3.4-test" and (missed := _known_misses(path, docs)):
+        lines += ["", "## What the author of this code is known to miss", "", *missed]
+    lines += ["", f"## Claims to verify against {head or 'the working copy'}", "", "Overlord's records say so; check before you rely on it.",
+              *[f"- {one.id}: {'done' if one.done else 'open'}" for one in chain[1:]]]
     ours = {one.id for one in chain[1:]} | {t.id for t in rm.descendants(item)} if it else set()
     if (last := next((c for c in reversed(checks) if c.get("item") in ours), None)) and not tester:
         lines += ["", "## Last check", "", f"{'Passed' if last['passed'] else 'Failed'}: `{' '.join(last['command'])}` ({last.get('item')})"]
@@ -2314,14 +2325,6 @@ def _brief(path, saved, notes=("", "", "")):
         rows = [row.split("|")[1:-1] for row in log.read_text(encoding="utf-8").splitlines() if row.startswith("| 20")]
         if rows and rows[-1][3].strip() == step:
             done, following, watch = (cell.strip() for cell in rows[-1][4:7])
-    if learned := _lessons(step):
-        lines += ["", "## Lessons from earlier work", "", *learned]
-    if tenets := _tenets(root):
-        lines += ["", "## Tenets, the first wins", "", *tenets]
-    if (tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter")) and (rules := _spec_list(root, "Invariants and protocols", 12)):
-        lines += ["", "## Invariants and protocols", "", *rules]
-    if blind and key != "3.4-test" and (missed := _known_misses(path, docs)):
-        lines += ["", "## What the author of this code is known to miss", "", *missed]
     if (done or following or watch) and not blind:
         lines += ["", "## From the one before", "", *[f"- {label}: {text}" for label, text in (("Done", done), ("Next", following), ("Watch", watch)) if text]]
     needed = [saved.get("step_file") or ""]

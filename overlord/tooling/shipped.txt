@@ -519,6 +519,7 @@ a0cdfb0a65922679eaefb9804657557acecbf32b overlord/_config/principles.md
 778abc63b2603b3be87060f6fe81d9d15d051cec overlord/agent.md
 77bf1565dd74e9e79a4323f20b65aa54ec89482e overlord/agent.md
 7c3f64efa52df7a867627f20287ad56ef00e9963 overlord/agent.md
+80887b183902da9a9ec8257b0df6053d9ac62852 overlord/agent.md
 8ad6addcce317c462e920e8dc286da4ea1ade545 overlord/agent.md
 9659c3c9417cf13908cd21170ae8e8d9aa9f52b3 overlord/agent.md
 97cee1114aa8c860f8d1d0b5c2f310d78c2aedf1 overlord/agent.md
@@ -1002,5 +1003,6 @@ ec01a5f8b3df9fc867ebc985befeaf7e15786098 overlord/tooling/work.py
 ed3b13a4c62c71cc0573623b92f9e20b69fda598 overlord/tooling/work.py
 efa8315a94f1bf959efcc615c10976830b684677 overlord/tooling/work.py
 f49fc5d132d708382bd2e3cca4d7352f146027bf overlord/tooling/work.py
+face8a98af56a4f26cfb295c3d93711ad2d750a1 overlord/tooling/work.py
 fae7427c22bc77501f6470238dde48351adb864c overlord/tooling/work.py
 fc3269918e986bfadff6e40b1465972f64ebbfcf overlord/tooling/work.py
