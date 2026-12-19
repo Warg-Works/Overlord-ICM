@@ -74,6 +74,7 @@ class Roadmap:
         self.apart = False  # somebody else writes the tests than the code
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
+        self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
         self.approvals = {}  # {section: "user" or "auto"} from assignments.md; what is missing needs the user
 
     @classmethod
@@ -690,10 +691,13 @@ def position(rm, checks):
     mods = rm.modules()
     if not mods:
         raise RoadmapError("roadmap has no modules")
-    log = _log(checks)
+    log, signed = _log(checks), None
     for mod in mods:
         mid, feats = mod.id, rm.children(mod.id)
+        if signed and "signoff" not in mod.fields and (wait := rm.unmerged(signed)):
+            return "3.1", mid, wait
         if "signoff" in mod.fields:
+            signed = mod.id
             found = _build(rm, checks, [f for f in later(rm, log, mod) if not f.done])
             found = found or _unfixed(rm, mod)
             if found:

@@ -1,6 +1,7 @@
 """Save Overlord design and later workflow checkpoints in the project."""
 
 import argparse
+import functools
 import hashlib
 from datetime import date
 import json
@@ -142,6 +143,7 @@ def _roadmap(path):
         pass  # a broken table is shown with the step
     root = path.parent.parent.parent
     rm.unhunted = lambda module: _unhunted(root, module)
+    rm.unmerged = lambda module: _unmerged(root, module)
     try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
@@ -1289,6 +1291,41 @@ def _branch_settings(root):
         return False, False
 
 
+def _gh(root, *args):
+    """What GitHub's command line prints, or None when it is missing, not logged in or fails."""
+    try:
+        done = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _unchecked(root):
+    """Why a merge on GitHub cannot be checked here, or ""."""
+    if "github.com" not in (_git(root, "remote", "get-url", "origin") or ""):
+        return "the project has no GitHub remote"
+    return "" if _gh(root, "auth", "status") is not None else "gh is missing or not logged in"
+
+
+@functools.lru_cache(maxsize=None)
+def _unmerged(root, module):
+    """With merge_into_dev auto: what to do while the branch of a signed-off module is not merged into dev on GitHub by a pull request, or "".
+    When that cannot be checked here, nothing waits: the signoff said so once."""
+    if not _branch_settings(root)[0] or not (lines := _lines(root)) or _unchecked(root):
+        return ""
+    dev, local = lines[2], lines[3]
+    branch = next((n for n in sorted(local) if re.match(rf"{module}(?!\d)(?!-fix|-tidy)", n, re.I)), "")
+    tip = (_git(root, "rev-parse", "--verify", "--quiet", branch) or "").strip() if branch else ""
+    found = _gh(root, "pr", "list", "--state", "merged", "--head", branch, "--base", dev, "--json", "headRefOid") if tip else None
+    if found is None:
+        return ""
+    heads = [pr.get("headRefOid", "") for pr in json.loads(found or "[]")]
+    if any(head == tip or _git(root, "merge-base", "--is-ancestor", tip, head) is not None for head in heads):
+        return ""
+    return (f"{module} is signed off, but {branch} is not merged into {dev} on GitHub, and merging into dev is auto. Push {branch}, open a pull request "
+            f"into {dev}, merge it (overlord/guides/merging.md), then plan the next module. A merge on this computer alone does not count.")
+
+
 def _merges(root, rm, done="signoff", version=""):
     """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
     lines = _lines(root)
@@ -1305,6 +1342,8 @@ def _merges(root, rm, done="signoff", version=""):
     ask = "Then ask the user, and open a pull request for "
     if steps[0].endswith(f" into {dev}") and itself:
         own = f"Then push, open a pull request for {steps.pop(0)} and merge it without asking, by overlord/guides/merging.md."
+        if done == "signoff" and (why := _unchecked(root)):
+            own += f" Overlord cannot check that merge here ({why}): let the user confirm it before the next module."
     else:
         own = ""
     person = f" Merging into {main} always needs the user." if own and steps else ""
