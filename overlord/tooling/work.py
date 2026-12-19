@@ -147,6 +147,7 @@ def _roadmap(path):
     rm.unhunted = lambda module: _unhunted(root, module)
     rm.unmerged = lambda module: _unmerged(root, module)
     rm.drift = lambda module: _drift(path, rm, module)
+    rm.unsecured = lambda module: _unsecured(path, module)
     try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
@@ -536,13 +537,26 @@ def _overlord_version(path):
     return tuple(map(int, found.groups())) if found else (0,)
 
 
+def _unsecured(path, module):
+    """Whether a module still needs its security pass: none written, and the module began on v0.12.16 or later."""
+    report = path.parent.parent / "docs" / "security" / f"{module}.md"
+    if report.is_file() and report.read_text(encoding="utf-8").strip():
+        return False
+    return _begun_since(path, module, (0, 12, 16))
+
+
 def _cites_apply(path, module):
     """Whether a module is held to citing requirements: its first check ran on v0.12.12 or later, or it has none yet.
     A module that was under way when the project updated goes on as it began."""
+    return _begun_since(path, module, CITES_SINCE)
+
+
+def _begun_since(path, module, version):
+    """Whether a module's first check ran on this version of Overlord or a later one, or it has no check yet."""
     first = next((c for c in _checks(path) if c.get("item") == module or str(c.get("item", "")).startswith(module + ".")), None)
     if first is None:
         return True
-    return tuple(int(n) for n in str(first.get("overlord", "0")).split(".") if n.isdigit()) >= CITES_SINCE
+    return tuple(int(n) for n in str(first.get("overlord", "0")).split(".") if n.isdigit()) >= version
 
 
 def _cited(root, names):
@@ -2767,7 +2781,9 @@ def _work(
                     changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
                     if changed:
                         return refused(_stale(changed, "the module check before signoff"))
-                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item)):
+                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item)
+                        or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
+                            + roadmap.SECURITY.format(mid=item))):
                     return refused(wrong)
                 if (item in rm.items and rm.items[item].kind == "task" and not reopen and module
                         and not any(t.done for t in rm.descendants(module) if t.kind == "task") and (drift := _drift(path, rm, module))):
@@ -2775,7 +2791,7 @@ def _work(
                 if item in rm.items and rm.items[item].evaluation and (bare := _bare_report(path, rm.items[item].fields["report"])):
                     return refused(bare)
                 # Where the user chose automatic approval, they can still look at a module later.
-                free = waits["3.7" if signoff else "3.4-decide"] == "auto"
+                free = not roadmap.asks(rm, "3.7" if signoff else "3.4-decide", rm.items[rm.module_of(item)]) if item in rm.items else waits["3.7" if signoff else "3.4-decide"] == "auto"
                 green = roadmap.gate(rm, item, checks, today=str(date.today()), signoff=signoff, approved=approved or free,
                                      reopen=reopen, delegated=delegated or (free and not approved))
                 if not (signoff or reopen) and rm.items[item].states and (unseen := _unseen(path, rm.items[item], green)):

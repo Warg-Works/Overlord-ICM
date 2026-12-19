@@ -24,6 +24,10 @@ Check each finding yourself before you believe it. Save the report, with what be
 - The second failed hunt of a module, the first on the light path: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
+### Security pass
+
+A module whose plan names something risky (stored data, security, the network, money, deleting, a public interface) gets a security pass from the hunter before its gate: `resume` says what goes into `overlord/docs/security/<module>.md`. The gate refuses the module without it.
+
 ### Write the documentation
 
 Follow [document](./document/skills.md). The writer does it from the finished module: the diff, its component pages, its part of the specification and the docs that exist, not the builder's session. It comes before the review, so that the reviewer can hold it against the code.

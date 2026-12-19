@@ -5,7 +5,7 @@ Who does each role, with which model, and who approves each section. Edit any ti
 - **Harness:** one word, such as `claude-code`, `codex` or `opencode`. `any` is whichever is running. They take turns and never run at once. When the next section is not yours, follow [Handoff](../agent.md#handoff).
 - **Model:** optional, and may end with an effort: `gpt-5 high`, or only `high`. Blank is what the harness uses by itself.
 - **Session:** a role that continues keeps its session; `new` starts a fresh session or sub-agent with only the step brief.
-- **Approval:** `user` waits for the user, `auto` goes on without them. Only the user decides this. Sections whose tests decide are always `auto`.
+- **Approval:** `user` waits for the user, `auto` goes on without them, `risky` (for 3-plan, 3.4-decide and 3.7) waits only for a module whose plan names something risky: stored data, security, the network, money, deleting, a public interface. Only the user decides this. Sections whose tests decide are always `auto`.
 
 | Role | Steps | Harness | Model | Session |
 |---|---|---|---|---|
@@ -38,7 +38,7 @@ A section follows its role while its row says `any` and no model; a harness or m
 | `3.6-docs` | 3.6 Write the documentation | any | | auto |
 | `3.6-test` | 3.6 Test the module | any | | auto |
 | `3.6-review` | 3.6 Review with fresh eyes | any | | auto |
-| `3.7` | 3.7 Finished module | any | | user |
+| `3.7` | 3.7 Finished module | any | | risky |
 | `3-tidy` | 3.8 Tidy up the milestone | any | | auto |
 | `4.1` | 4.1 Test the whole project | any | | auto |
 | `4.2` | 4.2 Repair what fails | any | | auto |

@@ -109,7 +109,8 @@ class Assignments(unittest.TestCase):
         rows = assignments.parse(text)
         self.assertEqual(set(rows), set(assignments.KEYS))
         self.assertTrue(all(r["harness"] == "any" and not r["model"] + r["effort"] for r in rows.values()))
-        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "3.7", "5-docs", "5"])
+        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "5-docs", "5"])
+        self.assertEqual([k for k, r in rows.items() if r["approval"] == "risky"], ["3.7"])  # the user signs off only modules that name something risky
         self.assertEqual(assignments._table(text, *assignments._rows(text)), text)
 
 

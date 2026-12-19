@@ -148,11 +148,14 @@ def _sections(text):
     return found
 
 
+MODULE_APPROVALS = ("3-plan", "3.4-decide", "3.7")  # what `risky` can decide: a module names something risky or not
+
+
 def _approval(key, word):
-    """"user" or "auto". Only a section with something to approve can wait for the user."""
+    """"user", "auto" or "risky" (the user only for modules that name something risky). Only a section with something to approve can wait for the user."""
     default, word = SECTIONS[key][2] if key in SECTIONS else OLD_KEYS[key], word.lower()
-    if word not in ("", "user", "auto") or (word == "user" and not default):
-        raise ValueError(f"assignments.md: approval is user or auto, and {key} " + ("has" if default else "is decided by its tests, so it has") + f" not: {word}")
+    if word not in ("", "user", "auto", "risky") or (word in ("user", "risky") and not default) or (word == "risky" and key not in MODULE_APPROVALS):
+        raise ValueError(f"assignments.md: approval is user, risky or auto, and {key} " + ("has" if default else "is decided by its tests, so it has") + f" not: {word}")
     return word or default or "auto"
 
 
@@ -256,7 +259,7 @@ def key_for(step, next_action):
     if step == "3.8":
         return "3-tidy"
     if step == "3.6":
-        starts = {"Review module": "3.6-review", "Hunt for bugs": "3.6-hunt", "Document module": "3.6-docs"}
+        starts = {"Review module": "3.6-review", "Hunt for bugs": "3.6-hunt", "Do the security pass": "3.6-hunt", "Document module": "3.6-docs"}
         return next((key for start, key in starts.items() if action.startswith(start)), "3.6-test")
     if step == "5.1":
         return "5-docs"
@@ -299,6 +302,8 @@ def attach(result, info_path):
         row = lookup(read(info_path), key)
     except ValueError as e:  # a config typo must not halt the workflow; show it instead
         return {**result, "assigned": {**lookup({}, key), "approval": approvals(info_path)[key], "error": str(e)}}
+    if row["approval"] == "risky":  # the step says which it came to for this module
+        row = {**row, "approval": "user" if re.search(r"wait for signoff|approve the plan|Ask the user", result.get("next_action") or "") else "auto"}
     if row["approval"] == "auto" and result.get("draft_file" if key == "1" else "design_file") and key in ("1", "2.6"):
         result = {**result, "next_action": AUTO[key]}
     return {**result, "assigned": {**row, **({"role": ROLE_OF[key], "session": ROLES[ROLE_OF[key]][2]} if key in ROLE_OF else {})}}

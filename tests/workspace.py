@@ -17,6 +17,8 @@ def make_workspace(tmp, specification=False):
     src = Path(__file__).resolve().parents[1] / "overlord"
     shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("__pycache__"))
     info = Path(tmp) / "overlord" / "tooling" / "info.md"
+    table = Path(tmp) / "overlord" / "_config" / "assignments.md"  # the older tests expect the user to approve every module
+    table.write_text(table.read_text(encoding="utf-8").replace("| `3.7` | 3.7 Finished module | any | | risky |", "| `3.7` | 3.7 Finished module | any | | user |"), encoding="utf-8")
     if not specification:
         info.write_text(info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")
     return info
