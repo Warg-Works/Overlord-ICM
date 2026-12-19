@@ -2111,9 +2111,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "map", "compact", "assign", "update", "stop"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "map", "compact", "assign", "update", "stop"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -2295,6 +2295,8 @@ def _brief(path, saved, notes=("", "", "")):
         rows = [row.split("|")[1:-1] for row in log.read_text(encoding="utf-8").splitlines() if row.startswith("| 20")]
         if rows and rows[-1][3].strip() == step:
             done, following, watch = (cell.strip() for cell in rows[-1][4:7])
+    if learned := _lessons(step):
+        lines += ["", "## Lessons from earlier work", "", *learned]
     if tenets := _tenets(root):
         lines += ["", "## Tenets, the first wins", "", *tenets]
     if (tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter")) and (rules := _spec_list(root, "Invariants and protocols", 12)):
@@ -2348,6 +2350,39 @@ def _clock(path, step, item, next_action):
     ignored = log.parent / ".gitignore"
     if ignored.is_file() and (missing := [n for n in ("/time.md", "/pipeline-state.json") if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
         _atomic_write(ignored, kept.rstrip("\n") + "\n" + "".join(f"{n}\n" for n in missing))
+
+
+def _lessons_file():
+    """The user's lessons, kept outside every project, so that each project learns from the others."""
+    return Path(os.environ.get("OVERLORD_LESSONS") or Path.home() / ".overlord" / "lessons.md")
+
+
+def _learn(path, words, step=""):
+    """Add one lesson in general words, tagged with the step it is for. Returns how many there are."""
+    line = " ".join(words.split())
+    if not line or "\n" in words.strip():
+        raise ValueError("A lesson is one line in general words, such as: Close files in a finally block, also on errors.")
+    if _root(path).name.lower() in line.lower():
+        raise ValueError("Write the lesson without the project's name or its details: it goes to every project of the user.")
+    if step and not re.fullmatch(r"\d(?:\.\d)?", step):
+        raise ValueError("--step names the step the lesson is for, such as 3.4.")
+    file = _lessons_file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    text = file.read_text(encoding="utf-8") if file.is_file() else "# Lessons\n\nWhat the user's projects taught, in general words. Every step brief shows the lines of its step first.\n\n"
+    entry = f"- [{step}] {line}" if step else f"- {line}"
+    if entry not in text.splitlines():
+        file.write_text(text.rstrip("\n") + "\n" + entry + "\n", encoding="utf-8")
+        text = file.read_text(encoding="utf-8")
+    return sum(row.startswith("- ") for row in text.splitlines())
+
+
+def _lessons(step):
+    """At most 8 lessons for a brief: those tagged with this step first, then the general ones, the newest first."""
+    file = _lessons_file()
+    if not file.is_file():
+        return []
+    rows = [row.strip() for row in file.read_text(encoding="utf-8").splitlines() if row.startswith("- ")][::-1]
+    return ([r for r in rows if r.startswith(f"- [{step}]")] + [r for r in rows if not r.startswith("- [")])[:8]
 
 
 def _metrics(path, rm):
@@ -2441,6 +2476,11 @@ def _work(
         if action == "gate" and verify:  # read-only, so it also audits a finished project
             try:
                 return {**saved, "problems": roadmap.verify(_roadmap(path)[1], _checks(path))}
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        if action == "lesson":
+            try:
+                return {**saved, "lessons": _learn(path, markdown, to_step)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "metrics":
