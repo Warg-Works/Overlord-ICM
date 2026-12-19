@@ -228,8 +228,11 @@ class Reruns(test_v04.V04):
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
         self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)
+        self.assertIn("the whole suite runs only when a milestone ends", build)
         self.assertIn("`check --rerun`", build)
-        self.assertIn("one run of the whole suite", (STEP / "skills.md").read_text(encoding="utf-8"))
+        module = (STEP / "skills.md").read_text(encoding="utf-8")
+        self.assertIn("work.py affected --since", module)
+        self.assertIn("The whole suite runs only when a milestone ends (3.8) and in Stage 4.", module)
 
 
 class LightPath(test_v09.Fixing):
@@ -300,6 +303,21 @@ class TimeAndStop(test_v04.V04):
         self.assertEqual(work.work("status", path=self.info)["stop"], "Stopped at a safe point")
         self.assertNotIn("stop", work.work("resume", path=self.info))
         self.assertNotIn("stop", work.work("status", path=self.info))
+
+    def test_resume_gives_the_step_brief_and_a_handoff_writes_it_for_the_next_model(self):
+        self.run_check("M1.1.1", ["check_x.py", "main.py"])
+        r = work.work("resume", path=self.info)
+        self.assertEqual(next(iter(r)), "step_brief")
+        brief = r["step_brief"]
+        for part in ("**3.4 M1.1.1**", "- M1.1.1 T Adds two numbers", "Failed: `python3 check_x.py`", "- check_x.py", "## Read", r["step_file"]):
+            self.assertIn(part, brief)
+        self.assertNotIn("style-guide", brief)
+        self.assertLess(len(brief.splitlines()), 50)
+        done = work.work("handoff", path=self.info, sender="claude-code", receiver="codex", notes=("Wrote the test.", "Make it pass.", "main.py prints"))
+        self.assertEqual(done["step_brief"], work.BRIEF)
+        saved = (self.root / work.BRIEF).read_text(encoding="utf-8")
+        self.assertIn("- Done: Wrote the test.\n- Next: Make it pass.\n- Watch: main.py prints", saved)
+        self.assertEqual(work.work("resume", path=self.info)["step_brief"], saved)
 
     def test_a_stop_can_be_taken_back(self):
         work.work("stop", path=self.info)

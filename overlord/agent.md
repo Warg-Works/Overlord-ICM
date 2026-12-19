@@ -48,6 +48,7 @@ Steps are assigned in [assignments.md](_config/assignments.md); results carry `a
 - Resumed on a step of another harness: ask once to take over. Yes: `assign` it to you and continue. No: name its harness and stop.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first, unless nothing was begun yet: the cursor is at 1.1 and there is no project brief. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
+- In Stages 3 to 5 resume also returns a `step_brief`: the step, its task and test, the last check, the files that matter, what changed and what to read. Work from it; open other documents only when it points there or the task needs them. A handoff writes it for the next model, with your `--done`, `--next` and `--watch`.
 - A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.
 
 ## Intake

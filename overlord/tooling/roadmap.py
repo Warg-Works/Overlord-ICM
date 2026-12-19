@@ -802,11 +802,11 @@ def position(rm, checks):
             if mod.platforms and not missing:
                 return "3.6", mid, f"Gate module {mid}."
             if len(mod.platforms) == 1:
-                return "3.6", mid, f"Run the full suite on {missing[0]}, then gate module {mid}."
+                return "3.6", mid, f"Run the tests that its changes affect on {missing[0]}, then gate module {mid}."
             if mod.platforms:
-                return "3.6", mid, (f"Run the full suite on {', '.join(missing)} (commit the roadmap and check "
+                return "3.6", mid, (f"Run the tests that its changes affect on {', '.join(missing)} (commit the roadmap and check "
                                     f"logs before switching machines), then gate module {mid}.")
-            return "3.6", mid, f"Run the full suite, then gate module {mid}."
+            return "3.6", mid, f"Run the module's tests and those that work.py affected names for its changes, then gate module {mid}."
         if "inspected" not in mod.fields and not light(mod):
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
         if _rehunt(rm, mod):

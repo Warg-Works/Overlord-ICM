@@ -1885,6 +1885,11 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=())
                  f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. Open it and say resume."}
     if changed != text:
         _atomic_write(table, changed)
+    if reply and (brief := _brief(path, saved, notes)):  # what the next one needs, before the row that starts it
+        made = path.parent.parent / "docs" / "step-brief.md"
+        made.touch()
+        _atomic_write(made, brief)
+        reply["step_brief"] = BRIEF
     if reply:  # last, since whoever waits for this row goes on right away
         _atomic_write(log, rows)
     owned = assignments.parse(changed)
@@ -1972,6 +1977,81 @@ def _stopping(path):
 
 
 TIME = "overlord/docs/time.md"
+BRIEF = "overlord/docs/step-brief.md"
+BRIEF_MARK = r"<!-- overlord-brief (\S+) (\S+) (\S+) (\S*) -->"
+
+
+def _brief(path, saved, notes=("", "", "")):
+    """The step brief: what the next model needs for its step and nothing else, from the records and the notes of
+    the one before. Short enough for one screen. None outside of Stages 3 to 5."""
+    step, root, docs = saved.get("step") or "", path.parent.parent.parent, path.parent.parent / "docs"
+    if step[:1] not in "345" or saved.get("status") != "Active":
+        return None
+    rm, checks = _roadmap(path)[1], _checks(path)
+    item = roadmap.position(rm, checks)[1] if step[:1] == "3" and rm.modules() else ""
+    it, key = rm.items.get(item), assignments.key_for(step, saved.get("next_action")) or step
+    head = (_git(root, "rev-parse", "--short", "HEAD") or "").strip()
+    lines = [f"<!-- overlord-brief {step} {item or '-'} {key} {head} -->", "# Step brief", "",
+             f"**{step} {item}**: {saved.get('next_action') or ''}".replace(" **", "**")]
+    chain, one = [], it
+    while one:
+        chain.insert(0, one)
+        one = rm.items.get(one.parent)
+    lines += [""] * bool(chain) + [f"- {one.id} {one.title}" + "".join(f" | {k}: {v}" for k, v in one.fields.items() if k in ("test", "report", "look", "depends", "path"))
+              for one in chain]
+    module = chain[0].id if chain else ""
+    if module and (plan := docs / "modules" / f"{module}.md").is_file():
+        said = [line.strip() for line in plan.read_text(encoding="utf-8").splitlines() if item and re.search(rf"\b{re.escape(item)}\b", line)]
+        lines += [f"- In {module}.md: {line}" for line in said[:3]]
+    ours = {one.id for one in chain[1:]} | {t.id for t in rm.descendants(item)} if it else set()
+    if last := next((c for c in reversed(checks) if c.get("item") in ours), None):
+        lines += ["", "## Last check", "", f"{'Passed' if last['passed'] else 'Failed'}: `{' '.join(last['command'])}` ({last.get('item')})"]
+        if not last["passed"] and last.get("output_tail"):
+            lines += ["", "```", *last["output_tail"].rstrip().splitlines()[-12:], "```"]
+    files = list(dict.fromkeys([*(f for f in ((it.fields.get("test"), it.fields.get("report")) if it else ()) if f)] + list((last or {}).get("inputs") or (last or {}).get("files") or [])))[:12]
+    pages = sorted({page.relative_to(root).as_posix() for page in (docs / "map").glob("*.md") for name in files
+                    if Path(name).name in page.read_text(encoding="utf-8")})[:6] if (docs / "map").is_dir() else []
+    if files or pages:
+        lines += ["", "## Files that matter", "", *[f"- {name}" for name in files], *[f"- {page} (its component)" for page in pages]]
+    before = re.search(BRIEF_MARK, (docs / "step-brief.md").read_text(encoding="utf-8")) if (docs / "step-brief.md").is_file() else None
+    since = _git(root, "log", "--format=%h %s", "--name-only", "-n", "8", f"{before[4]}..HEAD" if before and before[4] else "-3") or ""
+    if since.strip():
+        lines += ["", "## Changed since the last brief", "", *[f"- {line}" if not line.startswith(" ") else line for line in since.strip().splitlines()[:20] if line.strip()]]
+    ids = [one.id for one in chain]
+    if ids and (kept := docs / "session-notes.md").is_file():
+        said = [line for line in kept.read_text(encoding="utf-8").splitlines() if any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
+        if said:
+            lines += ["", "## From the session notes", "", *said[:6]]
+    done, following, watch = (" ".join((n or "").split()) for n in notes)
+    if not any(notes) and (log := docs / "handoff-log.md").is_file():
+        rows = [row.split("|")[1:-1] for row in log.read_text(encoding="utf-8").splitlines() if row.startswith("| 20")]
+        if rows and rows[-1][3].strip() == step:
+            done, following, watch = (cell.strip() for cell in rows[-1][4:7])
+    if done or following or watch:
+        lines += ["", "## From the one before", "", *[f"- {label}: {text}" for label, text in (("Done", done), ("Next", following), ("Watch", watch)) if text]]
+    needed = [saved.get("step_file") or ""]
+    if module:
+        needed.append(f"overlord/docs/modules/{module}.md")
+    if any(one.states for one in chain) or step == "3.2":
+        needed.append("docs/style-guide.md")
+    if step in ("3.1", "3.2", "3.3") or key == "3.6-review":
+        needed.append("docs/specification.md" if spec.exists(root) else "overlord/docs/scope-and-acceptance.md")
+    if key in ("3.6-hunt", "3.6-review", "3-tidy"):
+        needed.append("overlord/_config/principles.md")
+    lines += ["", "## Read", "", *[f"- {name}" for name in needed if name], "", "Open other documents only when this brief or the task points there."]
+    return "\n".join(lines) + "\n"
+
+
+def _step_brief(path, saved):
+    """The brief that resume returns: the saved one while the step, item and owner are the same, otherwise a fresh one."""
+    try:
+        made = (path.parent.parent / "docs" / "step-brief.md")
+        fresh = _brief(path, saved)
+        if fresh and made.is_file() and (old := made.read_text(encoding="utf-8")).split("\n", 1)[0].rsplit(" ", 2)[0] == fresh.split("\n", 1)[0].rsplit(" ", 2)[0]:
+            return old
+        return fresh
+    except Exception:  # noqa: BLE001  # the brief is no record: what is wrong with the records, they report themselves
+        return None
 
 
 def _clock(path, step, item, next_action):
@@ -2044,6 +2124,8 @@ def _work(
                     saved["branch"] = advice
             except (OSError, ValueError):
                 pass  # no roadmap yet, or a broken one that the step itself reports
+            if brief := _step_brief(path, saved):
+                return {"step_brief": brief, **saved}
             return saved
 
         def refused(message):

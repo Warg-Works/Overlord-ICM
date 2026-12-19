@@ -41,7 +41,7 @@ Start every source file with one line that says what it does, and describe each 
 
 For visual work, follow the style guide (`docs/style-guide.md`, before v0.10 `overlord/docs/ui-ux-plan.md`) and `## User interface` in the brief. Keep the planned states and keyboard paths with each screen.
 
-Run only the task's test and the tests that `python3 overlord/tooling/work.py affected` names for the changed files; when unsure, run everything. The whole suite runs once for the module (3.6), at each milestone and in Stage 4.
+Run only the task's test and the tests that `python3 overlord/tooling/work.py affected` names for the changed files; when unsure, run everything. The module runs the tests its changes affect (3.6); the whole suite runs only when a milestone ends (3.8) and in Stage 4.
 
 On failure, read the first relevant error and the full enclosing function or block. Edit that block in one change. Rerun only the failed tests (`check --rerun`, or `rerun:true` with `overlord_check`), then the task's check before gating. A rerun never counts for a gate.
 
