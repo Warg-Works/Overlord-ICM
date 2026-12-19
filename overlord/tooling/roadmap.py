@@ -77,6 +77,7 @@ class Roadmap:
         self._orig_version = version
         self.apart = False  # somebody else writes the tests than the code
         self.planner_tests = False  # the planner writes all tests of a module before any of its code
+        self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -698,8 +699,8 @@ def verify(rm, checks, items=None):
             r, g = log.get(f.get("red")), log.get(f.get("green"))
             if not (r and g and r[0] < g[0] and is_red(r[1], it.id, test) and _passed(g[1], it.id, (test,))):
                 problems.append("red/green evidence missing or does not match the check log")
-            elif problem := _tampered(rm, checks, it.id, test, g[0], f.get("retest")):
-                problems.append(problem)
+            elif "overlord" in g[1] and (problem := _tampered(rm, checks, it.id, test, g[0], f.get("retest"))):
+                problems.append(problem)  # a task that passed before v0.12.12 recorded no version and keeps the rules it passed under
         elif it.done:
             fixes = later(rm, log, it) if it.kind == "module" else []
             kids = [k for k in rm.children(it.id) if k not in fixes]
@@ -892,6 +893,8 @@ def position(rm, checks):
             bare = next((t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)), None)
             if bare:
                 return "3.4", bare.id, _write_test(bare)[2] + " " + PLANNER_TESTS
+            if drift := rm.drift(mid):
+                return "3.4", mid, f"Make module {mid} agree before any code: {drift}."
         found = _build(rm, checks, feats)
         if found:
             return found

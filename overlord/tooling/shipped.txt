@@ -286,6 +286,7 @@ ebacfeb40961968b049a11a9168f54aef7c4702e overlord/3_development_loop/2_features/
 3a1798014713371ab839505ac51a97997544ba71 overlord/3_development_loop/3_tasks/skills.md
 5fc97647182021b569097687af24f9452faa17ba overlord/3_development_loop/3_tasks/skills.md
 9415a1c162a14d14c913ef95c98dd7f37170b0be overlord/3_development_loop/3_tasks/skills.md
+ba7b51cf66b9bfc2e3ddb06c8082c093cf82af46 overlord/3_development_loop/3_tasks/skills.md
 c2e63a466495b50b8776f139b69cb284b906be18 overlord/3_development_loop/3_tasks/skills.md
 659acb46703baf1031a0930cf538a2ce57f944c3 overlord/3_development_loop/4_build_task/database/skills.md
 2d1ec637b45242321475cc37b0f2789bc54bd272 overlord/3_development_loop/4_build_task/evaluation/skills.md
@@ -513,6 +514,7 @@ a9c461c1877d397fe7fdd2da1e42b11c8259b5be overlord/agent.md
 b099c3ee66531e5f486c530fd57d2caa362f8eb1 overlord/agent.md
 b3c5cfd2e98ffc493882a70e272201b3807afef3 overlord/agent.md
 bd85efd32cc7f529652c8f4d448b72327e33e066 overlord/agent.md
+c93854dfd799ea94d1558b295390bd9aa9ff24a1 overlord/agent.md
 cd120dc049b61cf324e9aacce6fa0c145321dd3c overlord/agent.md
 e251809a81c40e6a84fc2596c18429a4ba8b0b0c overlord/agent.md
 e8c691780ed7d8853f66654a0afef6c4348c3e2a overlord/agent.md
@@ -742,6 +744,7 @@ b0e726cde7ed884f5edc7c0747b00dc1b48b9c5a overlord/tooling/renumber.py
 446077bb494364fc4afdf2779b7d23874b5d4f89 overlord/tooling/roadmap.py
 5278317f739f70d85be7f85c0457d799ba0859e2 overlord/tooling/roadmap.py
 5a90243c1ac88fe653306eb9ae5252d56d33b3ce overlord/tooling/roadmap.py
+5b50dd4664354b3ca64f95131a80fafc4b2234bf overlord/tooling/roadmap.py
 5d3a053bb5c05faa9be3c987ec888c4c8080b992 overlord/tooling/roadmap.py
 5eef4e42253d16f4b747771418a93d7cc5b385df overlord/tooling/roadmap.py
 5f1335687845fdced2afcf6f082a2ff819333e64 overlord/tooling/roadmap.py
@@ -762,6 +765,7 @@ a2622063f10cc00482282802b35c90be4ee1853b overlord/tooling/roadmap.py
 a2962ca50348023760abc46fb41ac3cb03db2c2e overlord/tooling/roadmap.py
 aa35ac7a31d50eba53732306ebdaf80f05f175fe overlord/tooling/roadmap.py
 afe55b00f64cf8ffcbdc21bd25013236dcf4acbd overlord/tooling/roadmap.py
+b76d06a87f51f5c48ddc063b3e079cad8478be61 overlord/tooling/roadmap.py
 be5471aa098fe53d971947e35c7576c4a82b1604 overlord/tooling/roadmap.py
 dacd643c3f8761d46b215cc1fe24ce6e18baaa39 overlord/tooling/roadmap.py
 df747d8501aa8f3429e041341c1cf2ffab72ed0b overlord/tooling/roadmap.py
@@ -872,6 +876,7 @@ f34ff86aff7d263e36c3e72294789e040c2b3459 overlord/tooling/update.py
 228d7cf64d58e6c963c217bdeab27a8e504e2761 overlord/tooling/work.py
 2a0aded9da1e100e39f1fa2b71b1134df060df74 overlord/tooling/work.py
 2c94f7a9b33b2c0fc5cd8a7362828174c4cd4ac8 overlord/tooling/work.py
+30c7ced78ff29c720533bbd8691d44c7edefc00b overlord/tooling/work.py
 36ca5b3d94bd904b2b3f926d80b6199e42f73432 overlord/tooling/work.py
 37a3b5d59c4d9536bbe068729188b3a28866e08d overlord/tooling/work.py
 3c8573b13e1448572799cf7285699142de4d0a1f overlord/tooling/work.py
@@ -918,6 +923,7 @@ ae71d541c9f34a208a00c51920a52d483c5cbe83 overlord/tooling/work.py
 aed3444ddecbeeeccb99eed6f4e618c7c70ce249 overlord/tooling/work.py
 af083527567c7b8fc85ffbead5b5113607dd5d87 overlord/tooling/work.py
 b0ad521e3667e26dc00b1ac808bd521e11f9e5c3 overlord/tooling/work.py
+b2198df481a673483a7dd48ceb8495c80c2ce027 overlord/tooling/work.py
 b4ee400ebfda440c8a9403a63b36ee89ffccb6a2 overlord/tooling/work.py
 b6b3908f88b188933d19b6e5508a416e8d541135 overlord/tooling/work.py
 bb9ff663a01df44a134fc1fbe5e9d992fe17033f overlord/tooling/work.py
