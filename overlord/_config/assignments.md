@@ -9,13 +9,13 @@ Who does each role, with which model, and who approves each section. Edit any ti
 
 | Role | Steps | Harness | Model | Session |
 |---|---|---|---|---|
-| `planner` | 1, 2.1–2.4, 2.6, 3.1–3.3, 5 | any | | continues; new at each milestone |
+| `planner` | 1, 2.1–2.4, 2.6, 3.1–3.3, 3.4 tests, 5 | any | | continues; new at each milestone |
 | `designer` | 2.5, 3.2 | any | | new for each job |
 | `builder` | 2.7, 3.4 code and decide, 3.5, 3.6 test, 3.7, 3.8 | any | | one for each module |
 | `writer` | 3.6 docs, 5.1 README, changelog, release notes and handoff | any | | continues; new at each milestone |
 | `fixer` | 3.4 fix after two failed tries, 4.2 | any | | new for each job |
 | `hunter` | 3.6 hunt, 4.1 | any | | new for each job |
-| `reviewer` | 3.4 tests changed mid-module and disputes, 3.6 review, 4.3 | any | | new for each job |
+| `reviewer` | 3.4 disputes, 3.6 review, 4.3 | any | | new for each job |
 
 A section follows its role while its row says `any` and no model; a harness or model there is for that section alone.
 

@@ -137,11 +137,10 @@ def _roadmap(path):
     doc = _project_doc(path, "roadmap.md")
     rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
     rm.approvals = assignments.approvals(path)
+    rm.planner_tests = True  # the planner writes a module's tests before any of its code, also as the same model
     try:
         rows = assignments.read(path)
         rm.apart = not assignments.goes_on(rows, "3.4-test", "3.4-code")
-        # A planner of its own writes a module's tests before its code.
-        rm.planner_tests = assignments.lookup(rows, "3-plan")["harness"] != "any" and not assignments.goes_on(rows, "3-plan", "3.4-code")
     except ValueError:
         pass  # a broken table is shown with the step
     root = path.parent.parent.parent
@@ -2007,7 +2006,8 @@ def _brief(path, saved, notes=("", "", "")):
         said = [line.strip() for line in plan.read_text(encoding="utf-8").splitlines() if item and re.search(rf"\b{re.escape(item)}\b", line)]
         lines += [f"- In {module}.md: {line}" for line in said[:3]]
     # Who writes a test sees what it should prove, not the code. Hunters, reviewers and the writer see the work, not the builder's reasons.
-    tester, blind = key == "3.4-test", assignments.ROLE_OF.get(key) in ("reviewer", "hunter", "writer")
+    tester = key == "3.4-test"
+    blind = tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter", "writer")
     ours = {one.id for one in chain[1:]} | {t.id for t in rm.descendants(item)} if it else set()
     if (last := next((c for c in reversed(checks) if c.get("item") in ours), None)) and not tester:
         lines += ["", "## Last check", "", f"{'Passed' if last['passed'] else 'Failed'}: `{' '.join(last['command'])}` ({last.get('item')})"]

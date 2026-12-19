@@ -363,16 +363,15 @@ class FixerAndDisputes(test_v04.V04):
         self.assertTrue(action.startswith("Fix M1.1.1: two tries"), action)
         self.assertEqual((key, role), ("3.4-fix", "fixer"))
 
-    def test_a_planner_of_its_own_writes_the_tests_of_a_module_before_any_code(self):
+    def test_the_planner_writes_the_tests_of_a_module_before_any_code_also_as_the_same_harness(self):
         self.write("check_y.py", "raise SystemExit(1)\n")
         board = self.docs / "roadmap.md"
         board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "- [ ] M1.2 F Subtract\n  - [ ] M1.2.1 T Subtracts | test: check_y.py\n## Backlog"), encoding="utf-8")
-        work.work("assign", path=self.info, owners=["planner=claude-code", "builder=codex"])
-        self.assertEqual(self.step()[1:], ("3-plan", "planner"))
+        self.assertEqual(self.step()[1:], ("3.4-test", "planner"))  # every role on any
         self.red()
         action, key, _ = self.step()
         self.assertTrue(action.startswith("Write a failing test for M1.2.1"), action)  # also the next feature's, before any code
-        self.assertEqual(key, "3-plan")
+        self.assertEqual(key, "3.4-test")
         work.work("check", path=self.info, command=["python3", "check_y.py"], files=["check_y.py", "main.py"], kind="behavior", item="M1.2.1")
         self.assertEqual(self.step()[1:], ("3.4-code", "builder"))
 

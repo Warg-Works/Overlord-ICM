@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooli
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments  # noqa: E402
 import work  # noqa: E402
+import roadmap  # noqa: E402
 import workspace  # noqa: E402
 
 TABLE = """# Assignments
@@ -162,7 +163,7 @@ class PassingOn(unittest.TestCase):
             with self.subTest(owner):
                 result = self.run_("assign", owners=["3.4-test=" + owner])
                 self.assertEqual(result["assigned"], {"key": "3.4-test", "harness": harness, "model": model, "effort": effort, "approval": "auto",
-                                                      "role": "reviewer", "session": "new for each job"})
+                                                      "role": "planner", "session": "continues; new at each milestone"})
         self.assertEqual(self.run_("assign", owners=["3.4-test=claude-code"])["assigned"]["model"], "opus[1m]")
         self.assertEqual(self.run_("assign", owners=["3.4-test=codex"])["assigned"]["model"], "")
 
@@ -187,11 +188,12 @@ class PassingOn(unittest.TestCase):
         self.assertIn("| `3.5` | 3.5 Test the feature | any | | auto |", text)  # it follows its role
         self.assertEqual(len([a for a, b in zip(before.splitlines(), text.splitlines()) if a != b]), 2)
         self.assertIn("approvals belong to sections", self.run_("assign", approvals=["builder=auto"])["error"])
-        # The tester of 3.4 is a reviewer: a new session, also on the same harness.
-        self.run_("assign", owners=["reviewer=claude-code"])
-        handed = self.run_("handoff", sender="claude-code")
-        self.assertEqual((handed.get("error"), handed["handed_to"]), (None, "claude-code"))
-        self.assertEqual((handed["assigned"]["role"], handed["assigned"]["session"]), ("reviewer", "new for each job"))
+        # The tests of 3.4 are the planner's, which goes on in its session. A reviewer starts a new one, also on the same harness.
+        self.run_("assign", owners=["planner=claude-code", "reviewer=claude-code"])
+        self.assertIn("already has this step", self.run_("handoff", sender="claude-code")["error"])
+        text = self.table.read_text(encoding="utf-8")
+        self.assertEqual(assignments.handoff(text, "", "claude-code", "", "3.6", "Review module M1", ("", "", ""), "2026-12-19")[2], "claude-code")
+        self.assertEqual((assignments.ROLE_OF["3.6-review"], assignments.ROLES["reviewer"][2]), ("reviewer", "new for each job"))
 
     def test_a_preset_sets_every_role(self):
         rows = self.run_("assign", owners=["preset=standard", "hunter=codex"])["assignments"]
@@ -237,7 +239,7 @@ class PassingOn(unittest.TestCase):
         self.assertEqual(result["handed_to"], "codex")
         self.assertIn("3.4 → codex", result["user_reply"])
         self.assertEqual([c.strip() for c in self.rows()[-1].split("|")[2:8]],
-                         ["claude-code", "codex", "3.4", "Planned / M1 in one go", "Write a failing test for M1.1.1 at tests/test_c.py and run check.", "Mind x"])
+                         ["claude-code", "codex", "3.4", "Planned / M1 in one go", "Write a failing test for M1.1.1 at tests/test_c.py and run check. " + roadmap.PLANNER_TESTS, "Mind x"])
 
     def test_handing_to_someone_else_gives_them_the_step(self):
         self.run_("assign", owners=["3.4-test=codex", "3.4-code=codex"])

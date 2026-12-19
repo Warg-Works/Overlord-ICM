@@ -31,13 +31,13 @@ SECTIONS = {
 KEYS = tuple(SECTIONS)
 # Who does what: one model for each role, and each section belongs to a role. A section's own row only overrides it.
 ROLES = {
-    "planner": ("1, 2.1–2.4, 2.6, 3.1–3.3, 5", ("1", "2-arch", "2.6", "3-plan", "5"), "continues; new at each milestone"),
+    "planner": ("1, 2.1–2.4, 2.6, 3.1–3.3, 3.4 tests, 5", ("1", "2-arch", "2.6", "3-plan", "3.4-test", "5"), "continues; new at each milestone"),
     "designer": ("2.5, 3.2", ("2.5", "3-ui"), "new for each job"),
     "builder": ("2.7, 3.4 code and decide, 3.5, 3.6 test, 3.7, 3.8", ("2.7", "3.4-code", "3.4-decide", "3.5", "3.6-test", "3.7", "3-tidy"), "one for each module"),
     "writer": ("3.6 docs, 5.1 README, changelog, release notes and handoff", ("3.6-docs", "5-docs"), "continues; new at each milestone"),
     "fixer": ("3.4 fix after two failed tries, 4.2", ("3.4-fix", "4.2"), "new for each job"),
     "hunter": ("3.6 hunt, 4.1", ("3.6-hunt", "4.1"), "new for each job"),
-    "reviewer": ("3.4 tests changed mid-module and disputes, 3.6 review, 4.3", ("3.4-test", "3.4-dispute", "3.6-review", "4.3"), "new for each job"),
+    "reviewer": ("3.4 disputes, 3.6 review, 4.3", ("3.4-dispute", "3.6-review", "4.3"), "new for each job"),
 }
 # Models for each role, chosen by the user on 2026-12-19 from the Artificial Analysis general and coding indexes and Bug Hunt Bench
 # (as of 2026-12-16), Overlord's demo runs and the research report: review across models finds more, and effort above high gains little
@@ -250,8 +250,7 @@ def key_for(step, next_action):
     action = next_action or ""
     if step == "3.4":
         return ("3.4-decide" if DECIDE.match(action) else "3.4-code" if action.startswith(CODE_ACTION) else "3.4-fix" if action.startswith("Fix ")
-                else "3.4-dispute" if action.startswith(("Decide the dispute", "Ask the user about the test"))
-                else "3-plan" if action.endswith("The planner writes the module's tests from its criteria before any code.") else "3.4-test")
+                else "3.4-dispute" if action.startswith(("Decide the dispute", "Ask the user about the test")) else "3.4-test")
     if step in ("3.1", "3.2", "3.3"):
         return "3-ui" if action.startswith("Design the UX and UI") else "3-plan"
     if step == "3.8":
