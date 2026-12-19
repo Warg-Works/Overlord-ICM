@@ -982,9 +982,38 @@ def _look(path, rm, item, markdown):
     _atomic_write(log, _record(log.read_text(encoding="utf-8"), f"- **Looked** · {item} · {date.today()}\n<!-- overlord-look {mark} -->\n\n{said}"))
 
 
-def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None):
+# What test runners print for a test that failed: unittest, pytest, node --test, cargo test, jest and vitest.
+FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): \S+ \(([\w.]+)\)|FAILED (\S+::\S+?)(?: - .*)?|not ok \d+ - (\S.*?)(?: # .*)?|test (\S+) \.\.\. FAILED|\s*FAIL\s+(\S+).*)\s*$", re.M)
+FLAKY = "overlord/docs/flaky.md"
+
+
+def _failed_tests(output):
+    """The tests that a runner names as failed, at most 50."""
+    return list(dict.fromkeys(next(g for g in m.groups() if g) for m in FAILED_TEST.finditer(output)))[:50]
+
+
+def _only(command, failed):
+    """The command that runs only these tests, where the runner allows it, or None."""
+    runner, args = Path(command[0]).name, command[1:]
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", runner) and args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
+        return [*command[:3], *failed]
+    if runner in ("pytest", "pytest.exe"):
+        return [command[0], *failed]
+    if runner in ("node", "node.exe") and args[:1] == ["--test"]:
+        return [command[0], "--test", *failed]
+    return None
+
+
+def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False):
     step = saved["step"]
     module = None
+    earlier_checks = _checks(path)
+    if rerun:  # only the tests that failed in the last check of this item; it never counts for a gate or a checkpoint
+        last = next((c for c in reversed(earlier_checks) if c.get("item") == item and not c.get("partial")), None)
+        command = _only(last["command"], last.get("failed")) if last and not last.get("passed") and last.get("failed") else None
+        if not command:
+            raise ValueError("The last check of this item names no failed tests that its runner can run alone. Run the whole command.")
+        cwd, inputs, kind = last["cwd"], last.get("inputs") or list(last["files"]), last["kind"]
     if not step or not (step == SETUP_STEP or step[0] in "345"):
         raise ValueError("Run checks during project setup (2.7) or Stages 3 to 5.")
     if kind not in {"startup", "behavior"} or not command or not all(command):
@@ -1006,12 +1035,16 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= maximum:
         raise ValueError(f"Choose a check timeout between 1 and {maximum} seconds. For a longer check, "
                          f"raise max_timeout_seconds in {CHECK_CONFIG}.")
+    # The same command took this long last time: twice that, so a long suite is not stopped half way.
+    took = next((c.get("seconds", 0) for c in reversed(earlier_checks) if c.get("command") == command), 0)
+    timeout_seconds = min(maximum, max(timeout_seconds, 2 * took))
     files = _files(path, inputs)
     if not files:
         raise ValueError("List the check script and checked source files.")
     root = path.parent.parent.parent
     directory = _check_directory(root, cwd)
-    _check_target(command, root, directory, files)
+    if not rerun:  # a rerun runs part of a command that was checked before
+        _check_target(command, root, directory, files)
     before = _hash_files(root, files)
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
     earlier = _make_room(path, item) if shown else {}
@@ -1026,7 +1059,10 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             detail, error = f"Check timed out after {timeout_seconds} seconds.", "timeout"
         except OSError as failure:
             detail, error = str(failure), "oserror"
+        seconds = round(time.time() - started)
         size = output.tell()
+        output.seek(0)
+        failed = _failed_tests(output.read().decode("utf-8", errors="replace")) if exit_code else []
         output.seek(0)
         if size <= 3500:
             captured = output.read()
@@ -1039,7 +1075,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
     if exit_code == 0 and not detail and (detail := _ran_no_test(command, directory, started, tail)):
         error = "no-tests"
-    passed = exit_code == 0 and not detail
+    flaky = _flaky(path, earlier_checks, command, directory, timeout_seconds, failed) if exit_code and not detail and not rerun else []
+    passed = (exit_code == 0 or bool(flaky)) and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in output_text if char in "\n\t" or char.isprintable())
     if len(excerpt) > CHECK_EXCERPT_LENGTH:
@@ -1049,7 +1086,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         "id": uuid4().hex[:12], "step": step, "kind": kind, "exit_code": exit_code,
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
         "files": before, "output_tail": excerpt, "timeout_seconds": timeout_seconds,
-        "item": item, "error": error or None, "platform": _platform(), "hash": "lf",
+        "item": item, "error": error or None, "platform": _platform(), "hash": "lf", "seconds": seconds,
+        **({"failed": failed} if failed else {}), **({"flaky": flaky} if flaky else {}), **({"partial": True} if rerun else {}),
     }
     if shown and passed:
         evidence["pictures"] = _pictures(path, item, earlier)
@@ -1095,11 +1133,37 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             next_action = "Read the first failure and its enclosing block. Repair the complete block, then rerun this check."
         updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
     _atomic_write(path, updated)
+    if failed and not passed and _only(command, failed):
+        next_action += " After the fix, `check --rerun` runs only the failed tests; the whole command runs once more before the gate."
     return {
         **saved, "check_id": evidence["id"], "passed": passed, "exit_code": exit_code,
         "cwd": evidence["cwd"], "command": command, "output": output_text,
-        "next_action": next_action,
+        "next_action": next_action, **({"failed_tests": failed} if failed else {}), **({"flaky_tests": flaky} if flaky else {}),
     }
+
+
+def _flaky(path, checks, command, directory, seconds, failed):
+    """Run the failed tests once more by themselves. Those that pass now are flaky: they are listed and go into the Backlog.
+    A test that was flaky in the two checks of this command before counts as failing. Returns the flaky tests, or [] when the check fails."""
+    alone = _only(command, failed)
+    if not alone:
+        return []
+    with tempfile.TemporaryFile() as output:
+        try:
+            if _run(_executable(alone, directory), directory, seconds, output):
+                return []
+        except (subprocess.TimeoutExpired, OSError):
+            return []
+    before = [c.get("flaky", []) for c in checks if c.get("command") == command][-2:]
+    if len(before) == 2 and any(all(test in one for one in before) for test in failed):
+        return []  # flaky three times in a row: it fails
+    listed, doc = path.parent.parent / "docs" / "flaky.md", path.parent.parent / "docs" / "roadmap.md"
+    log = listed.read_text(encoding="utf-8") if listed.is_file() else "# Flaky tests\n\nTests that failed once and passed when they ran again by themselves. Make each one reliable.\n"
+    listed.touch()
+    _atomic_write(listed, log.rstrip("\n") + "\n" + "".join(f"- {date.today()} `{test}`\n" for test in failed))
+    if doc.is_file():
+        _atomic_write(doc, _backlog(doc.read_text(encoding="utf-8"), "flaky", "".join(f"- Backlog: `{test}` failed once and passed alone; make it reliable.\n" for test in failed)))
+    return failed
 
 
 def _latest_check(path, step, *, exact=False):
@@ -1124,6 +1188,8 @@ def _verified_check(path, check_id, step, covered_files, *, behavior, passed=Tru
         raise ValueError(f"Use the latest {needed} check_id from overlord_check in this phase.")
     if behavior and evidence["kind"] != "behavior":
         raise ValueError("Run a behavior check on the working project. A startup check is insufficient here.")
+    if evidence.get("partial"):
+        raise ValueError("A rerun of the failed tests proves only them. Run the whole command once more for this checkpoint.")
     hashes = evidence["files"]
     if any(relative not in hashes for relative in covered_files):
         raise ValueError("Include the checkpoint's changed files in the check's files.")
@@ -1867,6 +1933,7 @@ def _work(
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
     delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
+    rerun=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -1915,6 +1982,8 @@ def _work(
                 saved.update({key: value for key, value in due.items() if value})
             except (OSError, ValueError):
                 pass  # no roadmap yet
+            if (listed := path.parent.parent / "docs" / "flaky.md").is_file():
+                saved["flaky_tests"] = sorted(set(re.findall(r"`([^`]+)`", listed.read_text(encoding="utf-8"))))
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
@@ -2002,7 +2071,7 @@ def _work(
                 pass  # no roadmap yet, or a broken one that the action itself reports
         if action == "check":
             try:
-                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item)
+                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun)
             except (OSError, ValueError) as error:
                 return refused(str(error))
             updated = path.read_text(encoding="utf-8")
@@ -2369,6 +2438,7 @@ def main():
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
+    parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--timeout", type=int, help="Check runtime in seconds. Default and maximum come from "
                         f"{CHECK_CONFIG} (25 and 300 when absent).")
     parser.add_argument("--check-id")
@@ -2413,7 +2483,7 @@ def main():
             args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,
-            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence,
+            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,

@@ -243,7 +243,7 @@ def is_red(check, item_id, test_path):
 
 
 def _passed(check, item_id, tests=(), platform=None):
-    return (check.get("item") == item_id and check.get("passed") is True
+    return (check.get("item") == item_id and check.get("passed") is True and not check.get("partial")
             and all(t in (check.get("files") or {}) for t in tests)
             and (platform is None or check.get("platform") == platform))
 

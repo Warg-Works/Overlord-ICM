@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooli
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import roadmap  # noqa: E402
 import work  # noqa: E402
+import test_v04  # noqa: E402
 import test_v09  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -163,6 +164,72 @@ class MergedOnGitHub(test_v09.Fixing):
         self.write("overlord/_config/branches.json", '{"merge_into_dev": "user"}')
         signed, after = self.sign(lambda root, *args: self.fail("gh was asked"))
         self.assertIn("Plan module M2", after["next_action"])
+
+
+TESTS = """import os, unittest
+
+
+class T(unittest.TestCase):
+    def test_a(self):
+        pass
+
+    def test_b(self):
+        self.assertTrue(os.path.exists("fixed"))
+
+    def test_f(self):  # fails when it runs first, passes when it runs again
+        if os.path.exists("seen"):
+            os.remove("seen")
+        else:
+            open("seen", "w").close()
+            self.fail("first run")
+"""
+
+
+class Reruns(test_v04.V04):
+    tasks = "  - [ ] M1.1.1 T Adds | test: test_t.py\n"
+
+    def setUp(self):
+        super().setUp()
+        self.write("test_t.py", TESTS.replace("def test_f", "def skip_f"))
+
+    def check(self, **more):
+        return work.work("check", path=self.info, item="M1.1.1", kind="behavior", **({"command": ["python3", "-m", "unittest", "test_t.py"], "files": ["test_t.py", "main.py"]} | more))
+
+    def test_after_a_fix_only_the_failed_tests_run_and_the_gate_needs_the_whole_command(self):
+        failed = self.check()
+        self.assertEqual(failed["failed_tests"], ["test_t.T.test_b"])
+        self.assertIn("--rerun", failed["next_action"])
+        self.write("fixed")
+        again = self.check(command=[], files=[], rerun=True)
+        self.assertTrue(again["passed"], again)
+        self.assertEqual(again["command"][-1], "test_t.T.test_b")
+        self.assertIn("no passing check", work.work("gate", path=self.info, item="M1.1.1")["error"])
+        self.assertTrue(self.check()["passed"])
+        self.assertNotIn("error", work.work("gate", path=self.info, item="M1.1.1"))
+
+    def test_a_test_that_passes_alone_is_flaky_until_the_third_time(self):
+        self.write("test_t.py", TESTS.replace("def test_b", "def skip_b"))
+        for time in (1, 2):
+            flaky = self.check()
+            self.assertEqual((flaky["passed"], flaky["flaky_tests"]), (True, ["test_t.T.test_f"]), time)
+        self.assertEqual((self.docs / "flaky.md").read_text(encoding="utf-8").count("`test_t.T.test_f`"), 2)
+        self.assertEqual(self.roadmap().count("- (flaky) `test_t.T.test_f`"), 1)
+        self.assertEqual(work.work("status", path=self.info)["flaky_tests"], ["test_t.T.test_f"])
+        self.assertFalse(self.check()["passed"])
+
+    def test_the_time_limit_follows_the_last_run(self):
+        self.write("slow.py", "import time\ntime.sleep(2.2)\n")
+        self.write("check_x.py", "import time\ntime.sleep(2.2)\n")
+        first = work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py"], kind="behavior", item="M1.1.1", timeout_seconds=3)
+        self.assertTrue(first["passed"], first)
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py"], kind="behavior", item="M1.1.1", timeout_seconds=3)
+        self.assertEqual([c["timeout_seconds"] for c in self.full()][-2:], [3, 4])
+
+    def test_the_steps_run_the_whole_suite_once_for_the_module(self):
+        build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
+        self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)
+        self.assertIn("`check --rerun`", build)
+        self.assertIn("one run of the whole suite", (STEP / "skills.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
