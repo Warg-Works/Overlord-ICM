@@ -13,6 +13,7 @@ FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the
 RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|log ?ins?|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
                    r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|"
                    r"delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
+ASK_DEVIATIONS = True  # every module says whether it leaves the design; off only in the tests of older versions
 OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone of a full release: all the final checking
 OLD_NUMBERS = "This project has the numbers from before v0.7.1. Run work.py renumber, commit, and go on."
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
@@ -78,6 +79,7 @@ class Roadmap:
         self.apart = False  # somebody else writes the tests than the code
         self.planner_tests = False  # the planner writes all tests of a module before any of its code
         self.drift = lambda module: ""  # where specification, plan and tests disagree
+        self.deviation = lambda module: ""  # why a module that leaves the design, or does not say whether it does, has to wait
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.focus = ""  # the module that this branch builds while others are built in parallel
@@ -931,6 +933,8 @@ def position(rm, checks):
                                 "Nothing in it that a user sees: the same with --outcome skipped and the reason.")
         if not feats or not any(rm.children(f.id) for f in feats):
             return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.")
+        if why := rm.deviation(mid):
+            return "3.1", mid, why
         if unplanned(rm, mod):
             bare = next((f for f in feats if not rm.children(f.id)), None)
             if bare:

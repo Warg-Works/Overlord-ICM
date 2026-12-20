@@ -6,7 +6,7 @@
 
 ## Process
 
-Post a summary of at most 10 lines: version, what was built, how to try it, what the review found, known limits. Link the status page (`overlord/docs/status.html`), which lists what to try and shows the pictures of the module. Then ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Add every `Look and listen` item from `docs/modules/M<n>.md` as something for the user to check, and never report those as verified. Wait.
+Post a summary of at most 10 lines: version, what was built, how to try it, what the review found, where the module deviates from the design (`deviations` in the result of `resume`), known limits. Link the status page (`overlord/docs/status.html`), which lists what to try and shows the pictures of the module. Then ask for the approval ([Asking the user](../../agent.md#asking-the-user)). Add every `Look and listen` item from `docs/modules/M<n>.md` as something for the user to check, and never report those as verified. Wait.
 
 - Feedback on this module: log it in [feedback.md](../../docs/feedback.md), add features or fix tasks to the roadmap (new IDs), run `python3 overlord/tooling/work.py gate --id=<module> --reopen` (tool: `overlord_work` with `action:"gate"`, `id:"<module>"`, `reopen:true`), and go to [3.1](../1_finalize_module_plan/skills.md) for this module.
 - Signoff refused because checked files changed: `gate --id=<module> --reopen`, rerun the module check ([3.6](../6_validate_module/skills.md)), gate it, then ask again.

@@ -17,6 +17,12 @@ Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with
 
 If order or scope changed, run `gate --verify` again (same command), show the roadmap diff, and wait for approval. Otherwise continue.
 
+**Does the module leave the design?** Ask it every time, also on the light path: does it need something that the design does not cover, or that contradicts the specification, the design record or a decision? `resume` waits for the answer.
+
+- No: `python3 overlord/tooling/work.py deviate --id=M<n> --outcome passed` records `deviates: none`.
+- Yes: write a decision, correct what it changes, then run the same command ([how, and when it waits for the user](../../guides/specification.md#5-while-it-is-being-built)). No code before that.
+- Found later, by whoever builds, repairs or reviews: `deviate --id=M<n> --markdown "<what>"`. `resume` then brings the planner back here.
+
 ## Outputs
 
 Updated [roadmap](../../docs/roadmap.md). Next: [3.2](../2_features/skills.md).

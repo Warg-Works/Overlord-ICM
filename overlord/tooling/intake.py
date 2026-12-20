@@ -15,6 +15,7 @@ import time
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 import assignments
+import decisions
 import private
 import spec
 from requirements_draft import parse_draft, render_draft
@@ -494,7 +495,11 @@ def _accepted(doc):
 
 
 def _unaccepted(info_path):
-    """Why work that rests on the requirements must wait for the user, or ""."""
+    """Why work that rests on the requirements or on a decision must wait for the user, or ""."""
+    return " ".join(filter(None, [_changed_requirements(info_path), decisions.undecided(_root(info_path))]))
+
+
+def _changed_requirements(info_path):
     root = _root(info_path)
     accepted = _accepted(root / "overlord/docs/scope-and-acceptance.md")
     if not spec.exists(root):

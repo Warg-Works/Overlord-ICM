@@ -60,4 +60,23 @@ Correct what is right, answer the rest in a sentence, and record it: `work.py sp
 
 When the work shows that the document is wrong, do not work around it. Ask the user about a change of meaning, then change the document, add a row to section 18, and run `work.py spec`. When section 3 differs from what the user accepted, it says so (`requirements_changed`). Show the user the old words (from git) and the new ones; after their yes, `work.py spec --approved` accepts section 3 as it was shown. In stage 4 or 5 the work then goes back to what has to be built and checked. Until then, signoff, reviews, validation, handoff and the next release wait.
 
+**A module that leaves the design** gets a decision in section 11 (without a specification: under `## Decisions` in the design record), written by the planner, with the next free ID:
+
+```
+### D-21 Notes live in one file
+Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
+- Problem: ...
+- Choice: ...
+- Rejected, and why: ...
+- Cost: ...
+- Look at it again when: ...
+```
+
+The old entry stays and gets the line `Replaced by D-21.` Then correct the sections that it changes, and add a row that names D-21 to section 18.
+
+- `Ask the user: no`: how it works inside, and easy to change later, such as another helper, file layout or library behind the same interface. The work goes on, and the user reads it in the summary of the module.
+- `Ask the user: yes`: it changes what the user gets (a feature, its look, a limit, a format, a price, privacy), or is costly to undo (stored data, a public interface, the main technology). It waits for their yes like a changed section 3, whatever the approval settings say: `work.py spec` shows it, `work.py spec --approved` records their yes in the entry.
+
+In doubt it is yes. An entry that does not say it waits too.
+
 The next release goes on in the same document. `next_release` moves what is finished to `docs/specification/finished.md`, marked with `Done:`. New requirements get new IDs. When one changes a finished requirement, move its row back into section 3 with its ID, without the `Done:` line. Take what comes from “Not in this release” off that list.

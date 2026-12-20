@@ -13,7 +13,7 @@ Everything here tests the project's own code, as regression tests do. Describe e
 
 Nobody told you what to expect, on purpose. Read the brief, then every change, and look for:
 
-1. **Promised, but missing or different.** Go through the features and tasks of the brief, the sections of `docs/specification.md` that the module touches, the approved design and the accepted criteria one by one. Where the code and the specification differ, say which of the two is wrong. This matters most: another agent has hunted for hidden bugs already, and its report is in `docs/reviews/`.
+1. **Promised, but missing or different.** Go through the features and tasks of the brief, the sections of `docs/specification.md` that the module touches, the approved design and the accepted criteria one by one. Where the code and the specification differ, say which of the two is wrong. A deviation that `decisions` records is no mistake; one that no decision records is a finding: name it as an unrecorded deviation. This matters most: another agent has hunted for hidden bugs already, and its report is in `docs/reviews/`.
 2. **Another structure than the one that was chosen.** Hold the code against `## Patterns` in the brief and the Design Record: a pattern that is not in the table, a row that the code does not follow, a new part without a reason.
 3. **Wrong behavior** where you meet it on the way.
 4. **What it breaks elsewhere.** Callers of everything that changed. `python3 overlord/tooling/work.py affected --since <base>` names the components.

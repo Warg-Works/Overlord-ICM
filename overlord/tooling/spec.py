@@ -830,6 +830,8 @@ def _reviews(root):
 
 def digest(root):
     """What the user reads: the document, its chapters and the pictures in the project that they show."""
+    if not file(root).is_file():
+        return ""
     docs = (file(root), *chapters(root))
     shown = sorted({place for doc in docs for picture in pictures(doc) if not FAR.match(picture)
                     and (place := aim(root, doc, picture.split("#")[0])).is_file() and place.is_relative_to(Path(root).resolve())})

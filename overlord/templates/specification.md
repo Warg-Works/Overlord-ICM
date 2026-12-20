@@ -70,7 +70,7 @@ None.
 ## 11. Decisions
 <!-- level: prototype; part: how -->
 <!-- prototype: Only what would be costly to change later, at least the choice of technology: what was chosen, why, the best option that was rejected and why. -->
-<!-- standard: One short entry each, "### D-1 <title>", with: Problem. Choice. Rejected, and why. Cost. Look at it again when. Sources and further reading below. -->
+<!-- standard: One short entry each, "### D-1 <title>", with: Problem. Choice. Rejected, and why. Cost. Look at it again when. A decision that a module makes later also names the module and what it replaces (guides/specification.md, 5). Sources and further reading below. -->
 
 ## 12. Exact contracts
 <!-- level: technical; part: how -->

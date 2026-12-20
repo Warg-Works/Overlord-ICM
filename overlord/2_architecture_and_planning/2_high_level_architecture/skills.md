@@ -22,7 +22,7 @@ Match every user-facing screen, form or navigation control to a UI category, alo
 Use the [default technologies](../../tooling/stack-defaults.json) for the chosen categories. Keep three lists, and write “None” where there is nothing. They go where [Stage 2](../skills.md) says:
 
 - `## Patterns`: the table from [architecture.md](../../guides/architecture.md), with the plain option that was rejected and why.
-- `## Decisions`: each choice that would be costly to reverse. What was chosen, why, the best alternative that was rejected, and when to look at it again.
+- `## Decisions`: each with an ID of its own (`### D-1 <title>`), which stays in the next releases: each choice that would be costly to reverse. What was chosen, why, the best alternative that was rejected, and when to look at it again.
 - `## Assumptions`: what the design takes for granted, such as a graphics API or one user at a time, and what happens if it is wrong.
 
 Review the stack in the [Design Record](../../docs/design-record.md) before confirming it in [Project Info](../../tooling/info.md#project-info).

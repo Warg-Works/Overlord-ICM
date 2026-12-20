@@ -52,6 +52,7 @@ Check each finding yourself before you believe it. Save the review, with what be
 
 - Nothing serious found: `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
 - Serious defects: the same with `--outcome=failed`. Add the kinds that your tests missed to `## Missed so far`. Reopen the module, add a task for each, build them, gate again, and have the fixes reviewed.
+- A deviation from the design that no decision records: `deviate --id=<module> --markdown "<what>"` ([3.1](../1_finalize_module_plan/skills.md)), whatever the outcome.
 - The user does not want a review: `--outcome=skipped --approved`.
 
 In a git repository, code that changed after the bug hunt is hunted once more before the user sees the module. `hunt --id=<module>` then names only these changes.

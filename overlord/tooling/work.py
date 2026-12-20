@@ -29,6 +29,7 @@ from intake import STEPS as INTAKE_STEPS
 import affected
 import assignments
 import codemap
+import decisions
 import lean
 import notify
 import pipeline
@@ -149,6 +150,7 @@ def _roadmap(path):
     rm.unhunted = lambda module: _unhunted(root, module)
     rm.unmerged = lambda module: _unmerged(root, module)
     rm.drift = lambda module: _drift(path, rm, module)
+    rm.deviation = lambda module: _deviation(path, rm, module)
     rm.unsecured = lambda module: _unsecured(path, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
     try:
@@ -534,6 +536,8 @@ def _pending(text, path, *, include_context=False):
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
             if found := _covered(path, rm, rm.module_of(item)):
                 result["requirements"] = found
+            if step == "3.7" and (made := _own_decisions(path, rm.module_of(item))):
+                result["deviations"] = made  # for the summary
             try:
                 if spec.tokens_stale(_root(path)):
                     result["tokens_note"] = (
@@ -694,6 +698,79 @@ def _drift(path, rm, module):
     return "; ".join(problems)
 
 
+def _deviation(path, rm, module):
+    """Why no code of a module may be written yet: it does not say whether it leaves the design, the entry of a deviation is missing, or
+    the user has not agreed. "" when the work can go on."""
+    mod, root = rm.items[module], _root(path)
+    said = mod.fields.get("deviates", "")
+    if not said:
+        if not roadmap.ASK_DEVIATIONS or not _begun_since(path, module, (0, 12, 25)):
+            return ""
+        return (f"Say whether module {module} needs something that the design does not cover, or that contradicts the specification, the design record or a "
+                f"decision (3.1). No: run work.py deviate --id {module} --outcome passed. Yes: first write it into {decisions.place(root)} as {decisions.following(root)}, then run the same.")
+    if said.startswith("open"):
+        return (f"Write the deviation of module {module} as {decisions.following(root)} into {decisions.place(root)} (3.1), correct what it changes, then run work.py "
+                f"deviate --id {module} --outcome passed. What was found is in overlord/docs/reviews/{module}.md.")
+    entries = [d for d in decisions.read(root) if d.module == module]
+    named = set(re.findall(r"D-\d+", said))
+    if odd := sorted(named ^ {d.id for d in entries}):
+        return (f"The roadmap and {decisions.place(root)} differ about {', '.join(odd)} of module {module}. Correct the entries, then run work.py deviate "
+                f"--id {module} --outcome passed.")
+    if not roadmap.light(mod) and (lacking := "; ".join(filter(None, (decisions.lacking(root, d) for d in entries)))):
+        return f"Complete the deviation of module {module}: {lacking}."
+    if waiting := [d.id for d in entries if d.waits]:
+        return f"Ask the user about {', '.join(waiting)} of module {module}. {decisions.undecided(root)}"
+    return ""
+
+
+def _deviate(path, rm, module, outcome, markdown):
+    """Record whether a module leaves the design: without an outcome what somebody found, `passed` when all of it has its entries (or there
+    is nothing), `skipped` when what was found is no deviation."""
+    mod, root = rm.items.get(module), _root(path)
+    if mod is None or mod.kind != "module" or "signoff" in mod.fields:
+        raise ValueError("Pass --id with a module that is not signed off.")
+    before = mod.fields.get("deviates", "")
+    known = re.findall(r"D-\d+", before)
+    if outcome not in (None, "passed", "skipped"):
+        raise ValueError("deviate takes no outcome for something new, passed when its entry is written or there is nothing, and skipped when it is no deviation.")
+    if outcome != "passed" and not markdown.strip():
+        raise ValueError("Say with --markdown what the design does not cover or what contradicts it." if not outcome else "Say with --markdown why it is no deviation.")
+    if outcome is None:
+        mod.fields["deviates"] = ", ".join(["open", *known])
+    elif outcome == "skipped":
+        if not before.startswith("open"):
+            raise ValueError(f"Nobody reported a deviation of {module}.")
+        mod.fields["deviates"] = ", ".join(known) or "none"
+    else:
+        entries = [d for d in decisions.read(root) if d.module == module]
+        if before.startswith("open") and not {d.id for d in entries} - set(known):
+            raise ValueError(f"There is no new entry with “Module: {module}” in {decisions.place(root)}. If it is no deviation after all: --outcome skipped --markdown WHY.")
+        if not roadmap.light(mod) and (lacking := "; ".join(filter(None, (decisions.lacking(root, d) for d in entries)))):
+            raise ValueError(lacking + ".")
+        mod.fields["deviates"] = ", ".join(dict.fromkeys(d.id for d in entries)) or "none"
+    if markdown.strip():
+        _review_log(path, module, "deviation, " + ("no deviation after all" if outcome == "skipped" else "recorded" if outcome else "reported"), markdown)
+
+
+def _own_decisions(path, module):
+    """One line for each decision that a module made."""
+    return [d.short for d in decisions.read(_root(path)) if d.module == module and not d.replaced_by]
+
+
+def _touching(path, rm, module):
+    """One line for each decision that counts for a module: its own, and those that name it or a requirement that it covers."""
+    words = [module, *_covers(rm.items[module])]
+    others = [d.short for d in decisions.read(_root(path)) if d.module != module and not d.replaced_by
+              and any(re.search(rf"\b{re.escape(word)}\b", f"{d.title}\n{d.body}") for word in words)]
+    return (_own_decisions(path, module) + others)[:12]
+
+
+def _unlinked(path, rm):
+    """Faults in the references between decisions, of modules that began on v0.12.25 or later."""
+    made = {d.module for d in decisions.read(_root(path))} & rm.items.keys()
+    return decisions.faults(_root(path), {module for module in made if _begun_since(path, module, (0, 12, 25))}) if made else []
+
+
 def _uncited(path, rm, module):
     """Why a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
     root = _root(path)
@@ -744,6 +821,16 @@ def _left_out(root, rm):
             "“## Milestone B Tickets”, with one line about what one can do when it is finished. Its modules follow when its turn comes.") if missing else ""
 
 
+NOT_SHOWN = "Nothing was accepted: the user was not shown section 3 and the decisions as they are now. Show them, and after their yes run the same command again."
+
+
+def _waiting_entries(root):
+    """The decisions that wait for the user, in full, with those that they replace."""
+    entries = decisions.read(root)
+    shown = [i for d in entries if d.waits for i in (d.id, *d.replaces)]
+    return [f"### {d.id} {d.title}\n{d.body}" for d in entries if d.id in shown]
+
+
 def _documents(text, path, kind, to, files, outcome, markdown, approved):
     """Make, grow, check or record the reading of the specification or the style guide. Returns the new info.md and what to show."""
     root, step = _root(path), _read_cursor(text, path)["step"] or ""
@@ -752,6 +839,12 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if stranger := spec.stranger(root, kind):
         raise ValueError(stranger)
     spec.inside(root, doc)
+    if kind == spec.SPEC and not spec.exists(root) and not (to or files or outcome) and (wait := decisions.undecided(root)):  # in the design record
+        shown = {"decisions": _waiting_entries(root), "document": decisions.RECORD}
+        if approved and _was_shown(text, path):
+            _atomic_write(*decisions.agree(root))
+            return text, {"requirements_accepted": True, "document": decisions.RECORD}
+        return _show(text, path), {**shown, "requirements_changed": wait, **({"error": NOT_SHOWN} if approved else {})}
     if not doc.is_file() and not to:
         ask = "" if kind == spec.STYLE or spec.REQUIRED in text.splitlines() else "Ask the user whether they want one. If not, go on without it. If they do: "
         raise ValueError(f"There is no {doc.relative_to(root).as_posix()} yet. {ask}Choose its level: --level {', '.join(spec.LEVELS)}.")
@@ -812,14 +905,18 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 if gap := spec.unread(root, part) or _uncovered(path, rm, still=""):
                     raise ValueError(gap)
                 _atomic_write(*_accept(path))
+                if decisions.undecided(root):
+                    _atomic_write(*decisions.agree(root))
                 shown["requirements_accepted"] = True
                 if step[:1] in ("4", "5"):  # what changed is built and checked before the release goes on
                     at, _, action = roadmap.position(rm, _checks(path))
                     text = _move(text, at, "The user accepted changed requirements.", action if at != "4.1" else None)
             else:
                 text, shown["requirements_changed"] = _show(text, path), wait
+                if entries := _waiting_entries(root):
+                    shown["decisions"] = entries
                 if approved and not outcome:
-                    shown["error"] = "Nothing was accepted: the user was not shown section 3 as it is now. Show it, and after their yes run the same command again."
+                    shown["error"] = NOT_SHOWN
         if spec.reviewed(root, part) == ("passed", False):
             hints.append("The text was changed after the second reader read it. Let them read larger changes again.")
         if not spec.accessible(root) and not re.search(r"^Interface:[ \t]*nonvisual", _design(path).read_text(encoding="utf-8"), re.M | re.I):
@@ -1965,6 +2062,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             **({"changes": changes} if changes else {}),
             # Blind: the diff, what it must meet and the evidence; no transcript and no names of models.
             **({"requirements": covered} if (covered := _covered(path, rm, item)) else {}),
+            **({"decisions": made} if not hunting and (made := _touching(path, rm, item)) else {}),
             **({"evidence": f"overlord/docs/checks/{item}.md"} if {item, *(d.id for d in rm.descendants(item))} & {c.get("item") for c in _checks(path)} else {}),
             **({"mutation": "No mutation testing: the module is on the light path." if roadmap.light(rm.items[item]) else
                 "Full path: plant small deliberate bugs in the module's code (mutation testing), run its tests on each and undo it. "
@@ -2077,6 +2175,8 @@ def _next_release(text, path):
         doc = _project_doc(path, name)
         saved = archive / name
         now = doc.read_bytes()
+        if name == "design-record.md" and not spec.exists(root):  # decisions hold longer than a release; a retry finds them already alone
+            template = decisions.kept(spec.read(doc), template)
         if not saved.exists():  # a retry keeps the first archive
             saved.write_bytes(now)
         elif now not in (saved.read_bytes(), template.encode("utf-8")) and now.replace(b"\r\n", b"\n") != template.encode("utf-8"):
@@ -2182,7 +2282,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -2356,6 +2456,8 @@ def _brief(path, saved, notes=("", "", "")):
         lines += ["", "## Tenets, the first wins", "", *tenets]
     if (tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter")) and (rules := _spec_list(root, "Invariants and protocols", 12)):
         lines += ["", "## Invariants and protocols", "", *rules]
+    if module and (made := _touching(path, rm, module)):
+        lines += ["", f"## Decisions that touch {module}", "", *[f"- {one}" for one in made]]
     if blind and key != "3.4-test" and (missed := _known_misses(path, docs)):
         lines += ["", "## What the author of this code is known to miss", "", *missed]
     lines += ["", f"## Claims to verify against {head or 'the working copy'}", "", "Overlord's records say so; check before you rely on it.",
@@ -2560,7 +2662,7 @@ def _work(
             return {**saved, "version": rm.version, "module": module, "roadmap_slice": rm.slice(module)}
         if action == "gate" and verify:  # read-only, so it also audits a finished project
             try:
-                return {**saved, "problems": roadmap.verify(_roadmap(path)[1], _checks(path))}
+                return {**saved, "problems": roadmap.verify(rm := _roadmap(path)[1], _checks(path)) + _unlinked(path, rm)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "parallel":
@@ -2679,7 +2781,7 @@ def _work(
         if saved["status"] != "Active":
             return refused("An active workflow is required.")
         waits = assignments.approvals(path)
-        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh", "dispute"}:
+        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh", "dispute", "deviate"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -2803,6 +2905,8 @@ def _work(
                     defaults = _stack_defaults(path)
                     return refused("Send stack_needs with the applicable keys: " + ", ".join(defaults) + ".")
             body = REVIEW_STAMP.sub("", body).strip()
+            if not spec.exists(root):
+                body = decisions.carry(doc.read_text(encoding="utf-8"), body)
             visual = visual_interface(body, proposed or _project_fields(text)["stack"])
             if visual and spec.exists(root) and not spec.accessible(root):
                 return refused("People will see this interface, and no requirement names a standard for accessibility, such as WCAG 2.2 AA. Propose the one in overlord/guides/accessibility.md "
@@ -2846,6 +2950,8 @@ def _work(
                     return refused(str(error))
             if not (body or before):
                 return refused("Pass the design so far with --markdown-file.")
+            if body and not spec.exists(_root(path)):
+                body = decisions.carry(before, body)
             updated, records = _move(text, to_step, f"The design goes on at {to_step}.", DESIGN_GOES_ON), [(doc, _design_text(body or before, proposed))]
         elif action == "approve_design":
             if step != DESIGN_REVIEW_STEP or "design_file" not in saved and saved["next_action"] != assignments.AUTO["2.6"]:
@@ -2963,6 +3069,17 @@ def _work(
                 updated, records = _move(text, next_step, f"Test of {item}: {outcome or 'disputed'}.", next_action), [(doc, rm.render())]
             except (OSError, ValueError) as error:
                 return refused(str(error))
+        elif action == "deviate":
+            try:
+                if not step.startswith("3."):
+                    return refused("Record a deviation during the development loop (Stage 3).")
+                doc, rm = _roadmap(path)
+                module = rm.module_of(item) if item in rm.items else item
+                _deviate(path, rm, module, outcome, markdown)
+                next_step, _, next_action = roadmap.position(rm, _checks(path))
+                updated, records = _move(text, next_step, f"Deviation of {module}: {rm.items[module].fields['deviates']}.", next_action), [(doc, rm.render())]
+            except (OSError, ValueError) as error:
+                return refused(str(error))
         elif action == "weigh":
             try:
                 doc, rm = _roadmap(path)
@@ -2987,6 +3104,8 @@ def _work(
                     return refused(f"The user has to approve the plan of module {module} first: approve plan {module}")
                 if signoff and (wait := _unaccepted(path)):
                     return refused(wait)
+                if module and not reopen and (why := rm.deviation(module)):
+                    return refused(why)
                 if signoff and item in rm.items:
                     bad = roadmap.verify(rm, checks, [rm.items[item]] + rm.descendants(item))
                     if bad:
