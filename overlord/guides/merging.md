@@ -17,9 +17,11 @@ Until the last review that you asked for is dealt with, the pull request is not 
 
 With `"merge_into_dev": "auto"`, the user has agreed to this merge for every module that is signed off, for its repairs and for the tidying up.
 
-1. Push the branch, open its pull request into `dev`, and have it reviewed if that is on.
+1. Run `work.py merge` ([Branches](../agent.md#branches)), push the branch, open its pull request into `dev`, and have it reviewed if that is on.
 2. Wait until every check on the server is finished, again after each push, and go through what it found.
 3. Merge it with a merge commit, update your `dev`, and tell the user in one line.
+
+When another branch goes into `dev` before yours, begin again at 1.
 
 Stop and ask when a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module.
 

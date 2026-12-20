@@ -82,8 +82,8 @@ class Roadmap:
         self.deviation = lambda module: ""  # why a module that leaves the design, or does not say whether it does, has to wait
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
-        self.focus = ""  # the module that this branch builds while others are built in parallel
-        self.parallel_on = False  # the user turned parallel modules on (branches.json); off, one module is built at a time
+        self.focus = ""  # the module whose branch this is
+        self.parallel_on = False  # the user turned parallel modules on (branches.json): `work.py parallel` offers them
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -164,6 +164,10 @@ class Roadmap:
             self.count("module")
         module.fields["version"] = self.version
 
+    def unsigned(self):
+        """How many finished features are in modules that are not signed off. In another module than the current one only when several are built at once."""
+        return sum(i.kind == "feature" and (i.done or "counted" in i.fields) and "signoff" not in self.items[i.parent].fields for i in self.items.values())
+
     def milestone(self):
         """The first two numbers of the version. They name the folder of a finished milestone."""
         return ".".join((self.version or "0.0.0.0").split(".")[:2])
@@ -235,6 +239,33 @@ class Roadmap:
                 raise RoadmapError("roadmap has no 'Version:' line to update")
             out[self._version_line] = f"Version: {self.version}"
         return "\n".join(out)
+
+
+def recount(rm, base, first, second):
+    """The version of a roadmap that two branches made, from what is finished in it. The modules that `first` signed off were there earlier and
+    keep their versions; those of `second` are counted after them. Which branch merges first changes nothing but these names."""
+    signed = lambda one: {m.id for m in one.modules() if "signoff" in m.fields}  # noqa: E731
+    fixes = lambda one: max(0, _vt(one.version or "0.0.0.0")[3] - one.unsigned())  # noqa: E731  # repairs since the last signoff
+    early = signed(base)
+    after = [fixes(one) - (0 if signed(one) - early else fixes(base)) for one in (first, second)]
+    repairs = (0 if (signed(first) | signed(second)) - early else fixes(base)) + sum(max(0, n) for n in after)
+    late = sorted((m for m in rm.modules() if m.id in signed(second) - signed(first) and not _baseline(m)), key=lambda m: _vt(second.items[m.id].fields.get("version", "")))
+    before = {m.id: dict(m.fields) for m in late}
+    for m in late:
+        del m.fields["signoff"]
+        m.fields.pop("version", None)
+    rm.version = f"{(first.version or '0.0.0.0').rpartition('.')[0]}.0"
+    for m in late:
+        m.fields["signoff"] = before[m.id]["signoff"]
+        rm.count_module(m)
+        now = {**before[m.id], "version": m.fields["version"]}
+        if now["version"].endswith(".0.0"):
+            now.setdefault("tidy", "due")  # only together do the branches complete the milestone
+        elif now.get("tidy", "").startswith("due"):
+            del now["tidy"]
+        m.fields = now
+    whole = max(_vt(rm.version)[:3], _vt(second.version or "0.0.0.0")[:3])
+    rm.version = ".".join(map(str, [*whole, rm.unsigned() + repairs]))
 
 
 def letters(number):
@@ -399,6 +430,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
             it.fields["signoff"] = today
             rm.count_module(it)
+            rm.version = f"{rm.version.rpartition('.')[0]}.{rm.unsigned()}"  # what other modules, built at the same time, have finished
             if it.fields["version"].endswith(".0.0"):  # the last one of a milestone
                 it.fields["tidy"] = "due"
             if delegated:
@@ -538,6 +570,10 @@ def owns(mod):
     return [p.strip().strip("/").replace("\\", "/") for p in mod.fields.get("owns", "").split(",") if p.strip().strip("/")]
 
 
+def _needs(mod):
+    return [d.strip() for d in mod.fields.get("depends", "none").split(",") if d.strip() not in ("", "none")]
+
+
 def _overlap(one, other):
     return any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in one for b in other)
 
@@ -547,8 +583,7 @@ def parallel(rm):
     each with `owns:`, and no two owning the same files. Fewer than two means one after the other."""
     chosen = []
     for mod in rm.modules() if rm.parallel_on else ():
-        waits = [d.strip() for d in mod.fields.get("depends", "none").split(",") if d.strip() not in ("", "none")]
-        if "signoff" in mod.fields or not owns(mod) or any("signoff" not in rm.items.get(d, mod).fields for d in waits):
+        if "signoff" in mod.fields or not owns(mod) or any("signoff" not in rm.items.get(d, mod).fields for d in _needs(mod)):
             continue
         if not any(_overlap(owns(mod), owns(c)) for c in chosen):
             chosen.append(mod)
@@ -914,12 +949,12 @@ def position(rm, checks):
     if not mods:
         raise RoadmapError("roadmap has no modules")
     log, signed = _log(checks), None
-    together = parallel(rm) if rm.focus else []
-    focus = rm.items.get(rm.focus) if rm.items.get(rm.focus) in together else None
+    focus = rm.items.get(rm.focus)
+    alone = focus and owns(focus)  # it was planned to be built beside others: their repairs and the tidying up are not for this branch either
     for mod in mods:
         mid, feats = mod.id, rm.children(mod.id)
-        if focus and mod is not focus and mod in together:
-            continue  # built on its own branch at the same time
+        if focus and mod is not focus and (alone or "signoff" not in focus.fields and "signoff" not in mod.fields):
+            continue  # it has a branch of its own
         if signed and "signoff" not in mod.fields and (wait := rm.unmerged(signed)):
             return "3.1", mid, wait
         if "signoff" in mod.fields:
@@ -933,6 +968,9 @@ def position(rm, checks):
             if tidying(mod):
                 return "3.8", mid, f"Tidy up what was built up to {mid}. Begin with tidy --id {mid}, before any change."
             continue
+        if mod is focus and (waits := [d for d in _needs(mod) if d in rm.items and "signoff" not in rm.items[d].fields]) and not _depends(rm, mod):
+            return "3.1", mid, (f"Module {mid} depends on {', '.join(waits)}, which {'is' if len(waits) == 1 else 'are'} not signed off on this branch. Finish it on a branch of its own "
+                                "and merge it into dev. Then run work.py merge here.")
         wrong = _depends(rm, mod)
         if wrong:
             return "3.1", mid, f"Correct the roadmap first: {wrong}."
@@ -992,4 +1030,6 @@ def position(rm, checks):
         if not asks(rm, "3.7", mod):
             return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
         return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
+    if alone and any("signoff" not in m.fields or tidying(m) or not all(f.done for f in rm.children(m.id)) for m in mods if m is not focus):
+        return "3.7", focus.id, f"Module {focus.id} is signed off, and this branch builds nothing else. Run work.py merge, then bring the branch into dev with a pull request."
     return "4.1", None, "All modules signed off: start stage 4."

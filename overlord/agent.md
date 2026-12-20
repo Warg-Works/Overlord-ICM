@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.28, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.29, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -96,6 +96,8 @@ In a git repository, `main` is always stable and `dev` collects finished work. T
 - **Module** (Y): when it is signed off, its branch goes into `dev` with one pull request. The next module starts from `dev` after that merge.
 - **Milestone** (X): when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
 
+Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, run the tests, `git add`, and run it again. When GitHub reports a conflict in files under `overlord/`, do the same.
+
 Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 
 A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way.
@@ -129,6 +131,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
+- `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `redact [--dry-run]`, only when the user asks: puts `~` for their home folder in the records written before v0.12.23; tell them what it says about Git's history. `next_release`: starts the next release.
 
  Add `--delegated` to `--signoff --approved` only as described above. A check runs for 25 seconds unless `--timeout` says otherwise; the limit is `max_timeout_seconds` in [checks.json](_config/checks.json). For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.

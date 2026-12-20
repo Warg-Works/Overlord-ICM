@@ -32,10 +32,12 @@ import codemap
 import decisions
 import lean
 import links
+import merging
 import notify
 import pipeline
 import planted
 import private
+import project_files
 from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
@@ -159,8 +161,8 @@ def _roadmap(path):
         rm.parallel_on = json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8")).get("parallel_modules") is True
     except (OSError, ValueError, AttributeError):
         rm.parallel_on = False
-    if rm.parallel_on and any(roadmap.owns(m) for m in rm.modules()) and (lines := _lines(root)) and (branch := re.match(r"m(\d+)(?!\d)", lines[0], re.I)):
-        rm.focus = f"M{branch[1]}"  # a module's branch builds that module, also while others are built in parallel
+    if (own := _own_module(root)) in rm.items:
+        rm.focus = own  # a module's branch builds that module, whatever else is open
     try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
@@ -1665,6 +1667,107 @@ def _lines(root):
     return (_git(root, "branch", "--show-current") or "").strip(), main, dev, local, known
 
 
+def _own_module(root):
+    """The module that the current branch is named after, such as M3 for m3-save-the-file or m3-fix, or ""."""
+    named = re.match(r"m(\d+)(?!\d)", (_git(root, "branch", "--show-current") or "").strip(), re.I)
+    return f"M{named[1]}" if named else ""
+
+
+def _ahead(root, dev):
+    """The copy of dev, local or of the server, that has commits which this branch lacks, or ""."""
+    return next((name for name in (f"origin/{dev}", dev) if _git(root, "rev-parse", "--verify", "--quiet", name)
+                 and _git(root, "merge-base", "--is-ancestor", name, "HEAD") is None), "")
+
+
+def _seen(root, rm, fields, name, place):
+    """Whether nothing but tests changed in the last commit since a hunt or review, whose code `fields` names by its git tree."""
+    words = fields.get(name, "").split()
+    if len(words) <= place or not re.match(r"\d{4}-", words[0]) or _git(root, "cat-file", "-e", words[place]) is None:
+        return False
+    return not [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", words[place], "HEAD") if project_files._is_code(n) and not _is_test(rm, n)]
+
+
+def _merge(path, trailers=()):
+    """Bring dev into the branch of a module and settle Overlord's records, or settle a merge that is in progress. A conflict in the
+    project's own files stops it, and the next call goes on from there."""
+    root = _root(path)
+    if not (lines := _lines(root)):
+        raise ValueError("merge needs a git repository with a commit.")
+    now, main, dev, *_ = lines
+    run = lambda *args: subprocess.run(["git", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",  # noqa: E731
+                                       errors="replace", timeout=300, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
+    other = lambda: (_git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") or "").split()[:1]  # noqa: E731
+    result = {}
+    if not other():
+        if now in ("", dev, main):
+            raise ValueError(f"You are on {now or 'no branch'}. Switch to the branch of the module: it takes {dev} in, and then goes into {dev} without a conflict in Overlord's records.")
+        listed = [entry[3:] for entry in (_git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--", ".") or "").split("\0") if entry]
+        if mine := unsaved.unsaved(root, ".", new=False):
+            raise ValueError(f"Commit {_few(mine)} first.")
+        if _git(root, "remote", "get-url", "origin") and run("fetch", "--quiet", "origin", dev).returncode:
+            result["not_fetched"] = f"The server did not answer, so this is the {dev} that this computer knows."
+        if not (source := _ahead(root, dev)):
+            rm = _roadmap(path)[1]
+            return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), "next_action": f"Nothing to do: {now} has everything that is in {dev}."}
+        if listed:
+            run("checkout", "--quiet", "HEAD", "--", ".")  # only what Overlord makes again
+        done = run("merge", "--no-ff", "--no-commit", source)
+        if not other():
+            raise ValueError((done.stderr or done.stdout).strip()[-600:])
+        result["merged"] = source
+    head, (their,) = (_git(root, "rev-parse", "HEAD") or "").strip(), other()
+    made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main)))
+    result.update({key: value for key, value in made.items() if key != "faults"})
+    if left := merging.conflicts(root):
+        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, and run their tests. Then `git add` them and run work.py merge again."}
+
+    text, (doc, rm) = path.read_text(encoding="utf-8"), _roadmap(path)
+    own = rm.items.get(rm.focus)
+    if own and "signoff" not in own.fields:  # what others merged needs no second hunt or review on this branch
+        tree = _source_tree(root)[:12]
+        if _seen(root, rm, own.fields, "hunted", 2):
+            own.fields["hunted"] = f"{own.fields['hunted'].split()[0]} {_code_state(root)} {tree}".strip()
+        if _seen(root, rm, own.fields, "inspected", 1):
+            own.fields["inspected"] = f"{own.fields['inspected'].split()[0]} {tree}".strip()
+        _atomic_write(doc, rm.render())
+    theirs = (_git(root, "show", f"{their}:./{merging.INFO}") or text).replace("\r\n", "\n")
+    step = lambda one: _read_cursor(one, path)["step"] or ""  # noqa: E731
+    if step(text).startswith("3."):
+        following, _, action = roadmap.position(rm, _checks(path))
+        if following != "4.1":
+            text = _move(text, following, f"{result.get('merged') or their[:7]} merged into {now}.", action)
+        elif step(theirs).startswith("3."):
+            text = _move(_complete_step(text, 3), "4.1", f"{result.get('merged') or their[:7]} merged into {now}.")
+        else:  # the project is further there
+            text = text.replace(merging._parts(text)[merging.CURSOR], merging._parts(theirs)[merging.CURSOR])
+        _atomic_write(path, text)
+    if codemap.supported(root):
+        try:
+            codemap.update(path, _project_fields(text)["name"])
+        except Exception as error:  # noqa: BLE001
+            result["map"] = f"{error} Fix it, then run work.py map."
+    for place in (merging.BOARD, merging.INFO, merging.GRAPH, "overlord/docs/map"):
+        run("add", "-A", "--", place)
+    done = run("commit", "--quiet", "--no-edit", *(f"--trailer={t}" for t in trailers))
+    if done.returncode:
+        raise ValueError(f"Everything is put together, but git did not commit: {(done.stderr or done.stdout).strip()[-600:]} Repair that, then run work.py merge again.")
+    _show_status(path, text)
+    tags = _new_tags(root, rm, dev)
+    return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
+            "next_action": "Commit nothing else." if now in (dev, main) else f"Push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
+
+
+def _new_tags(root, rm, dev):
+    """The tags of the modules that are signed off here and not in dev yet. They belong on the merge into dev."""
+    there = next(filter(None, (_git(root, "show", f"{name}:./{merging.BOARD}") for name in (f"origin/{dev}", dev))), "")
+    try:
+        known = {m.id for m in Roadmap.parse(there.replace("\r\n", "\n")).modules() if "signoff" in m.fields}
+    except RoadmapError:
+        known = set()
+    tags = {m.id: f"v{m.fields['version']}" for m in rm.modules() if "signoff" in m.fields and m.id not in known and m.fields.get("version")}
+    return {"tag_after_merge": tags} if tags else {}
+
+
 def _branch_name(module):
     """The branch of a module: its ID and the first words of its title, such as m3-save-the-file."""
     return "-".join([module.id.lower(), *re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", module.title).lower())[:4]])
@@ -2102,12 +2205,13 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         # Only what changed since the last hunt, when git still has the code of then.
         again = hunting and seen and now and not now.startswith(seen) and _git(root, "cat-file", "-e", seen) is not None
         changes = f"git diff {seen} {now[:12]}" if again else f"git diff {base} {now[:12]} -- . {NO_CODE}" if base and now else f"git diff {base} -- . :!overlord" if base else ""
+        others = "".join(f' ":!{place}"' for m in rm.modules() if m.id != item for place in roadmap.owns(m))  # merged here, and reviewed on their own branches
         new = [n for n in _names(root, "ls-files", "--others", "--exclude-standard") if not n.startswith("overlord/")]
         fixes = [f.id for f in rm.children(item) if "signoff" in rm.items[item].fields and roadmap.FIX.match(f.title)]
         return text, None, {"reviewer": {
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
-            **({"changes": changes} if changes else {}),
+            **({"changes": changes + ((" -- ." if " -- ." not in changes else "") + others if others else "")} if changes else {}),
             # Blind: the diff, what it must meet and the evidence; no transcript and no names of models.
             **({"requirements": covered} if (covered := _covered(path, rm, item)) else {}),
             **({"decisions": made} if not hunting and (made := _touching(path, rm, item)) else {}),
@@ -2330,9 +2434,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -2674,6 +2778,10 @@ def _work(
     reading = action in {"resume", "roadmap", "affected", "status", "metrics", "parallel", "assign"} or (action == "gate" and verify)
     with _lock(path, read=reading) as running:
         text = path.read_text(encoding="utf-8")
+        if action == "merge":
+            return _merge(path, trailers)
+        if left := [name for name in (merging.INFO, merging.BOARD) if (_root(path) / name).is_file() and merging.MARKS.search(spec.read(_root(path) / name))]:
+            raise ValueError(f"A merge stopped in {' and '.join(left)}. Run work.py merge: it settles Overlord's records and names what is left for you.")
         saved = _pending(text, path, include_context=action == "resume")
         step = saved["step"]
         if running:
@@ -2691,6 +2799,11 @@ def _work(
                 saved.update(_review_pending(rm))
                 if (saved["step"] or "").startswith("3.") and (advice := _branch(path.parent.parent.parent, rm, saved.get("item"))):
                     saved["branch"] = advice
+                    root = _root(path)
+                    if (own := _own_module(root)) and own != rm.module_of(saved.get("item")):
+                        why = "is not in the roadmap" if own not in rm.items else "is signed off"
+                        saved["next_action"] = (f"This branch fits no open module: {own} {why}. " + ("" if own in rm.items else "Go to the one that `branch` names first. ")
+                                                + (saved["next_action"] or ""))
             except (OSError, ValueError):
                 pass  # no roadmap yet, or a broken one that the step itself reports
             if brief := _step_brief(path, saved):
@@ -3211,7 +3324,15 @@ def _work(
                 result["review_again"] = f"Code that the review read changed: {_few(code)}."
             if rm.items[item].kind == "module" and not (signoff or reopen) and rm.visual and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
-            result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(
+            if signoff:
+                root, numbered = _root(path), rm.items[item].fields["version"]
+                lines, together = _lines(root), roadmap.owns(rm.items[item])
+                later = lines and lines[0] not in lines[1:3] and (together or _ahead(root, lines[2]))
+                due = _merges(root, rm, version=numbered)
+                if later and due:
+                    due["merge"] = due["merge"].replace("Commit the signoff first.", f"Commit the signoff first. Then run work.py merge: it brings {lines[2]} in, settles Overlord's records and names the tag.", 1)
+                result.update({} if later else {"tag": f"v{numbered}"}, **due)
+            result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 covered = green.get("inputs") or list(green["files"])
