@@ -138,6 +138,83 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not from the project"):
             update.update(self.new, self.new)
 
+    def newer(self, number):
+        """One more release of the new version."""
+        agent = self.new / "overlord/agent.md"
+        agent.write_text(agent.read_text(encoding="utf-8").replace("v" + ".".join(map(str, update.version(self.new))), number), encoding="utf-8")
+        self.save(self.new)
+        (self.new / update.SHIPPED).write_text("\n".join(update.shipped(self.new)) + "\n", encoding="utf-8")
+        self.save(self.new)
+
+    def test_an_update_that_nobody_committed_does_not_stop_the_next_one(self):
+        (self.project / "overlord/_config/notifications.json").unlink()
+        (self.project / "overlord/docs/map").mkdir(exist_ok=True)
+        self.put("overlord/docs/map/index.html", "old page")
+        self.git(self.project, "add", "-f", "overlord/docs/map/index.html")
+        self.put(".gitattributes", "*.png binary\n")
+        self.put("overlord/_config/principles.md", self.read("overlord/_config/principles.md").replace("# ", "# Older ", 1) + "\n- Mine.\n")
+        (self.new / update.SHIPPED).write_text((self.new / update.SHIPPED).read_text(encoding="utf-8") + "".join(
+            f"{update._blob(update._with_exceptions(self.read(update.PRINCIPLES).replace(chr(13), ''), (self.new / update.PRINCIPLES).read_text(encoding='utf-8')).encode())} {update.PRINCIPLES}\n"), encoding="utf-8")
+        self.save(self.new)
+        self.save(self.project)
+        hook = self.project / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        first = self.run_update()
+        self.assertIn("not_committed", first)
+        self.assertNotIn("Older", self.read(update.PRINCIPLES))
+        hook.unlink()
+        self.newer("v98.0.0")
+        done = self.run_update()
+        self.assertIn("committed", done)
+        self.assertEqual(self.git(self.project, "status", "--porcelain"), "")  # the commit holds both
+        self.assertIn("- Mine.", self.read(update.PRINCIPLES))
+
+    def test_the_same_update_again_commits_what_the_first_could_not(self):
+        hook = self.project / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        self.assertIn("not_committed", self.run_update())
+        hook.unlink()
+        self.put("overlord/tooling/my_helper.py", "mine = 1\n")
+        self.put("overlord/docs/roadmap.md", "# Roadmap\n\nVersion: 0.0.0.0\n")
+        self.assertIn("committed", self.run_update())
+        self.assertEqual(self.git(self.project, "status", "--porcelain").splitlines(), [" M overlord/docs/roadmap.md", "?? overlord/tooling/my_helper.py"])
+
+    def test_what_the_user_changed_still_stops_it(self):
+        self.put(".gitattributes", "*.png binary\n")
+        self.save(self.project)
+        self.put(".gitattributes", "*.png binary\n*.txt text\n")
+        with self.assertRaisesRegex(ValueError, r"(?s)Commit these changes.*\.gitattributes"):
+            self.run_update()
+        self.git(self.project, "checkout", "--", ".")
+        (self.project / "overlord/tooling/lean.py").unlink()
+        with self.assertRaisesRegex(ValueError, "lean.py"):
+            self.run_update()
+
+    def test_files_that_git_never_holds_do_not_keep_the_records(self):
+        self.put("overlord/docs/.gitignore", "/status.html\n/map/index.html\n")
+        self.put("app.py", "def one():\n    return 1\n")
+        self.save(self.project)
+        self.assertIn("committed", self.run_update())  # its map changes graph.md and the pages
+        self.assertIn("overlord:map", self.read("overlord/tooling/graph.md"))
+        self.put("overlord/docs/.gitignore", self.read("overlord/docs/.gitignore") + "/time.md\n/step-brief.md\n/pipeline-state.json\n")
+        for name in ("time.md", "step-brief.md", "pipeline-state.json", "status.html"):
+            self.put(f"overlord/docs/{name}", "x\n")
+        self.put("overlord/docs/map/by-hand.md", "mine\n")
+        self.assertRegex(update.uninstall(self.new, self.project, records=True)["error"], r"no copy of overlord/docs/map/by-hand\.md, so")
+        (self.project / "overlord/docs/map/by-hand.md").unlink()
+        self.assertEqual(update.uninstall(self.new, self.project, records=True)["status"], "Removed")
+
+    def test_what_overlord_made_in_the_source_is_not_installed(self):
+        for name in ("time.md", "affected/pytest.txt"):
+            (self.new / "overlord/docs" / name).parent.mkdir(exist_ok=True)
+            (self.new / "overlord/docs" / name).write_text("x\n", encoding="utf-8")
+        added = self.run_update(dry=True)["added"] + update.install(self.new, self.new.parent / "empty")["added"]
+        self.assertFalse([name for name in added if "affected" in name and "docs" in name or "time.md" in name])
+
     def test_only_the_list_knows_overlords_files(self):
         copy = self.new.parent / "copy"  # as Overlord Desktop bundles it: no history, and an originals.txt that is no longer read
         shutil.copytree(self.new, copy, ignore=shutil.ignore_patterns(".git"))

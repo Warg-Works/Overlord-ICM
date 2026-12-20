@@ -149,6 +149,70 @@ for name in {n for n in vars(App) if n.startswith("test")}:
     setattr(Python, name, None)
 
 
+class OverlordItself(App):
+    """A repository like Overlord's own: the product is overlord/, and the tests take their code from there."""
+    HEAD = 'import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))\n'
+    FILES = {
+        "overlord/tooling/work.py": "import count\nPAGE = '_config/checks.json'\n", "overlord/tooling/count.py": "x = 1\n", "overlord/tooling/alone.py": "x = 1\n",
+        "overlord/_config/checks.json": "{}\n", "overlord/guides/merging.md": "# Merging\n", ".opencode/plugins/guard/index.ts": "export const x = 1\n",
+        "tests/test_work.py": HEAD + "import work\n", "tests/test_alone.py": HEAD + "import alone\n",
+        "tests/test_links.py": 'from pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\nfound = [f for place in ("overlord", ".opencode") for f in (ROOT / place).rglob("*.md")]\n',
+    }
+    WHOLE = "tests/test_links.py"
+
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q")
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.root, check=True, capture_output=True)
+
+    def test_its_own_files_lead_to_their_tests(self):
+        for changed, test in (("overlord/tooling/count.py", "tests/test_work.py"), ("overlord/tooling/alone.py", "tests/test_alone.py"),
+                              ("overlord/_config/checks.json", "tests/test_work.py")):
+            self.assertEqual(self.named(changed), sorted([self.WHOLE, test]), changed)
+        self.write("README.md", "# Overlord\n")
+        self.write("tests/test_links.py", (self.root / self.WHOLE).read_text(encoding="utf-8") + 'found.append(ROOT / "README.md")\n')
+        for changed in ("README.md", "overlord/guides/merging.md", ".opencode/plugins/guard/index.ts"):
+            self.assertEqual(self.named(changed), [self.WHOLE], changed)
+        self.assertEqual(self.named("tests/test_work.py"), ["tests/test_work.py"])
+        self.assertEqual(self.ask("tests/test_work.py")["commands"], [["python3", "-m", "unittest", "tests/test_work.py"]])
+
+    def test_what_differs_from_the_last_commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.write("overlord/tooling/work.py", "import count, alone\n")
+        (self.root / "overlord/guides/merging.md").unlink()
+        changed = ["overlord/guides/merging.md", "overlord/tooling/work.py"]
+        self.assertEqual(affected.changed_files(self.root), changed)
+        self.assertEqual(self.named(*changed), [self.WHOLE, "tests/test_work.py"])
+        self.write(".gitattributes", "/overlord export-ignore\n")
+        self.assertEqual(affected.changed_files(self.root), [".gitattributes"])
+
+    def test_a_project_that_uses_overlord_is_as_before(self):
+        self.write("app.py", "x = 1\n")
+        self.write("tests/test_app.py", "import app\n")
+        self.write(".gitattributes", "/overlord export-ignore\n")
+        self.assertEqual(self.ask("overlord/tooling/count.py").get("lists", {}), {})
+        self.assertEqual(self.ask("app.py")["commands"], [["pytest", "tests/test_app.py"]])
+        (self.root / ".gitattributes").unlink()
+        for test in ("test_work", "test_alone"):  # nor one without the rule, whose tests do not take code from there
+            (self.root / f"tests/{test}.py").unlink()
+        self.assertEqual(self.ask("app.py")["commands"], [["pytest", "tests/test_app.py"]])
+        self.assertEqual(self.ask("overlord/tooling/count.py").get("lists", {}), {})
+
+    def test_this_repository(self):
+        ask = lambda name: affected.affected(Path(__file__).resolve().parents[1], "", [name])["lists"]  # noqa: E731
+        every = lambda name: {test for key, (_, tests) in ask(name).items() if not key.startswith("component") for test in tests}  # noqa: E731
+        self.assertLessEqual({"tests/test_v07.py", "tests/test_work.py", "tests/test_update.py"}, every("overlord/tooling/renumber.py"))
+        self.assertLessEqual({"tests/test_links.py", "tests/test_update.py"}, every("overlord/guides/merging.md"))
+        self.assertIn("tests/test_v10.py", every(".opencode/plugins/overlord-guard/index.ts"))
+
+
+for name in {n for n in vars(App) if n.startswith("test")}:
+    setattr(OverlordItself, name, None)
+
+
 class Lists(test_v04.V04):
     """Each list is a file, and a check runs exactly that list."""
 
@@ -174,6 +238,9 @@ class Lists(test_v04.V04):
         self.assertTrue(r.get("passed"), r)
         self.assertIn("Ran 45 tests", r["output"])
         self.assertEqual(self.full()[-1]["command"], ["python3", "-m", "unittest", *names])
+
+    def test_overlords_files_are_not_the_projects(self):
+        self.assertIn("workspace-relative", work.work("affected", path=self.info, files=["overlord/tooling/work.py"])["error"])
 
     def test_a_list_that_is_not_there_or_no_longer_true(self):
         ask = lambda file: work.work("check", path=self.info, command=["python3"], tests_from=file, files=["shop"], kind="behavior", item="M1.1.1")["error"]  # noqa: E731

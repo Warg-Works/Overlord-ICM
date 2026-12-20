@@ -4,11 +4,12 @@ from pathlib import PurePosixPath
 import re
 
 import links
-from project_files import git, project_files
+from project_files import git, is_overlord, project_files
 from readers import Project, scan
 
 TESTS = 40  # test files that one answer names; the lists in FOLDER always have all of them
 FOLDER = "overlord/docs/affected"
+UNITTEST = ["python3", "-m", "unittest"]  # how Overlord's own tests run
 EXACT = {"Python", "JavaScript", "TypeScript"}  # their imports name files; elsewhere all tests of a component count
 
 
@@ -18,10 +19,11 @@ def changed_files(root, since=""):
     if listed is None:
         raise ValueError(f"git cannot compare with {since}." if since else "Name the changed files with --file, or use git.")
     new = git(root, "ls-files", "-z", "--others", "--exclude-standard") or ""
-    ours = set(project_files(root))
+    overlord = is_overlord(root)
+    ours = set(project_files(root, overlord))
     names = {n for n in (listed + new).split("\0") if n}
     # A deleted file is no project file any more, and can break as much as a changed one.
-    return sorted(n for n in names if n in ours or not (root / n).exists() and not n.startswith("overlord/"))
+    return sorted(n for n in names if n in ours or not (root / n).exists() and (overlord or not n.startswith("overlord/")))
 
 
 def _tests(component, known):
@@ -59,7 +61,7 @@ def _by_runner(tests, runners):
     for test in tests:
         ending = PurePosixPath(test).suffix
         command = runners.get(ending, [])
-        if command == ["pytest"] and not re.search(r"(?:^|/)test_[^/]+\.py$|_test\.py$", test):
+        if command in (["pytest"], UNITTEST) and not re.search(r"(?:^|/)test_[^/]+\.py$|_test\.py$", test):
             command = []
         groups.setdefault(tuple(command), []).append(test)
     named = []
@@ -74,8 +76,8 @@ def _by_runner(tests, runners):
 def affected(root, project, files):
     """The answer for these changed files. `lists` has the names of all tests, which `save` puts into files."""
     own, inputs = links.settings(root)
-    read = {}
-    whole = Project(root, project)
+    read, overlord = {}, is_overlord(root)
+    whole = Project(root, project, overlord)
     components, known = scan(root, project, whole, read), set(whole.files)
     by_name = {c.name: c for c in components}
     tests = {c.name: _tests(c, known) for c in components}
@@ -94,7 +96,7 @@ def affected(root, project, files):
         rounds.append(sorted({user for name in rounds[-1] for user in by_name[name].used_by if user in by_name} - seen))
         seen.update(rounds[-1])
     first = [by_name[name] for names in rounds[:2] for name in names]
-    graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [f for f in files if f not in known and not (root / f).exists()])
+    graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [f for f in files if f not in known and not (root / f).exists()], overlord)
     of_components = [path for c in first for path in tests[c.name] if c.language not in EXACT]
     unlinked = {path for c in first for path in tests[c.name] if c.language in EXACT and path in graph.tests}
     # A change of a test alone says nothing about the other tests of its component.
@@ -110,7 +112,7 @@ def affected(root, project, files):
     if "go.mod" in known and (folders := sorted({PurePosixPath(t).parent.as_posix() for t in run if t.endswith("_test.go")})):
         commands.append(["go", "test", *(f"./{folder}" for folder in folders)])
         run = [t for t in run if not t.endswith(".go")]
-    runners, more = _runners(root, own), []
+    runners, more = _runners(root, {**({".py": UNITTEST} if overlord else {}), **own}), []
     for name, command, group in _by_runner(run, runners):
         lists[name] = (command, group)
         if command and len(group) <= TESTS:

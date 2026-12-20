@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 from intake import _atomic_write, _lock
 from project_files import git
 import spec
+from unsaved import MADE, by_itself, last_commit, unsaved
 
 SOURCE = "https://github.com/Warg-Works/overlord-ICM.git"
 # Everything below these belongs to Overlord. The cursor and the graph hold the project's own state.
@@ -84,7 +85,7 @@ def plan(source, project):
     owned = lambda name: bool(OWNED.fullmatch(name)) or any(name == e or name.startswith(e) for e in entries)  # noqa: E731
     write, added, differing = {}, [], {}
     for name in offered:
-        if name in BROWSER or not (owned(name) or PROJECT.fullmatch(name)):
+        if MADE.fullmatch(name) or not (owned(name) or PROJECT.fullmatch(name)):
             continue
         new = read(source, name)
         if not (project / name).exists():
@@ -115,7 +116,7 @@ def install(source, folder, *, tools=(), dry=False):
         raise ValueError(f"Unknown tool {unknown[0]}. Choose from {', '.join(TOOLS)}.")
     if folder.exists() and not folder.is_dir() or source == folder or source in folder.parents:
         raise ValueError(f"{folder} cannot hold a project.")
-    names = [n for n in _listed(source, "overlord", *(e for t in tools or TOOLS for e in TOOLS[t])) if n not in BROWSER and "node_modules" not in n]
+    names = [n for n in _listed(source, "overlord", *(e for t in tools or TOOLS for e in TOOLS[t])) if not MADE.fullmatch(n) and "node_modules" not in n]
     taken = [n for n in names if (folder / n).exists() and (folder / n).read_bytes() != (source / n).read_bytes()]
     if taken:
         raise ValueError("These files exist already and are not replaced: " + ", ".join(taken))
@@ -132,17 +133,22 @@ def install(source, folder, *, tools=(), dry=False):
             "next_action": "Start an agent in this folder and describe the project."}
 
 
+def _rest(data):
+    """The lines of .gitattributes that are not Overlord's."""
+    ours = (OUTSIDE, *(b"/" + e.encode() + b" export-ignore" for e in OUT))
+    kept = [line for line in data.splitlines() if line.strip() not in ours]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return kept
+
+
 def _keep_out_of_releases(project, away=False):
     """What .gitattributes has to say so that releases come without Overlord, or without these lines, as a function that writes it.
     None when it says so already. Everything else in the file stays."""
     file = project / ATTRIBUTES
     before = file.read_bytes() if file.is_file() else b""
     end = b"\r\n" if b"\r\n" in before else b"\n"
-    every = [b"/" + e.encode() + b" export-ignore" for e in OUT]
-    here = [line for line, place in zip(every, OUT) if any(project.glob(place))]
-    kept = [line for line in before.splitlines() if line.strip() not in (OUTSIDE, *every)]
-    while kept and not kept[-1].strip():
-        kept.pop()
+    here, kept = [b"/" + e.encode() + b" export-ignore" for e in OUT if any(project.glob(e))], _rest(before)
     lines = kept if away else [*kept, *([b""] if kept else []), OUTSIDE, *here]
     after = b"".join(line + end for line in lines)
     if after == before:
@@ -225,7 +231,7 @@ def _uninstall(source, project, records, force, dry):
         result["also_changed"] = [ATTRIBUTES]
     # What the last commit holds: what is only staged or marked as unchanged does not count.
     saved = {name: entry.split()[2] for line in (git(project, "ls-tree", "-r", "-z", "HEAD", "--", *PLACES) or "").split("\0") if line for entry, name in [line.split("\t", 1)]}
-    lost = [name for name in gone if name not in ours and not {_blob(_text(data := (project / name).read_bytes())), _blob(data)} & {saved.get(name)}]
+    lost = [name for name in gone if name not in ours and not by_itself(project, name) and not {_blob(_text(data := (project / name).read_bytes())), _blob(data)} & {saved.get(name)}]
     if lost:
         result["no_way_back"] = f"Git has no copy of {', '.join(lost[:20])}{' and others' if len(lost) > 20 else ''}, so nobody could bring this back."
     if dry:
@@ -263,12 +269,29 @@ def _commit(project, names, gone, message):
     with tempfile.TemporaryDirectory(prefix="overlord-") as folder:
         own = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
         run = lambda *args, env=own: subprocess.run(["git", *args], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True)  # noqa: E731
-        steps = [("read-tree", "HEAD"), ("add", "-A", "--", *names), *([("rm", "--cached", "--quiet", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
+        steps = [("read-tree", "HEAD"), ("add", "-A", "--", *names), *([("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
         for args in steps:
             if (done := run(*args)).returncode:
                 return None, (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-300:]
     run("reset", "--quiet", "--", *names, *gone, env=None)  # the user's index now agrees with the commit for these files
     return (git(project, "rev-parse", "--short", "HEAD") or "").strip(), ""
+
+
+def _by_overlord(source, project, name):
+    """Whether an open change of this file comes from an earlier update or install that nobody committed."""
+    if not (project / name).is_file():  # gone: did that update take it away, or the user?
+        return not (source / name).exists() and bool(_originals(source, {name: _text((last_commit(project, name) or "").encode("utf-8"))}))
+    now, before = _text((project / name).read_bytes()), last_commit(project, name)
+    if name == ATTRIBUTES:
+        return _rest(now) == _rest(_text((before or "").encode("utf-8")))
+    if name == PRINCIPLES:  # its last section is the project's
+        own = lambda text: text.replace("\r\n", "\n").partition(EXCEPTIONS)[2]  # noqa: E731
+        shipped = (source / name).read_text(encoding="utf-8")
+        return own(now.decode("utf-8")) == own(shipped if before is None else before) and bool(
+            _originals(source, {name: _with_exceptions(now.decode("utf-8"), shipped).encode("utf-8")}))
+    if PROJECT.fullmatch(name) and before is not None:
+        return False
+    return bool(_originals(source, {name: now}))
 
 
 def update(source, project, *, dry=False, replace=False):
@@ -293,9 +316,9 @@ def update(source, project, *, dry=False, replace=False):
                              "With --replace the new version takes their place; settings and records are kept in any case."}
         if dry:
             return {**result, "status": "Preview"}
-        unsaved = git(project, "status", "--porcelain", "--untracked-files=no", "--", *touched) if touched else ""
-        if unsaved:
-            raise ValueError("Commit these changes first, so that the update can be undone:\n" + unsaved.rstrip())
+        left = [name for name in unsaved(project, *PLACES, ATTRIBUTES) if _by_overlord(source, project, name)]
+        if mine := [name for name in (unsaved(project, *touched, new=False) if touched else []) if name not in left]:
+            raise ValueError("Commit these changes first, so that the update can be undone:\n" + "\n".join(mine))
         for name, data in found["write"].items():
             file = project / name
             if not file.resolve().is_relative_to(project):
@@ -309,10 +332,10 @@ def update(source, project, *, dry=False, replace=False):
             write()
         # Pages for the browser change with every gate. In git they only cause conflicts between branches.
         for name in BROWSER:
-            if git(project, "ls-files", "--", name):
+            if git(project, "ls-files", "--", name) or last_commit(project, name) is not None:
                 git(project, "rm", "--cached", "--quiet", "--", name)
                 result.setdefault("out_of_git", []).append(name)
-        committed, why = _commit(project, touched, result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
+        committed, why = _commit(project, list(dict.fromkeys([*touched, *left])), result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
     made = _run_work(project, "map")
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))

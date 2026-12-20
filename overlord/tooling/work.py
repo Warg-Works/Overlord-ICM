@@ -35,7 +35,7 @@ import notify
 import pipeline
 import planted
 import private
-from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -43,6 +43,7 @@ from roadmap import Roadmap, RoadmapError
 import spec
 import status
 from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, review_digest, review_link, visual_interface
+import unsaved
 import update
 
 
@@ -964,15 +965,15 @@ def _next_owner(path, step, nonvisual=False):
     return ""
 
 
-def _files(path, values):
-    """Workspace-relative files for names, folders (every project file below) and patterns such as src/**/*.py."""
+def _files(path, values, every=False):
+    """Workspace-relative files for names, folders (every project file below) and patterns such as src/**/*.py. `every`: also Overlord's own."""
     root = path.parent.parent.parent
     resolved, project = [], None
     for value in values:
         relative = PurePosixPath(value)
         if (
             not relative.parts or relative.is_absolute() or ".." in relative.parts or "\\" in value
-            or relative.parts[0] in WORKFLOW_ROOTS
+            or relative.parts[0] in WORKFLOW_ROOTS and not every
         ):
             raise ValueError("List existing workspace-relative deliverable files.")
         name = relative.as_posix()
@@ -985,7 +986,7 @@ def _files(path, values):
             continue
         if not is_pattern and not candidate.is_dir():
             raise ValueError(f"Deliverable file is missing or outside the workspace: {value}")
-        project = _project_files(root) if project is None else project
+        project = _project_files(root, every) if project is None else project
         matches = _pattern(name).match if is_pattern else lambda n: n.startswith(name + "/")  # noqa: B023
         found = [n for n in project if matches(n) and (root / n).resolve().is_relative_to(root)]
         if not found:
@@ -2534,7 +2535,7 @@ def _clock(path, step, item, next_action):
     _atomic_write(log, "\n".join(lines) + "\n")
     # It changes with every command: in git it would only cause conflicts between branches.
     ignored = log.parent / ".gitignore"
-    if ignored.is_file() and (missing := [n for n in ("/time.md", "/pipeline-state.json") if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
+    if ignored.is_file() and (missing := [n for n in unsaved.LINES if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
         _atomic_write(ignored, kept.rstrip("\n") + "\n" + "".join(f"{n}\n" for n in missing))
 
 
@@ -2706,7 +2707,7 @@ def _work(
         if action == "affected":
             try:
                 root = path.parent.parent.parent
-                names = _files(path, files) if files else affected.changed_files(root, since)
+                names = _files(path, files, _is_overlord(root)) if files else affected.changed_files(root, since)
                 return {**saved, "affected": affected.save(root, affected.affected(root, _project_fields(text)["name"], names))} if names else refused("Nothing has changed.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
