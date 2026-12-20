@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.24, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.25, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -122,6 +122,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
+- `deviate --id MODULE`: whether a module leaves the design ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). With `--markdown WHAT` it reports a deviation, `--outcome passed` says that all have their decision or that there are none.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
 - `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
 - `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found.

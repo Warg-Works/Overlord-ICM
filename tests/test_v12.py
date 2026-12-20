@@ -485,6 +485,8 @@ class Guard(test_v04.V04):
         self.assertIn("stopped", self.refused("main.py", harness="codex"))
 
     def test_claude_codes_hook_exits_2_with_the_reason(self):
+        board = self.docs / "roadmap.md"  # the hook is a process of its own, where every module has to answer this
+        board.write_text(board.read_text(encoding="utf-8").replace("| depends: none", "| depends: none | deviates: none"), encoding="utf-8")
         self.run_check("M1.1.1", ["check_x.py", "main.py"])
         guard = self.info.with_name("guard.py")  # the project's own copy, beside its info.md
         event = {"tool_name": "Edit", "tool_input": {"file_path": str(self.root / "check_x.py")}}
