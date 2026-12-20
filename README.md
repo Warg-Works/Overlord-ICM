@@ -31,30 +31,6 @@ python3 path/to/overlord-ICM/overlord/tooling/update.py --install path/to/projec
 | `resume` | |
 | `next release` | |
 
-## How it works
-
-1. [Intake](overlord/1_intake/skills.md)
-2. [Architecture and planning](overlord/2_architecture_and_planning/skills.md)
-3. [Development loop](overlord/3_development_loop/skills.md)
-4. [Finalization](overlord/4_finalization/skills.md)
-5. [Handoff](overlord/5_handoff_and_deployment/skills.md)
-
-Your project gets `docs/specification.md` and `docs/style-guide.md` from [these templates](overlord/templates/). Only serious problems block a module: lost data, a skipped or wrong approval, a crash, or a break in normal use. The rest goes into the roadmap's Backlog. After two failed bug hunts of a module, the agent asks you.
-
-## Versions
-
-`vR.X.Y.Z`. A finished feature raises Z, a signed-off module Y, the last module of a milestone X, and the final milestone, Omega, R. Lower numbers reset to 0.
-
-## Component maps
-
-| File | Shows |
-| --- | --- |
-| [`overlord/tooling/graph.md`](overlord/tooling/graph.md) | Data flow and layers |
-| `overlord/docs/map/<component>.md` | One component |
-| `overlord/docs/map/index.html` | Everything, in the browser |
-
-Supported: Rust, Python, JavaScript, TypeScript, Go, C, C++, Java, SQL.
-
 ## Commands
 
 From the project root, `python3 overlord/tooling/work.py <command>`:
@@ -86,6 +62,7 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 | `docs/specification.md`, `docs/style-guide.md` | Specification and style guide |
 | `overlord/docs/roadmap.md` | Plan and Backlog |
 | `overlord/docs/status.html` | Status page |
+| `overlord/docs/map/index.html` | Component map (Rust, Python, JavaScript, TypeScript, Go, C, C++, Java, SQL) |
 
 ## Uninstall
 
@@ -93,20 +70,18 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 python3 path/to/overlord-ICM/overlord/tooling/update.py --uninstall path/to/project
 ```
 
-Keeps your code, `docs/` and the records in `overlord/`; `--records` removes the records too. `--dry-run` previews.
+Your code, `docs/` and the records in `overlord/` stay; `--records` removes the records too. `--dry-run` previews.
 
 ## Local models
 
-OpenCode can let a local Ollama model write files: set `OVERLORD_OLLAMA_MODEL` to its tag ([focus.py](overlord/tooling/focus.py)).
+OpenCode can let a local Ollama model write files: set `OVERLORD_OLLAMA_MODEL` to its tag.
 
 ## Working on Overlord
 
 ```
 python3 -m unittest discover -s tests
-python3 overlord/tooling/work.py affected --since origin/main
-python3 overlord/tooling/update.py --shipped .
+python3 overlord/tooling/work.py affected --since origin/main   # the tests that a change reaches
+python3 overlord/tooling/update.py --shipped .                  # after a change of Overlord's files; git add them first
 ```
-
-The second names the tests that a change reaches, in lists under `overlord/docs/affected/`. Run the third after changing a file under `overlord/` or an entry point (`git add` it first).
 
 [MIT License](LICENSE)
