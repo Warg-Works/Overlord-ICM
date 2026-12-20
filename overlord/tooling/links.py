@@ -19,6 +19,7 @@ ADDRESS = re.compile(r"url\(\s*([\w@.+/-]+)")
 # Every project has these in its root, and tests write them into projects that they make up: alone, the name says nothing.
 USUAL = {"package.json", "README.md", "pyproject.toml", "Cargo.toml", "go.mod", ".gitignore"}
 ENDINGS = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", "/index.js", "/index.ts")
+WHOLE = re.compile(r"\b(?:copytree|r?glob)\(")
 MANY = 10  # with fewer tests, one that all of them need says as much as any other
 
 
@@ -37,10 +38,11 @@ def settings(root):
 
 
 class Links:
-    """The links between the files of a project. `uses` and `missing` come from the readers, `gone` are the files that were deleted."""
+    """The links between the files of a project. `uses` and `missing` come from the readers, `gone` are the files that were deleted.
+    With `overlord` the project is Overlord itself: its tests copy or search whole folders of it, and its code names files from overlord/."""
 
-    def __init__(self, project, uses, missing, gone):
-        self.project, self.gone = project, set(gone)
+    def __init__(self, project, uses, missing, gone, overlord=False):
+        self.project, self.gone, self.overlord = project, set(gone), overlord
         self.known = {f for f in project.files if not FOREIGN.search(f)}
         self.all = set(project.files)
         self.folders = {"/".join(f.split("/")[:n]) for f in project.files for n in range(1, f.count("/") + 1)}
@@ -83,7 +85,9 @@ class Links:
         if not names:
             return
         side = file in self.side
-        bases, folders = [here, ""], []
+        bases, folders = [here, *(["overlord"] if self.overlord and not side else []), ""], []
+        if self.overlord and side and WHOLE.search(text):
+            self.uses[file].update(m[1] for m in QUOTED.finditer(text) if "/" not in m[1] and m[1] in self.folders)
         for parts in names if side else ():
             found = self._find("/".join(parts), bases)
             if found in self.folders and found not in ("", "."):
@@ -93,7 +97,7 @@ class Links:
         for parts in names:
             name = "/".join(parts)
             found = self._find(name, bases, ("", *ENDINGS) if name.startswith(".") else ("",))
-            if not found or found == file or name == found and name in USUAL:
+            if not found or found == file or name == found and name in USUAL and not self.overlord:
                 continue
             if found in self.gone:
                 if side:

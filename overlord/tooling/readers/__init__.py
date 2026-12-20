@@ -30,8 +30,8 @@ FEW, MANY = 8, 40  # files: below, a folder is one component; above, it is split
 
 
 class Project:
-    def __init__(self, root, name=""):
-        self.root, self.files = root, project_files(root)
+    def __init__(self, root, name="", every=False):
+        self.root, self.files = root, project_files(root, every)
         self.name = re.sub(r"[^\w-]+", "-", name.strip().lower()).strip("-") or "main"
         self.known, self._texts = set(self.files), {}
 

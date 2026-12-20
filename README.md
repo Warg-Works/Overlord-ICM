@@ -103,9 +103,10 @@ OpenCode can let a local Ollama model write files: set `OVERLORD_OLLAMA_MODEL` t
 
 ```
 python3 -m unittest discover -s tests
+python3 overlord/tooling/work.py affected --since origin/main
 python3 overlord/tooling/update.py --shipped .
 ```
 
-Run the second after changing a file under `overlord/` or an entry point (`git add` it first).
+The second names the tests that a change reaches, in lists under `overlord/docs/affected/`. Run the third after changing a file under `overlord/` or an entry point (`git add` it first).
 
 [MIT License](LICENSE)

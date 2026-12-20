@@ -338,8 +338,38 @@ class Renumber(Loop):
         docs = self.prepare()
         self.repository()
         (docs / "design-record.md").write_text("changed", encoding="utf-8")
-        self.assertIn("Commit", work.work("renumber", path=self.info)["error"])
+        said = work.work("renumber", path=self.info)["error"]
+        self.assertRegex(said, r"Commit .*overlord/docs/design-record\.md")
+        self.assertNotIn(".gitignore", said)
         self.assertTrue((docs / "checks" / "0.1.md").exists())
+
+    def test_what_overlord_wrote_itself_is_no_open_change(self):
+        docs = self.prepare()
+        ignored, graph = docs / ".gitignore", self.root / "overlord/tooling/graph.md"
+        ignored.write_text("# Mine\n/status.html\n/map/index.html\n", encoding="utf-8")  # as before v0.12
+        self.repository()
+        self.assertIn("renumber", self.check("0.2.1.1")["error"])  # also what an earlier command wrote
+        self.assertIn("/time.md", ignored.read_text(encoding="utf-8"))
+        self.assertIsNotNone(work.work("map", path=self.info).get("map"))
+        self.assertIn("overlord:map", graph.read_text(encoding="utf-8"))
+        with (self.root / "overlord/agent.md").open("a", encoding="utf-8") as other:
+            other.write("\n")  # renumber does not touch it
+        (docs / "step-brief.md").write_text("x\n", encoding="utf-8")
+        done = work.work("renumber", path=self.info)
+        self.assertEqual((done.get("error"), done["problems"]), (None, []))
+
+    def test_the_first_call_after_an_update(self):
+        docs = self.prepare()
+        (docs / ".gitignore").write_text("/status.html\n/map/index.html\n", encoding="utf-8")
+        self.repository()
+        self.assertNotIn("error", work.work("renumber", path=self.info))
+
+    def test_a_line_of_the_user_in_gitignore_is_an_open_change(self):
+        docs = self.prepare()
+        (docs / ".gitignore").write_text("/status.html\n", encoding="utf-8")
+        self.repository()
+        (docs / ".gitignore").write_text("/status.html\n/mine.md\n", encoding="utf-8")
+        self.assertIn("overlord/docs/.gitignore", work.work("renumber", path=self.info)["error"])
 
 
 if __name__ == "__main__":

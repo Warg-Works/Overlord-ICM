@@ -6,6 +6,7 @@ import re
 import private
 from project_files import git
 from roadmap import Roadmap, letters
+from unsaved import unsaved
 
 EXPLAINED = """<!--
 Work has names: milestones A to Z, then AA, AB; modules M1, M2; features M1.1; tasks M1.1.1. A name never changes and says nothing about the version.
@@ -174,8 +175,8 @@ def renumber(path, rm, read, *, dry=False, handed=False):
         raise ValueError("The work in the roadmap has its names already.")
     workflow = path.parent.parent
     root, docs = workflow.parent, workflow / "docs"
-    if not dry and git(root, "status", "--porcelain", "--", "overlord"):
-        raise ValueError("Commit the changes in overlord/ first, so that the new names can be undone.")
+    if not dry and (changed := unsaved(root, "overlord/docs", "overlord/tooling/info.md")):  # nothing else is written here
+        raise ValueError(f"Commit {', '.join(changed[:8])}{' and others' if len(changed) > 8 else ''} first, so that the new names can be undone.")
     names, modules = _names(rm), rm.modules()
     kinds = {kind: [i.id for i in rm.items.values() if i.kind == kind] for kind in ("module", "feature", "task")}
     short = modules[0].id.count(".") == 1  # from before v0.7, when the first number counted milestones

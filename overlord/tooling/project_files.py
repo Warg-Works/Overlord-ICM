@@ -138,8 +138,17 @@ def run(command, cwd, seconds, output):
         raise
 
 
-def project_files(root):
-    """Every file of the project: what git tracks or would track, or a walk without build and hidden folders."""
+def is_overlord(root):
+    """Whether Overlord itself is the product here: its releases contain it, and a Python test takes the code from overlord/tooling."""
+    rules = root / ".gitattributes"
+    if rules.is_file() and re.search(r"(?m)^/overlord export-ignore\b", rules.read_text(encoding="utf-8", errors="replace")):
+        return False
+    return any(re.search(r"""["']overlord["'] / ["']tooling["']|["']overlord/tooling["']""", (root / name).read_text(encoding="utf-8", errors="replace"))
+               for name in project_files(root) if re.search(r"(?:^|/)test_[^/]+\.py$", name))
+
+
+def project_files(root, every=False):
+    """Every file of the project: what git tracks or would track, or a walk without build and hidden folders. `every`: with Overlord's."""
     listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     if listed:
         names = [n for n in listed.split("\0") if n and "__pycache__" not in n and (root / n).is_file()]
@@ -148,4 +157,4 @@ def project_files(root):
         for folder, folders, files in os.walk(root):
             folders[:] = [f for f in folders if not f.startswith(".") and f not in BUILD_FOLDERS]
             names += [(Path(folder) / f).relative_to(root).as_posix() for f in files]
-    return sorted(n for n in set(names) if n.partition("/")[0] not in WORKFLOW_ROOTS)
+    return sorted(n for n in set(names) if every or n.partition("/")[0] not in WORKFLOW_ROOTS)
