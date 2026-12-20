@@ -910,10 +910,10 @@ class ParallelModules(test_v04.V04):
         self.assertEqual(roadmap.position(rm, [])[1], "M2.1.1")
         clash = self.parse("src/core/print")
         clash.focus = "M2"
-        self.assertEqual(roadmap.position(clash, [])[1], "M1.1.1")  # it owns files of M1: one after the other
+        self.assertEqual(roadmap.position(clash, [])[1], "M2.1.1")  # also when it owns files of M1: `parallel` does not offer it, but this is its branch
         off = self.parse(on=False)
         off.focus = "M2"
-        self.assertEqual(roadmap.position(off, [])[1], "M1.1.1")  # off, as in every project until the user turns it on
+        self.assertEqual(roadmap.position(off, [])[1], "M2.1.1")  # and whatever the setting says there
         self.assertEqual([g["module"] for g in work.work("parallel", path=self.info)["parallel"]], ["M1", "M2"])  # M3 waits for M1
         self.board(on=False)
         self.assertEqual(work.work("parallel", path=self.info)["parallel"], [])

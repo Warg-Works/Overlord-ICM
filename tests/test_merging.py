@@ -1,0 +1,498 @@
+"""Branches of modules that were built at the same time come together in dev without a hand on Overlord's records."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import merging  # noqa: E402
+import roadmap  # noqa: E402
+import work  # noqa: E402
+import workspace  # noqa: E402
+
+PARTS = {"M1": "one", "M2": "two", "M3": "three"}
+BOARD = ("# Roadmap\n\nVersion: 0.0.0.0\n\n## Milestone A Parts\n\n" + "".join(
+    f"### [ ] {m} {name.title()} | depends: none | owns: src/{name}, tests/{name}\n- [ ] {m}.1 F Says {name}\n  - [ ] {m}.1.1 T Says it | test: tests/{name}/test_it.py\n\n"
+    for m, name in PARTS.items()) + "## Milestone B Later\n\nMore words.\n\n### [ ] M4 Four | depends: M1\n\n## Backlog\n")
+
+
+class Worktrees(unittest.TestCase):
+    """A project on dev, and a worktree for the branch of each module."""
+    board = BOARD
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.dev = self.base / "project"
+        self.dev.mkdir()
+        info = workspace.make_workspace(self.dev)
+        workspace.set_cursor(info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        self.write(self.dev, "overlord/docs/roadmap.md", self.board)
+        assigned = self.dev / "overlord/_config/assignments.md"
+        assigned.write_text(re.sub(r"(?m)^(\| `3-plan` .*\| )user \|$", r"\1auto |", assigned.read_text(encoding="utf-8")), encoding="utf-8")
+        self.write(self.dev, "src/shared.py", "A = 1\nB = 2\nC = 3\n")
+        self.write(self.dev, ".gitignore", "__pycache__/\n")
+        self.prepare()
+        self.git(self.dev, "init", "-q", "-b", "main")
+        self.commit(self.dev, "Set up")
+        self.git(self.dev, "switch", "-q", "-c", "dev")
+        self.places = {}
+
+    def prepare(self):
+        pass
+
+    def write(self, root, name, text):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8", newline="\n")
+
+    def git(self, root, *args, fails=False):
+        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode != 0, fails, done.stderr + done.stdout)
+        return done.stdout
+
+    def commit(self, root, words):
+        for name, value in (("user.name", "t"), ("user.email", "t@example.com"), ("core.autocrlf", "false")):
+            self.git(root, "config", name, value)
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-q", "--allow-empty", "-m", words)
+
+    def branch(self, module, name=""):
+        place = self.base / module
+        self.git(self.dev, "worktree", "add", "-q", str(place), "-b", name or f"{module.lower()}-{PARTS[module]}", "dev")
+        self.places[module] = place
+        return place
+
+    def do(self, action, root, **more):
+        return work.work(action, path=root / "overlord/tooling/info.md", **more)
+
+    def ok(self, action, root, **more):
+        result = self.do(action, root, **more)
+        self.assertNotIn("error", result, result)
+        return result
+
+    def check(self, module, item, passed=True):
+        root, name = self.places[module], PARTS[module]
+        r = self.ok("check", root, command=["python3", f"tests/{name}/test_it.py"], files=[f"src/{name}", f"tests/{name}"], kind="behavior", item=item)
+        self.assertEqual(r["passed"], passed, r)
+
+    def build(self, module, feature="1"):
+        """One task and its feature, gated and committed."""
+        root, name, item = self.places[module], PARTS[module], f"{module}.{feature}"
+        self.write(root, f"src/{name}/it.py", f'"""Says {name}."""\nsaid = "{name} {feature}"\n')
+        self.write(root, f"tests/{name}/test_it.py", "raise SystemExit(1)\n")
+        self.check(module, f"{item}.1", passed=False)
+        self.write(root, f"tests/{name}/test_it.py", f"print({feature})\n")
+        for one in (f"{item}.1", item):
+            self.check(module, one)
+            self.ok("gate", root, item=one)
+        self.commit(root, f"{item}: built")
+
+    def finish(self, module):
+        """Hunt, document, check, gate, review and sign off."""
+        root = self.places[module]
+        self.ok("hunt", root, item=module, outcome="passed", markdown=f"No bugs in {module}.")
+        self.ok("document", root, item=module, outcome="skipped", markdown="Nothing to say.")
+        self.check(module, module)
+        self.ok("gate", root, item=module)
+        self.ok("review", root, item=module, outcome="passed", markdown=f"No defects in {module}.")
+        return self.sign(module)
+
+    def sign(self, module):
+        result = self.ok("gate", self.places[module], item=module, signoff=True, approved=True)
+        self.commit(self.places[module], f"{module}: signed off")
+        return result
+
+    def bring(self, module):
+        """What the pull request of a branch does on the server, which knows nothing of Overlord."""
+        branch = self.git(self.places[module], "branch", "--show-current").strip()
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", branch)
+
+    def merge(self, module):
+        result = self.ok("merge", self.places[module])
+        self.assertNotIn("conflicts", result, result)
+        self.assertEqual(self.git(self.places[module], "status", "--porcelain"), "")
+        self.bring(module)
+        return result
+
+    def read(self, name, root=None):
+        return ((root or self.dev) / name).read_text(encoding="utf-8")
+
+    def items(self, root=None):
+        return roadmap.Roadmap.parse(self.read("overlord/docs/roadmap.md", root))
+
+    def sound(self, version, root=None):
+        root = root or self.dev
+        self.assertEqual(self.items(root).version, version)
+        self.assertEqual(self.ok("gate", root, verify=True)["problems"], [])
+        for file in (root / "overlord").rglob("*.md"):
+            self.assertNotRegex(file.read_text(encoding="utf-8"), r"(?m)^(?:<{7}|={7}$|>{7})", str(file))
+
+
+class TwoModules(Worktrees):
+    def test_one_task_each_in_both_orders(self):
+        for one, two in (("M1", "M2"), ("M2", "M1")):
+            with self.subTest(first=one):
+                self.doCleanups()
+                self.setUp()
+                for module in (one, two):
+                    self.branch(module)
+                    self.build(module)
+                self.assertEqual(self.merge(one)["merged"], "")
+                self.git(self.places[two], "merge", "--no-edit", "dev", fails=True)  # what git does by itself
+                self.git(self.places[two], "merge", "--abort")
+                r = self.merge(two)
+                self.assertEqual((r["merged"], r["problems"]), ("dev", []))
+                self.sound("0.0.0.2")
+                rm = self.items()
+                for module, name in PARTS.items():
+                    done = module != "M3"
+                    self.assertEqual([i.done for i in rm.descendants(module)], [done, done])
+                    if done:
+                        self.assertIn(f"Says {name}.", "".join(f.read_text(encoding="utf-8") for f in (self.dev / "overlord/docs/map").glob("*.md")))
+                        self.assertEqual(self.read(f"overlord/docs/checks/{module}.md").count("overlord-check {"), 3)
+                self.assertEqual(self.ok("resume", self.places[two])["item"], two)
+                before = self.read("overlord/tooling/graph.md")
+                self.ok("map", self.dev)
+                self.assertEqual(self.read("overlord/tooling/graph.md"), before)  # it was made again
+
+    def test_branches_that_meet_more_than_once(self):
+        for module in ("M1", "M2"):
+            self.branch(module)
+            self.build(module)
+        self.merge("M1")
+        self.merge("M2")
+        self.finish("M2")
+        self.finish("M1")
+        self.assertEqual(self.merge("M2")["tag_after_merge"], {"M2": "v0.0.1.0"})
+        self.assertEqual(self.merge("M1")["tag_after_merge"], {"M1": "v0.0.2.0"})
+        self.sound("0.0.2.0")
+
+    def test_signed_off_before_and_after_the_merge_of_the_other(self):
+        self.branch("M1")
+        self.branch("M2")
+        self.build("M1")
+        self.build("M2")
+        r = self.finish("M1")
+        self.assertIn("work.py merge", r["merge"])
+        self.assertNotIn("tag", r)  # another module may be there first
+        self.assertEqual((r["step"], r["item"]), ("3.7", "M1"))
+        self.assertIn("builds nothing else", r["next_action"])
+        self.assertEqual(self.merge("M1")["tag_after_merge"], {"M1": "v0.0.1.0"})
+        root = self.places["M2"]
+        self.ok("hunt", root, item="M2", outcome="passed", markdown="No bugs.")
+        self.ok("document", root, item="M2", outcome="skipped", markdown="Nothing.")
+        self.check("M2", "M2")
+        self.ok("gate", root, item="M2")
+        self.ok("review", root, item="M2", outcome="passed", markdown="No defects.")
+        self.commit(root, "M2: reviewed")
+        r = self.merge("M2")
+        self.assertEqual(r["version"], "0.0.1.1")  # M1, and the feature of M2
+        self.assertIn('":!src/one"', self.ok("review", root, item="M2")["reviewer"]["changes"])
+        self.sign("M2")  # nothing of M1 asks for another hunt or review
+        self.assertEqual(self.merge("M2")["tag_after_merge"], {"M2": "v0.0.2.0"})
+        self.sound("0.0.2.0")
+        fields = {m.id: m.fields for m in self.items().modules()}
+        for module, version in (("M1", "0.0.1.0"), ("M2", "0.0.2.0")):
+            self.assertEqual(fields[module]["version"], version)
+            self.assertLessEqual({"hunted", "docs", "gate", "inspected", "signoff"}, fields[module].keys())
+            self.assertIn("hunt", self.read(f"overlord/docs/reviews/{module}.md"))
+
+    def test_one_signs_while_the_other_has_a_feature(self):
+        for one, two in (("M1", "M2"), ("M2", "M1")):
+            with self.subTest(first=one):
+                self.doCleanups()
+                self.setUp()
+                self.branch("M1")
+                self.branch("M2")
+                self.build("M1")
+                self.build("M2")
+                self.finish("M1")
+                self.merge(one)
+                self.merge(two)
+                self.sound("0.0.1.1")
+                self.ok("map", self.dev)
+                self.assertEqual(self.ok("resume", self.dev)["item"], "M2")
+
+    def test_what_both_wrote_down_stays(self):
+        self.branch("M1")
+        self.branch("M2")
+        for module in ("M1", "M2"):
+            self.build(module)
+            root = self.places[module]
+            for name in ("session-notes", "handoff-log", "feedback"):
+                self.write(root, f"overlord/docs/{name}.md", self.read(f"overlord/docs/{name}.md", root).rstrip("\n") + f"\n\n## Same day\n\nNothing.\n\nFrom {module}.\n")
+            self.ok("hunt", root, item=module, outcome="passed", markdown=f"- Backlog: src/{PARTS[module]}/it.py is slow")
+            self.commit(root, f"{module}: notes")
+        self.merge("M1")
+        self.merge("M2")
+        self.sound("0.0.0.2")
+        for name in ("session-notes", "handoff-log", "feedback"):
+            text = self.read(f"overlord/docs/{name}.md")
+            self.assertIn("## Same day\n\nNothing.\n\nFrom M1.\n", text)
+            self.assertIn("## Same day\n\nNothing.\n\nFrom M2.\n", text)
+        self.assertEqual(re.findall(r"(?m)^- \((M\d)\) src", self.read("overlord/docs/roadmap.md").partition("## Backlog")[2]), ["M1", "M2"])
+
+
+class ThreeModules(Worktrees):
+    def test_each_comes_first_once(self):
+        for order in (("M1", "M2", "M3"), ("M3", "M1", "M2"), ("M2", "M3", "M1")):
+            with self.subTest(order=order):
+                self.doCleanups()
+                self.setUp()
+                for module in order:
+                    self.branch(module)
+                    self.build(module)
+                    self.finish(module)
+                tags = [self.merge(module)["tag_after_merge"][module] for module in order]
+                self.assertEqual(tags, ["v0.0.1.0", "v0.0.2.0", "v0.1.0.0"])  # the last one completes the milestone
+                self.sound("0.1.0.0")
+                rm = self.items()
+                self.assertEqual({m: "tidy" in rm.items[m].fields for m in order}, {order[0]: False, order[1]: False, order[2]: True})
+                r = self.ok("resume", self.dev)
+                self.assertEqual((r["step"], r["item"]), ("3.8", order[2]))
+
+
+class Fixes(Worktrees):
+    def test_a_fix_of_a_signed_module_beside_a_new_one(self):
+        for first in ("fix", "M2"):
+            with self.subTest(first=first):
+                self.doCleanups()
+                self.setUp()
+                self.branch("M1")
+                self.build("M1")
+                self.finish("M1")
+                self.merge("M1")
+                self.git(self.dev, "worktree", "remove", "--force", str(self.places["M1"]))
+                self.branch("M2")
+                self.branch("M1", "m1-fix")
+                board = self.read("overlord/docs/roadmap.md", self.places["M1"])
+                self.write(self.places["M1"], "overlord/docs/roadmap.md", board.replace(
+                    "### [ ] M2 ", "- [ ] M1.2 F Fix: says it twice\n  - [ ] M1.2.1 T Once | test: tests/one/test_it.py\n\n### [ ] M2 "))
+                self.assertEqual(self.ok("resume", self.places["M1"])["item"], "M1.2.1")
+                self.build("M1", "2")
+                self.build("M2")
+                self.finish("M2")
+                for module in ("M1", "M2") if first == "fix" else ("M2", "M1"):
+                    self.merge(module)
+                self.sound("0.0.2.1")
+                self.assertTrue(self.items().items["M1.2"].done)
+
+
+class Deviations(Worktrees):
+    def prepare(self):
+        self.write(self.dev, "overlord/docs/design-record.md", "# Design Record\n\n## Decisions\n\n### D-1 Files\n\nChoice: plain files.\n\n## Assumptions\n\nNone.\n")
+
+    def test_each_keeps_its_own_decision(self):
+        self.addCleanup(setattr, roadmap, "ASK_DEVIATIONS", roadmap.ASK_DEVIATIONS)
+        roadmap.ASK_DEVIATIONS = True
+        for module in ("M1", "M2"):
+            root = self.branch(module)
+            self.write(root, "overlord/docs/design-record.md", self.read("overlord/docs/design-record.md", root).replace(
+                "\n## Assumptions", f"\n### D-2 A cache for {PARTS[module]}\n\nModule: {module}. Ask the user: no.\nProblem: slow. Choice: a cache. Rejected: none, as slow. Cost: memory. "
+                "Look at it again: when it grows.\n\n## Assumptions"))
+            self.write(root, f"overlord/docs/modules/{module}.md", f"# {module}\n\nBuilds the cache of D-2.\n")
+            self.ok("deviate", root, item=module, outcome="passed")
+            self.build(module)
+        self.merge("M1")
+        r = self.merge("M2")
+        self.assertEqual(r["new_ids"], {"D-2": "D-3"})
+        self.sound("0.0.0.2")
+        fields = {m.id: m.fields.get("deviates") for m in self.items().modules()}
+        self.assertEqual((fields["M1"], fields["M2"]), ("D-2", "D-3"))
+        record = self.read("overlord/docs/design-record.md")
+        self.assertEqual(re.findall(r"(?m)^### (D-\d .*)$", record), ["D-1 Files", "D-2 A cache for one", "D-3 A cache for two"])
+        self.assertIn("## Assumptions", record)
+        self.assertIn("cache of D-3", self.read("overlord/docs/modules/M2.md"))
+        self.assertIn("cache of D-2", self.read("overlord/docs/modules/M1.md"))
+        self.assertEqual(self.ok("resume", self.places["M2"])["item"], "M2")
+
+    def test_a_yes_of_the_user_goes_with_its_entry(self):
+        text = "## Decisions\n\n### D-2 Cache\n\nModule: M2. Replaces D-4.\nAsk the user: yes\nSay\n\n### D-4 Old\n\nReplaced by D-2.\n"
+        entry = merging.decisions._entries(text, r"Decisions\b")[0]
+        text = text.replace("Say\n", f"Say\nAgreed by the user on 2026-12-20. <!-- overlord:agreed {entry.digest} -->\n")
+        new = merging.renamed(text, {"D-2": "D-7", "D-4": "D-8"}, r"Decisions\b")
+        self.assertFalse(merging.decisions._entries(new, r"Decisions\b")[0].waits, new)
+
+
+class RealConflicts(Worktrees):
+    def clash(self):
+        for module, value in (("M1", "10"), ("M2", "20")):
+            root = self.branch(module)
+            self.write(root, "src/shared.py", f"A = 1\nB = {value}\nC = 3\n")
+            self.build(module)
+
+    def test_the_projects_own_files_are_left_to_the_user(self):
+        self.clash()
+        self.merge("M1")
+        root = self.places["M2"]
+        r = self.ok("merge", root)
+        self.assertEqual(list(r["conflicts"]), ["src/shared.py"])
+        self.assertNotIn("committed", r)
+        self.assertIn("<<<<<<<", self.read("src/shared.py", root))
+        self.assertEqual(self.items(root).version, "0.0.0.2")
+        self.assertEqual(list(self.ok("merge", root)["conflicts"]), ["src/shared.py"])  # asking again hides nothing
+        self.write(root, "src/shared.py", "A = 1\nB = 30\nC = 3\n")
+        self.assertIn("conflicts", self.ok("merge", root))  # not said to be done
+        self.git(root, "add", "src/shared.py")
+        self.assertIn("committed", self.ok("merge", root))
+        self.bring("M2")
+        self.sound("0.0.0.2")
+        self.assertIn("B = 30", self.read("src/shared.py"))
+
+    def test_the_same_words_of_a_record_changed_twice(self):
+        for module, title in (("M1", "Better"), ("M2", "Worse")):
+            root = self.branch(module)
+            self.write(root, "overlord/docs/roadmap.md", self.read("overlord/docs/roadmap.md", root).replace("M3 Three", f"M3 {title}"))
+            self.commit(root, "Words")
+        self.merge("M1")
+        root = self.places["M2"]
+        r = self.ok("merge", root)
+        self.assertEqual(list(r["conflicts"]), ["overlord/docs/roadmap.md"])
+        self.assertIn("work.py merge", self.refused("resume", root))
+        text = self.read("overlord/docs/roadmap.md", root)
+        self.write(root, "overlord/docs/roadmap.md", re.sub(r"<{7}.*\n((?:.*\n)*?)={7}\n(?:.*\n)*?>{7}.*\n", r"\1", text))
+        self.git(root, "add", "-A")
+        self.assertIn("committed", self.ok("merge", root))
+        self.assertIn("M3 Better", self.read("overlord/docs/roadmap.md", root))
+
+    def refused(self, action, root):
+        try:
+            return self.do(action, root)["error"]
+        except ValueError as error:
+            return str(error)
+
+
+class Ways(Worktrees):
+    def test_a_pull_request_on_a_server(self):
+        server, other = self.base / "server.git", self.base / "other"
+        self.git(self.base, "clone", "-q", "--bare", str(self.dev), str(server))
+        self.git(self.dev, "remote", "add", "origin", str(server))
+        for module in ("M1", "M2"):
+            self.branch(module)
+            self.build(module)
+            self.ok("merge", self.places[module])
+            self.git(self.places[module], "push", "-q", "origin", "HEAD")
+        self.git(self.base, "clone", "-q", str(server), str(other))
+        self.git(other, "switch", "-q", "dev")
+
+        def press(branch, fails=False):  # the button on the server
+            self.git(other, "fetch", "-q")
+            self.git(other, "merge", "-q", "--no-ff", "--no-edit", f"origin/{branch}", fails=fails)
+        press("m1-one")
+        self.git(other, "push", "-q", "origin", "dev")
+        press("m2-two", fails=True)
+        self.git(other, "merge", "--abort")
+        self.assertEqual(self.ok("merge", self.places["M2"])["merged"], "origin/dev")  # this computer's dev never moved
+        self.git(self.places["M2"], "push", "-q", "origin", "HEAD")
+        press("m2-two")
+        self.sound("0.0.0.2", other)
+
+    def test_a_merge_that_somebody_began(self):
+        self.branch("M1")
+        self.branch("M2")
+        self.build("M1")
+        self.build("M2")
+        self.finish("M1")
+        self.finish("M2")
+        self.bring("M1")
+        self.git(self.dev, "merge", "--no-edit", "m2-two", fails=True)
+        self.assertIn("committed", self.ok("merge", self.dev))
+        self.sound("0.0.2.0")
+        self.assertEqual([self.items().items[m].fields["version"] for m in ("M1", "M2")], ["0.0.1.0", "0.0.2.0"])
+
+    def test_what_it_refuses(self):
+        self.assertIn("Switch to the branch", self.refused(self.dev))
+        root = self.branch("M1")
+        self.assertIn("Nothing to do", self.ok("merge", root)["next_action"])
+        self.build("M1")
+        self.write(root, "src/shared.py", "A = 5\n")
+        self.assertIn("Commit src/shared.py first", self.refused(root))
+
+    def test_what_overlord_makes_again_does_not_stop_it(self):
+        for module in ("M1", "M2"):
+            self.build(module) if self.branch(module) else None
+        self.merge("M1")
+        root = self.places["M2"]
+        page = next((root / "overlord/docs/map").glob("*.md"))
+        page.write_text(page.read_text(encoding="utf-8") + "\nOld.\n", encoding="utf-8")
+        self.assertIn("committed", self.ok("merge", root))
+
+    def test_a_hook_that_refuses_the_commit_hides_nothing(self):
+        for module in ("M1", "M2"):
+            self.branch(module)
+            self.build(module)
+        self.bring("M1")
+        hook = self.dev / ".git/hooks/pre-merge-commit"
+        for name in ("pre-merge-commit", "pre-commit"):
+            hook = self.dev / ".git/hooks" / name
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text("#!/bin/sh\necho no way >&2\nexit 1\n", encoding="utf-8", newline="\n")
+            os.chmod(hook, 0o755)
+        self.assertIn("no way", self.refused(self.places["M2"]))
+        for name in ("pre-merge-commit", "pre-commit"):
+            (self.dev / ".git/hooks" / name).unlink()
+        self.assertIn("committed", self.ok("merge", self.places["M2"]))
+
+    def refused(self, root):
+        try:
+            return self.do("merge", root)["error"]
+        except ValueError as error:
+            return str(error)
+
+
+class OwnBranch(Worktrees):
+    def test_a_worktree_builds_its_module_whatever_the_setting_says(self):
+        root = self.branch("M2")
+        self.assertNotIn('"parallel_modules": true', self.read("overlord/_config/branches.json", root))
+        r = self.ok("resume", root)
+        self.assertEqual((r["item"], "branch" in r), ("M2.1.1", False))
+        self.build("M2")
+        self.assertEqual(self.ok("resume", root)["item"], "M2")
+        self.assertIn("outside the current module M2", self.do("gate", root, item="M1.1.1")["error"])
+        self.assertEqual(self.ok("resume", self.dev)["item"], "M1.1.1")
+
+    def test_a_branch_that_fits_no_open_module_says_so(self):
+        root = self.base / "stray"
+        self.git(self.dev, "worktree", "add", "-q", str(root), "-b", "m9-nothing", "dev")
+        self.assertIn("M9 is not in the roadmap", self.ok("resume", root)["next_action"])
+
+    def test_a_module_that_waits_for_another_says_so(self):
+        root = self.base / "four"
+        self.git(self.dev, "worktree", "add", "-q", str(root), "-b", "m4-four", "dev")
+        r = self.ok("resume", root)
+        self.assertEqual((r["step"], r["item"]), ("3.1", "M4"))
+        self.assertIn("depends on M1, which is not signed off", r["next_action"])
+
+
+class OneAfterTheOther(Worktrees):
+    """Modules that own nothing of their own: as it always was."""
+    board = re.sub(r" \| owns: [^\n]*", "", BOARD)
+
+    def test_nothing_changes(self):
+        root = self.branch("M1")
+        self.assertEqual(self.ok("resume", root)["item"], "M1.1.1")
+        self.build("M1")
+        r = self.finish("M1")
+        self.assertEqual((r["tag"], r["version"], r["step"]), ("v0.0.1.0", "0.0.1.0", "3.4"))
+        self.assertEqual(r["merge"], "Commit the signoff first. Then ask the user, and open a pull request for m1-one into dev.")
+        r = self.ok("resume", root)
+        self.assertEqual(r["item"], "M2.1.1")
+        self.assertIn("M2 gets its own branch", r["branch"])
+        self.assertIn("This branch fits no open module: M1 is signed off.", r["next_action"])
+        self.bring("M1")
+        self.sound("0.0.1.0")
+        root = self.branch("M2")
+        self.build("M2")
+        r = self.finish("M2")
+        self.assertEqual((r["tag"], r["version"]), ("v0.0.2.0", "0.0.2.0"))
+        self.assertEqual(self.merge("M2")["merged"], "")
+        self.sound("0.0.2.0")
+
+
+if __name__ == "__main__":
+    unittest.main()

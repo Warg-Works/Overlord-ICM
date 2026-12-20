@@ -39,6 +39,7 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 | --- | --- |
 | `status --open` | Opens the status page |
 | `update` | Updates Overlord (`--source PATH`, `--dry-run`) |
+| `merge` | Before a branch goes into `dev`: brings `dev` in, so that Overlord's files don't conflict on GitHub |
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
