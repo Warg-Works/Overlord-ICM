@@ -356,6 +356,15 @@ def unshown(feature, log):
     return [name for name in feature.states if name not in (check.get("pictures") or {})] if feature.done else []
 
 
+def newer(rm, mod, checks):
+    """Whether a gated module that waits for its signoff has a passing check after the one that its gate names."""
+    if mod.kind != "module" or not mod.done or "signoff" in mod.fields:
+        return False
+    log = _log(checks)
+    gated = max((log.get(v, (-1,))[0] for k, v in mod.fields.items() if GATE_FIELD.match(k)), default=-1)
+    return _last_pass(checks, mod.id, gated, _task_tests(rm, mod.id)) is not None
+
+
 def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=False,
          delegated=False):
     """Tick item_id if checks prove it; return the check whose files the caller re-hashes.
@@ -399,7 +408,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         _reopen(it, *(f for f in rm.children(item_id) if f.id in bare))
         return None
 
-    if it.done:
+    if it.done and not newer(rm, it, checks):  # a module takes its newer check without being reopened
         raise GateError(f"{item_id} is already done")
     mod = rm.items[rm.module_of(item_id)]
     if "signoff" in mod.fields and not FIX.match(rm.items[item_id if it.kind == "feature" else it.parent].title):
@@ -704,8 +713,8 @@ def _inspect(module):
     return f"run work.py review --id {module} and give what it returns to an agent that did not build the module."
 
 
-def inspect(rm, item_id, outcome, *, today, approved=False):
-    """Record that somebody who did not build a gated module has reviewed it, or that the user does without."""
+def inspect(rm, item_id, outcome, *, today, approved=False, seen=""):
+    """Record that somebody who did not build a gated module has reviewed it, or that the user does without. `seen` is the git tree of the code they read."""
     it = rm.items.get(item_id)
     if it is None or it.kind != "module":
         raise GateError(f"{item_id} is not a module of the roadmap")
@@ -719,7 +728,7 @@ def inspect(rm, item_id, outcome, *, today, approved=False):
         raise GateError("only the user can skip the review")
     it.fields.pop("inspected", None)  # a failed review also takes back an earlier one
     if outcome != "failed":
-        it.fields["inspected"] = "skipped" if outcome == "skipped" else today
+        it.fields["inspected"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
 
 
 def review(rm, item_id, *, today, approved=False):

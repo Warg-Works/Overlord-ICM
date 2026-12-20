@@ -31,6 +31,7 @@ import assignments
 import codemap
 import decisions
 import lean
+import links
 import notify
 import pipeline
 import planted
@@ -148,7 +149,7 @@ def _roadmap(path):
     except ValueError:
         pass  # a broken table is shown with the step
     root = path.parent.parent.parent
-    rm.unhunted = lambda module: _unhunted(root, module)
+    rm.unhunted = lambda module: _unhunted(root, rm, module)
     rm.unmerged = lambda module: _unmerged(root, module)
     rm.drift = lambda module: _drift(path, rm, module)
     rm.deviation = lambda module: _deviation(path, rm, module)
@@ -1036,9 +1037,12 @@ def _changed(path, check):
     return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n))
 
 
+def _few(names):
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+
 def _stale(changed, then):
-    more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
-    return f"Checked files changed: {', '.join(changed[:5])}{more}. Rerun {then}."
+    return f"Checked files changed: {_few(changed)}. Rerun {then}."
 
 
 def _platform():
@@ -1903,10 +1907,53 @@ def _base(root, module, was=""):
 NO_CODE = '":!overlord" ":!.claude" ":!.agents" ":!.opencode" ":!*.md"'  # what source_tree leaves out
 
 
-def _unhunted(root, module):
-    """Whether code changed after the bug hunt. Only known in a git repository."""
-    seen, _ = roadmap.last_hunted(module)
-    return bool(seen) and _code_state(root) != seen
+def _is_test(rm, name):
+    return bool(links.NAMED.search(name) or links.IN_TESTS.search(name)) or any(name == item.fields.get("test") for item in rm.items.values())
+
+
+def _code_since(root, rm, tree):
+    """The code, without tests, that differs from this git tree. None when git cannot say."""
+    if not tree or _git(root, "cat-file", "-e", tree) is None or not (now := _source_tree(root)):
+        return None
+    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n)]
+
+
+def _unhunted(root, rm, module):
+    """Whether code changed after the bug hunt. Only known in a git repository. A changed test alone needs no hunt."""
+    seen, tree = roadmap.last_hunted(module)
+    return bool(seen) and _code_state(root) != seen and _code_since(root, rm, tree) != []
+
+
+def _gate_checks(module, checks):
+    gates = {v for k, v in module.fields.items() if roadmap.GATE_FIELD.match(k)}
+    return [c for c in checks if c["id"] in gates]
+
+
+def _since_gate(path, rm, checks, module):
+    """(the files that changed since the check of a module's gate, the code that changed since its review read it)"""
+    changed = sorted({n for c in _gate_checks(module, checks) for n in _changed(path, c)})
+    read, _, tree = module.fields.get("inspected", "skipped").partition(" ")
+    if not changed or read == "skipped":
+        return changed, []
+    code = _code_since(_root(path), rm, tree)
+    return changed, [n for n in changed if not _is_test(rm, n)] if code is None else code
+
+
+def _regate(path, rm, checks, module):
+    """Let a gated module take its newer passing check, which covers at least what the old one did. Returns that check."""
+    before = {n for c in _gate_checks(module, checks) for n in c.get("files") or {} if (_root(path) / n).is_file()}
+    green = roadmap.gate(rm, module.id, checks, today=str(date.today()))
+    if left := sorted(before - set(green["files"])):
+        raise ValueError(f"The new check of {module.id} leaves out {_few(left)}. Run check --id={module.id} again with --file for the same files as before.")
+    return green
+
+
+def _before_signoff(module, changed, code, checked):
+    """What to do when files changed after the gate of a module."""
+    check = "" if checked else f"check --id={module} with the module's tests and files, then "
+    todo = (f"{check}gate --id={module}, which takes the new check, then have the module reviewed again (review --id={module})." if code
+            else f"{check}gate --id={module} --signoff again.")
+    return (f"Code that the review of {module} read changed: {_few(code)}. " if code else f"Checked files changed: {_few(changed)}. ") + f"Run {todo}"
 
 
 def _review_log(path, item, heading, markdown):
@@ -2086,7 +2133,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             seen = f"{seen} {_source_tree(root)[:12]}".strip()
         roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen)
     else:
-        roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved)
+        roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])
     if markdown.strip():
         _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", markdown)
     _atomic_write(doc, _backlog(rm.render(), item, markdown))
@@ -3107,15 +3154,16 @@ def _work(
                     return refused(wait)
                 if module and not reopen and (why := rm.deviation(module)):
                     return refused(why)
+                newer, code = not reopen and item in rm.items and roadmap.newer(rm, rm.items[item], checks), []
                 if signoff and item in rm.items:
                     bad = roadmap.verify(rm, checks, [rm.items[item]] + rm.descendants(item))
                     if bad:
                         return refused(f"{item} refused, {bad[0]}")
-                    gates = [v for k, v in rm.items[item].fields.items() if roadmap.GATE_FIELD.match(k)]
-                    changed = sorted({n for c in checks if c["id"] in gates for n in _changed(path, c)})
-                    if changed:
-                        return refused(_stale(changed, "the module check before signoff"))
-                if item in rm.items and rm.items[item].kind == "module" and not (signoff or reopen) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or _pipeline_problem(path, "module")
+                    changed, code = _since_gate(path, rm, checks, rm.items[item])
+                    if changed and (code or not newer):
+                        return refused(_before_signoff(item, changed, code, newer))
+                    newer = newer and bool(changed)
+                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or _pipeline_problem(path, "module")
                         or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
                             + roadmap.SECURITY.format(mid=item))):
                     return refused(wrong)
@@ -3126,8 +3174,16 @@ def _work(
                     return refused(bare)
                 # Where the user chose automatic approval, they can still look at a module later.
                 free = not roadmap.asks(rm, "3.7" if signoff else "3.4-decide", rm.items[rm.module_of(item)]) if item in rm.items else waits["3.7" if signoff else "3.4-decide"] == "auto"
-                green = roadmap.gate(rm, item, checks, today=str(date.today()), signoff=signoff, approved=approved or free,
-                                     reopen=reopen, delegated=delegated or (free and not approved))
+                if newer:
+                    code = _since_gate(path, rm, checks, rm.items[item])[1]
+                    green = _regate(path, rm, checks, rm.items[item])
+                    if code:
+                        del rm.items[item].fields["inspected"]
+                    if signoff and (changed := _since_gate(path, rm, checks, rm.items[item])[0]):
+                        return refused(_before_signoff(item, changed, [], False))
+                if signoff or not newer:
+                    green = roadmap.gate(rm, item, checks, today=str(date.today()), signoff=signoff, approved=approved or free,
+                                         reopen=reopen, delegated=delegated or (free and not approved))
                 if not (signoff or reopen) and rm.items[item].states and (unseen := _unseen(path, rm.items[item], green)):
                     return refused(unseen)
                 if changed := _changed(path, green):
@@ -3151,6 +3207,8 @@ def _work(
             result.update(weighed)
         if action == "gate":
             notes = _commit_notes(path, rm, item)
+            if code:
+                result["review_again"] = f"Code that the review read changed: {_few(code)}."
             if rm.items[item].kind == "module" and not (signoff or reopen) and rm.visual and not any(f.states for f in rm.children(item)):
                 result["without_pictures"] = f"No feature of {item} has a look: field. If the user can see something of this module, add it to that feature and reopen the module before the review."
             result.update(version=rm.version, **({"tag": f"v{rm.version}", **_merges(path.parent.parent.parent, rm)} if signoff else {}), **_refresh_map(path, updated), **_review_pending(rm), **_tell(

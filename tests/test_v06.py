@@ -99,6 +99,80 @@ class Review(Loop):
                 self.assertNotIn("inspected", self.roadmap())
                 self.assertIn("fresh eyes", self.gate("M1", signoff=True, approved=True)["error"])
 
+    def signoff(self):
+        return self.gate("M1", signoff=True, approved=True)
+
+    def reviewed(self, git):
+        self.tearDown()
+        self.setUp()
+        if git:
+            self.repository()
+        self.gated()
+        self.assertEqual(self.review("passed")["step"], "3.7")
+        return self.log("reviews/M1.md")
+
+    def test_after_a_changed_test_a_new_check_is_enough(self):
+        for git in (False, True):
+            for gate in (False, True):
+                with self.subTest(git=git, gate=gate):
+                    said = self.reviewed(git)
+                    self.write("tests/check_bad.py", "raise SystemExit(1)\n")
+                    self.write("check_x.py", PASS + "# More.\n")
+                    refused = self.signoff()["error"]
+                    self.assertRegex(refused, r"check_x\.py.*check --id=M1 .*gate --id=M1 --signoff")
+                    self.assertNotIn("review", refused)
+                    self.assertFalse(self.check("M1", script="tests/check_bad.py", files=["check_x.py"])["passed"])
+                    self.assertIn("check --id=M1", self.signoff()["error"])  # a failed one does not count
+                    self.assertTrue(self.check("M1")["passed"])
+                    if gate:
+                        r = self.gate("M1")
+                        self.assertEqual((r.get("error"), r["step"]), (None, "3.7"))
+                    r = self.signoff()
+                    self.assertEqual((r.get("error"), r["step"]), (None, "3.8" if r["step"] == "3.8" else "4.1"))
+                    self.assertEqual(self.log("reviews/M1.md"), said)
+                    self.assertEqual(self.gate(None, verify=True)["problems"], [])
+
+    def test_after_changed_code_the_review_is_asked_for_again(self):
+        for git in (False, True):
+            with self.subTest(git=git):
+                self.reviewed(git)
+                self.write("main.py", "print(3)\n")
+                self.assertRegex(self.signoff()["error"], r"main\.py.*check --id=M1 .*gate --id=M1, .*review")
+                self.assertTrue(self.check("M1")["passed"])
+                refused = self.signoff()["error"]
+                self.assertRegex(refused, r"review.* read changed: main\.py.*gate --id=M1")
+                self.assertNotIn("check --id", refused)
+                self.assertIn("inspected: ", self.roadmap())
+                r = self.gate("M1")
+                self.assertEqual((r.get("error"), r["step"]), (None, "3.6"))
+                self.assertIn("fresh eyes", r["next_action"])
+                self.assertIn("main.py", r["review_again"])
+                self.assertNotIn("inspected: ", self.roadmap())
+                self.assertIn("docs: none", self.roadmap())  # the reviewer holds the documentation against the code
+                self.assertIn("fresh eyes", self.signoff()["error"])
+                self.review("passed")
+                if git:
+                    self.assertIn("bug hunt", self.signoff()["error"])
+                    self.hunt("passed")
+                self.assertNotIn("error", self.signoff())
+
+    def test_a_review_that_read_the_changed_code_stands(self):
+        self.repository()
+        self.gated()
+        self.write("main.py", "print(3)\n")
+        self.review("passed")
+        self.hunt("passed")
+        self.assertNotIn("review", self.signoff()["error"])
+        self.check("M1")
+        self.assertNotIn("error", self.signoff())
+
+    def test_the_new_check_covers_what_the_old_one_did(self):
+        self.reviewed(False)
+        self.write("check_x.py", PASS + "# More.\n")
+        self.assertTrue(self.run_check("M1", ["check_x.py"])["passed"])
+        self.assertRegex(self.signoff()["error"], r"leaves out main\.py")
+        self.assertRegex(self.gate("M1")["error"], r"leaves out main\.py")
+
     def test_only_the_user_skips_it(self):
         self.gated()
         self.assertIn("only the user", self.review("skipped", "")["error"])
