@@ -27,6 +27,7 @@ from intake import (
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
+import durable
 import assignments
 import codemap
 import decisions
@@ -48,6 +49,7 @@ import status
 from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, review_digest, review_link, visual_interface
 import unsaved
 import update
+import versions
 
 
 DESIGN_REVIEW_STEP = "2.6"
@@ -61,7 +63,7 @@ CHECK_CONFIG = "overlord/_config/checks.json"
 BRANCH_CONFIG = "overlord/_config/branches.json"
 LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release ([\d.]+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
-# Reset to these when a new milestone starts; the previous copies move to docs/releases/v<RELEASE>.<MILESTONE>/.
+# Reset to these when a new milestone starts; the previous copies move to docs/releases/v<version>/.
 RELEASE_DOCS = {
     "requirements-and-scope.md": (
         "# Requirements and Scope\n\n- [Functional Requirements](functional-requirements.md)\n"
@@ -201,7 +203,7 @@ def _module_log(path, module, kind="checks", title="Checks for module"):
     if log.is_symlink():
         raise ValueError(f"{kind}/{module}.md must be a regular file.")
     if not log.exists():
-        log.write_text(f"# {title} {module}\n", encoding="utf-8")
+        durable.write(log, f"# {title} {module}\n")
     return log
 
 
@@ -1252,7 +1254,7 @@ def _make_room(path, item):
         raise ValueError(f"{PICTURES} must be a regular folder inside the project.")
     (folder / item).mkdir(parents=True, exist_ok=True)
     if not (folder / ".gitignore").exists():
-        (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+        durable.write(folder / ".gitignore", "*\n")
     return {f.name: f.stat().st_mtime_ns for f in (folder / item).glob("*.png") if f.is_file()}
 
 
@@ -1461,7 +1463,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     if passed and kind == "startup" and step == SETUP_STEP:
         # The project is set up, and the roadmap picks the first loop step.
         doc, rm = _roadmap(path)
-        rm.version = rm.version or "0.0.0.0"  # a later milestone keeps its version
+        rm.version = rm.version or "0.0.0"  # a later milestone keeps its version
         loop_step, _, action = roadmap.position(rm, _checks(path))
         _atomic_write(doc, rm.render())
         text = _complete_substeps(_complete_step(text, 2), *(f"2.{i}" for i in range(1, 8)))
@@ -1598,7 +1600,7 @@ def _checkpoint(text, path, phase, markdown, files, outcome):
         message = f"{phase.capitalize()} recorded."
         if phase == "handoff":
             doc, rm = _roadmap(path)
-            rm.finish((path.parent.parent / "docs" / "releases" / f"v{rm.milestone()}").exists())
+            rm.finish(_archive(path, rm).exists())
             records.append((doc, rm.render()))
 
     if files:
@@ -1761,10 +1763,10 @@ def _new_tags(root, rm, dev):
     """The tags of the modules that are signed off here and not in dev yet. They belong on the merge into dev."""
     there = next(filter(None, (_git(root, "show", f"{name}:./{merging.BOARD}") for name in (f"origin/{dev}", dev))), "")
     try:
-        known = {m.id for m in Roadmap.parse(there.replace("\r\n", "\n")).modules() if "signoff" in m.fields}
+        known = {i.id for i in Roadmap.parse(there.replace("\r\n", "\n")).items.values() if "version" in i.fields}
     except RoadmapError:
         known = set()
-    tags = {m.id: f"v{m.fields['version']}" for m in rm.modules() if "signoff" in m.fields and m.id not in known and m.fields.get("version")}
+    tags = {i.id: f"v{i.fields['version']}" for i in rm.items.values() if i.id not in known and i.fields.get("version") and not versions.old(i.fields["version"])}
     return {"tag_after_merge": tags} if tags else {}
 
 
@@ -1849,7 +1851,7 @@ def _unmerged(root, module):
             f"into {dev}, merge it (overlord/guides/merging.md), then plan the next module. A merge on this computer alone does not count.")
 
 
-def _merges(root, rm, done="signoff", version=""):
+def _merges(root, rm, done="signoff", complete=False):
     """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
     lines = _lines(root)
     if not lines:
@@ -1857,7 +1859,7 @@ def _merges(root, rm, done="signoff", version=""):
     now, main, dev, *_ = lines
     handoff, tidy = done == "handoff", rm and any(roadmap.tidying(m) for m in rm.modules())
     steps = [] if now in (main, dev) or handoff and not now else [f"{now or 'the commits of this module'} into {dev}"]
-    if handoff or not tidy and (version or rm.version).endswith(".0.0") and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
+    if handoff or not tidy and complete and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
         steps.append(f"{dev} into {main}, as the milestone is complete")
     if not steps:
         return {}
@@ -1889,7 +1891,7 @@ def _open_merge(root, rm, finished=False):
     if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not inside("HEAD", dev):
         return f"{now} into {dev}"
     signed = [m for m in rm.modules() if "signoff" in m.fields]
-    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or signed[-1].fields.get("version", "").endswith(".0.0")) and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
+    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or rm.completes(signed[-1])) and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
         return f"{dev} into {main}, as the milestone is complete"
     return ""
 
@@ -2159,7 +2161,7 @@ def _tidy(text, path, item, outcome, markdown, approved):
         _atomic_write(doc, rm.render())
         if step == "4.1":
             text, action = _complete_step(text, 3), None
-        return _move(text, step, f"Tidied up after {item}: {outcome}.", action), _merges(root, rm, "tidying up", it.fields.get("version", ""))
+        return _move(text, step, f"Tidied up after {item}: {outcome}.", action), _merges(root, rm, "tidying up", rm.completes(it))
     if it is None or not roadmap.tidying(it):
         roadmap.tidy(rm, item, "passed", today="")  # says why not
     inside = next((modules for heading, modules in rm.milestones() if it in modules and heading), [])
@@ -2302,12 +2304,20 @@ def _finish(root, rows):
     return store, f"{before.rstrip()}\n\n{rows}\n"
 
 
+def _archive(path, rm):
+    """The folder that keeps the records of the last release. Before v0.13 it was named by its first two numbers."""
+    releases = path.parent.parent / "docs" / "releases"
+    old = releases / "v{}.{}".format(*versions.parse(rm.version)[:2])
+    return old if versions.old(rm.version) and old.exists() else releases / f"v{rm.released}"
+
+
 def _next_release(text, path):
     """Archive the finished milestone's scope, design and results, then reopen intake at requirements."""
-    done = _roadmap(path)[1].milestone()
-    if not any(map(int, done.split("."))):
+    rm = _roadmap(path)[1]
+    if rm.released == "0.0.0":
         raise ValueError("Start the next milestone after the first handoff has passed.")
-    archive = path.parent.parent / "docs" / "releases" / f"v{done}"
+    archive = _archive(path, rm)
+    done = archive.name[1:]
     if archive.is_symlink() or path.parent.parent not in archive.resolve().parents:
         raise ValueError("overlord/docs/releases must be a regular folder inside the project.")
     root = _root(path)
@@ -2330,7 +2340,7 @@ def _next_release(text, path):
         if name == "design-record.md" and not spec.exists(root):  # decisions hold longer than a release; a retry finds them already alone
             template = decisions.kept(spec.read(doc), template)
         if not saved.exists():  # a retry keeps the first archive
-            saved.write_bytes(now)
+            durable.write(saved, now)
         elif now not in (saved.read_bytes(), template.encode("utf-8")) and now.replace(b"\r\n", b"\n") != template.encode("utf-8"):
             raise ValueError(f"{name} differs from the one in overlord/docs/releases/v{done}/, which belongs to an earlier release. "
                              "Nothing was cleared. Look at both, and raise the milestone in Version in the roadmap if this is a new release.")
@@ -2416,7 +2426,7 @@ def _last_path(path):
 def _note_session(path, action):
     """A program that starts agents names their session in OVERLORD_SESSION, and so learns of commands from elsewhere."""
     try:
-        _last_path(path).write_text(json.dumps({"session": os.environ.get("OVERLORD_SESSION", ""), "action": action, "at": int(time.time())}), encoding="utf-8")
+        durable.write(_last_path(path), json.dumps({"session": os.environ.get("OVERLORD_SESSION", ""), "action": action, "at": int(time.time())}))
     except OSError:
         pass  # it never stops a command
 
@@ -2457,7 +2467,7 @@ def work(action, **options):
         if action == "resume" and flag.read_text(encoding="utf-8") == "stopped":
             flag.unlink()
         elif action == "handoff" and "error" not in result:
-            flag.write_text("stopped", encoding="utf-8")
+            durable.write(flag, "stopped")
             result["stop"] = STOPPED
         else:
             result["stop"] = STOPPED if flag.read_text(encoding="utf-8") == "stopped" else STOPPING
@@ -2526,7 +2536,7 @@ def _stop(path, cancel):
     if cancel:
         flag.unlink(missing_ok=True)
     else:
-        flag.write_text("stopping", encoding="utf-8")
+        durable.write(flag, "stopping")
     _show_status(path, path.read_text(encoding="utf-8"))
     return {"stop": "" if cancel else "Stopping", "next_action": "The stop request is taken back." if cancel else
             "The agent finishes its task, records it, commits, hands off and stops."}
@@ -2709,7 +2719,7 @@ def _learn(path, words, step=""):
     text = file.read_text(encoding="utf-8") if file.is_file() else "# Lessons\n\nWhat the user's projects taught, in general words. Every step brief shows the lines of its step first.\n\n"
     entry = f"- [{step}] {line}" if step else f"- {line}"
     if entry not in text.splitlines():
-        file.write_text(text.rstrip("\n") + "\n" + entry + "\n", encoding="utf-8")
+        durable.write(file, text.rstrip("\n") + "\n" + entry + "\n")
         text = file.read_text(encoding="utf-8")
     return sum(row.startswith("- ") for row in text.splitlines())
 
@@ -2777,6 +2787,17 @@ def _work(
     markdown, notes = private.deep(markdown), private.deep(notes)
     reading = action in {"resume", "roadmap", "affected", "status", "metrics", "parallel", "assign"} or (action == "gate" and verify)
     with _lock(path, read=reading) as running:
+        root = _root(path)
+        if running is None and action == "resume":
+            durable.tidy(root)  # what a power cut left of a write
+        audit = action == "resume" or action == "gate" and verify
+        broken = durable.damaged(root) if audit else durable.damaged(root, (merging.INFO, merging.BOARD))
+        if broken and not audit:
+            raise ValueError(durable.advice(broken))
+        if broken and action == "resume" and any(d["file"] in (merging.INFO, merging.BOARD) for d in broken):  # the cursor comes from them
+            return {"status": "Blocked", "damaged": broken, "next_action": durable.advice(broken)}
+        if broken and verify:
+            return {"problems": [durable.advice([d]) for d in broken]}
         text = path.read_text(encoding="utf-8")
         if action == "merge":
             return _merge(path, trailers)
@@ -2794,6 +2815,8 @@ def _work(
             except (OSError, ValueError):
                 pass  # the time log is no record that work depends on
         if action == "resume":
+            if broken:
+                saved.update(damaged=broken, next_action=f"{durable.advice(broken)} Then: {saved.get('next_action') or 'resume again.'}")
             try:
                 rm = _roadmap(path)[1]
                 saved.update(_review_pending(rm))
@@ -3146,6 +3169,9 @@ def _work(
                 if not rm.modules():
                     raise RoadmapError("The roadmap has no modules. Add at least one module before approval.")
                 rm.check_milestones()
+                known = {d.id for d in decisions.read(root)}
+                if unknown := [k[len("breaks: "):] for _, _, _, kinds in rm._headings() for k in kinds if k.startswith("breaks: ") and k[len("breaks: "):] not in known]:
+                    raise RoadmapError(f"A milestone breaks with {unknown[0]}, which is not in {decisions.place(root)}. Write the decision there: what changes for the users, and how they move on.")
                 if spec.exists(root) and (missing := spec.unread(root, "how")):
                     raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
@@ -3328,10 +3354,12 @@ def _work(
                 root, numbered = _root(path), rm.items[item].fields["version"]
                 lines, together = _lines(root), roadmap.owns(rm.items[item])
                 later = lines and lines[0] not in lines[1:3] and (together or _ahead(root, lines[2]))
-                due = _merges(root, rm, version=numbered)
+                due = _merges(root, rm, complete=rm.completes(rm.items[item]))
                 if later and due:
                     due["merge"] = due["merge"].replace("Commit the signoff first.", f"Commit the signoff first. Then run work.py merge: it brings {lines[2]} in, settles Overlord's records and names the tag.", 1)
                 result.update({} if later else {"tag": f"v{numbered}"}, **due)
+            elif rm.items[item].kind == "feature" and rm.items[item].fields.get("version") == rm.version:
+                result["tag"] = f"v{rm.version}"  # a fix after the signoff: the next pre-release
             result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
@@ -3349,7 +3377,8 @@ def _work(
             result.update(_tell(path, updated, "The design is ready for you to read."))
         elif action == "checkpoint" and result["status"] == "Complete":
             result.update(_tell(path, updated, "The release is finished and handed over."))
-            result.update(_merges(path.parent.parent.parent, None, "handoff"))
+            released = _roadmap(path)[1].released
+            result.update(_merges(path.parent.parent.parent, None, "handoff"), **({"tag": f"v{released}"} if released != "0.0.0" else {}))
         _show_status(path, updated)
         return result
 

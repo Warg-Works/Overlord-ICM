@@ -20,6 +20,7 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import durable  # noqa: E402
 import private  # noqa: E402
 
 CONFIG = "overlord/_config/pipeline.json"
@@ -98,7 +99,7 @@ def run(root, ci=False, when=None):
             passed = False
             break
     if not ci and (state_file.parent.is_dir()):
-        state_file.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        durable.write(state_file, json.dumps(state, indent=1))
     return {"passed": passed, "steps": done}
 
 
@@ -106,7 +107,7 @@ def github(root):
     """Write the GitHub Actions workflow that runs the same pipeline. Returns its path. Toolchains other than Python go in where it says."""
     file = Path(root) / WORKFLOW
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("""# Written by overlord/tooling/pipeline.py --github: the steps in overlord/_config/pipeline.json, unchanged.
+    durable.write(file, """# Written by overlord/tooling/pipeline.py --github: the steps in overlord/_config/pipeline.json, unchanged.
 name: pipeline
 on:
   push:
@@ -121,7 +122,7 @@ jobs:
           python-version: "3.12"
       # Add the setup of other toolchains that the steps use here, such as actions/setup-node.
       - run: python3 overlord/tooling/pipeline.py --ci
-""", encoding="utf-8")
+""")
     return WORKFLOW
 
 

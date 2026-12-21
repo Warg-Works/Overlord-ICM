@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import stat
 import sys
 import tempfile
 import time
@@ -16,6 +15,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 import assignments
 import decisions
+import durable
 import private
 import spec
 from requirements_draft import parse_draft, render_draft
@@ -313,7 +313,7 @@ def running_note(running):
 def _announce(info_path, command, item):
     """Let other commands say what they are waiting for while a check runs."""
     note, running = _running_path(info_path), {"command": command, "item": item, "started": time.strftime("%H:%M:%S")}
-    note.write_text(json.dumps(running), encoding="utf-8")
+    durable.write(note, json.dumps(running))
     try:
         yield running
     finally:
@@ -322,27 +322,10 @@ def _announce(info_path, command, item):
 
 def _atomic_write(path, text, exact=False):
     """Replace a file at once. New lines name the home folder `~`, except with `exact`: those are Overlord's own files."""
-    mode = stat.S_IMODE(path.stat().st_mode)
+    path.stat()  # it exists
     if not exact:
         text = private.clean_new(text, path.read_bytes().decode("utf-8", errors="replace"))
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-        try:
-            handle.write(text.encode("utf-8"))
-            handle.flush()
-            os.fsync(handle.fileno())
-            handle.close()
-            temporary.chmod(mode)
-            for attempt in range(60):
-                try:
-                    temporary.replace(path)
-                    break
-                except PermissionError:  # Windows refuses while another process reads the file
-                    if os.name != "nt" or attempt == 59:
-                        raise
-                    time.sleep(0.05)
-        finally:
-            temporary.unlink(missing_ok=True)
+    durable.write(path, text)
 
 
 def _project_doc(info_path, name):
@@ -698,7 +681,7 @@ def advance(
                     updates.append((spec.file(root), _added(path, confirmed, quality, document)))
                 words = root / spec.BRIEF
                 if source_brief and source_brief.strip() and not words.exists():
-                    spec.inside(root, words).write_text(source_brief.strip() + "\n", encoding="utf-8", newline="\n")
+                    durable.write(spec.inside(root, words), source_brief.strip() + "\n")
                     spec.add_source(root, spec.SPEC, spec.BRIEF)
                 next_action = WRITE_SPEC if with_spec else ASK_LEVEL
             elif confirmed:

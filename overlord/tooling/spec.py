@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
+import durable
 import private
 
 LEVELS = ("prototype", "standard", "technical")
@@ -480,7 +481,7 @@ def write_tokens(root):
     path = inside(root, Path(root) / TOKENS)
     if path.is_file() and not own_tokens(root):
         raise ValueError(f"{TOKENS} is a file of the project's own. Ask the user to let you give it another name; this one is made from the style guide.")
-    path.write_text(_token_file(root), encoding="utf-8", newline="\n")
+    durable.write(path, _token_file(root))
 
 
 def _whole(root):
@@ -696,7 +697,7 @@ def add_source(root, kind, name):
         lines = ["# Where the parts of the original document are now", "",
                  f"The last column names the section of docs/{kind}.md, such as 3.1, the file of a chapter, or “left out: ” with the reason. "
                  "The original stays as it is.", "", "| Document | Part | Now in |", "|---|---|---|", *new]
-    doc.write_text(private.clean("\n".join(lines)) + "\n", encoding="utf-8", newline="\n")
+    durable.write(doc, private.clean("\n".join(lines)) + "\n")
 
 
 def _statements(text):
@@ -851,15 +852,15 @@ def read_again(root):
     """What was read before counts no more: a new release began, or a higher level."""
     doc = _reviews(root)
     if doc.is_file() and not read(doc).rstrip().endswith(AGAIN):
-        inside(root, doc).write_text(f"{read(doc).rstrip()}\n\n{AGAIN}\n", encoding="utf-8", newline="\n")
+        durable.write(inside(root, doc), f"{read(doc).rstrip()}\n\n{AGAIN}\n")
 
 
 def record_review(root, part, outcome, markdown):
     doc = inside(root, _reviews(root))
     before = read(doc) if doc.is_file() else "# What the second reader found in the specification\n"
     markdown = private.clean(markdown)
-    doc.write_text(f"{before.rstrip()}\n\n## {date.today()}: {'what and why' if part == 'what' else 'the whole document'}, {outcome}\n\n"
-                   f"{markdown.strip()}\n\n<!-- overlord-spec-review {part} {outcome} {digest(root)} -->\n", encoding="utf-8", newline="\n")
+    durable.write(doc, f"{before.rstrip()}\n\n## {date.today()}: {'what and why' if part == 'what' else 'the whole document'}, {outcome}\n\n"
+                  f"{markdown.strip()}\n\n<!-- overlord-spec-review {part} {outcome} {digest(root)} -->\n")
 
 
 def unread(root, part):

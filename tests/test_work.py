@@ -176,13 +176,13 @@ class WorkFlow(unittest.TestCase):
                           check_id=c["check_id"], files=["check_ok.py"], approved=phase == "handoff")
             self.assertNotIn("error", r, r)
             self.assertEqual(r["step"] if step else r["status"], step or "Complete")
-        self.assertIn("Version: 0.1.0.0", self.roadmap())
+        self.assertIn("Version: 0.1.0\n", self.roadmap())
         # A retry after a lost info.md write must not bump the milestone again.
         self.cursor("5.1", "overlord/5_handoff_and_deployment/1_prepare_deliverable/skills.md")
         r = work.work("checkpoint", path=self.info, phase="handoff", outcome="passed", markdown="Run python3 main.py.",
                       check_id=c["check_id"], files=["check_ok.py"], approved=True)
         self.assertNotIn("error", r, r)
-        self.assertIn("Version: 0.1.0.0", self.roadmap())
+        self.assertIn("Version: 0.1.0\n", self.roadmap())
 
 
 if __name__ == "__main__":

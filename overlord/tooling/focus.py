@@ -10,13 +10,13 @@ import shutil
 import subprocess
 import symtable
 import sys
-import tempfile
 import textwrap
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import durable
 from intake import _lock, resume
 from work import _project_fields
 
@@ -370,15 +370,7 @@ def write_file(root, name, task, references, model, function=None, rebuild=False
             print(f"{model} left {name} unchanged.")
             return
         target.parent.mkdir(parents=True, exist_ok=True)
-        out = tempfile.NamedTemporaryFile(dir=target.parent, delete=False, mode="w", encoding="utf-8", newline="")
-        try:
-            with out:
-                out.write(content)
-            if previous is not None:
-                os.chmod(out.name, target.stat().st_mode & 0o777)
-            os.replace(out.name, target)
-        finally:
-            Path(out.name).unlink(missing_ok=True)
+        durable.write(target, content)
     print(f"{model} wrote {name} ({len(content.splitlines())} lines). Run its check.")
 
 

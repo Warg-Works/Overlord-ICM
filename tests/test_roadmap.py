@@ -71,7 +71,7 @@ class RoadmapTests(unittest.TestCase):
 
     def test_parse_rejects_bad_version_line(self):
         with self.assertRaisesRegex(RoadmapError, r"line 3"):
-            Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4", "Version: 0.2.3"))
+            Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4", "Version: 0.2"))
 
     def test_render_rejects_version_change_without_version_line(self):
         rm = Roadmap.parse(SAMPLE.replace("Version: 0.2.3.4\n", ""))

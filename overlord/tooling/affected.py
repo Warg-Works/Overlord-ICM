@@ -3,6 +3,7 @@ import json
 from pathlib import PurePosixPath
 import re
 
+import durable
 import links
 from project_files import git, is_overlord, project_files
 from readers import Project, scan
@@ -137,11 +138,11 @@ def save(root, found):
     if folder.is_symlink():
         raise ValueError(f"{FOLDER} must be a regular folder inside the project.")
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    durable.write(folder / ".gitignore", "*\n")
     for old in folder.glob("*.txt"):
         old.unlink()
     for name, (command, tests) in found.pop("lists", {}).items():
-        (folder / f"{name}.txt").write_text("".join(f"{test}\n" for test in tests), encoding="utf-8", newline="\n")
+        durable.write(folder / f"{name}.txt", "".join(f"{test}\n" for test in tests))
         made.append({"file": f"{FOLDER}/{name}.txt", "tests": len(tests),
                      **({"check": " ".join([*(f"--command={word}" for word in command), f"--tests-from={FOLDER}/{name}.txt"])} if command else {})})
     return {**found, **({"lists": made} if made else {})}

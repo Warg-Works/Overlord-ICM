@@ -43,10 +43,12 @@ class Decision:
         said = REPLACED.sub("", AGREED.sub("", f"{self.title}\n{self.body}"))
         return hashlib.sha256(" ".join(said.split()).encode()).hexdigest()[:8]
 
+    breaks: bool = False  # a milestone of the roadmap names it with "| breaks:": a release that changes what users have
+
     @property
     def waits(self):
-        """Whether the user still has to agree. An entry that does not say whether to ask them waits too."""
-        return bool(self.module and not self.replaced_by and not re.search(r"\bAsk the user\**:?\**[ \t]*no\b", self.body, re.I)
+        """Whether the user still has to agree. An entry that does not say whether to ask them waits too, and one that a breaking release names always."""
+        return bool((self.module or self.breaks) and not self.replaced_by and (self.breaks or not re.search(r"\bAsk the user\**:?\**[ \t]*no\b", self.body, re.I))
                     and self.digest not in AGREED.findall(self.body))
 
     @property
@@ -87,7 +89,12 @@ def _entries(text, heading):
 
 def read(root):
     doc = document(root)
-    return _entries(spec.read(doc), r"11\." if spec.exists(root) else r"Decisions\b") if doc.is_file() else []
+    found = _entries(spec.read(doc), r"11\." if spec.exists(root) else r"Decisions\b") if doc.is_file() else []
+    board = Path(root) / "overlord" / "docs" / "roadmap.md"
+    breaking = set(re.findall(r"(?m)^## .*\| *breaks: *(D-\d+)", board.read_text(encoding="utf-8"))) if board.is_file() else set()
+    for one in found:
+        one.breaks = one.id in breaking
+    return found
 
 
 def following(root):

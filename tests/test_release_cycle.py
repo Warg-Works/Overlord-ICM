@@ -12,7 +12,7 @@ import workspace  # noqa: E402
 
 FAIL, PASS = "raise SystemExit(1)\n", "pass\n"
 LOOP = "overlord/3_development_loop/4_build_task/skills.md"
-MARK = "<!-- overlord-release 0.1 -->"
+MARK = "<!-- overlord-release 0.1.0 -->"
 
 
 class ReleaseCycle(unittest.TestCase):
@@ -26,7 +26,7 @@ class ReleaseCycle(unittest.TestCase):
         self.write("functional-requirements.md", "# Functional Requirements\n\n- FR-1: Add numbers\n")
         for name, body in {"main.py": "print(1 + 1)\n", "check_ok.py": PASS, "check_x.py": FAIL, "check_y.py": FAIL}.items():
             (self.root / name).write_text(body, encoding="utf-8")
-        self.write("roadmap.md", "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 Core | depends: none\n"
+        self.write("roadmap.md", "# Roadmap\n\nVersion: 0.0.0\n\n### [ ] M1 Core | depends: none\n"
                    "- [ ] M1.1 F Add numbers\n  - [ ] M1.1.1 T Adds | test: check_x.py\n## Backlog\n")
         self.write("design-record.md", "# Design Record\n\nThe first design.\n")
         workspace.set_cursor(self.info, "3.4", LOOP, "Continue.")
@@ -73,7 +73,7 @@ class ReleaseCycle(unittest.TestCase):
     def first_release(self):
         self.assertEqual(self.build("M1", "check_x.py")["step"], "4.1")
         old = self.finalize("FR-1")
-        self.assertIn("Version: 0.1.0.0", self.read("roadmap.md"))
+        self.assertIn("Version: 0.1.0\n", self.read("roadmap.md"))
         return old
 
     def test_v02_stops_after_handoff_and_next_release_reopens_intake(self):
@@ -82,10 +82,10 @@ class ReleaseCycle(unittest.TestCase):
         self.assertIn("not awaiting", intake.advance("More", self.info, requirements=("Subtract",))["error"])
         r = self.do("next_release")
         self.assertEqual((r.get("error"), r["step"], r["status"]), (None, "1.3", "Active"), r)
-        self.assertIn("FR-1: Add numbers", self.read("releases/v0.1/scope-and-acceptance.md"))
-        self.assertIn("Run python3 main.py.", self.read("releases/v0.1/handoff.md"))
+        self.assertIn("FR-1: Add numbers", self.read("releases/v0.1.0/scope-and-acceptance.md"))
+        self.assertIn("Run python3 main.py.", self.read("releases/v0.1.0/handoff.md"))
         # Each release has its own design record; the finished one is kept with its release.
-        self.assertIn("The first design.", self.read("releases/v0.1/design-record.md"))
+        self.assertIn("The first design.", self.read("releases/v0.1.0/design-record.md"))
         self.assertEqual(self.read("design-record.md"), "# Design Record\n")
         self.assertEqual(self.read("scope-and-acceptance.md"), "# Scope and Acceptance\n")
         self.assertEqual(self.read("validation-results.md"), "# Validation Results\n")
@@ -107,7 +107,7 @@ class ReleaseCycle(unittest.TestCase):
         self.info.write_text(complete, encoding="utf-8")  # the cursor write was lost
         r = self.do("next_release")
         self.assertEqual((r.get("error"), r["step"]), (None, "1.3"), r)
-        self.assertIn("FR-1: Add numbers", self.read("releases/v0.1/scope-and-acceptance.md"))
+        self.assertIn("FR-1: Add numbers", self.read("releases/v0.1.0/scope-and-acceptance.md"))
         self.assertEqual(self.read("test-results.md").count(MARK), 1)
 
     def test_two_full_cycles(self):
@@ -139,24 +139,24 @@ class ReleaseCycle(unittest.TestCase):
         # Setup: the startup check is rerun and the version is kept.
         r = self.check(script="main.py", kind="startup")
         self.assertEqual((r["step"], r["item"]), ("3.4", "M2.1.1"), r)
-        self.assertIn("Version: 0.1.0.0", self.read("roadmap.md"))
+        self.assertIn("Version: 0.1.0\n", self.read("roadmap.md"))
 
         # Build, then finalize: a check from the first release cannot back the new one.
         self.assertEqual(self.build("M2", "check_y.py")["step"], "4.1")
-        self.assertIn("Version: 0.1.1.0", self.read("roadmap.md"))
+        self.assertIn("Version: 0.2.0-1\nReleased: 0.1.0\n", self.read("roadmap.md"))
         r = self.do("checkpoint", phase="testing", outcome="passed", markdown="All passed.",
                     check_id=old, files=["check_ok.py"])
         self.assertIn("latest passing check_id", r["error"])
         r = self.do("checkpoint", phase="validation", outcome="passed", markdown="x", check_id=old)
         self.assertIn("error", r)
         self.finalize("FR-2")
-        self.assertIn("Version: 0.2.0.0", self.read("roadmap.md"))
+        self.assertIn("Version: 0.2.0\nReleased: 0.2.0\n", self.read("roadmap.md"))
         self.assertEqual(self.do("gate", verify=True)["problems"], [])
 
         # A third release archives separately and leaves the first archive alone.
         self.assertEqual(self.do("next_release")["step"], "1.3")
-        self.assertIn("FR-2: Subtract numbers", self.read("releases/v0.2/scope-and-acceptance.md"))
-        self.assertIn("FR-1: Add numbers", self.read("releases/v0.1/scope-and-acceptance.md"))
+        self.assertIn("FR-2: Subtract numbers", self.read("releases/v0.2.0/scope-and-acceptance.md"))
+        self.assertIn("FR-1: Add numbers", self.read("releases/v0.1.0/scope-and-acceptance.md"))
 
 
 if __name__ == "__main__":

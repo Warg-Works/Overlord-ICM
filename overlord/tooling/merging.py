@@ -10,6 +10,7 @@ import subprocess
 
 import codemap
 import decisions
+import durable
 import intake
 from project_files import git
 import roadmap
@@ -156,7 +157,7 @@ def boards(base, first, second):
         return three_way(*_same_items(old, one, two), both=not (new[1] & new[2]) - new[0])
 
     was = re.search(r"(?m)^Version: .*$", base)
-    flat = [re.sub(r"(?m)^Version: .*$", was[0], text, count=1) if was else text for text in (base, first, second)]
+    flat = [re.sub(r"(?m)^Released: .*\n", "", re.sub(r"(?m)^Version: .*$", was[0], text, count=1) if was else text) for text in (base, first, second)]
     text, faults = _by_parts(*flat, merge, modules=True)
     if not faults:
         rm = Roadmap.parse(text)
@@ -231,7 +232,7 @@ def settle(root, head, other, *, head_first=False):
     def put(name, new):
         file = root / name
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(spec.like(file, new).encode("utf-8"))
+        durable.write(file, spec.like(file, new))
         settled.append(name)
 
     for name in sorted(ones & twos | ({BOARD} if BOARD in ones | twos else set())):
@@ -291,5 +292,5 @@ def once(root, key, do):
         seen = {}
     if seen.get("merge") != key:
         seen = {"merge": key, "done": do()}
-        note.write_text(json.dumps(seen), encoding="utf-8")
+        durable.write(note, json.dumps(seen))
     return seen["done"]

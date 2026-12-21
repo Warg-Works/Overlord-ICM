@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.12.29, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.13.1, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -54,6 +54,7 @@ Each step belongs to a role in [assignments.md](_config/assignments.md): planner
 - OpenCode (plugin `overlord-guard`) and Claude Code (hook of the `overlord` agent) refuse some edits themselves: the evidence that work.py writes, a task's test while its code is built, a step that another harness owns, and everything after a stop. The refusal says what to do instead; on Codex keep these rules yourself.
 - A model provider's filter refuses a request: retry once, worded as a test of the project's own code. Refused again: hand the step to another harness or model (`handoff --to X`) and tell the user why.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first, unless nothing was begun yet: the cursor is at 1.1 and there is no project brief. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
+- When `resume` returns `damaged`, a record was wiped or cut off, mostly by a power cut: show the user its `next_action`, which says how to get each one back from git, and do nothing else until they are back. Every other command refuses while the cursor or the roadmap is broken, and `gate --verify` lists the rest.
 - In Stages 3 to 5 resume also returns a `step_brief`: the step, its task and test, the last check, the files that matter, what changed and what to read. Work from it; open other documents only when it points there or the task needs them. A handoff writes it for the next model, with your `--done`, `--next` and `--watch`.
 - A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.
 
@@ -72,7 +73,7 @@ On “resume” or “continue”, use the available resume tool before replying
 
 - At 2.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [2.2](2_architecture_and_planning/2_high_level_architecture/skills.md).
 - Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the page with `overlord_ui_preview`. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
-- On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` if your harness has it, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (`0.0.0.0`) and enter Stage 3.
+- On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` if your harness has it, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (version `0.0.0`) and enter Stage 3.
 
 ## Development Loop
 
@@ -90,11 +91,11 @@ When the user said to go on without them, sign a module off with `signoff:true, 
 
 ## Branches
 
-In a git repository, `main` is always stable and `dev` collects finished work. The version says what goes where:
+In a git repository, `main` is always stable and `dev` collects finished work:
 
-- **Feature** (Z): commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
-- **Module** (Y): when it is signed off, its branch goes into `dev` with one pull request. The next module starts from `dev` after that merge.
-- **Milestone** (X): when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5. Put the tag `v<R>.<X>.0.0` on that merge. Milestone Omega does the same for the release.
+- **Feature**: commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
+- **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge. A fix after the signoff does the same with its own branch and tag.
+- **Milestone**: when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, run the tests, `git add`, and run it again. When GitHub reports a conflict in files under `overlord/`, do the same.
 
@@ -108,7 +109,17 @@ When the user works differently, write that into the session notes and follow it
 
 ## Finalization and Handoff
 
-Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion. Work has names (Milestone A, M27, M27.9), and the version release.milestone.module.feature counts what is finished: `gate` changes it, nobody else. The release stays 0 until Milestone Omega is done ([5.3](5_handoff_and_deployment/3_hand_over/skills.md)).
+Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion. Work has names (Milestone A, M27, M27.9) that say nothing about the version.
+
+## Versions
+
+Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, tags `vX.Y.Z`. Only `work.py` changes them, in the roadmap's `Version:` (the latest) and `Released:` (the last release).
+
+- Each milestone is a release, given at its handoff. It raises MINOR when it adds something, PATCH when it only repairs (`| fixes` after its title), and MAJOR when it breaks what users have, such as stored data, a public interface or commands (`| breaks: D-<n>`, with the decision; it waits for the user's yes). Below 1.0.0 a break raises MINOR. Each milestone knows its version from the plan on; `status` shows it.
+- 1.0.0 is Milestone Omega, which completes the specification, or an earlier milestone when the user says so: `| release: 1.0.0`.
+- Before its release, each signed-off module is a pre-release of it, numbered: `0.4.0-1`, `0.4.0-2`, then `0.4.0`. A fix of a signed-off module takes the next number. Parallel modules get theirs in the order in which they reach `dev`. Features and tasks give no version.
+- Where a tool wants another form, keep the SemVer in the records and tags and say in the project's README how it maps: Python (PEP 440) `0.4.0.dev2` for `0.4.0-2`; four numbers, such as a Windows file version, `0.4.0.2` for `0.4.0-2` and `0.4.0.65535` for `0.4.0`.
+- Versions from before v0.13, with four numbers, stay as they are, and so do their tags. They count as their first three numbers, so every new version comes after them.
 
 After handoff the cursor is Complete. Only when the user asks for the next release or milestone, call `overlord_work next_release` ([Start the Next Release](1_intake/established/next_release/skills.md)), then run intake for the new scope.
 

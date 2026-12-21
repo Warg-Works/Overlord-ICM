@@ -1,6 +1,6 @@
 # Assignments
 
-Who does each role, with which model, and who approves each section. Edit any time, or run `work.py assign --owner "builder=codex gpt-5 high" --approval 3.7=auto`. `--owner preset=standard` sets every role to the models chosen on 2026-12-19; also `max` and `low`, each with `-claude` or `-chatgpt` for one provider.
+Who does each role, with which model, and who approves each section. Edit any time, or run `work.py assign --owner "builder=codex gpt-5 high" --approval 3.7=auto`. `--owner preset=standard` sets every role to the models that the user chose; also `max` and `low`, each with `-claude` or `-chatgpt` for one provider.
 
 - **Harness:** one word, such as `claude-code`, `codex` or `opencode`. `any` is whichever is running. They take turns and never run at once. When the next section is not yours, follow [Handoff](../agent.md#handoff).
 - **Model:** optional, and may end with an effort: `gpt-5 high`, or only `high`. Blank is what the harness uses by itself.

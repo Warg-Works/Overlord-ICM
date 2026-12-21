@@ -71,8 +71,16 @@ class Milestones(test_v10.Documents):
         self.assertNotIn("error", self.save())
         self.assertEqual(work.work("approve_design", path=self.info, approved=True)["step"], "2.7")
         shown = work.status.collect(self.info, {}, work._roadmap(self.info)[1], "x")["planned"]
-        self.assertEqual(shown, [{"name": "Milestone B Tickets", "about": "Pay for a seat."}, {"name": "Milestone Omega Check all", "about": "Everything holds."}])
+        self.assertEqual(shown, [{"name": "Milestone B Tickets", "release": "0.2.0", "about": "Pay for a seat."}, {"name": "Milestone Omega Check all", "release": "1.0.0", "about": "Everything holds."}])
         self.assertIn('textContent: "Later"', (REPO / "overlord/tooling/status_view.html").read_text(encoding="utf-8"))
+
+    def test_a_breaking_milestone_needs_its_decision(self):
+        self.spec(outcome="passed", markdown="Read.")
+        self.modules(" | covers: FR-1, NFR-1")
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("## Milestone A First", "## Milestone A First | breaks: D-9"), encoding="utf-8")
+        self.assertNotIn("error", self.save())
+        self.assertIn("breaks with D-9, which is not in section 11", work.work("approve_design", path=self.info, approved=True)["error"])
 
     def test_the_line_is_needed_without_a_specification_too(self):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")

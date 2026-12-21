@@ -147,7 +147,7 @@ class TwoModules(Worktrees):
                 self.git(self.places[two], "merge", "--abort")
                 r = self.merge(two)
                 self.assertEqual((r["merged"], r["problems"]), ("dev", []))
-                self.sound("0.0.0.2")
+                self.sound("0.0.0.0")
                 rm = self.items()
                 for module, name in PARTS.items():
                     done = module != "M3"
@@ -168,9 +168,9 @@ class TwoModules(Worktrees):
         self.merge("M2")
         self.finish("M2")
         self.finish("M1")
-        self.assertEqual(self.merge("M2")["tag_after_merge"], {"M2": "v0.0.1.0"})
-        self.assertEqual(self.merge("M1")["tag_after_merge"], {"M1": "v0.0.2.0"})
-        self.sound("0.0.2.0")
+        self.assertEqual(self.merge("M2")["tag_after_merge"], {"M2": "v0.1.0-1"})
+        self.assertEqual(self.merge("M1")["tag_after_merge"], {"M1": "v0.1.0-2"})
+        self.sound("0.1.0-2")
 
     def test_signed_off_before_and_after_the_merge_of_the_other(self):
         self.branch("M1")
@@ -182,7 +182,7 @@ class TwoModules(Worktrees):
         self.assertNotIn("tag", r)  # another module may be there first
         self.assertEqual((r["step"], r["item"]), ("3.7", "M1"))
         self.assertIn("builds nothing else", r["next_action"])
-        self.assertEqual(self.merge("M1")["tag_after_merge"], {"M1": "v0.0.1.0"})
+        self.assertEqual(self.merge("M1")["tag_after_merge"], {"M1": "v0.1.0-1"})
         root = self.places["M2"]
         self.ok("hunt", root, item="M2", outcome="passed", markdown="No bugs.")
         self.ok("document", root, item="M2", outcome="skipped", markdown="Nothing.")
@@ -191,13 +191,13 @@ class TwoModules(Worktrees):
         self.ok("review", root, item="M2", outcome="passed", markdown="No defects.")
         self.commit(root, "M2: reviewed")
         r = self.merge("M2")
-        self.assertEqual(r["version"], "0.0.1.1")  # M1, and the feature of M2
+        self.assertEqual(r["version"], "0.1.0-1")  # M1; the feature of M2 gives none
         self.assertIn('":!src/one"', self.ok("review", root, item="M2")["reviewer"]["changes"])
         self.sign("M2")  # nothing of M1 asks for another hunt or review
-        self.assertEqual(self.merge("M2")["tag_after_merge"], {"M2": "v0.0.2.0"})
-        self.sound("0.0.2.0")
+        self.assertEqual(self.merge("M2")["tag_after_merge"], {"M2": "v0.1.0-2"})
+        self.sound("0.1.0-2")
         fields = {m.id: m.fields for m in self.items().modules()}
-        for module, version in (("M1", "0.0.1.0"), ("M2", "0.0.2.0")):
+        for module, version in (("M1", "0.1.0-1"), ("M2", "0.1.0-2")):
             self.assertEqual(fields[module]["version"], version)
             self.assertLessEqual({"hunted", "docs", "gate", "inspected", "signoff"}, fields[module].keys())
             self.assertIn("hunt", self.read(f"overlord/docs/reviews/{module}.md"))
@@ -214,7 +214,7 @@ class TwoModules(Worktrees):
                 self.finish("M1")
                 self.merge(one)
                 self.merge(two)
-                self.sound("0.0.1.1")
+                self.sound("0.1.0-1")
                 self.ok("map", self.dev)
                 self.assertEqual(self.ok("resume", self.dev)["item"], "M2")
 
@@ -230,7 +230,7 @@ class TwoModules(Worktrees):
             self.commit(root, f"{module}: notes")
         self.merge("M1")
         self.merge("M2")
-        self.sound("0.0.0.2")
+        self.sound("0.0.0.0")
         for name in ("session-notes", "handoff-log", "feedback"):
             text = self.read(f"overlord/docs/{name}.md")
             self.assertIn("## Same day\n\nNothing.\n\nFrom M1.\n", text)
@@ -249,8 +249,8 @@ class ThreeModules(Worktrees):
                     self.build(module)
                     self.finish(module)
                 tags = [self.merge(module)["tag_after_merge"][module] for module in order]
-                self.assertEqual(tags, ["v0.0.1.0", "v0.0.2.0", "v0.1.0.0"])  # the last one completes the milestone
-                self.sound("0.1.0.0")
+                self.assertEqual(tags, ["v0.1.0-1", "v0.1.0-2", "v0.1.0-3"])  # in the order in which they reach dev
+                self.sound("0.1.0-3")
                 rm = self.items()
                 self.assertEqual({m: "tidy" in rm.items[m].fields for m in order}, {order[0]: False, order[1]: False, order[2]: True})
                 r = self.ok("resume", self.dev)
@@ -279,7 +279,7 @@ class Fixes(Worktrees):
                 self.finish("M2")
                 for module in ("M1", "M2") if first == "fix" else ("M2", "M1"):
                     self.merge(module)
-                self.sound("0.0.2.1")
+                self.sound("0.1.0-3")
                 self.assertTrue(self.items().items["M1.2"].done)
 
 
@@ -301,7 +301,7 @@ class Deviations(Worktrees):
         self.merge("M1")
         r = self.merge("M2")
         self.assertEqual(r["new_ids"], {"D-2": "D-3"})
-        self.sound("0.0.0.2")
+        self.sound("0.0.0.0")
         fields = {m.id: m.fields.get("deviates") for m in self.items().modules()}
         self.assertEqual((fields["M1"], fields["M2"]), ("D-2", "D-3"))
         record = self.read("overlord/docs/design-record.md")
@@ -334,14 +334,14 @@ class RealConflicts(Worktrees):
         self.assertEqual(list(r["conflicts"]), ["src/shared.py"])
         self.assertNotIn("committed", r)
         self.assertIn("<<<<<<<", self.read("src/shared.py", root))
-        self.assertEqual(self.items(root).version, "0.0.0.2")
+        self.assertEqual(self.items(root).version, "0.0.0.0")
         self.assertEqual(list(self.ok("merge", root)["conflicts"]), ["src/shared.py"])  # asking again hides nothing
         self.write(root, "src/shared.py", "A = 1\nB = 30\nC = 3\n")
         self.assertIn("conflicts", self.ok("merge", root))  # not said to be done
         self.git(root, "add", "src/shared.py")
         self.assertIn("committed", self.ok("merge", root))
         self.bring("M2")
-        self.sound("0.0.0.2")
+        self.sound("0.0.0.0")
         self.assertIn("B = 30", self.read("src/shared.py"))
 
     def test_the_same_words_of_a_record_changed_twice(self):
@@ -390,7 +390,7 @@ class Ways(Worktrees):
         self.assertEqual(self.ok("merge", self.places["M2"])["merged"], "origin/dev")  # this computer's dev never moved
         self.git(self.places["M2"], "push", "-q", "origin", "HEAD")
         press("m2-two")
-        self.sound("0.0.0.2", other)
+        self.sound("0.0.0.0", other)
 
     def test_a_merge_that_somebody_began(self):
         self.branch("M1")
@@ -402,8 +402,8 @@ class Ways(Worktrees):
         self.bring("M1")
         self.git(self.dev, "merge", "--no-edit", "m2-two", fails=True)
         self.assertIn("committed", self.ok("merge", self.dev))
-        self.sound("0.0.2.0")
-        self.assertEqual([self.items().items[m].fields["version"] for m in ("M1", "M2")], ["0.0.1.0", "0.0.2.0"])
+        self.sound("0.1.0-2")
+        self.assertEqual([self.items().items[m].fields["version"] for m in ("M1", "M2")], ["0.1.0-1", "0.1.0-2"])
 
     def test_what_it_refuses(self):
         self.assertIn("Switch to the branch", self.refused(self.dev))
@@ -478,20 +478,20 @@ class OneAfterTheOther(Worktrees):
         self.assertEqual(self.ok("resume", root)["item"], "M1.1.1")
         self.build("M1")
         r = self.finish("M1")
-        self.assertEqual((r["tag"], r["version"], r["step"]), ("v0.0.1.0", "0.0.1.0", "3.4"))
+        self.assertEqual((r["tag"], r["version"], r["step"]), ("v0.1.0-1", "0.1.0-1", "3.4"))
         self.assertEqual(r["merge"], "Commit the signoff first. Then ask the user, and open a pull request for m1-one into dev.")
         r = self.ok("resume", root)
         self.assertEqual(r["item"], "M2.1.1")
         self.assertIn("M2 gets its own branch", r["branch"])
         self.assertIn("This branch fits no open module: M1 is signed off.", r["next_action"])
         self.bring("M1")
-        self.sound("0.0.1.0")
+        self.sound("0.1.0-1")
         root = self.branch("M2")
         self.build("M2")
         r = self.finish("M2")
-        self.assertEqual((r["tag"], r["version"]), ("v0.0.2.0", "0.0.2.0"))
+        self.assertEqual((r["tag"], r["version"]), ("v0.1.0-2", "0.1.0-2"))
         self.assertEqual(self.merge("M2")["merged"], "")
-        self.sound("0.0.2.0")
+        self.sound("0.1.0-2")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 import re
 
 import codemap
+import durable
 from project_files import git
 
 # Pages, lists and logs that git ignores, or that a command makes again. A page that somebody wrote into the map is not one of them.
@@ -24,7 +25,7 @@ def _without_map(text):
 def by_itself(root, name):
     """Whether this file holds nothing that the last commit lacks, except what Overlord wrote by itself."""
     file = root / name
-    if MADE.fullmatch(name):
+    if MADE.fullmatch(name) or name.endswith(durable.SUFFIX):  # what a power cut left of a write
         return True
     rest = {IGNORED: lambda text: [line for line in text.splitlines() if line not in LINES], GRAPH: _without_map}.get(name)
     text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else None

@@ -77,13 +77,13 @@ function module(one, now) {
     make("ul", {}, ...feature.tasks.map(([, title, ready]) => make("li", { className: ready ? "" : "todo", textContent: `${ready ? "✓" : "○"} ${title}` }))))) : [quiet("Its features are planned when it starts.")])
 }
 
-function milestone({ name, modules }) {
+function milestone({ name, release, modules }) {
   const done = modules.filter(one => one.signed).length, now = modules.find(one => !one.signed)
   const started = done < modules.length && (done > 0 || modules.some(one => one.features.length))
   const bar = make("div", { className: "bar", role: "progressbar", ariaValueNow: done, ariaValueMax: modules.length, ariaLabel: name || "Modules" }, make("i"))
   bar.firstChild.style.width = `${100 * done / modules.length}%`
   return make("section", { className: "card" }, bar, foldable("milestone " + name, started || data.milestones.length === 1, "", name || "Modules",
-    `${done} of ${modules.length} modules`, ...modules.map(one => module(one, one === now && started))))
+    [release, `${done} of ${modules.length} modules`].filter(Boolean).join(" · "), ...modules.map(one => module(one, one === now && started))))
 }
 
 document.title = `${data.project}: status`
@@ -95,7 +95,7 @@ main.append(make("h2", { textContent: "Now" }), make("section", { className: "ca
   data.running.command ? quiet(`A test has been running since ${data.running.started}: ${data.running.command}`) : ""))
 const finished = data.milestones.filter(one => one.modules.every(module => module.signed)), open = data.milestones.filter(one => !finished.includes(one))
 if (open.length) main.append(make("h2", { textContent: "Progress" }), ...open.map(milestone))
-if (data.planned.length) main.append(make("h2", { textContent: "Later" }), make("section", { className: "card" }, ...data.planned.flatMap(one => [make("h3", { textContent: one.name }), quiet(one.about)])))
+if (data.planned.length) main.append(make("h2", { textContent: "Later" }), make("section", { className: "card" }, ...data.planned.flatMap(one => [make("h3", { textContent: [one.name, one.release].filter(Boolean).join(" · ") }), quiet(one.about)])))
 if (finished.length) main.append(make("h2", { textContent: "Finished" }), ...finished.map(milestone))
 
 // The file changes while the agent works. Whoever keeps the page open sees the present state.
