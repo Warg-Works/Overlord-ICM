@@ -718,7 +718,7 @@ def _unfixed(rm, mod):
         return None
     if _failed(mod) >= (cap := _cap(rm, mod)):
         return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times. From {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
-                               "each failed hunt waits for the user. Stop and ask them, also when approvals are on auto: fix what the last "
+                               "each failed hunt waits for the user. Stop and ask the user, also when approvals are on auto: fix what the last "
                                f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
                                f"(hunt --id {mod.id} --outcome passed --approved).")
     return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "

@@ -374,7 +374,7 @@ class FixerAndDisputes(test_v04.V04):
         self.assertEqual(self.step()[1:], ("3.4-code", "builder"))
         self.red()
         action, key, role = self.step()
-        self.assertTrue(action.startswith("Fix M1.1.1: two tries"), action)
+        self.assertTrue(action.startswith("Fix M1.1.1: 2 tries"), action)
         self.assertEqual((key, role), ("3.4-fix", "fixer"))
 
     def test_the_planner_writes_the_tests_of_a_module_before_any_code_also_as_the_same_harness(self):
@@ -692,13 +692,13 @@ class ReviewersAndFixers(SpecifiedModule):
         board.write_text(board.read_text(encoding="utf-8").replace("covers: FR-1, NFR-1", "covers: FR-1, NFR-1 | path: light"), encoding="utf-8")
         self.assertIn("No mutation testing", self.brief("hunt")["mutation"])
 
-    def test_the_fixer_tries_two_to_four_candidate_patches(self):
+    def test_the_fixer_tries_the_set_number_of_patches(self):
         (self.root / "check_x.py").write_text("# @spec FR-1, NFR-1\nraise SystemExit(1)\n", encoding="utf-8")
         for _ in range(3):
             work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
         action = self.step()
         self.assertTrue(action.startswith("Fix M1.1.1"), action)
-        self.assertIn("2 to 4 candidate patches", action)
+        self.assertIn("up to 3 candidate patches", action)
 
 
 class SecurityAndRisk(unittest.TestCase):
