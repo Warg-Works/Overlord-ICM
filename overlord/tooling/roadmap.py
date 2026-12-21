@@ -760,8 +760,8 @@ def _unfixed(rm, mod):
 
 
 def _at_last(rm, mod):
-    """Whether a module used all its hunts and the last one failed."""
-    return mod.fields.get("hunted", "").startswith("failed") and _hunts(mod) >= rm.limits["max_hunts"]
+    """Whether a module used all its hunts and the last one failed. Roadmaps from before v0.7.1, with numbers for IDs, have no room for a follow-up module."""
+    return rm.named and mod.fields.get("hunted", "").startswith("failed") and _hunts(mod) >= rm.limits["max_hunts"]
 
 
 def _no_fixes(rm, mod):
@@ -858,7 +858,7 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
         return ""
     if outcome != "skipped" and not tidying(it):
         it.fields["hunts"] = str(_hunts(it) + 1)
-    if outcome == "failed" and _hunts(it) >= rm.limits["max_hunts"] and _approval(rm, "3.6-hunt") != "user":
+    if outcome == "failed" and rm.named and _hunts(it) >= rm.limits["max_hunts"] and _approval(rm, "3.6-hunt") != "user":
         it.fields["failed hunts"] = str(_failed(it) + 1)
         new = _leftovers(rm, it)
         if "signoff" not in it.fields:
