@@ -24,12 +24,13 @@ def entry(id, module="M1", ask="no", replaces="", title="One file"):
 
 
 class Asked:
-    """Turns the question on, which tests/__init__.py turns off for the tests of older versions."""
+    """Turns the question on, which tests/__init__.py turns off for the tests of older versions. The plans wait for the user, so their decisions do too."""
 
     def setUp(self):
         super().setUp()
         self.addCleanup(setattr, roadmap, "ASK_DEVIATIONS", roadmap.ASK_DEVIATIONS)
         roadmap.ASK_DEVIATIONS = True
+        work.work("assign", path=self.info, approvals=["3-plan=user"])
 
     def deviate(self, outcome=None, markdown="", item="M1"):
         return work.work("deviate", path=self.info, item=item, outcome=outcome, markdown=markdown)
@@ -83,8 +84,8 @@ class Specified(Asked, test_v12.SpecifiedModule):
         self.assertIn("section 18 has no row that names D-21", said)
         self.assertIsNone(self.field())
 
-    def test_what_the_user_gets_waits_for_their_yes_whatever_the_settings(self):
-        work.work("assign", path=self.info, approvals=["1=auto", "3.7=auto", "3-plan=auto"])
+    def test_what_the_user_gets_waits_for_their_yes_when_the_plan_does(self):
+        work.work("assign", path=self.info, approvals=["1=auto", "3.7=auto"])
         for ask in ("yes, another file format", ""):  # in doubt it waits
             with self.subTest(ask=ask):
                 self.setUp()
