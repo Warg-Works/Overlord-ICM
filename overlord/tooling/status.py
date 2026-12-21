@@ -111,5 +111,7 @@ def write(info_path, saved, rm, project, running=None):
     shown = collect(info_path, saved, rm, project, running)
     data = json.dumps(shown, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     text = Path(__file__).with_name("status_view.html").read_text(encoding="utf-8").replace("/*DATA*/null", data)
+    if not page.exists():
+        page.touch()
     _atomic_write(page, private.clean(text))
     return shown

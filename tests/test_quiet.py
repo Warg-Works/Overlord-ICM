@@ -34,9 +34,8 @@ class Idle(V04):
     def test_reading_commands_write_nothing_the_second_time(self):
         reads = (("status", {}), ("resume", {}), ("assign", {}), ("spec", {}), ("roadmap", {}), ("metrics", {}), ("affected", {}))
         for action, options in reads:
-            work.work(action, path=self.info, **options)
-        for action, options in reads:
             with self.subTest(action):
+                work.work(action, path=self.info, **options)
                 before = self.files()
                 time.sleep(0.02)
                 work.work(action, path=self.info, **options)

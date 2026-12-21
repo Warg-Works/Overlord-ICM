@@ -882,6 +882,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         if before and kind == spec.SPEC and spec.level(before) != to:
             spec.read_again(root)
         doc.parent.mkdir(exist_ok=True)
+        _made(doc)
         _atomic_write(doc, spec.like(doc, made) if before else made)
         if kind == spec.SPEC and spec.REQUIRED not in text.splitlines():
             text = text.rstrip() + f"\n\n{spec.REQUIRED}\n"
@@ -1513,6 +1514,7 @@ def _flaky(path, checks, command, directory, seconds, failed):
         return []  # flaky three times in a row: it fails
     listed, doc = path.parent.parent / "docs" / "flaky.md", path.parent.parent / "docs" / "roadmap.md"
     log = listed.read_text(encoding="utf-8") if listed.is_file() else "# Flaky tests\n\nTests that failed once and passed when they ran again by themselves. Make each one reliable.\n"
+    _made(listed)
     _atomic_write(listed, log.rstrip("\n") + "\n" + "".join(f"- {date.today()} `{test}`\n" for test in failed))
     if doc.is_file():
         _atomic_write(doc, _backlog(doc.read_text(encoding="utf-8"), "flaky", "".join(f"- Backlog: `{test}` failed once and passed alone; make it reliable.\n" for test in failed)))
@@ -2410,6 +2412,7 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=())
         _atomic_write(table, changed)
     if reply and (brief := _brief(path, saved, notes)):  # what the next one needs, before the row that starts it
         made = path.parent.parent / "docs" / "step-brief.md"
+        _made(made)
         _atomic_write(made, brief)
         reply["step_brief"] = BRIEF
     if reply:  # last, since whoever waits for this row goes on right away
@@ -2679,6 +2682,12 @@ def _step_brief(path, saved):
         return None
 
 
+def _made(file):
+    """Make a missing file, which _atomic_write then fills. An existing one stays as it is: a scanner reads each file that changes."""
+    if not file.exists():
+        file.touch()
+
+
 def _clock(path, step, item, next_action):
     """Write down when work on a step began and when its last command came. Time between sessions is no part of it."""
     log = path.parent.parent / "docs" / "time.md"
@@ -2689,13 +2698,13 @@ def _clock(path, step, item, next_action):
     lines = (log.read_text(encoding="utf-8") if log.is_file() else
              "# Time\n\nEach line: when work on a step and its item began, and when its last command came.\n").rstrip("\n").split("\n")
     last = re.fullmatch(r"- (\S+) (\S+) (.+)", lines[-1])
-    if last and last[3] == what:
-        if now[:16] == last[2][:16]:
-            return  # the same minute: not worth a write
-        lines[-1] = f"- {last[1]} {now} {what}"
-    else:
-        lines.append(f"- {now} {now} {what}")
-    _atomic_write(log, "\n".join(lines) + "\n")
+    if not (last and last[3] == what and now[:16] == last[2][:16]):  # within the same minute it is not worth a write
+        if last and last[3] == what:
+            lines[-1] = f"- {last[1]} {now} {what}"
+        else:
+            lines.append(f"- {now} {now} {what}")
+        _made(log)
+        _atomic_write(log, "\n".join(lines) + "\n")
     # It changes with every command: in git it would only cause conflicts between branches.
     ignored = log.parent / ".gitignore"
     if ignored.is_file() and (missing := [n for n in unsaved.LINES if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
