@@ -63,7 +63,7 @@ class Assignments(unittest.TestCase):
                 rows = assignments.parse(f"| `2` | x | codex | a high | {who} |\n| `3.6-review` | x | opencode | b | auto |\n"
                                          f"| `4-test` | x | codex | c | auto |\n| `4-validate` | x | codex | d | {who} |\n")
                 self.assertEqual({k: r["approval"] for k, r in rows.items() if k in ("2-arch", "2.5", "2.6", "2.7", "3.6-hunt", "3.6-review", "4.1", "4.2", "4.3")},
-                                 {"2-arch": "auto", "2.5": "auto", "2.6": who, "2.7": "auto", "3.6-hunt": "auto", "3.6-review": "auto",
+                                 {"2-arch": "auto", "2.5": "auto", "2.6": who, "2.7": "auto", "3.6-hunt": "user", "3.6-review": "auto",
                                   "4.1": "auto", "4.2": "auto", "4.3": who})
                 self.assertEqual([rows[k]["model"] for k in ("2.5", "3.6-hunt", "4.2", "4.3")], ["a", "b", "c", "d"])
 
@@ -109,7 +109,7 @@ class Assignments(unittest.TestCase):
         rows = assignments.parse(text)
         self.assertEqual(set(rows), set(assignments.KEYS))
         self.assertTrue(all(r["harness"] == "any" and not r["model"] + r["effort"] for r in rows.values()))
-        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "3.7", "5-docs", "5"])
+        self.assertEqual([k for k, r in rows.items() if r["approval"] == "user"], ["1", "2.6", "3.4-decide", "3.4-fix", "3.4-dispute", "3.6-hunt", "3.7", "5-docs", "5"])
         self.assertEqual(assignments._table(text, *assignments._rows(text)), text)
 
 

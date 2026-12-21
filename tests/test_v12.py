@@ -67,7 +67,7 @@ class Finish(test_v09.Fixing):
     def test_after_two_failed_hunts_the_user_is_asked(self):
         r = self.fail_twice()
         for said in (r, work.work("resume", path=self.info)):
-            self.assertIn("ask the user", said["next_action"])
+            self.assertIn("Ask the user", said["next_action"])
             self.assertIn("Backlog", said["next_action"])
 
     def test_a_failed_hunt_from_before_the_update_counts(self):
@@ -79,7 +79,7 @@ class Finish(test_v09.Fixing):
         board.write_text(self.roadmap().replace(" | failed hunts: 1", ""), encoding="utf-8")  # as v0.11 wrote it
         self.add("- [ ] M1.2 F Fix: one\n  - [ ] M1.2.1 T One | test: check_x.py\n")
         self.build("M1.2.1", "M1.2")
-        self.assertIn("ask the user", self.hunt("failed", "main.py:2 is wrong")["next_action"])
+        self.assertIn("Ask the user", self.hunt("failed", "main.py:2 is wrong")["next_action"])
         self.assertIn("--approved", self.hunt("passed", "Nothing serious.")["error"])
 
     def test_the_next_hunt_waits_for_the_user(self):
@@ -282,7 +282,7 @@ class LightPath(test_v09.Fixing):
         self.green()
         for item in ("M1.1.1", "M1.1"):
             self.gate(item)
-        self.assertIn("ask the user", self.hunt("failed", "main.py:1 is wrong")["next_action"])
+        self.assertIn("Ask the user", self.hunt("failed", "main.py:1 is wrong")["next_action"])
 
 
 class TwoHunts(unittest.TestCase):

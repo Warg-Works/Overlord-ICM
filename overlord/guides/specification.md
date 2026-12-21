@@ -75,8 +75,8 @@ Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
 The old entry stays and gets the line `Replaced by D-21.` Then correct the sections that it changes, and add a row that names D-21 to section 18.
 
 - `Ask the user: no`: how it works inside, and easy to change later, such as another helper, file layout or library behind the same interface. The work goes on, and the user reads it in the summary of the module.
-- `Ask the user: yes`: it changes what the user gets (a feature, its look, a limit, a format, a price, privacy), or is costly to undo (stored data, a public interface, the main technology). It waits for their yes like a changed section 3, whatever the approval settings say: `work.py spec` shows it, `work.py spec --approved` records their yes in the entry.
+- `Ask the user: yes`: it changes what the user gets (a feature, its look, a limit, a format, a price, privacy), or is costly to undo (stored data, a public interface, the main technology). Whether it waits follows the approval of the section that wrote it in [assignments.md](../_config/assignments.md): 3-plan for a module's, 2.6 for the design's. `user`: it waits for their yes like a changed section 3; `work.py spec` shows it, `work.py spec --approved` records their yes in the entry. `risky`: only an entry about stored data, security, the network, money, deleting or a public interface waits. `auto`: the next command marks it approved by the agent and lists it among the choices made on auto.
 
-In doubt it is yes. An entry that does not say it waits too.
+In doubt it is yes. An entry that does not say it counts as yes.
 
 The next release goes on in the same document. `next_release` moves what is finished to `docs/specification/finished.md`, marked with `Done:`. New requirements get new IDs. When one changes a finished requirement, move its row back into section 3 with its ID, without the `Done:` line. Take what comes from “Not in this release” off that list.

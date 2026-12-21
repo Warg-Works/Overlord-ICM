@@ -96,7 +96,7 @@ class Approvals(test_v07.Loop):
         text = file.read_text(encoding="utf-8")
         self.assertIn(row, text)
         file.write_text(text.replace(row, f"{row}\n{row.replace('user', 'auto')}"), encoding="utf-8")
-        self.assertEqual({key for key, who in assignments.approvals(self.info).items() if who == "user"}, {"1", "2.6", "3-plan", "3.4-decide", "3.7", "4.3", "5-docs", "5"})
+        self.assertEqual({key for key, who in assignments.approvals(self.info).items() if who == "user"}, {"1", "2.6", "3-plan", "3.4-decide", "3.4-fix", "3.4-dispute", "3.6-hunt", "3.7", "4.3", "5-docs", "5"})
         self.assertIn("approve plan M1", self.check("M1.1.1")["error"])
         self.assertIn("two rows for 3.7", work.work("resume", path=self.info)["assigned"]["error"])
 

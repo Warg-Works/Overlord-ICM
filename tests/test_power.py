@@ -2,8 +2,6 @@
 import ast
 import os
 from pathlib import Path
-import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -14,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import durable  # noqa: E402
+import tests  # noqa: E402
 import unsaved  # noqa: E402
 import work  # noqa: E402
 from test_v04 import V04  # noqa: E402
@@ -135,7 +134,7 @@ class Damaged(V04):
         self.assertNotIn("restore", said["damaged"][0])
 
     def test_a_project_without_git(self):
-        shutil.rmtree(self.root / ".git", onexc=lambda remove, name, _: (os.chmod(name, stat.S_IWRITE), remove(name)))  # git keeps its objects read-only
+        tests.remove(self.root / ".git")
         board = self.docs / "roadmap.md"
         board.write_bytes(b"\0" * 100)
         said = work.work("resume", path=self.info)

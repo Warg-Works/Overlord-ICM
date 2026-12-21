@@ -619,6 +619,10 @@ def risky(rm, mod):
     return next((m[0] for i in (mod, *rm.descendants(mod.id)) if (m := RISKY.search(i.title))), "")
 
 
+def _approval(rm, key):
+    return rm.approvals.get(key, "auto" if key == "3-plan" else "user")
+
+
 def asks(rm, key, mod):
     """Whether the user approves this section for this module: always with `user`, with `risky` only when the module is risky."""
     approval = rm.approvals.get(key, "auto" if key == "3-plan" else "user")  # without a table: as the sections' defaults
@@ -717,10 +721,15 @@ def _unfixed(rm, mod):
     if not before or _tasks(rm) > int(before[1]):
         return None
     if _failed(mod) >= (cap := _cap(rm, mod)):
-        return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times. From {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
-                               "each failed hunt waits for the user. Stop and ask the user, also when approvals are on auto: fix what the last "
-                               f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
-                               f"(hunt --id {mod.id} --outcome passed --approved).")
+        limit = f"Hunts of module {mod.id} failed {_failed(mod)} times, and from {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
+        if asks(rm, "3.6-hunt", mod):
+            return "3.3", mod.id, (f"{limit}each failed hunt waits for the user, as the approval of 3.6-hunt says. Ask the user, and stop until they answer: fix what the last "
+                                   f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
+                                   f"(hunt --id {mod.id} --outcome passed --approved).")
+        return "3.3", mod.id, (f"{limit}the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}, so go on without the user with the recommended choice, "
+                               f"which Overlord records: add a task for each bug that the last hunt found (overlord/docs/reviews/{mod.id}.md), best in a new "
+                               f"feature 'Fix: ...', and hunt again. Only when all that it found is small enough for the Backlog, put it there and record "
+                               f"the hunt with hunt --id {mod.id} --outcome passed --markdown WHY.")
     return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
                            f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
 
@@ -795,8 +804,10 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
-    if it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(rm, it) and not approved:
+    capped = it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(rm, it) and not approved
+    if capped and asks(rm, "3.6-hunt", it):
         raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
+    choice = f"went on after {_failed(it)} failed hunts, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome != "skipped" and not tidying(it):
@@ -808,6 +819,7 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
         it.fields["hunted"] = f"failed {_tasks(rm)} {seen}".strip()  # the next hunt is due when there are more tasks
     else:
         it.fields["hunted"] = "skipped" if outcome == "skipped" else f"{today} {seen}".strip()
+    return choice
 
 
 def _inspect(module):
@@ -933,11 +945,16 @@ def _disputed(rm, task, argued):
         "test": f"Change the test of {task.id} as the reviewer decided ({where}), run check, then close the dispute: dispute --id {task.id} --outcome passed.",
         "user": f"Ask the user about the test of {task.id}: the specification is unclear ({where}). After their answer: dispute --id {task.id} "
                 "--outcome passed (the test stands) or failed (it changes), with --approved.",
-    }[argued]
+    }[argued] if argued != "user" or asks(rm, "3.4-dispute", rm.items[rm.module_of(task.id)]) else (
+        f"The specification is unclear about the test of {task.id} ({where}), and the approval of 3.4-dispute is {_approval(rm, '3.4-dispute')}: go on without the user "
+        f"with the recommended choice, which Overlord records: the test stands, as the planner wrote it from the criteria. Write the question into the open "
+        f"questions of the specification, then run dispute --id {task.id} --outcome passed --markdown WHY.")
 
 
 def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
-    """Hold the test of a task to be wrong, or decide about it. The builder never changes a test; it opens a dispute (no outcome)."""
+    """Hold the test of a task to be wrong, or decide about it. The builder never changes a test; it opens a dispute (no outcome).
+    Returns what was chosen without the user, or ""."""
+    choice = ""
     it = rm.items.get(item_id)
     if it is None or it.kind != "task" or it.evaluation or it.done:
         raise GateError(f"{item_id} is no open task with a test")
@@ -946,7 +963,7 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
         if now:
             raise GateError(f"the test of {item_id} is already disputed")
         it.fields["dispute"] = "open"
-    elif now == "user" and not approved:
+    elif now == "user" and not approved and asks(rm, "3.4-dispute", rm.items[rm.module_of(item_id)]):
         raise GateError("only the user decides this one: record their answer with --approved")
     elif not now:
         raise GateError(f"nobody disputes the test of {item_id}")
@@ -955,9 +972,12 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
     elif outcome == "failed" and now != "test":
         it.fields["dispute"] = "test"
     else:
+        if now == "user" and not approved:
+            choice = f"the test stood although the specification is unclear, as the approval of 3.4-dispute is {_approval(rm, '3.4-dispute')}"
         if now == "test" and outcome == "passed" and test_hash:
             it.fields["retest"] = test_hash  # the test as changed by the decision
         del it.fields["dispute"]  # the test stands, or it was changed as decided
+    return choice
 
 
 PLANNER_TESTS = "The planner writes the module's tests from its criteria before any code."
@@ -1024,9 +1044,12 @@ def fixes_stopped(rm, task, checks):
     if failed < start + chosen["fixer_patches"]:
         return ""
     rounds = chosen["fixer_rounds"] if "asked" not in task.fields else 1
-    return (f"Stop and ask the user, also when approvals are on auto: the fixer failed {rounds} round{'s' * (rounds != 1)} on {task.id} "
-            f"({failed} failed checks; fixer_rounds and fixer_patches in {limits.FILE}). They can dispute the test, report a deviation, "
-            f"take the task over, or let the fixer try once more: then gate --id {task.id} --approved.")
+    failed = f"the fixer failed {rounds} round{'s' * (rounds != 1)} on {task.id} ({failed} failed checks; fixer_rounds and fixer_patches in {limits.FILE})"
+    if asks(rm, "3.4-fix", rm.items[rm.module_of(task.id)]):
+        return (f"Ask the user, and stop until they answer: {failed}, and the approval of 3.4-fix waits for them. They can dispute the test, report a deviation, "
+                f"take the task over, or let the fixer try once more: then gate --id {task.id} --approved.")
+    return (f"The approval of 3.4-fix is {_approval(rm, '3.4-fix')}, so go on without the user: {failed}. Take the recommended choice, which Overlord records: "
+            f"when the test may be wrong and nobody disputed it yet, dispute it (work.py dispute --id {task.id}); otherwise give the fixer another round: gate --id {task.id}.")
 
 
 def go_on(rm, task, checks):

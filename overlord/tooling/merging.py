@@ -21,7 +21,7 @@ BOARD, INFO, GRAPH = "overlord/docs/roadmap.md", "overlord/tooling/info.md", "ov
 DESIGN, SPECIFICATION = decisions.RECORD, spec.file("").as_posix()
 PAGES = re.compile(r"overlord/docs/map/[^/]+")  # made again afterwards
 # Both sides add to these, and neither changes what stands there.
-LOGS = re.compile(r"overlord/docs/(?:(?:checks|reviews|security)/[^/]+\.md|(?:session-notes|established-session-notes|handoff-log|feedback|flaky|model-notes|"
+LOGS = re.compile(r"overlord/docs/(?:(?:checks|reviews|security)/[^/]+\.md|(?:session-notes|established-session-notes|handoff-log|feedback|flaky|model-notes|auto-choices|"
                   r"test-results|validation-results)\.md|\.gitignore)")
 CURSOR, GROWING = "## Resume Cursor", re.compile(r"## (?:11\.|18\.|Decisions\b|Backlog\b|Log\b)")
 

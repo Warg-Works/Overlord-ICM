@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 
+import choices
 from intake import _atomic_write
 import limits
 import private
@@ -97,6 +98,7 @@ def collect(info_path, saved, rm, project, running=None):
                           "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
         } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],
         "limits": chosen,
+        "auto_choices": choices.new(info_path.parent.parent.parent),
         "planned": [{"name": heading, "release": releases.get(heading, ""), "about": about} for heading, about in (rm.planned() if rm else [])],
     }
 
@@ -109,6 +111,7 @@ def write(info_path, saved, rm, project, running=None):
     shown = collect(info_path, saved, rm, project, running)
     data = json.dumps(shown, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     text = Path(__file__).with_name("status_view.html").read_text(encoding="utf-8").replace("/*DATA*/null", data)
-    page.touch()
+    if not page.exists():
+        page.touch()
     _atomic_write(page, private.clean(text))
     return shown

@@ -7,6 +7,8 @@ import hashlib
 from pathlib import Path
 import re
 
+import durable
+import roadmap
 import spec
 
 RECORD = "overlord/docs/design-record.md"
@@ -44,6 +46,16 @@ class Decision:
         return hashlib.sha256(" ".join(said.split()).encode()).hexdigest()[:8]
 
     breaks: bool = False  # a milestone of the roadmap names it with "| breaks:": a release that changes what users have
+
+    @property
+    def section(self):
+        """The section of assignments.md whose approval holds for it: the plan of its module, or the design."""
+        return "3-plan" if self.module else "2.6"
+
+    @property
+    def dangerous(self):
+        """What `risky` waits for: a break, or an entry about stored data, security, the network, money, deleting or a public interface."""
+        return self.breaks or bool(roadmap.RISKY.search(f"{self.title}\n{self.body}"))
 
     @property
     def waits(self):
@@ -146,6 +158,26 @@ def undecided(root):
         return ""
     return (f"{', '.join(waiting)} wait{'s' * (len(waiting) == 1)} for the user: it changes what they get, or is costly to undo. Run work.py spec, show them the "
             "entry and what it replaces, and after their yes run work.py spec --approved.")
+
+
+def asks(one, approvals):
+    """Whether this entry waits for the user, by the approval of its section: always with user, with risky when it is dangerous."""
+    approval = approvals.get(one.section, "user")
+    return one.waits and (approval == "user" or approval == "risky" and one.dangerous)
+
+
+def settle(root, approvals):
+    """Approve, as the agent, each entry that waits only for the agent: its section's approval does not ask. Returns [{id, section, approval}]."""
+    free = [d for d in read(root) if d.waits and not asks(d, approvals)]
+    if not free:
+        return []
+    doc = document(root)
+    text = spec.read(doc)
+    for one in sorted(free, key=lambda d: -d.end):
+        text = (f"{text[:one.end]}\nApproved by the agent on {date.today()} (approval of {one.section} is {approvals[one.section]}): its choice stands. "
+                f"<!-- overlord:agreed {one.digest} -->{text[one.end:]}")
+    durable.write(doc, spec.like(doc, text))
+    return [{"id": d.id, "section": d.section, "approval": approvals[d.section]} for d in free]
 
 
 def agree(root):

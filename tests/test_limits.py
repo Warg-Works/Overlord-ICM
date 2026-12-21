@@ -43,7 +43,7 @@ class Settings(unittest.TestCase):
 class Hunts(unittest.TestCase):
     BOARD = "# Roadmap\n\nVersion: 0.0.0\n\n### [ ] M1 A | depends: none{path}\n- [x] M1.1 F X | gate: g\n  - [x] M1.1.1 T Y | test: t.py | red: a | green: b\n## Backlog\n"
 
-    def fail(self, rm, times, approved=False):
+    def failing(self, rm, times, approved=False):
         for _ in range(times):
             roadmap.hunt(rm, "M1", "failed", today="2026-12-20", approved=approved)
 
@@ -52,15 +52,15 @@ class Hunts(unittest.TestCase):
             with self.subTest(path=path, chosen=chosen):
                 rm = Roadmap.parse(self.BOARD.format(path=path))
                 rm.limits = {**limits.DEFAULTS, "failed_hunts": chosen}
-                self.fail(rm, cap)
+                self.failing(rm, cap)
                 with self.assertRaisesRegex(GateError, f"hunts of module M1 failed {cap} times: ask the user"):
-                    self.fail(rm, 1)
+                    self.failing(rm, 1)
                 said = roadmap._unfixed(rm, rm.items["M1"])[2]
-                self.assertIn(f"Hunts of module M1 failed {cap} times. From {cap} on (failed_hunts in overlord/_config/limits.json", said)
+                self.assertIn(f"Hunts of module M1 failed {cap} times, and from {cap} on (failed_hunts in overlord/_config/limits.json", said)
                 self.assertIn("each failed hunt waits for the user", said)
-                self.fail(rm, 1, approved=True)  # the user's answer: hunt again
+                self.failing(rm, 1, approved=True)  # the user's answer: hunt again
                 with self.assertRaises(GateError):
-                    self.fail(rm, 1)  # and the next failure waits for them again
+                    self.failing(rm, 1)  # and the next failure waits for them again
 
 
 class Tries(V04):
@@ -69,33 +69,33 @@ class Tries(V04):
     def set(self, **chosen):
         (self.root / limits.FILE).write_text(json.dumps(chosen), encoding="utf-8")
 
-    def fail(self, times):
+    def failing(self, times):
         for _ in range(times):
             self.assertFalse(self.check("M1.1.1")["passed"])
         return work.work("resume", path=self.info)["next_action"]
 
     def test_the_fixer_takes_over_after_the_builders_tries(self):
-        self.assertIn("Write least code", self.fail(2))  # the first failure is the red run, then one try
-        said = self.fail(1)
+        self.assertIn("Write least code", self.failing(2))  # the first failure is the red run, then one try
+        said = self.failing(1)
         self.assertIn("Fix M1.1.1: 2 tries to make its test pass failed", said)
         self.assertIn("try up to 3 candidate patches", said)
         self.set(builder_tries=4, fixer_patches=2)
-        self.assertIn("Write least code", self.fail(1))
-        self.assertIn("try up to 2 candidate patches", self.fail(1))
+        self.assertIn("Write least code", self.failing(1))
+        self.assertIn("try up to 2 candidate patches", self.failing(1))
 
-    def test_the_user_decides_after_the_fixers_rounds_also_on_auto(self):
+    def test_the_user_decides_after_the_fixers_rounds(self):
         self.set(builder_tries=1, fixer_patches=2, fixer_rounds=1)
-        self.assertIn("Fix M1.1.1", self.fail(2))  # red run and one try
-        self.assertIn("Fix M1.1.1", self.fail(1))
-        said = self.fail(1)  # two patches of one round failed
-        self.assertIn("Stop and ask the user, also when approvals are on auto: the fixer failed 1 round on M1.1.1", said)
+        self.assertIn("Fix M1.1.1", self.failing(2))  # red run and one try
+        self.assertIn("Fix M1.1.1", self.failing(1))
+        said = self.failing(1)  # two patches of one round failed
+        self.assertIn("Ask the user, and stop until they answer: the fixer failed 1 round on M1.1.1", said)  # 3.4-fix waits for the user by default
         self.assertIn("gate --id M1.1.1 --approved", said)
-        self.assertIn("ask the user", self.gate("M1.1.1")["error"])
+        self.assertIn("Ask the user", self.gate("M1.1.1")["error"])
         done = self.gate("M1.1.1", approved=True)  # the user lets the fixer go on
         self.assertEqual((done.get("error"), done["step"], done["item"]), (None, "3.4", "M1.1.1"), done)
         self.assertIn("Fix M1.1.1", done["next_action"])
-        self.assertIn("Fix M1.1.1", self.fail(1))
-        self.assertIn("Stop and ask the user", self.fail(1))  # one more round, then the user again
+        self.assertIn("Fix M1.1.1", self.failing(1))
+        self.assertIn("Ask the user", self.failing(1))  # one more round, then the user again
 
     def test_status_shows_them(self):
         self.set(fixer_rounds=3)
