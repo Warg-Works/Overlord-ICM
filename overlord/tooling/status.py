@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from intake import _atomic_write
+import limits
 import private
 
 PAGE = "overlord/docs/status.html"
@@ -81,6 +82,10 @@ def collect(info_path, saved, rm, project, running=None):
         current = rm.items.get(current.parent)
     done = saved.get("status") == "Complete"
     releases = rm.releases() if rm else {}
+    try:
+        chosen = limits.read(info_path.parent.parent.parent)
+    except ValueError as error:
+        chosen = {"error": str(error)}
     return {
         "project": project or "This project", "version": rm.version if rm else "", "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "doing": saved.get("stop") or ("Finished" if done else DOING.get(step) or DOING.get(step[:1], "Not started")), "where": chain,
@@ -91,6 +96,7 @@ def collect(info_path, saved, rm, project, running=None):
             "features": [{"id": f.id, "title": _plain(f.title), "done": f.done,
                           "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
         } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],
+        "limits": chosen,
         "planned": [{"name": heading, "release": releases.get(heading, ""), "about": about} for heading, about in (rm.planned() if rm else [])],
     }
 
