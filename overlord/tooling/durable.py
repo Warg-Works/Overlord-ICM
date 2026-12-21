@@ -20,9 +20,14 @@ TEXT = (".md", ".json", ".jsonc", ".txt")
 
 
 def write(path, data):
-    """Put `data` (text or bytes) into the file at once. The file keeps its permissions."""
+    """Put `data` (text or bytes) into the file at once. The file keeps its permissions. A file that holds these bytes already is left alone."""
     path = Path(path)
     data = data.encode("utf-8") if isinstance(data, str) else data
+    try:
+        if path.stat().st_size == len(data) and path.read_bytes() == data:
+            return
+    except OSError:
+        pass
     try:
         mode = path.stat().st_mode & 0o7777
     except FileNotFoundError:
