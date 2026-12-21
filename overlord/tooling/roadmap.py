@@ -965,8 +965,6 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
         it.fields["dispute"] = "open"
     elif now == "user" and not approved and asks(rm, "3.4-dispute", rm.items[rm.module_of(item_id)]):
         raise GateError("only the user decides this one: record their answer with --approved")
-    elif now == "user" and not approved:
-        choice = f"the test stood although the specification is unclear, as the approval of 3.4-dispute is {_approval(rm, '3.4-dispute')}"
     elif not now:
         raise GateError(f"nobody disputes the test of {item_id}")
     elif outcome == "skipped":
@@ -974,6 +972,8 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
     elif outcome == "failed" and now != "test":
         it.fields["dispute"] = "test"
     else:
+        if now == "user" and not approved:
+            choice = f"the test stood although the specification is unclear, as the approval of 3.4-dispute is {_approval(rm, '3.4-dispute')}"
         if now == "test" and outcome == "passed" and test_hash:
             it.fields["retest"] = test_hash  # the test as changed by the decision
         del it.fields["dispute"]  # the test stands, or it was changed as decided

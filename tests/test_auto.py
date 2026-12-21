@@ -72,9 +72,29 @@ class Hunts(unittest.TestCase):
                 self.assertEqual(roadmap.hunt(rm, "M1", "failed", today="2026-12-20"), f"went on after 2 failed hunts, as the approval of 3.6-hunt is {approval}")
 
 
+class Disputes(unittest.TestCase):
+    def test_an_unclear_specification_follows_the_approval_of_the_dispute(self):
+        board = "# Roadmap\n\nVersion: 0.0.0\n\n### [ ] M1 A | depends: none\n- [ ] M1.1 F X\n  - [ ] M1.1.1 T Y | test: t.py\n## Backlog\n"
+        for approval, waits in (("user", True), ("auto", False)):
+            with self.subTest(approval):
+                rm = Roadmap.parse(board)
+                rm.approvals = {"3.4-dispute": approval}
+                roadmap.dispute(rm, "M1.1.1", None)
+                roadmap.dispute(rm, "M1.1.1", "skipped")  # the reviewer: the specification is unclear
+                said = roadmap._disputed(rm, rm.items["M1.1.1"], "user")[2]
+                self.assertEqual(said.startswith("Ask the user"), waits)
+                if waits:
+                    with self.assertRaises(GateError):
+                        roadmap.dispute(rm, "M1.1.1", "passed")
+                    continue
+                self.assertIn("the test stands", said)
+                self.assertIn("approval of 3.4-dispute is auto", roadmap.dispute(rm, "M1.1.1", "passed"))
+                self.assertNotIn("dispute", rm.items["M1.1.1"].fields)
+
+
 class Approvals(unittest.TestCase):
     def test_the_hunt_and_the_fixer_can_wait_or_not(self):
-        for key in ("3.6-hunt", "3.4-fix"):
+        for key in ("3.6-hunt", "3.4-fix", "3.4-dispute"):
             self.assertEqual(assignments.SECTIONS[key][2], "user")  # as before: these stops waited for the user
             for word in ("user", "risky", "auto"):
                 self.assertEqual(assignments._approval(key, word), word)

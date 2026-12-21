@@ -95,6 +95,8 @@ main.append(make("h2", { textContent: "Now" }), make("section", { className: "ca
   data.running.command ? quiet(`A test has been running since ${data.running.started}: ${data.running.command}`) : ""))
 const finished = data.milestones.filter(one => one.modules.every(module => module.signed)), open = data.milestones.filter(one => !finished.includes(one))
 if (open.length) main.append(make("h2", { textContent: "Progress" }), ...open.map(milestone))
+if (data.auto_choices && data.auto_choices.length) main.append(make("h2", { textContent: "Chosen on auto" }), make("section", { className: "card" },
+  make("ul", {}, ...data.auto_choices.map(one => make("li", { textContent: `${one.at} · ${one.section} · ${one.item}: ${one.what}` })))))
 if (data.planned.length) main.append(make("h2", { textContent: "Later" }), make("section", { className: "card" }, ...data.planned.flatMap(one => [make("h3", { textContent: [one.name, one.release].filter(Boolean).join(" · ") }), quiet(one.about)])))
 if (finished.length) main.append(make("h2", { textContent: "Finished" }), ...finished.map(milestone))
 
