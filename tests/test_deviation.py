@@ -31,6 +31,7 @@ class Asked:
         self.addCleanup(setattr, roadmap, "ASK_DEVIATIONS", roadmap.ASK_DEVIATIONS)
         roadmap.ASK_DEVIATIONS = True
         work.work("assign", path=self.info, approvals=["3-plan=user"])
+        self.assertNotIn("error", work.work("approve_plan", path=self.info, item="M1", approved=True))
 
     def deviate(self, outcome=None, markdown="", item="M1"):
         return work.work("deviate", path=self.info, item=item, outcome=outcome, markdown=markdown)
