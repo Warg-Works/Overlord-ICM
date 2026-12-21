@@ -5,7 +5,7 @@ Who does each role, with which model, and who approves each section. Edit any ti
 - **Harness:** one word, such as `claude-code`, `codex` or `opencode`. `any` is whichever is running. They take turns and never run at once. When the next section is not yours, follow [Handoff](../agent.md#handoff).
 - **Model:** optional, and may end with an effort: `gpt-5 high`, or only `high`. Blank is what the harness uses by itself.
 - **Session:** a role that continues keeps its session; `new` starts a fresh session or sub-agent with only the step brief.
-- **Approval:** `user` waits for the user, `auto` goes on without them. `risky` waits only for modules whose plan names something risky (stored data, security, the network, money, deleting, a public interface), for 3-plan, 3.4-decide and 3.7: `work.py assign --approval 3.7=risky`. Only the user decides this. Sections whose tests decide are always `auto`.
+- **Approval:** it holds for everything that comes up in the section: its approval, the decisions written in it, its limits and the agent's own questions. `user` always waits for the user. `auto` never waits: Overlord takes the recommended choice and records it in overlord/docs/auto-choices.md, which `status` shows until the user has looked. `risky` waits only when it is dangerous (stored data, security, the network, money, deleting, a public interface), otherwise as `auto`; it is for 3-plan, 3.4-decide, 3.4-dispute, 3.4-fix, 3.6-hunt and 3.7: `work.py assign --approval 3.7=risky`. Decisions of a module follow 3-plan, those of the design 2.6; the limits of [limits.json](limits.json) follow 3.4-fix and 3.6-hunt. Only the user decides this. Sections whose tests decide are always `auto`.
 
 | Role | Steps | Harness | Model | Session |
 |---|---|---|---|---|
@@ -31,10 +31,10 @@ A section follows its role while its row says `any` and no model; a harness or m
 | `3.4-test` | 3.4 Write the test | any | | auto |
 | `3.4-code` | 3.4 Write the code | any | | auto |
 | `3.4-decide` | 3.4 Compare and decide | any | | user |
-| `3.4-fix` | 3.4 Fix after the builder's tries | any | | auto |
-| `3.4-dispute` | 3.4 Decide whether a test is wrong | any | | auto |
+| `3.4-fix` | 3.4 Fix after the builder's tries | any | | user |
+| `3.4-dispute` | 3.4 Decide whether a test is wrong | any | | user |
 | `3.5` | 3.5 Test the feature | any | | auto |
-| `3.6-hunt` | 3.6 Hunt for bugs | any | | auto |
+| `3.6-hunt` | 3.6 Hunt for bugs | any | | user |
 | `3.6-docs` | 3.6 Write the documentation | any | | auto |
 | `3.6-test` | 3.6 Test the module | any | | auto |
 | `3.6-review` | 3.6 Review with fresh eyes | any | | auto |

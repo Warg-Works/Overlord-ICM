@@ -69,7 +69,7 @@ class Hunts(unittest.TestCase):
                 self.assertNotIn("Ask the user", said)
                 self.assertIn(f"approval of 3.6-hunt is {approval}", said)
                 self.assertIn("add a task for each bug that the last hunt found", said)  # the recommended choice
-                self.assertEqual(roadmap.hunt(rm, "M1", "failed", today="2026-12-20"), "hunted again after 3 failed hunts")
+                self.assertEqual(roadmap.hunt(rm, "M1", "failed", today="2026-12-20"), f"went on after 2 failed hunts, as the approval of 3.6-hunt is {approval}")
 
 
 class Approvals(unittest.TestCase):
@@ -104,14 +104,14 @@ class Project(V04):
         work.work("resume", path=self.info)
         self.assertEqual([d.id for d in decisions.read(self.root) if d.waits], ["D-1", "D-2"])
 
-    def fail(self, times):
+    def failing(self, times):
         for _ in range(times):
             self.assertFalse(self.check("M1.1.1")["passed"])
         return work.work("resume", path=self.info)["next_action"]
 
     def test_the_fixer_limit_follows_the_approval_of_the_fix(self):
         (self.root / "overlord/_config/limits.json").write_text('{"builder_tries": 1, "fixer_patches": 1, "fixer_rounds": 1}', encoding="utf-8")
-        said = self.fail(3)
+        said = self.failing(3)
         self.assertIn("Ask the user", said)  # the default of 3.4-fix is user
         self.approve("3.4-fix", "auto")
         said = work.work("resume", path=self.info)["next_action"]

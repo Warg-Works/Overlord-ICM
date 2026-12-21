@@ -13,10 +13,10 @@ SECTIONS = {
     "3.4-test": ("3.4 Write the test", (), None),
     "3.4-code": ("3.4 Write the code", (), None),
     "3.4-decide": ("3.4 Compare and decide", ("3.4-test",), "user"),
-    "3.4-fix": ("3.4 Fix after the builder's tries", (), None),
-    "3.4-dispute": ("3.4 Decide whether a test is wrong", (), None),
+    "3.4-fix": ("3.4 Fix after the builder's tries", (), "user"),  # the user decides when the fixer's rounds failed
+    "3.4-dispute": ("3.4 Decide whether a test is wrong", (), "user"),  # the user decides when the specification is unclear
     "3.5": ("3.5 Test the feature", ("3-validate",), None),
-    "3.6-hunt": ("3.6 Hunt for bugs", ("3.6-review", "3-validate"), None),
+    "3.6-hunt": ("3.6 Hunt for bugs", ("3.6-review", "3-validate"), "user"),  # the user decides when the hunts failed too often
     "3.6-docs": ("3.6 Write the documentation", ("3.4-code",), None),
     "3.6-test": ("3.6 Test the module", ("3-validate",), None),
     "3.6-review": ("3.6 Review with fresh eyes", ("3-validate",), None),
@@ -148,7 +148,7 @@ def _sections(text):
     return found
 
 
-MODULE_APPROVALS = ("3-plan", "3.4-decide", "3.7")  # what `risky` can decide: a module names something risky or not
+MODULE_APPROVALS = ("3-plan", "3.4-decide", "3.4-dispute", "3.4-fix", "3.6-hunt", "3.7")  # what `risky` can decide: a module names something risky or not
 
 
 def _approval(key, word):

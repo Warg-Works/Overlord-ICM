@@ -29,6 +29,7 @@ from intake import STEPS as INTAKE_STEPS
 import affected
 import durable
 import assignments
+import choices
 import codemap
 import decisions
 import lean
@@ -2239,7 +2240,8 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         seen = _code_state(root)
         if seen:
             seen = f"{seen} {_source_tree(root)[:12]}".strip()
-        roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen)
+        if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen):
+            choices.note(_root(path), "3.6-hunt", item, f"{choice}; this hunt {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])
     if markdown.strip():
@@ -2775,12 +2777,23 @@ def _time_spent(path, rm):
             **({"step": {"what": f"{rows[-1][2]} {rows[-1][3]}".strip(), "since": rows[-1][0]}} if rows else {})}
 
 
+def _settle(path):
+    """Approve, as the agent, the decisions whose section does not wait for the user, and record each choice."""
+    root = _root(path)
+    try:
+        settled = decisions.settle(root, assignments.approvals(path))
+    except (OSError, ValueError):
+        return  # a document that cannot be read reports itself where it is used
+    for one in settled:
+        choices.note(root, one["section"], one["id"], f"approved by the agent, as the approval of {one['section']} is {one['approval']}; its choice stands")
+
+
 def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
     delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
-    rerun=False, chosen="", cancel=False, tests_from="",
+    rerun=False, chosen="", cancel=False, tests_from="", seen=False,
 ):
     path = Path(path)
     if path.is_symlink():
@@ -2805,6 +2818,8 @@ def _work(
             return _merge(path, trailers)
         if left := [name for name in (merging.INFO, merging.BOARD) if (_root(path) / name).is_file() and merging.MARKS.search(spec.read(_root(path) / name))]:
             raise ValueError(f"A merge stopped in {' and '.join(left)}. Run work.py merge: it settles Overlord's records and names what is left for you.")
+        if running is None:
+            _settle(path)
         saved = _pending(text, path, include_context=action == "resume")
         step = saved["step"]
         if running:
@@ -2883,6 +2898,8 @@ def _work(
                 saved["stop"] = stop
             if data and data.get("time"):
                 saved["time"] = data["time"]
+            if seen and running is None:
+                choices.seen(_root(path))
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
@@ -3251,7 +3268,8 @@ def _work(
                     raise ValueError("Say with --markdown why the test is wrong, by the specification.")
                 test = rm.items[item].fields.get("test", "") if item in rm.items else ""
                 changed = _hash_files(path.parent.parent.parent, [test]).get(test) if test and outcome == "passed" else ""
-                roadmap.dispute(rm, item, outcome, approved=approved, test_hash=changed or "")
+                if choice := roadmap.dispute(rm, item, outcome, approved=approved, test_hash=changed or ""):
+                    choices.note(_root(path), "3.4-dispute", item, choice + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
                 if markdown.strip() or outcome:
                     _review_log(path, rm.module_of(item), f"test of {item}, " + (outcome or "disputed"), markdown or "No words.")
                 next_step, _, next_action = roadmap.position(rm, _checks(path))
@@ -3292,9 +3310,13 @@ def _work(
                 if module and roadmap.unplanned(rm, rm.items[module]):
                     return refused(f"The user has to approve the plan of module {module} first: approve plan {module}")
                 if item in rm.items and rm.items[item].kind == "task" and not reopen and (stopped := roadmap.fixes_stopped(rm, rm.items[item], checks)):
-                    if not approved:
+                    mine = rm.items[rm.module_of(item)]
+                    if not approved and roadmap.asks(rm, "3.4-fix", mine):
                         return refused(stopped)
-                    roadmap.go_on(rm, rm.items[item], checks)  # the user lets the fixer try once more
+                    if not approved:
+                        choices.note(_root(path), "3.4-fix", item, f"the fixer got another round after {roadmap._failures(rm.items[item], checks)} failed checks, "
+                                                                     f"as the approval of 3.4-fix is {roadmap._approval(rm, '3.4-fix')}")
+                    roadmap.go_on(rm, rm.items[item], checks)  # another round, by the user's yes or on auto
                     next_step, _, next_action = roadmap.position(rm, checks)
                     updated, records = _move(text, next_step, f"The fixer goes on with {item}.", next_action), [(doc, rm.render())]
                     for record in records:
@@ -3480,7 +3502,7 @@ def main():
             args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,
-            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, tests_from=args.tests_from, chosen=args.chosen, cancel=args.cancel,
+            timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, tests_from=args.tests_from, chosen=args.chosen, cancel=args.cancel, seen=args.open,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
