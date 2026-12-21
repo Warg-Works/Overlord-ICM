@@ -103,6 +103,26 @@ class Update(unittest.TestCase):
         again = self.run_update()
         self.assertEqual((again["status"], again["replaced"], again.get("added")), ("Updated", [], None))
 
+    def test_the_roadmap_gets_the_new_explanation_and_keeps_the_rest(self):
+        old = "<!--\nWork has names: as before v0.13.\n-->"
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                board = f"# Roadmap\n\nVersion: 0.3.6.2\n\n{old}\n\n### [x] M1 A | depends: none | version: 0.3.6.0\n".replace("\n", "\r\n")
+                self.put("overlord/docs/roadmap.md", board)
+                self.save(self.project)
+                if changed:
+                    self.put("overlord/docs/roadmap.md", board + "## Backlog\r\n")  # work in progress is left alone
+                self.run_update()
+                now = self.read("overlord/docs/roadmap.md")
+                if changed:
+                    self.assertEqual(now, board + "## Backlog\r\n")
+                    continue
+                self.assertNotIn(old.replace("\n", "\r\n"), now)
+                self.assertIn("Semantic Versioning", now)
+                self.assertTrue(now.startswith("# Roadmap\r\n\r\nVersion: 0.3.6.2\r\n\r\n<!--\r\nWork has names:") and now.endswith("-->\r\n\r\n### [x] M1 A | depends: none | version: 0.3.6.0\r\n"), now)
+                self.assertNotIn("\r\r", now)  # a Windows checkout keeps its line ends
+                self.assertEqual(self.git(self.project, "status", "--porcelain"), "")
+
     def test_the_update_commits_only_its_own_files(self):
         self.put("app.py", "one = 1\n")
         self.put("notes.txt", "mine\n")

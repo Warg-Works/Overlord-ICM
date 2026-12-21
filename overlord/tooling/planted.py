@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 
+import durable
 from project_files import run
 
 EXAMPLE = '[{"file": "src/price.py", "old": "total > limit", "new": "total >= limit", "name": "limit included"}]'
@@ -40,7 +41,7 @@ def _write(path, data):
     what they made from the file before."""
     while int(time.time()) <= int(path.stat().st_mtime):
         time.sleep(0.05)
-    path.write_bytes(data)
+    durable.write(path, data)
 
 
 def restore(note):
@@ -81,8 +82,7 @@ def plant(root, source, command, cwd, seconds, note, allowed):
             raise ValueError(f"The tests must pass before bugs are planted:\n{_last_lines(output)}")
     limit = min(seconds, int((time.monotonic() - started) * 3) + 30)  # a bug can make a program run forever
     for name, path, original, planted in bugs:
-        note.write_text(json.dumps({"path": str(path), **{k: base64.b64encode(v).decode("ascii")
-                                                          for k, v in (("original", original), ("planted", planted))}}), encoding="utf-8")
+        durable.write(note, json.dumps({"path": str(path), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
             _write(path, planted)
             with tempfile.TemporaryFile() as output:

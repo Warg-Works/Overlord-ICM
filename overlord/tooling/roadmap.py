@@ -2,11 +2,16 @@
 import re
 from dataclasses import dataclass
 
+import versions
+
 # Work has names, M27, M27.9 and M27.9.1. Plain numbers are the IDs of projects from before v0.7.1, which only `renumber` changes.
 ITEM = re.compile(r"^(?P<prefix>### |- |  - )\[(?P<mark>[ xX])\] (?P<id>(?<=^### \[.\] )M\d+|M\d+(?:\.\d+){1,2}|\d+(?:\.\d+){1,4}) (?P<rest>.*)$")
-VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+\.\d+)$")
+VERSION = re.compile(r"^Version: (\d+\.\d+\.\d+(?:\.\d+|-\d+)?)$")
+RELEASED = re.compile(r"^Released: (\d+\.\d+\.\d+)$")
 # Item- or Version-shaped lines that must match ITEM/VERSION; un-numbered backlog lines stay prose.
-SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*(?:\d|M\d+\.\d)|^#+ \[.\]\s*(?:\d|M\d)|^Version:")
+SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*(?:\d|M\d+\.\d)|^#+ \[.\]\s*(?:\d|M\d)|^Version:|^Released:")
+# What a milestone heading may say after its title: the kind of release that it is, and a version that the user chose.
+HEADING = re.compile(r"(?:fixes|breaks: D-\d+|release: \d+\.\d+\.\d+)")
 GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the user signed it off
 # Words of a plan that need the full path: stored data, security, the network, money, deleting, a public interface.
@@ -14,7 +19,7 @@ RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w
                    r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|"
                    r"delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
 ASK_DEVIATIONS = True  # every module says whether it leaves the design; off only in the tests of older versions
-OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone of a full release: all the final checking
+OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone: all the final checking, and 1.0.0
 OLD_NUMBERS = "This project has the numbers from before v0.7.1. Run work.py renumber, commit, and go on."
 PREFIXES = {"module": "### ", "feature": "- ", "task": "  - "}
 KINDS = {prefix: kind for kind, prefix in PREFIXES.items()}
@@ -71,9 +76,11 @@ class Item:
 
 
 class Roadmap:
-    def __init__(self, lines, items, version, version_line):
+    def __init__(self, lines, items, version, version_line, released=None, released_line=None):
         self._lines, self.items = lines, items
         self.version, self._version_line = version, version_line
+        self.released = released or _released_by(version)
+        self._released_line = released_line
         self._orig = {i.id: i._snapshot() for i in items.values()}
         self._orig_version = version
         self.apart = False  # somebody else writes the tests than the code
@@ -92,12 +99,15 @@ class Roadmap:
     @classmethod
     def parse(cls, text):
         lines = text.split("\n")
-        items, version, version_line = {}, "", None
+        items, version, version_line, released, released_line = {}, "", None, None, None
         size = 0  # parts of a module ID: 1 in M27, otherwise 2 or 3 in projects from before v0.7.1
         for n, raw in enumerate(lines):
             m = VERSION.match(raw)
             if m:
                 version, version_line = m.group(1), n
+                continue
+            if m := RELEASED.match(raw):
+                released, released_line = m[1], n
                 continue
             m = ITEM.match(raw)
             if not m:
@@ -126,7 +136,7 @@ class Roadmap:
             items[iid] = Item(iid, m["mark"] != " ", title, fields, n, kind)
             if "look" in fields and (kind != "feature" or len(items[iid].states) != fields["look"].count(",") + 1):
                 raise RoadmapError(f"line {n + 1}: look: belongs to a feature and lists what it shows, each with a name of its own in letters: empty, dark, small window")
-        return cls(lines, items, version, version_line)
+        return cls(lines, items, version, version_line, released, released_line)
 
     def children(self, item_id):
         return [i for i in self.items.values() if i.parent == item_id]
@@ -148,73 +158,126 @@ class Roadmap:
             item_id = self.items[item_id].parent
         return item_id or ""
 
-    def count(self, size):
-        """Raise the version RELEASE.MILESTONE.MODULE.FEATURE for finished work of this size. All numbers after it begin again."""
-        numbers = list(_vt(self.version or "0.0.0.0"))
-        at = ("release", "milestone", "module", "feature").index(size)
-        self.version = ".".join(map(str, [*numbers[:at], numbers[at] + 1, *[0] * (3 - at)]))
+    def _top(self):
+        """The highest version so far, old ones read by their first three numbers."""
+        return versions.highest(self.version, self.released, *(i.fields.get("version") for i in self.items.values()))
+
+    def _released(self, modules):
+        """Whether these modules were handed over already: each built before Overlord, or with a version that is released."""
+        return bool(modules) and all(_baseline(m) or versions.valid(v := m.fields.get("version")) and versions.key(v) <= versions.key(self.released) for m in modules)
+
+    def releases(self):
+        """{milestone: its release} for those not released yet, in order. A milestone that has pre-releases keeps their version;
+        the others follow from the one before by their kind: adds (MINOR), `fixes` (PATCH), `breaks: D-n` (MAJOR, below 1.0.0 MINOR).
+        Omega is 1.0.0, and `release: X.Y.Z` is a version that the user chose."""
+        found, before, top = {}, self.released, self._top()
+        for heading, modules, _, kinds in self._headings():
+            if heading and not heading.startswith("Milestone") or not heading and not modules or self._released(modules):
+                continue
+            made = [v for m in modules for i in (m, *self.descendants(m.id))
+                    if versions.valid(v := i.fields.get("version")) and not versions.old(v) and versions.key(v) > versions.key(self.released)]
+            chosen = next((k[len("release: "):] for k in kinds if k.startswith("release: ") and HEADING.fullmatch(k)), "")
+            kind = "fixes" if "fixes" in kinds else "breaks" if any(k.startswith("breaks") for k in kinds) else "adds"
+            if made:
+                version = versions.base(versions.highest(*made))
+            elif chosen:
+                version = chosen
+            elif OMEGA.match(heading) and versions.parse(before)[0] == 0:
+                version = versions.following(before, top=top) if versions.key("1.0.0") <= versions.key(top) else "1.0.0"
+            else:
+                version = versions.following(before, kind, top)
+            found[heading], before, top = version, version, versions.highest(top, version)
+        return found
+
+    def in_progress(self):
+        """The release that work goes into now: that of the last pre-release, else the next milestone with modules, else a release that only repairs."""
+        if versions.number(self.version or "0.0.0") is not None:
+            return versions.base(self.version)
+        planned = self.releases()
+        return next((planned[h] for h, modules, _, _ in self._headings() if modules and h in planned),
+                    versions.following(self.released, "fixes", self._top()))
+
+    def _next(self, release):
+        """The next pre-release of a release."""
+        made = [versions.number(v) or 0 for v in (self.version, *(i.fields.get("version") for i in self.items.values()))
+                if versions.valid(v) and not versions.old(v) and versions.base(v) == release and versions.number(v) is not None]
+        self.version = f"{release}-{max(made, default=0) + 1}"
+        return self.version
+
+    def _milestone_of(self, module):
+        return next((heading for heading, modules, _, _ in self._headings() if module in modules), "")
 
     def count_module(self, module):
-        """Count a module that was just signed off: as its milestone when it is the last one of it, and Omega as a release."""
-        heading, inside = next(m for m in self.milestones() if module in m[1])
-        whole = heading.startswith("Milestone") and all("signoff" in m.fields for m in inside)
-        if whole and not any(m.fields.get("version", "").endswith(".0.0") for m in inside):  # else it was complete before
-            self.count("release" if OMEGA.match(heading) else "milestone")
-        else:
-            self.count("module")
-        module.fields["version"] = self.version
+        """Give a module that was just signed off the next pre-release of its milestone's release."""
+        module.fields["version"] = self._next(self.releases().get(self._milestone_of(module)) or self.in_progress())
 
-    def unsigned(self):
-        """How many finished features are in modules that are not signed off. In another module than the current one only when several are built at once."""
-        return sum(i.kind == "feature" and (i.done or "counted" in i.fields) and "signoff" not in self.items[i.parent].fields for i in self.items.values())
+    def count_fix(self):
+        """The next pre-release for a repair of a module that was signed off already."""
+        return self._next(self.in_progress())
 
-    def milestone(self):
-        """The first two numbers of the version. They name the folder of a finished milestone."""
-        return ".".join((self.version or "0.0.0.0").split(".")[:2])
+    def completes(self, module):
+        """Whether all modules of this module's milestone are signed off."""
+        heading = self._milestone_of(module)
+        return heading.startswith("Milestone") and all("signoff" in m.fields for h, modules, _, _ in self._headings() if h == heading for m in modules)
 
     def finish(self, taken=False):
-        """At the handoff: count the milestone, unless signing off its last module has done so. Once for a repeated handoff.
+        """At the handoff: the release that the pre-releases came before, or the last finished milestone. Once for a repeated handoff.
 
-        `taken`: an earlier release is already kept under the number of the last finished milestone.
+        `taken`: the last release is archived already, so what is handed over now repairs it.
         """
-        counted = {m.fields.get("version") for m in self.modules()}
-        if any(_vt(self.version)[2:]) and (taken or f"{self.milestone()}.0.0" not in counted):
-            self.count("milestone")
+        planned = self.releases()
+        done = [planned[h] for h, modules, _, _ in self._headings() if modules and h in planned and all("signoff" in m.fields for m in modules)]
+        if versions.number(self.version or "0.0.0") is not None:
+            done.append(versions.base(self.version))
+        elif versions.old(self.version) and any(versions.parse(self.version)[2:]) and not done:
+            done.append(versions.following(self.released, top=self._top()))  # work counted before v0.13 that was not handed over
+        if not done and not taken:
+            return
+        self.version = self.released = versions.highest(*done) if done else versions.following(self.released, "fixes", self._top())
 
     def check_milestones(self):
         """Refuse a plan whose milestones are not A, B, C and so on, or that goes on after Omega."""
         every = self._headings()
-        open_ones = [heading for heading, modules, _ in every if modules and any("signoff" not in m.fields for m in modules) or not modules and heading.startswith("Milestone")]
+        for heading, _, _, kinds in every:
+            wrong = [k for k in kinds if not HEADING.fullmatch(k)] or [k for k in kinds if k == "breaks"]
+            if wrong:
+                raise RoadmapError(f"'{heading}' says “{wrong[0]}”. After its title a milestone may say “| fixes” when it only repairs, “| breaks: D-7” with the decision "
+                                   "that changes what users have, or “| release: 1.0.0” for a version that the user chose. Without them it adds something.")
+        chosen = [k[len("release: "):] for _, _, _, kinds in every for k in kinds if k.startswith("release: ")]
+        if low := [v for v in chosen if versions.key(v) <= versions.key(self._top())]:
+            raise RoadmapError(f"release: {low[0]} comes after {versions.highest(self._top())} only when it is a higher version.")
+        open_ones = [heading for heading, modules, _, _ in every if modules and any("signoff" not in m.fields for m in modules) or not modules and heading.startswith("Milestone")]
         if any(OMEGA.match(heading) for heading in open_ones[:-1]):
             raise RoadmapError("Milestone Omega is the final checking before a release, so it comes last.")
-        lettered = [heading for heading, _, _ in every if heading.startswith("Milestone") and not OMEGA.match(heading)]
+        lettered = [heading for heading, _, _, _ in every if heading.startswith("Milestone") and not OMEGA.match(heading)]
         for number, heading in enumerate(lettered, 1):
             if not re.match(rf"Milestone {letters(number)}\b", heading):
                 raise RoadmapError(f"'{heading}' is milestone number {number}, so its heading starts with 'Milestone {letters(number)}'. "
                                    "Milestones are A to Z, then AA, AB and so on. The last one before a release is Omega.")
-        if silent := [heading for heading, modules, about in every if heading.startswith("Milestone") and not modules and not about]:
+        if silent := [heading for heading, modules, about, _ in every if heading.startswith("Milestone") and not modules and not about]:
             raise RoadmapError(f"Say in one line below '{silent[0]}' what one can do when it is finished.")
 
     def _headings(self):
-        """[(heading, its modules, the text below it)] in order. What stands before any heading has the heading ""."""
-        found, modules, hidden = [("", [], [])], {i.line: i for i in self.modules()}, False
+        """[(heading, its modules, the text below it, what the heading says after " | ")] in order. What stands before any heading has the heading ""."""
+        found, modules, hidden = [("", [], [], [])], {i.line: i for i in self.modules()}, False
         for n, raw in enumerate(self._lines):
             if raw.startswith("## ") and not hidden:
-                found.append((raw[3:].strip(), [], []))
+                name, *kinds = raw[3:].strip().split(" | ")
+                found.append((name.strip(), [], [], [k.strip() for k in kinds]))
             elif n in modules:
                 found[-1][1].append(modules[n])
             elif raw.strip() and not hidden and "<!--" not in raw and not ITEM.match(raw):
                 found[-1][2].append(raw.strip())
             hidden = "-->" not in raw if "<!--" in raw else hidden and "-->" not in raw
-        return [(heading, inside, " ".join(about)) for heading, inside, about in found]
+        return [(heading, inside, " ".join(about), kinds) for heading, inside, about, kinds in found]
 
     def milestones(self):
         """[(heading, its modules)] in order. Modules before any heading have the heading ""."""
-        return [(heading, inside) for heading, inside, _ in self._headings() if inside]
+        return [(heading, inside) for heading, inside, _, _ in self._headings() if inside]
 
     def planned(self):
         """[(heading, what it brings)] of the milestones whose modules are not planned yet."""
-        return [(heading, about) for heading, inside, about in self._headings() if heading.startswith("Milestone") and not inside]
+        return [(heading, about) for heading, inside, about, _ in self._headings() if heading.startswith("Milestone") and not inside]
 
     def slice(self, module_id):
         """Headings, every module line, the Backlog, and the full item list of module_id only."""
@@ -224,7 +287,7 @@ class Roadmap:
             it = by_line.get(n)
             if raw.startswith("## "):
                 backlog = raw.strip() == "## Backlog"
-            if (raw.startswith(("## ", "Version:")) or (backlog and raw.strip())
+            if (raw.startswith(("## ", "Version:", "Released:")) or (backlog and raw.strip())
                     or (it and (it.kind == "module" or (module_id and it.id.startswith(module_id + "."))))):
                 out.append(raw)
         return "\n".join(out)
@@ -238,34 +301,40 @@ class Roadmap:
             if self._version_line is None:
                 raise RoadmapError("roadmap has no 'Version:' line to update")
             out[self._version_line] = f"Version: {self.version}"
+        if self._released_line is not None:
+            out[self._released_line] = f"Released: {self.released}"
+        elif self.released != _released_by(self.version) and self._version_line is not None:
+            out.insert(self._version_line + 1, f"Released: {self.released}")
         return "\n".join(out)
 
 
+def _released_by(version):
+    """The last release that a Version line says without a Released line: a plain version is one. A version from before v0.13,
+    RELEASE.MILESTONE.MODULE.FEATURE, had released RELEASE.MILESTONE."""
+    if versions.old(version):
+        return "{}.{}.0".format(*versions.parse(version)[:2])
+    return version if version and versions.number(version) is None else "0.0.0"
+
+
 def recount(rm, base, first, second):
-    """The version of a roadmap that two branches made, from what is finished in it. The modules that `first` signed off were there earlier and
-    keep their versions; those of `second` are counted after them. Which branch merges first changes nothing but these names."""
-    signed = lambda one: {m.id for m in one.modules() if "signoff" in m.fields}  # noqa: E731
-    fixes = lambda one: max(0, _vt(one.version or "0.0.0.0")[3] - one.unsigned())  # noqa: E731  # repairs since the last signoff
-    early = signed(base)
-    after = [fixes(one) - (0 if signed(one) - early else fixes(base)) for one in (first, second)]
-    repairs = (0 if (signed(first) | signed(second)) - early else fixes(base)) + sum(max(0, n) for n in after)
-    late = sorted((m for m in rm.modules() if m.id in signed(second) - signed(first) and not _baseline(m)), key=lambda m: _vt(second.items[m.id].fields.get("version", "")))
-    before = {m.id: dict(m.fields) for m in late}
-    for m in late:
-        del m.fields["signoff"]
-        m.fields.pop("version", None)
-    rm.version = f"{(first.version or '0.0.0.0').rpartition('.')[0]}.0"
-    for m in late:
-        m.fields["signoff"] = before[m.id]["signoff"]
-        rm.count_module(m)
-        now = {**before[m.id], "version": m.fields["version"]}
-        if now["version"].endswith(".0.0"):
-            now.setdefault("tidy", "due")  # only together do the branches complete the milestone
-        elif now.get("tidy", "").startswith("due"):
-            del now["tidy"]
-        m.fields = now
-    whole = max(_vt(rm.version)[:3], _vt(second.version or "0.0.0.0")[:3])
-    rm.version = ".".join(map(str, [*whole, rm.unsigned() + repairs]))
+    """The versions of a roadmap that two branches made. What `first` counted reached dev earlier and keeps its numbers;
+    what only `second` counted takes the next pre-release numbers after them, in the order that `second` counted it."""
+    def counted(one):
+        return {i.id: v for i in one.items.values() if (v := i.fields.get("version")) and not versions.old(v) and not _baseline(i)}
+    early, late = {**counted(base), **counted(first)}, counted(second)
+    moved = sorted((i for i in rm.items.values() if i.id in late and i.id not in early), key=lambda i: versions.key(late[i.id]))
+    for i in moved:
+        i.fields.pop("version", None)
+    rm.version = first.version
+    rm.released = versions.highest(first.released, second.released)
+    for i in moved:
+        i.fields["version"] = rm._next(versions.base(late[i.id]))
+        if i.kind == "module":
+            if rm.completes(i):
+                i.fields.setdefault("tidy", "due")  # only together do the branches complete the milestone
+            elif i.fields.get("tidy", "").startswith("due"):
+                del i.fields["tidy"]
+    rm.version = versions.highest(first.version, second.version if not moved else "", *(i.fields["version"] for i in moved))
 
 
 def letters(number):
@@ -369,10 +438,6 @@ def _baseline(it):
     return it.kind == "module" and it.fields.get("gate") == it.fields.get("signoff") == "baseline"
 
 
-def _vt(v):
-    return tuple(int(x) for x in v.split(".")) if v else ()
-
-
 def later(rm, log, module):
     """Fix features that were added to a module after the user signed it off. The evidence of the module does not cover them."""
     if "signoff" not in module.fields:
@@ -430,8 +495,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
             it.fields["signoff"] = today
             rm.count_module(it)
-            rm.version = f"{rm.version.rpartition('.')[0]}.{rm.unsigned()}"  # what other modules, built at the same time, have finished
-            if it.fields["version"].endswith(".0.0"):  # the last one of a milestone
+            if rm.completes(it):  # the last one of a milestone
                 it.fields["tidy"] = "due"
             if delegated:
                 it.fields["review"] = "pending"
@@ -518,15 +582,14 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         raise GateError(problem)
     it.done = True
     it.fields["gate"] = checks[g].get("id")
-    if it.kind == "feature" and not it.fields.pop("counted", ""):
-        rm.count("feature")
+    it.fields.pop("counted", None)  # written before v0.13
+    if it.kind == "feature" and "signoff" in mod.fields and "version" not in it.fields:
+        it.fields["version"] = rm.count_fix()  # a repair after the signoff
     return checks[g]
 
 
 def _reopen(*items):
     for x in items:
-        if x.done and x.kind == "feature":
-            x.fields["counted"] = "before"  # the version has it already
         x.done = False
         for key in [k for k in x.fields if GATE_FIELD.match(k) or k in ("inspected", "docs")]:
             del x.fields[key]

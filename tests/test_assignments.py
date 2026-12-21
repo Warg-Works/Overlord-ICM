@@ -199,7 +199,7 @@ class PassingOn(unittest.TestCase):
         rows = self.run_("assign", owners=["preset=standard", "hunter=codex"])["assignments"]
         self.assertEqual([(rows[k]["harness"], rows[k]["model"], rows[k]["effort"]) for k in ("3-plan", "2.5", "3.4-code", "3.4-fix", "3.6-hunt", "3.6-review")],
                          [("opencode", "claude-fable-5-2", "high"), ("opencode", "gpt-6.3-astra", "high"), ("opencode", "gpt-6.2-sol", "xhigh"),
-                          ("opencode", "claude-opus-5-5", "high"), ("codex", "", ""), ("opencode", "claude-fable-5-2", "high")])
+                          ("opencode", "claude-opus-5-5", "high"), ("codex", "", ""), ("opencode", "claude-opus-5-5", "high")])
         self.assertEqual(self.run_("assign", owners=["preset=standard-claude"])["assignments"]["3.4-code"]["model"], "claude-opus-5-5")
         self.assertEqual(self.run_("assign", owners=["preset=cheapest"])["assignments"]["3.6-docs"]["effort"], "medium")  # an earlier name: low
         self.assertEqual(self.run_("assign", owners=["preset=max-chatgpt"])["assignments"]["3.4-fix"]["effort"], "xhigh")

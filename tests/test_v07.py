@@ -1,4 +1,4 @@
-"""Work has names, and versions count what is finished."""
+"""Work has names that say nothing about the version."""
 from pathlib import Path
 import re
 import subprocess
@@ -77,55 +77,6 @@ class Names(unittest.TestCase):
         self.assertIn(renumber.EXPLAINED, (REPO / "overlord/docs/roadmap.md").read_text(encoding="utf-8"))
 
 
-class Versions(unittest.TestCase):
-    """A version counts finished work by its size. The numbers after it begin again."""
-
-    def sign(self, rm, *modules):
-        found = []
-        for module in modules:
-            rm.items[module].fields["signoff"] = "2026-12-16"
-            rm.count_module(rm.items[module])
-            found.append(rm.version)
-        return found
-
-    def test_each_size_resets_what_is_smaller(self):
-        rm = Roadmap.parse(PLAN)
-        for size, version in (("feature", "0.4.0.1"), ("feature", "0.4.0.2"), ("module", "0.4.1.0"), ("feature", "0.4.1.1"),
-                              ("milestone", "0.5.0.0"), ("feature", "0.5.0.1"), ("release", "1.0.0.0")):
-            rm.count(size)
-            self.assertEqual(rm.version, version)
-
-    def test_the_last_module_counts_as_its_milestone(self):
-        rm = Roadmap.parse(PLAN)
-        self.assertEqual(self.sign(rm, "M1", "M2", "M3"), ["0.4.1.0", "0.5.0.0", "0.6.0.0"])
-        self.assertEqual(rm.items["M2"].fields["version"], "0.5.0.0")
-
-    def test_a_module_added_to_a_finished_milestone_counts_as_a_module(self):
-        rm = Roadmap.parse(PLAN)
-        self.sign(rm, "M1", "M2")
-        rm = Roadmap.parse(rm.render().replace("## Milestone B", "### [ ] M4 More | depends: none\n## Milestone B"))
-        self.assertEqual(self.sign(rm, "M4", "M3"), ["0.5.1.0", "0.6.0.0"])
-
-    def test_omega_is_the_full_release(self):
-        rm = Roadmap.parse(PLAN.replace("Milestone B Editor", "Milestone Omega Check everything"))
-        self.assertEqual(self.sign(rm, "M1", "M2", "M3")[-1], "1.0.0.0")
-        rm.finish()
-        self.assertEqual(rm.version, "1.0.0.0")
-
-    def test_a_handoff_counts_a_milestone_once(self):
-        rm = Roadmap.parse(PLAN)
-        self.sign(rm, "M1", "M2")
-        rm.count("feature")  # a defect found while testing the whole
-        rm.finish()
-        self.assertEqual(rm.version, "0.5.0.1")
-        rm = Roadmap.parse(re.sub(r"(?m)^## .*\n", "", PLAN))  # a small project without milestones
-        self.sign(rm, "M1", "M2", "M3")
-        self.assertEqual(rm.version, "0.4.3.0")
-        rm.finish()
-        rm.finish()
-        self.assertEqual(rm.version, "0.5.0.0")
-
-
 class Loop(test_v06.Loop):
     def finish(self):
         self.green()
@@ -145,7 +96,7 @@ class FixAfterSignoff(Loop):
 
     def test_the_module_is_repaired_and_stays_signed_off(self):
         done = self.finish()
-        self.assertEqual((done["version"], done["tag"], done["step"]), ("0.0.1.0", "v0.0.1.0", "4.1"))
+        self.assertEqual((done["version"], done["tag"], done["step"]), ("0.1.0-1", "v0.1.0-1", "4.1"))
         new = "- [ ] M1.2 F Fix: forgets the last sum\n  - [ ] M1.2.1 T Keeps it | test: check_y.py\n### [ ] M2 Later | depends: M1\n"
         text = self.board().read_text(encoding="utf-8")
         self.board().write_text(text.replace("## Backlog", new + "## Backlog", 1) if "## Backlog" in text else text + new, encoding="utf-8")
@@ -159,7 +110,7 @@ class FixAfterSignoff(Loop):
         self.assertNotIn("error", self.gate("M1.2.1"))
         self.check("M1.2", script="check_y.py")
         done = self.gate("M1.2")
-        self.assertEqual((done.get("error"), done["version"], done["step"], done["item"]), (None, "0.0.1.1", "3.1", "M2"))
+        self.assertEqual((done.get("error"), done["version"], done["tag"], done["step"], done["item"]), (None, "0.1.0-2", "v0.1.0-2", "3.1", "M2"))
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
 
     def test_anything_else_stays_out_of_a_finished_module(self):
@@ -183,17 +134,17 @@ class Milestones(test_release_cycle.ReleaseCycle):
 
     def test_next_milestone(self):
         self.to_next("Milestone A Sums")
-        self.assertIn("Version: 0.1.0.0\n", self.read("roadmap.md"))
+        self.assertIn("Version: 0.1.0\n", self.read("roadmap.md"))
         self.assertNotIn("error", self.do("next_release"))
-        self.assertIn("FR-1", self.read("releases/v0.1/scope-and-acceptance.md"))
-        self.assertIn("<!-- overlord-release 0.1 -->", self.read("test-results.md"))
+        self.assertIn("FR-1", self.read("releases/v0.1.0/scope-and-acceptance.md"))
+        self.assertIn("<!-- overlord-release 0.1.0 -->", self.read("test-results.md"))
         self.assertEqual(work._log_checks(self.read("test-results.md"), recent=True), [])  # no old check proves the next one
 
     def test_omega(self):
         self.to_next("Milestone Omega Check everything")
-        self.assertIn("Version: 1.0.0.0\n", self.read("roadmap.md"))
+        self.assertIn("Version: 1.0.0\n", self.read("roadmap.md"))
         self.assertNotIn("error", self.do("next_release"))
-        self.assertIn("FR-1", self.read("releases/v1.0/scope-and-acceptance.md"))
+        self.assertIn("FR-1", self.read("releases/v1.0.0/scope-and-acceptance.md"))
 
 
 class Renumber(Loop):
@@ -256,9 +207,9 @@ class Renumber(Loop):
                 self.assertEqual((done["problems"], self.gate(None, verify=True)["problems"]), ([], []))
                 board = self.board().read_text(encoding="utf-8")
                 # One module that was its whole milestone, and one repair after it.
-                self.assertIn("Version: 0.1.0.1\n", board)
+                self.assertIn("Version: 0.1.0-2\n", board)
                 self.assertIn(renumber.EXPLAINED, board)
-                self.assertRegex(board, r"## Milestone A Sums\n### \[x\] M1 .*version: 0\.1\.0\.0\n")
+                self.assertRegex(board, r"## Milestone A Sums\n### \[x\] M1 .*version: 0\.1\.0-1\n")
                 self.assertRegex(board, r"- \[x\] M1\.2 F Fix M1: forgets .*\n  - \[x\] M1\.2\.1 T .*\n+(?:- .*\n|\n)*## Milestone B More\n### \[ \] M2 Later \| depends: M1\n")
                 self.assertEqual(done["renumber"]["moved"], [[f"{prefix}2.1", "M1.2"], [f"{prefix}2.1.1", "M1.2.1"]])
                 self.assertEqual((done["step"], done["item"]), ("3.1", "M2"))
@@ -269,7 +220,7 @@ class Renumber(Loop):
                 self.assertEqual((docs / "modules" / "M1.md").read_text(encoding="utf-8"),
                                  f"# M1\n\n## M1.1 Feature\n\n- M1.1.1 Task. Step 3.4, engine {prefix}1, v1.0.1.1.1\n")
                 self.assertEqual((docs / "design-record.md").read_text(encoding="utf-8"),
-                                 f"Task M1.1.1 uses Tool v{prefix}1. See [checks](checks/M1.md), module M1, v0.1.0.0 and M1.2.1.\n")
+                                 f"Task M1.1.1 uses Tool v{prefix}1. See [checks](checks/M1.md), module M1, v0.1.0-1 and M1.2.1.\n")
                 self.assertEqual((docs / "releases" / "v0.1" / "handoff.md").read_text(encoding="utf-8"), "Task 0.1.1.1\n")
                 self.assertIn("already", work.work("renumber", path=self.info)["error"])
 
@@ -302,20 +253,20 @@ class Renumber(Loop):
 
     def test_a_full_release_stays_one(self):
         rm = roadmap.Roadmap.parse("Version: 0.0.0.0\n### [x] M1 X | depends: none | gate: a | signoff: d\n")
-        renumber._count(rm, {"M1": "0.0"}, True, 0, full=1)
-        self.assertEqual((rm.version, rm.items["M1"].fields["version"]), ("1.0.0.0", "1.0.0.0"))
+        renumber._count(rm, {"M1": "0.0"}, True, full=1)
+        self.assertEqual((rm.version, rm.items["M1"].fields["version"]), ("1.0.0", "1.0.0-1"))
 
     def test_old_numbers_say_what_was_handed_over(self):
         line = "### [x] {} M{} X | depends: none | gate: {} | signoff: {}\n"
-        for ids, kind, handed, version in ((("0.0.1",), "d", True, "0.1.0.0"), (("0.0.1",), "d", False, "0.0.1.0"), (("0.0.1", "0.0.2", "0.1.3"), "d", False, "0.1.1.0"),
-                                           (("1.4.1", "1.4.2"), "baseline", False, "1.4.0.0"), (("0.5",), "d", False, "0.0.1.0")):
+        for ids, kind, handed, version in ((("0.0.1",), "d", True, "0.1.0"), (("0.0.1",), "d", False, "0.1.0-1"), (("0.0.1", "0.0.2", "0.1.3"), "d", False, "0.2.0-1"),
+                                           (("1.4.1", "1.4.2"), "baseline", False, "1.4.0"), (("0.5",), "d", False, "0.1.0-1")):
             with self.subTest(ids=ids, handed=handed):
                 rm = roadmap.Roadmap.parse("Version: 0.0.0.0\n" + "".join(line.format(i, n, kind, kind) for n, i in enumerate(ids, 1)))
                 names = renumber._names(rm)
                 short = ids[0].count(".") == 1
                 groups = {names[i]: f"0.{i.split('.')[0]}" if short else i.rpartition(".")[0] for i in ids}
                 new = roadmap.Roadmap.parse(renumber._roadmap_text(rm.render(), rm, names))
-                renumber._count(new, groups, handed, 0)
+                renumber._count(new, groups, handed)
                 self.assertEqual(new.version, version)
 
     def test_every_milestone_gets_a_letter(self):
@@ -331,7 +282,7 @@ class Renumber(Loop):
         for tag in ("v0.1.0.0", "v0.0.1.0", "v0.2.0", "other"):
             subprocess.run(["git", "tag", tag], cwd=self.root, check=True)
         done = work.work("renumber", path=self.info)
-        self.assertEqual(done["renumber"]["tags"], [["v0.0.1.0", "v0.1.0.0"]])  # the other one is right already
+        self.assertEqual(done["renumber"]["tags"], [["v0.1.0.0", "v0.1.0-1"], ["v0.0.1.0", "v0.1.0-1"]])
         self.assertEqual(self.asked("tag", "--list").split(), ["other", "v0.0.1.0", "v0.1.0.0", "v0.2.0"])
 
     def test_refused_with_open_changes(self):

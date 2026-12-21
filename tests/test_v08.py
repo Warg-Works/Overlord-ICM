@@ -58,7 +58,7 @@ class Approvals(test_v07.Loop):
         self.assertIn("Sign module M1 off", now["next_action"])
         self.assertEqual(status.collect(self.info, now, work._roadmap(self.info)[1], "x")["waiting"], [])
         done = self.gate("M1", signoff=True)
-        self.assertEqual((done.get("error"), done["step"], done["review_pending"], done["tag"]), (None, "4.1", ["M1"], "v0.0.1.0"))
+        self.assertEqual((done.get("error"), done["step"], done["review_pending"], done["tag"]), (None, "4.1", ["M1"], "v0.1.0-1"))
         done = self.gate("M1", signoff=True, approved=True)
         self.assertNotIn("review_pending", done)
 
@@ -100,10 +100,11 @@ class Approvals(test_v07.Loop):
         self.assertIn("approve plan M1", self.check("M1.1.1")["error"])
         self.assertIn("two rows for 3.7", work.work("resume", path=self.info)["assigned"]["error"])
 
-    def test_a_reopened_feature_counts_once(self):
+    def test_a_reopened_feature_gives_no_version(self):
         self.ready()
         board = self.board()
-        self.assertIn("Version: 0.0.0.1\n", board.read_text(encoding="utf-8"))
+        board.write_text(board.read_text(encoding="utf-8").replace("F Add numbers | gate:", "F Add numbers | counted: before | gate:"), encoding="utf-8")  # written before v0.13
+        self.assertIn("Version: 0.0.0.0\n", board.read_text(encoding="utf-8"))
         board.write_text(board.read_text(encoding="utf-8").replace("## Backlog", "  - [ ] M1.1.2 T More | test: check_y.py\n## Backlog"), encoding="utf-8")
         self.gate("M1", reopen=True)
         for text in ("raise SystemExit(1)\n", "print('ok')\n"):
@@ -111,7 +112,7 @@ class Approvals(test_v07.Loop):
             self.check("M1.1.2", script="check_y.py")
         self.assertNotIn("error", self.gate("M1.1.2"))
         work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "check_y.py"], kind="behavior", item="M1.1")
-        self.assertEqual((self.gate("M1.1").get("error"), "Version: 0.0.0.1\n" in board.read_text(encoding="utf-8"), "counted" in board.read_text(encoding="utf-8").split("-->")[-1]),
+        self.assertEqual((self.gate("M1.1").get("error"), "Version: 0.0.0.0\n" in board.read_text(encoding="utf-8"), "counted" in board.read_text(encoding="utf-8").split("-->")[-1]),
                          (None, True, False))
 
 
@@ -154,15 +155,15 @@ class Cycles(test_release_cycle.ReleaseCycle):
         self.write("roadmap.md", self.read("roadmap.md").replace("### [ ] M1 ", "## Milestone A Sums\n### [ ] M1 "))
         self.first_release()
         self.second("M2")
-        self.assertIn("Version: 0.2.0.0", self.read("roadmap.md"))
+        self.assertIn("Version: 0.2.0\n", self.read("roadmap.md"))
         self.assertNotIn("error", self.do("next_release"))
-        self.assertIn("SECOND design.", self.read("releases/v0.2/design-record.md"))
-        self.assertNotIn("SECOND", self.read("releases/v0.1/design-record.md"))
+        self.assertIn("SECOND design.", self.read("releases/v0.2.0/design-record.md"))
+        self.assertNotIn("SECOND", self.read("releases/v0.1.0/design-record.md"))
 
     def test_nothing_is_cleared_when_the_archive_belongs_to_another_release(self):
         self.first_release()
-        (self.docs / "releases" / "v0.1").mkdir(parents=True)
-        self.write("releases/v0.1/design-record.md", "Another one.\n")
+        (self.docs / "releases" / "v0.1.0").mkdir(parents=True)
+        self.write("releases/v0.1.0/design-record.md", "Another one.\n")
         self.assertIn("belongs to an earlier release", self.do("next_release")["error"])
         self.assertIn("FR-1: Add numbers", self.read("scope-and-acceptance.md"))
 
@@ -269,7 +270,7 @@ class Look(test_v07.Loop):
         self.assertIn("Write what you saw", self.look(" ")["error"])
         self.assertEqual(self.look()["looked"], "M1.1")
         done = self.gate("M1.1")
-        self.assertEqual((done.get("error"), done["version"]), (None, "0.0.0.1"))
+        self.assertEqual((done.get("error"), done["version"]), (None, "0.0.0.0"))  # a feature gives no version
         self.assertIn("button cut off, repaired", (self.board().parent / "checks" / "M1.md").read_text(encoding="utf-8"))
         self.assertEqual(self.gate(None, verify=True)["problems"], [])
         self.assertEqual((self.board().parent / "pictures" / ".gitignore").read_text(encoding="utf-8"), "*\n")

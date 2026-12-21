@@ -1,11 +1,12 @@
 """Give the work of a project from before v0.7.1 its own names, 5.27.9 becomes M27.9, and count its version from what is finished."""
-from pathlib import Path
 import json
 import re
 
+import durable
 import private
 from project_files import git
-from roadmap import Roadmap, letters
+from roadmap import FIX, Roadmap, letters
+import versions as numbers
 from unsaved import unsaved
 
 EXPLAINED = """<!--
@@ -17,14 +18,17 @@ Evaluation:  - [ ] M<N>.F.K E <title> | report: <path>   (a comparison ending in
 Optional feature field: look: empty, filled, dark, small window   (what the user sees; the check saves one picture of each, and the agent looks at them)
 Module field, with a specification: covers: FR-1, NFR-2   (the requirements that it builds)
 Optional module field: platforms: win32, linux   (sys.platform names; the module needs a passing check from each)
-Modules tested together stand under one heading `## Milestone <letters> <title>`. The last milestone before a full release is `## Milestone Omega <title>`.
+Modules tested together stand under one heading `## Milestone <letters> <title>`. The last one, the final checking of everything, is `## Milestone Omega <title>`.
 All milestones stand here from the first design on. One whose turn has not come has only its heading and below it one line: what one can do when it is finished.
 N goes on over milestones. A defect in a module that is signed off becomes a feature of that module, titled `F Fix: <problem>`.
 
-Only `work.py gate` ticks a box, writes evidence fields and changes Version, which is RELEASE.MILESTONE.MODULE.FEATURE and counts finished work.
-A finished feature raises the last number, a signed-off module the third, the last module of a milestone the second, and Omega the first. The numbers after it go back to 0.
-Evidence fields: gate: <id> | gate-<platform>: <id> | red: <id> green: <id> | decided: <date> | signoff: <date> | version: <version of the finished module>
-Also written by tools: planned: <date> | counted: before (a reopened feature counts once) | was: <its number before v0.7.1>
+Versions follow Semantic Versioning (semver.org). Each milestone is a release, MAJOR.MINOR.PATCH, given at its handoff. It raises MINOR,
+PATCH with `| fixes` after its title (it only repairs), MAJOR with `| breaks: D-<n>` (that decision changes what users have, and waits for their yes; below 1.0.0 MINOR).
+Omega is 1.0.0. `| release: <version>` is a version that the user chose. Each signed-off module, and each fix after a signoff, is a pre-release
+of the release that it goes into: 0.4.0-1, 0.4.0-2, then 0.4.0. Version is the latest of them, Released the last release. Versions from before v0.13 stay as they are.
+Only `work.py` ticks a box, writes evidence fields and changes the versions.
+Evidence fields: gate: <id> | gate-<platform>: <id> | red: <id> green: <id> | decided: <date> | signoff: <date> | version: <its pre-release>
+Also written by tools: planned: <date> | was: <its number before v0.7.1>
 -->"""
 # Records that speak about features by their number. Elsewhere three numbers are more often the version of a library.
 RECORDS = re.compile(r"docs/(?:modules|reviews)/.+|docs/(?:roadmap|handoff-log|handoff|feedback|session-notes|established-session-notes)\.md|tooling/info\.md")
@@ -86,34 +90,34 @@ def _roadmap_text(text, rm, names):
             end -= 1
         out[end:end] = moved
     text = re.sub(r"<!--\nItem ID = .*?-->", lambda _: EXPLAINED, "\n".join(out), count=1, flags=re.S)
-    return re.sub(r"^Version: .*$", "Version: 0.0.0.0", text, count=1, flags=re.M)
+    return re.sub(r"^Version: .*$", "Version: 0.0.0", text, count=1, flags=re.M)
 
 
-def _count(rm, groups, handed, features, full=0):
+def _count(rm, groups, handed, full=0):
     """Set the version of every finished module and of the project, as if all had been counted from the beginning.
 
     `groups` says for each module after how many releases and milestones it was built, which its old number began with.
-    `handed`: the last of them were handed over too, as full release number `full` if that is more than its old number says.
+    A module that comes before another group was handed over with its group, and the last ones too when `handed`:
+    as full release number `full` if that is more than its old number says. A repair of a finished module counts after them all.
     """
     modules = rm.modules()
-    signed = [m for m in modules if "signoff" in m.fields]
-    dates = {m.id: m.fields.pop("signoff") for m in signed}
-    size = lambda version: tuple(map(int, version.split(".")))  # noqa: E731
-    rm.version = groups[modules[0].id] + ".0.0"
-    for module in signed:
-        rm.version = max(rm.version, groups[module.id] + ".0.0", key=size)
-        module.fields["signoff"] = dates[module.id]
-        if dates[module.id] == "baseline":  # it was there before Overlord
+    rm.version = rm.released = "0.0.0"
+    for item in rm.items.values():
+        item.fields.pop("version", None)
+    for module in (m for m in modules if "signoff" in m.fields):
+        if module.fields["signoff"] == "baseline":  # it was there before Overlord
+            rm.version = rm.released = numbers.highest(rm.released, f"{groups[module.id]}.0")
             continue
-        rm.count_module(module)
+        release = numbers.following(f"{groups[module.id]}.0", top=numbers.highest(rm.version, rm.released))
         rest = modules[modules.index(module) + 1:]
-        if groups[rest[0].id] != groups[module.id] if rest else handed:
-            rm.finish(taken=not rm.version.endswith(".0.0"))
-            if not rest and full > size(rm.version)[0]:
-                rm.version = f"{full}.0.0.0"
-            module.fields["version"] = rm.version
-    for _ in range(features):
-        rm.count("feature")
+        last = groups[rest[0].id] != groups[module.id] if rest else handed
+        if last and not rest and full > numbers.parse(release)[0]:
+            release = f"{full}.0.0"
+        module.fields["version"] = rm._next(release)
+        if last:
+            rm.version = rm.released = release
+    for fix in (f for m in modules if "signoff" in m.fields for f in rm.children(m.id) if f.done and "version" not in f.fields and FIX.match(f.title)):
+        fix.fields["version"] = rm.count_fix()
 
 
 def _rewrite(name, text, names, kinds, versions, releases):
@@ -183,9 +187,8 @@ def renumber(path, rm, read, *, dry=False, handed=False):
     board = docs / "roadmap.md"
     old_board = board.read_bytes().decode("utf-8")
     new = Roadmap.parse(_roadmap_text(old_board, rm, names))
-    begun = sum(f.done for m in modules if "signoff" not in m.fields for f in rm.children(m.id))
     groups = {names[m.id]: f"0.{m.id.split('.')[0]}" if short else m.id.rpartition(".")[0] for m in modules}
-    _count(new, groups, handed and all("signoff" in m.fields for m in modules), begun, 0 if short else int((rm.version or "0").split(".")[0]))
+    _count(new, groups, handed and all("signoff" in m.fields for m in modules), 0 if short else int((rm.version or "0").split(".")[0]))
     logs = _evidence(docs, rm, names, read)
     versions = {}
     for module in modules:
@@ -222,7 +225,7 @@ def renumber(path, rm, read, *, dry=False, handed=False):
     }
     if not dry:
         for file, text in write.items():
-            Path(file).write_bytes(text.encode("utf-8"))
+            durable.write(file, text)
         for old, to in moves.items():
             old.rename(to)
     return result

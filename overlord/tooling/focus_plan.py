@@ -9,11 +9,11 @@ from pathlib import Path
 import re
 import shutil
 import sys
-import tempfile
 from urllib.request import ProxyHandler, Request, build_opener
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import durable
 from focus import ROOT, active_stage, project_context, project_path, write_file
 from intake import _lock, _read_cursor
 import private
@@ -163,16 +163,7 @@ def validate(plan, root):
 
 def save(journal, plan):
     journal.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=journal.parent, delete=False)
-    try:
-        with handle:
-            json.dump(plan, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(handle.name, journal)
-    finally:
-        Path(handle.name).unlink(missing_ok=True)
+    durable.write(journal, json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
 
 
 def require_setup(root):

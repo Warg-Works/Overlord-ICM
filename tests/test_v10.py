@@ -468,7 +468,7 @@ class Intake(Documents):
         for old, new in (("a seat that is free", "two seats"), ("Within 200 ms", "Within 2 s"), ("- FR-2, since", "- NFR-1, since it is hard\n- FR-2, since")):
             self.doc.write_text(good.replace(old, new), encoding="utf-8")
             self.assertIn("what the user accepted", work.work("next_release", path=self.info)["error"])
-            self.assertFalse((self.root / "overlord/docs/releases/v0.1").exists())
+            self.assertFalse((self.root / "overlord/docs/releases/v0.1.0").exists())
         good = good.replace("### 3.2", "- **FR-3**: Visitors can pay.\n  - Check: The money is there.\n\n### 3.2")  # written after the handoff, for the next release
         for text in (good.replace(spec.MADE, ""), good.replace("on the server.", "on the server.\n  - Done: v0.0.1")):
             self.doc.write_text(text, encoding="utf-8")
@@ -499,14 +499,14 @@ class Intake(Documents):
         listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 4 |"), encoding="utf-8")
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
-        self.assertEqual([row[0] for row in spec.sources(self.root)], ["overlord/docs/releases/v0.1/design-record.md"])
+        self.assertEqual([row[0] for row in spec.sources(self.root)], ["overlord/docs/releases/v0.1.0/design-record.md"])
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # the next release is read again
-        self.assertIn("v0.1 handed off; its records are in overlord/docs/releases/v0.1/.", self.info.read_text(encoding="utf-8"))
+        self.assertIn("v0.1.0 handed off; its records are in overlord/docs/releases/v0.1.0/.", self.info.read_text(encoding="utf-8"))
         text = self.doc.read_text(encoding="utf-8")
         self.assertEqual(list(spec.requirements(text)[0]), ["FR-2", "FR-3"])
         self.assertEqual((text.count("[finished.md](specification/finished.md)"), spec.problems(self.root)[0], spec.with_finished(text)), (1, [], text))
         before = spec.finished(self.root)
-        self.assertEqual({i: r.done for i, r in before.items()}, {"FR-8": "v0.0.1", "FR-1": "v0.1", "NFR-1": "v0.1"})  # added to what was there
+        self.assertEqual({i: r.done for i, r in before.items()}, {"FR-8": "v0.0.1", "FR-1": "v0.1.0", "NFR-1": "v0.1.0"})  # added to what was there
         self.assertTrue(before["FR-1"].check.endswith("reads that it is gone."))
         self.assertIn("- **FR-1**: the visitor gets a code", spec.finish(filled, ["FR-1"], "v1")[0])  # only section 3 gives its rows away
         self.doc.write_text(text.replace("- FR-2, since the first show sells few seats", "None."), encoding="utf-8")

@@ -342,7 +342,7 @@ class Branches(Fixing):
         self.gated()
         self.review("passed")
         r = self.gate("M1", signoff=True, approved=True)
-        self.assertEqual((r["version"], r["merge"]), ("0.1.0.0", "Commit the signoff first. Then ask the user, and open a pull request for m1-core into dev. "
+        self.assertEqual((r["version"], r["merge"]), ("0.1.0-1", "Commit the signoff first. Then ask the user, and open a pull request for m1-core into dev. "
                                                      "dev goes into main after the tidying up (3.8)."))
         self.assertIn("-c m1-tidy dev`", self.on("dev"))
         work.work("tidy", path=self.info, item="M1")
@@ -435,17 +435,17 @@ class Branches(Fixing):
         for text in ('{"merge_into_dev": "user"}', '{"merge_into_dev": true}', '{"merge_into_main": "auto"}', "[]", "{", None):
             file = self.root / "overlord/_config/branches.json"
             file.write_text(text, encoding="utf-8") if text else file.unlink()
-            self.assertEqual(work._merges(self.root, complete)["merge"], asked, text)
+            self.assertEqual(work._merges(self.root, complete, complete=True)["merge"], asked, text)
         self.write("overlord/_config/branches.json", '{"merge_into_dev": "auto", "merge_into_main": "auto"}')
-        merge = work._merges(self.root, complete)["merge"]
+        merge = work._merges(self.root, complete, complete=True)["merge"]
         self.assertIn("open a pull request for m1-core into dev and merge it without asking", merge)
         self.assertIn("Then ask the user, and open a pull request for dev into main, as the milestone is complete. Merging into main always needs the user.", merge)
         self.on("dev")
-        self.assertEqual(work._merges(self.root, complete)["merge"],
+        self.assertEqual(work._merges(self.root, complete, complete=True)["merge"],
                          "Commit the signoff first. Then ask the user, and open a pull request for dev into main, as the milestone is complete.")
         for text, asks in (('{"copilot_review": true}', True), ('{"copilot_review": "no"}', False), ('{"copilot_review": false}', False)):
             self.write("overlord/_config/branches.json", text)
-            self.assertEqual("Ask Copilot for a review" in work._merges(self.root, complete)["merge"], asks, text)
+            self.assertEqual("Ask Copilot for a review" in work._merges(self.root, complete, complete=True)["merge"], asks, text)
         self.write("overlord/_config/branches.json", '{"merge_into_dev": "auto"}')
         self.on("m1-tidy")
         self.assertNotIn("ask the user", work._merges(self.root, roadmap.Roadmap.parse("# R\n\nVersion: 0.1.1.0\n\n### [ ] M1 A | depends: none\n"))["merge"])
@@ -470,7 +470,7 @@ class Tidy(Fixing):
     def test_it_comes_after_a_milestone(self):
         self.repository()
         r = self.complete()
-        self.assertEqual((r["step"], r["assigned"]["key"], r["version"]), ("3.8", "3-tidy", "0.1.0.0"))
+        self.assertEqual((r["step"], r["assigned"]["key"], r["version"]), ("3.8", "3-tidy", "0.1.0-1"))
         self.assertIn("Begin with tidy", self.tidy("passed")["error"])
         given = self.tidy()["tidy"]
         self.assertTrue((self.root / given["read"]).is_file() and given["lean"])
@@ -540,7 +540,7 @@ class Tidy(Fixing):
     def test_counting_an_old_project_anew_asks_for_nothing(self):
         rm = roadmap.Roadmap.parse("# R\n\nVersion: 0.0.0.0\n\n## Milestone A Old\n### [x] M1 A | depends: none | gate: x | signoff: 2026-12-01\n")
         rm.count_module(rm.items["M1"])
-        self.assertEqual((rm.version, rm.items["M1"].fields.get("tidy")), ("0.1.0.0", None))
+        self.assertEqual((rm.version, rm.items["M1"].fields.get("tidy")), ("0.1.0-1", None))
 
     def test_older_milestones_are_left_alone_and_an_existing_project_can_begin_with_it(self):
         board = ("# Roadmap\n\nVersion: 1.4.2.0\n\n## Milestone A Old\n### [x] M1 Old | depends: none | gate: baseline | signoff: baseline{}\n"

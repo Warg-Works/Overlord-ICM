@@ -22,4 +22,4 @@ With local Ollama, call `overlord_setup` to write the entry point, dependency ma
 
 ## Outputs
 
-Runnable entry point, run instructions, and startup evidence in [Test Results](../../docs/test-results.md). A passing `kind:"startup"` check records setup (version `0.0.0.0`) and moves to [3.1](../../3_development_loop/1_finalize_module_plan/skills.md).
+Runnable entry point, run instructions, and startup evidence in [Test Results](../../docs/test-results.md). A passing `kind:"startup"` check records setup (version `0.0.0`) and moves to [3.1](../../3_development_loop/1_finalize_module_plan/skills.md).

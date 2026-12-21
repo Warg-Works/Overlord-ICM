@@ -15,7 +15,8 @@ import tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
-from intake import _atomic_write, _lock
+import durable
+from intake import _lock
 from project_files import git
 import spec
 from unsaved import MADE, by_itself, last_commit, unsaved
@@ -37,6 +38,8 @@ ATTRIBUTES = ".gitattributes"
 OUT = ("overlord", ".claude/agents/overlord.md", ".agents/skills/overlord", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
 OUTSIDE = b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release."
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
+# The roadmap explains its own lines in a comment. It is the project's record, so an update changes only that comment.
+BOARD, EXPLAINED = "overlord/docs/roadmap.md", re.compile(r"<!--\r?\nWork has names:.*?-->", re.S)
 
 
 def version(root):
@@ -126,7 +129,7 @@ def install(source, folder, *, tools=(), dry=False):
     if not dry:
         for name in names:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            (folder / name).write_bytes((source / name).read_bytes())
+            durable.write(folder / name, (source / name).read_bytes())
     if (write := _keep_out_of_releases(folder.resolve())) and not dry:
         write()
     return {"version": _name(version(source)), "added": names, **({"also_changed": [ATTRIBUTES]} if write else {}), "status": "Preview" if dry else "Installed",
@@ -154,7 +157,7 @@ def _keep_out_of_releases(project, away=False):
     if after == before:
         return None
     spec.inside(project, file)
-    return lambda: file.write_bytes(after) if after else file.unlink()
+    return lambda: durable.write(file, after) if after else file.unlink()
 
 
 def _blob(data):
@@ -177,7 +180,7 @@ def ship(root):
     """Write the list. It keeps the pairs that it had, since a shallow clone knows less history, and nothing else."""
     listed = root / SHIPPED
     lines = shipped(root) | set(re.findall(r"^[0-9a-f]{40} \S.*$", listed.read_text(encoding="utf-8") if listed.is_file() else "", re.M))
-    listed.write_text("".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[::-1])), encoding="utf-8", newline="\n")
+    durable.write(listed, "".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[::-1])))
     return {"status": "Written", "lines": len(lines)}
 
 
@@ -294,6 +297,20 @@ def _by_overlord(source, project, name):
     return bool(_originals(source, {name: now}))
 
 
+def _explained(source, project):
+    """The project's roadmap with the explanation of this version, or None when it has that already or none of its own."""
+    try:
+        new, old = (EXPLAINED.search((root / BOARD).read_bytes().decode("utf-8")) for root in (source, project))
+        text = (project / BOARD).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not new or not old:
+        return None
+    lines = "\r\n" if "\r\n" in old[0] else "\n"
+    explained = new[0].replace("\r\n", "\n").replace("\n", lines)
+    return None if explained == old[0] else (text[:old.start()] + explained + text[old.end():]).encode("utf-8")
+
+
 def update(source, project, *, dry=False, replace=False):
     info = project / "overlord/tooling/info.md"
     if not info.is_file() or not (project / "overlord/agent.md").is_file():
@@ -305,6 +322,8 @@ def update(source, project, *, dry=False, replace=False):
         raise ValueError(f"The project has {_name(old)}, which is newer than {_name(new)}.")
     with _lock(info):
         found = plan(source, project)
+        if (board := _explained(source, project)) and not unsaved(project, BOARD, new=False):
+            found["write"][BOARD] = board
         if replace:
             found["write"].update(found["replacements"])
         touched = [*found["write"], *found["remove"], *([ATTRIBUTES] if _keep_out_of_releases(project) else [])]
@@ -324,8 +343,7 @@ def update(source, project, *, dry=False, replace=False):
             if not file.resolve().is_relative_to(project):
                 raise ValueError(f"{name} leads out of the project.")
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.touch()
-            _atomic_write(file, data.decode("utf-8"), exact=True) if b"\0" not in data else file.write_bytes(data)
+            durable.write(file, data)
         for name in found["remove"]:
             (project / name).unlink()
         if write := _keep_out_of_releases(project):
