@@ -939,6 +939,7 @@ e14602dfddd17a2b1490f80ea86203928e1f3b67 overlord/tooling/spec.py
 e6ea16cc4dd6cf04d333244b9c6fb788aaef56e0 overlord/tooling/spec.py
 fe962cfa7195ad81eea2928394e454ad769b16b7 overlord/tooling/spec.py
 8398b8488d68d143fbb35bdf685e125a0172a46f overlord/tooling/stack-defaults.json
+104d0b7e86dfcb815bc8a8b683709b68c670c75d overlord/tooling/status.py
 4bdb11aa13ade62a546bb3935e9b8415060a8290 overlord/tooling/status.py
 60991023eae4eabede7118cce4d12959d56626c7 overlord/tooling/status.py
 6d7696854d9971086de1c0590331cd653ace2854 overlord/tooling/status.py
@@ -1096,6 +1097,7 @@ aed3444ddecbeeeccb99eed6f4e618c7c70ce249 overlord/tooling/work.py
 af083527567c7b8fc85ffbead5b5113607dd5d87 overlord/tooling/work.py
 b0ad521e3667e26dc00b1ac808bd521e11f9e5c3 overlord/tooling/work.py
 b2198df481a673483a7dd48ceb8495c80c2ce027 overlord/tooling/work.py
+b48d77e438f54457817ad237ffd74b3a63b66367 overlord/tooling/work.py
 b4ee400ebfda440c8a9403a63b36ee89ffccb6a2 overlord/tooling/work.py
 b6b3908f88b188933d19b6e5508a416e8d541135 overlord/tooling/work.py
 b86200e5aa715cc1402a42c9628c2ae23f0f21f8 overlord/tooling/work.py
