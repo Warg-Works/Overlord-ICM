@@ -32,6 +32,7 @@ import assignments
 import codemap
 import decisions
 import lean
+import limits
 import links
 import merging
 import notify
@@ -146,6 +147,7 @@ def _roadmap(path):
     doc = _project_doc(path, "roadmap.md")
     rm = Roadmap.parse(doc.read_text(encoding="utf-8"))
     rm.approvals = assignments.approvals(path)
+    rm.limits = limits.read(path.parent.parent.parent)
     rm.planner_tests = True  # the planner writes a module's tests before any of its code, also as the same model
     try:
         rows = assignments.read(path)
@@ -3289,6 +3291,16 @@ def _work(
                     return refused(f"{item} is outside the current module {module or '(all signed off)'}.")
                 if module and roadmap.unplanned(rm, rm.items[module]):
                     return refused(f"The user has to approve the plan of module {module} first: approve plan {module}")
+                if item in rm.items and rm.items[item].kind == "task" and not reopen and (stopped := roadmap.fixes_stopped(rm, rm.items[item], checks)):
+                    if not approved:
+                        return refused(stopped)
+                    roadmap.go_on(rm, rm.items[item], checks)  # the user lets the fixer try once more
+                    next_step, _, next_action = roadmap.position(rm, checks)
+                    updated, records = _move(text, next_step, f"The fixer goes on with {item}.", next_action), [(doc, rm.render())]
+                    for record in records:
+                        _atomic_write(*record)
+                    _atomic_write(path, updated)
+                    return _pending(updated, path)
                 if signoff and (wait := _unaccepted(path)):
                     return refused(wait)
                 if module and not reopen and (why := rm.deviation(module)):

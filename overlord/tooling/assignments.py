@@ -13,7 +13,7 @@ SECTIONS = {
     "3.4-test": ("3.4 Write the test", (), None),
     "3.4-code": ("3.4 Write the code", (), None),
     "3.4-decide": ("3.4 Compare and decide", ("3.4-test",), "user"),
-    "3.4-fix": ("3.4 Fix after two failed tries", (), None),
+    "3.4-fix": ("3.4 Fix after the builder's tries", (), None),
     "3.4-dispute": ("3.4 Decide whether a test is wrong", (), None),
     "3.5": ("3.5 Test the feature", ("3-validate",), None),
     "3.6-hunt": ("3.6 Hunt for bugs", ("3.6-review", "3-validate"), None),
@@ -35,7 +35,7 @@ ROLES = {
     "designer": ("2.5, 3.2", ("2.5", "3-ui"), "new for each job"),
     "builder": ("2.7, 3.4 code and decide, 3.5, 3.6 test, 3.7, 3.8", ("2.7", "3.4-code", "3.4-decide", "3.5", "3.6-test", "3.7", "3-tidy"), "one for each module"),
     "writer": ("3.6 docs, 5.1 README, changelog, release notes and handoff", ("3.6-docs", "5-docs"), "continues; new at each milestone"),
-    "fixer": ("3.4 fix after two failed tries, 4.2", ("3.4-fix", "4.2"), "new for each job"),
+    "fixer": ("3.4 fix after the builder's tries, 4.2", ("3.4-fix", "4.2"), "new for each job"),
     "hunter": ("3.6 hunt, 4.1", ("3.6-hunt", "4.1"), "new for each job"),
     "reviewer": ("3.4 disputes, 3.6 review, 4.3", ("3.4-dispute", "3.6-review", "4.3"), "new for each job"),
 }

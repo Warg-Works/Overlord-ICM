@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.13.1, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.13.2, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -145,4 +145,4 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `redact [--dry-run]`, only when the user asks: puts `~` for their home folder in the records written before v0.12.23; tell them what it says about Git's history. `next_release`: starts the next release.
 
- Add `--delegated` to `--signoff --approved` only as described above. A check runs for 25 seconds unless `--timeout` says otherwise; the limit is `max_timeout_seconds` in [checks.json](_config/checks.json). For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.
+ Add `--delegated` to `--signoff --approved` only as described above. A check runs for 25 seconds unless `--timeout` says otherwise; the limit is `max_timeout_seconds` in [checks.json](_config/checks.json). How often a task may fail before the fixer, and the fixer or a bug hunt before the user, takes over is in [limits.json](_config/limits.json); `status` shows it. For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.

@@ -21,7 +21,7 @@ Check each finding yourself before you believe it. Save the report, with what be
 - Serious bugs: the same with `--outcome=failed`. `resume` then goes back to planning. Put a task for each into a new feature `F Fix: ...`, worded as the defect and its regression test, and the kind into `## Missed so far`, and build them test first. `resume` asks for the next hunt by itself, which only gets the fixes.
 - What can go is no bug and needs no task: take out what you agree with before you record the hunt, run the tests of the affected components, and let the hunter look at the change. Say in the report what stays and why.
 - A module gets at most two hunts, one on the light path. After that a change needs no new hunt.
-- The second failed hunt of a module, the first on the light path: stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer.
+- When `failed_hunts` hunts of a module have failed (2 unless [limits.json](../../_config/limits.json) says otherwise, one fewer on the light path), stop and ask the user, also when approvals are on auto. Fix and hunt again, or put the rest into the Backlog and go on. Record the next hunt with `--approved` after their answer. From then on each failed hunt asks them again.
 - The user does not want a hunt: `--outcome=skipped --approved`.
 
 ### Security pass

@@ -75,13 +75,12 @@ class Tries(V04):
         return work.work("resume", path=self.info)["next_action"]
 
     def test_the_fixer_takes_over_after_the_builders_tries(self):
-        self.assertIn("Write least code", self.fail(3))  # the first failure is the red run, then two tries
+        self.assertIn("Write least code", self.fail(2))  # the first failure is the red run, then one try
         said = self.fail(1)
-        self.assertIn("Fix M1.1.1: 3 tries to make its test pass failed", said)
+        self.assertIn("Fix M1.1.1: 2 tries to make its test pass failed", said)
         self.assertIn("try up to 3 candidate patches", said)
         self.set(builder_tries=4, fixer_patches=2)
-        said = self.fail(1)
-        self.assertIn("Write least code", said)
+        self.assertIn("Write least code", self.fail(1))
         self.assertIn("try up to 2 candidate patches", self.fail(1))
 
     def test_the_user_decides_after_the_fixers_rounds_also_on_auto(self):

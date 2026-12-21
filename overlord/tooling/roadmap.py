@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 
+import limits
 import versions
 
 # Work has names, M27, M27.9 and M27.9.1. Plain numbers are the IDs of projects from before v0.7.1, which only `renumber` changes.
@@ -95,6 +96,7 @@ class Roadmap:
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
         self.approvals = {}  # {section: "user" or "auto"} from assignments.md; what is missing needs the user
+        self.limits = dict(limits.DEFAULTS)  # from overlord/_config/limits.json
 
     @classmethod
     def parse(cls, text):
@@ -682,14 +684,14 @@ def _hunts(mod):
     return int(mod.fields.get("hunts", _failed(mod) + (mod.fields.get("hunted", "")[:1].isdigit())))
 
 
-def _cap(mod):
-    """Hunts that a module gets: two, one on the light path. Then the user decides."""
-    return 1 if light(mod) else 2
+def _cap(rm, mod):
+    """Failed hunts that a module gets before the user decides: failed_hunts, one fewer on the light path."""
+    return max(1, rm.limits["failed_hunts"] - light(mod))
 
 
 def _rehunt(rm, mod):
     """Whether the code changed after the last hunt and the module may still be hunted again."""
-    return _hunts(mod) < _cap(mod) and rm.unhunted(mod)
+    return _hunts(mod) < _cap(rm, mod) and rm.unhunted(mod)
 
 
 def hunted(rm, mod):
@@ -714,8 +716,9 @@ def _unfixed(rm, mod):
     before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
     if not before or _tasks(rm) > int(before[1]):
         return None
-    if _failed(mod) >= _cap(mod):
-        return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times, which is all it gets. Stop and ask the user, also when approvals are on auto: fix what the last "
+    if _failed(mod) >= (cap := _cap(rm, mod)):
+        return "3.3", mod.id, (f"Hunts of module {mod.id} failed {_failed(mod)} times. From {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
+                               "each failed hunt waits for the user. Stop and ask them, also when approvals are on auto: fix what the last "
                                f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
                                f"(hunt --id {mod.id} --outcome passed --approved).")
     return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
@@ -792,7 +795,7 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
-    if it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(it) and not approved:
+    if it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(rm, it) and not approved:
         raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
@@ -994,9 +997,12 @@ def _build(rm, checks, features):
             if argued:
                 return _disputed(rm, t, argued)
             if any(is_red(c, t.id, path) for c in checks):
-                if sum(c.get("item") == t.id and c.get("passed") is False and not c.get("partial") for c in checks) >= 3:
-                    return "3.4", t.id, (f"Fix {t.id}: two tries to make its test pass failed. Start fresh with the step brief (the test, its output, the diff), "
-                                         "make the test pass without changing it: try 2 to 4 candidate patches, each from the same start "
+                if stopped := fixes_stopped(rm, t, checks):
+                    return "3.4", t.id, stopped
+                tries = _failures(t, checks) - 1  # the first failure is the red run
+                if tries >= rm.limits["builder_tries"]:
+                    return "3.4", t.id, (f"Fix {t.id}: {tries} tries to make its test pass failed. Start fresh with the step brief (the test, its output, the diff), "
+                                         f"make the test pass without changing it: try up to {rm.limits['fixer_patches']} candidate patches, each from the same start "
                                          "(a git stash or worktree), run check on each and keep the first that passes. Then gate it.")
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
@@ -1004,6 +1010,30 @@ def _build(rm, checks, features):
             return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run them, then gate it."
         return "3.5", f.id, f"Run feature {f.id} tests, then gate it."
     return None
+
+
+def _failures(task, checks):
+    return sum(c.get("item") == task.id and c.get("passed") is False and not c.get("partial") for c in checks)
+
+
+def fixes_stopped(rm, task, checks):
+    """What to tell the user when the fixer's rounds on a task failed, or "". Each round tries fixer_patches patches.
+    After the user lets it go on, each further round that fails waits for them again."""
+    failed, chosen = _failures(task, checks), rm.limits
+    start = int(task.fields["asked"]) if "asked" in task.fields else chosen["builder_tries"] + 1 + chosen["fixer_patches"] * (chosen["fixer_rounds"] - 1)
+    if failed < start + chosen["fixer_patches"]:
+        return ""
+    rounds = chosen["fixer_rounds"] if "asked" not in task.fields else 1
+    return (f"Stop and ask the user, also when approvals are on auto: the fixer failed {rounds} round{'s' * (rounds != 1)} on {task.id} "
+            f"({failed} failed checks; fixer_rounds and fixer_patches in {limits.FILE}). They can dispute the test, report a deviation, "
+            f"take the task over, or let the fixer try once more: then gate --id {task.id} --approved.")
+
+
+def go_on(rm, task, checks):
+    """The user lets the fixer try another round on a task whose rounds failed."""
+    if not fixes_stopped(rm, task, checks):
+        raise GateError(f"the fixer has not used up its rounds on {task.id}")
+    task.fields["asked"] = str(_failures(task, checks))
 
 
 def position(rm, checks):
