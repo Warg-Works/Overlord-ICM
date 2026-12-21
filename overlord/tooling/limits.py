@@ -8,7 +8,8 @@ LIMITS = {
     "builder_tries": (2, 1, 10, "failed tries of a task before the fixer takes over"),
     "fixer_patches": (3, 1, 10, "candidate patches that the fixer tries, each from the same start"),
     "fixer_rounds": (2, 1, 10, "failed rounds of the fixer on a task before the user decides"),
-    "failed_hunts": (2, 1, 10, "failed bug hunts of a module before the user decides; one fewer on the light path"),
+    "failed_hunts": (2, 1, 10, "failed bug hunts of a module before fixing and hunting again is weighed against going on; one fewer on the light path"),
+    "max_hunts": (3, 1, 10, "bug hunts that a module gets; when the last fails, what it found becomes a follow-up module"),
 }
 DEFAULTS = {name: default for name, (default, *_) in LIMITS.items()}
 

@@ -52,6 +52,7 @@ class Hunts(unittest.TestCase):
     def capped(self, approval, title="Lists"):
         rm = Roadmap.parse(self.BOARD.format(title=title))
         rm.approvals = {"3.6-hunt": approval}
+        rm.limits = {**roadmap.limits.DEFAULTS, "max_hunts": 10}  # the last hunt is test_leftovers
         for _ in range(2):
             roadmap.hunt(rm, "M1", "failed", today="2026-12-20")
         return rm

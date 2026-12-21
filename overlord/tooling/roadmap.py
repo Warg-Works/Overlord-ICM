@@ -294,6 +294,26 @@ class Roadmap:
                 out.append(raw)
         return "\n".join(out)
 
+    def add_module(self, title, after, fields):
+        """A new module at the end of the milestone of `after`, with the next free ID."""
+        number = max((int(m.id[1:]) for m in self.modules()), default=0) + 1
+        line = next((n for n in range(self.items[after].line + 1, len(self._lines)) if self._lines[n].startswith("## ")), len(self._lines))
+        while line > 0 and not self._lines[line - 1].strip():
+            line -= 1
+        for one in self.items.values():
+            one.line += one.line >= line
+        new = Item(f"M{number}", False, title, dict(fields), line, "module")
+        self._lines.insert(line, new._render())
+        if self._version_line is not None and self._version_line >= line:
+            self._version_line += 1
+        if self._released_line is not None and self._released_line >= line:
+            self._released_line += 1
+        self._orig[new.id] = new._snapshot()
+        ordered = sorted([*self.items.values(), new], key=lambda i: i.line)
+        self.items.clear()
+        self.items.update((i.id, i) for i in ordered)
+        return new
+
     def render(self):
         out = list(self._lines)
         for i in self.items.values():
@@ -720,6 +740,11 @@ def _unfixed(rm, mod):
     before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
     if not before or _tasks(rm) > int(before[1]):
         return None
+    if _at_last(rm, mod) and asks(rm, "3.6-hunt", mod):
+        return "3.3", mod.id, (f"Module {mod.id} had {_hunts(mod)} hunts, as many as max_hunts in {limits.FILE} allows, and the last failed. Ask the user, and stop until "
+                               f"they answer. Recommended: a follow-up module for what it found (overlord/docs/reviews/{mod.id}.md), and {mod.id} goes on "
+                               f"without it: hunt --id {mod.id} --outcome passed --approved --markdown WHY. Or one more hunt: add a task for each bug, best in a new "
+                               f"feature 'Fix: ...', and record the next hunt with --approved.")
     if _failed(mod) >= (cap := _cap(rm, mod)):
         limit = f"Hunts of module {mod.id} failed {_failed(mod)} times, and from {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
         if asks(rm, "3.6-hunt", mod):
@@ -732,6 +757,23 @@ def _unfixed(rm, mod):
                                f"the hunt with hunt --id {mod.id} --outcome passed --markdown WHY.")
     return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
                            f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
+
+
+def _at_last(rm, mod):
+    """Whether a module used all its hunts and the last one failed."""
+    return mod.fields.get("hunted", "").startswith("failed") and _hunts(mod) >= rm.limits["max_hunts"]
+
+
+def _no_fixes(rm, mod):
+    before = re.match(r"failed (\d+)", mod.fields.get("hunted", ""))
+    return bool(before) and _tasks(rm) <= int(before[1])
+
+
+def _leftovers(rm, mod):
+    """The follow-up module for what the last hunt of a module found."""
+    new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md"})
+    mod.fields["leftovers"] = new.id
+    return new
 
 
 def _failed(mod):
@@ -810,8 +852,22 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     choice = f"went on after {_failed(it)} failed hunts, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
+    if outcome == "passed" and approved and _at_last(rm, it) and _no_fixes(rm, it):  # the user chose the follow-up module
+        _leftovers(rm, it)
+        it.fields["hunted"] = f"{today} {seen}".strip()
+        return ""
     if outcome != "skipped" and not tidying(it):
         it.fields["hunts"] = str(_hunts(it) + 1)
+    if outcome == "failed" and _hunts(it) >= rm.limits["max_hunts"] and _approval(rm, "3.6-hunt") != "user":
+        it.fields["failed hunts"] = str(_failed(it) + 1)
+        new = _leftovers(rm, it)
+        if "signoff" not in it.fields:
+            it.done = False  # its tests run once more at the gate
+            for key in [k for k in it.fields if GATE_FIELD.match(k)]:
+                del it.fields[key]
+        it.fields["hunted"] = f"{today} {seen}".strip()
+        return (f"{_hunts(it)} hunts, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}, "
+                f"and {item_id} goes on, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}")
     if outcome == "failed":
         if "signoff" not in it.fields:
             _reopen(it)
@@ -1095,7 +1151,8 @@ def position(rm, checks):
             return "3.2", mid, (f"Design the UX and UI of module {mid}: follow 2_features/ux_and_ui, then run work.py module_ui --id {mid}. "
                                 "Nothing in it that a user sees: the same with --outcome skipped and the reason.")
         if not feats or not any(rm.children(f.id) for f in feats):
-            return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.")
+            found = f" Start from what the last hunt of {mod.fields['depends']} found and left: {mod.fields['findings']}." if "findings" in mod.fields else ""
+            return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + found
         if why := rm.deviation(mid):
             return "3.1", mid, why
         if unplanned(rm, mod):

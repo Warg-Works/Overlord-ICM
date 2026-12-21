@@ -7,9 +7,12 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import choices  # noqa: E402
 import limits  # noqa: E402
 import roadmap  # noqa: E402
 from roadmap import GateError, Roadmap  # noqa: E402
+import test_v12  # noqa: E402
+import work  # noqa: E402
 
 BOARD = ("# Roadmap\n\nVersion: 0.0.0\n\n## Milestone A One\n\nLists.\n\n### [ ] M1 {title} | depends: none\n- [x] M1.1 F X | gate: g\n"
          "  - [x] M1.1.1 T Y | test: t.py | red: a | green: b\n### [ ] M2 Other | depends: none\n\n## Milestone B Two\n\nMore.\n\n## Backlog\n")
@@ -58,7 +61,7 @@ class Auto(unittest.TestCase):
     def test_the_last_failed_hunt_makes_a_follow_up_module(self):
         for approval, title in (("auto", "Lists"), ("risky", "Store the data"), ("risky", "Lists")):
             with self.subTest(approval=approval, title=title):
-                rm, choice = hunts(board(approval, title), 3)
+                rm, choice = hunts(board(approval, title), 3, approved=title != "Lists")  # risky asks at failed_hunts for a risky module, as before
                 self.assertIn("M3 M1 leftovers", choice)
                 one, new = rm.items["M1"], rm.items["M3"]
                 self.assertEqual((new.title, new.fields), ("M1 leftovers", {"depends": "M1", "findings": "overlord/docs/reviews/M1.md"}))
@@ -95,7 +98,7 @@ class User(unittest.TestCase):
         said = roadmap._unfixed(rm, rm.items["M1"])[2]
         self.assertIn("Ask the user", said)
         self.assertLess(said.index("follow-up module"), said.index("one more hunt"))
-        self.assertIn("recommended", said)
+        self.assertIn("Recommended: a follow-up module", said)
         with self.assertRaises(GateError):
             roadmap.hunt(rm, "M1", "passed", today="2026-12-21")  # not without the user
         roadmap.hunt(rm, "M1", "passed", today="2026-12-21", approved=True)  # their choice: the follow-up module
@@ -108,6 +111,24 @@ class User(unittest.TestCase):
         roadmap.hunt(rm, "M1", "passed", today="2026-12-21", approved=True)
         self.assertNotIn("M3", rm.items)
         self.assertNotIn("leftovers", rm.items["M1"].fields)
+
+
+class Project(test_v12.Finish):
+    def test_on_auto_the_third_failed_hunt_moves_on(self):
+        work.work("assign", path=self.info, approvals=["3.6-hunt=auto"])
+        self.fail_twice()
+        self.add("- [ ] M1.3 F Fix: two\n  - [ ] M1.3.1 T Two | test: check_x.py\n")
+        self.build("M1.3.1", "M1.3")
+        r = self.hunt("failed", "main.py:3 is wrong")
+        self.assertEqual((r.get("error"), r["step"]), (None, "3.6"), r)
+        self.assertIn("Document module M1", r["next_action"])
+        self.assertIn("### [ ] M2 M1 leftovers | depends: M1 | findings: overlord/docs/reviews/M1.md", self.roadmap())
+        self.assertIn("main.py:3 is wrong", (self.docs / "reviews/M1.md").read_text(encoding="utf-8"))
+        self.assertIn("follow-up module M2", (self.root / choices.FILE).read_text(encoding="utf-8"))
+
+
+for _name in [n for n in dir(Project) if n.startswith("test_") and n not in vars(Project)]:
+    setattr(Project, _name, None)  # those of test_v12 run there
 
 
 if __name__ == "__main__":
