@@ -39,19 +39,21 @@ ROLES = {
     "hunter": ("3.6 hunt, 4.1", ("3.6-hunt", "4.1"), "new for each job"),
     "reviewer": ("3.4 disputes, 3.6 review, 4.3", ("3.4-dispute", "3.6-review", "4.3"), "new for each job"),
 }
-# Models for each role, chosen by the user on 2026-12-19 (standard on 2026-12-20) from the Artificial Analysis general and coding indexes and Bug Hunt Bench
+# Models for each role, chosen by the user on 2026-12-19 from the Artificial Analysis general and coding indexes and Bug Hunt Bench
 # (as of 2026-12-16), Overlord's demo runs and the research report: review across models finds more, and effort above high gains little
-# in bug hunts. Three levels, max, standard and low, each for both providers, only Claude or only ChatGPT; all run through OpenCode.
+# in bug hunts. The user chose standard's hunter, fixer, reviewer and writer on 2026-12-22 (the rest of it on 2026-12-20). Basis: Bug Hunt Bench
+# as of 2026-12-22 at high effort, of 105: GPT-6.3 Astra 59.7, Opus 5.6 52.7, GPT-6.2 Sol 49.7, Sol at about a fifth of Astra's cost.
+# Three levels, max, standard and low, each for both providers, only Claude or only ChatGPT; all run through OpenCode.
 # `assign --owner preset=<name>` sets the roles to one of them; standard is the default.
 PRESETS = {
-    "max": {"planner": "claude-fable-5-2 high", "designer": "gpt-6.3-astra high", "builder": "claude-opus-5-5 xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.3-astra high", "reviewer": "claude-fable-5-2 high", "writer": "gpt-6.2-sol high"},
-    "max-claude": {"planner": "claude-fable-5-2 high", "designer": "claude-fable-5-2 high", "builder": "claude-opus-5-5 xhigh", "fixer": "claude-opus-5-5 high", "hunter": "claude-fable-5-2 high", "reviewer": "claude-fable-5-2 high", "writer": "claude-sonnet-5-5 high"},
+    "max": {"planner": "claude-fable-5-2 high", "designer": "gpt-6.3-astra high", "builder": "claude-opus-5-6 xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.3-astra high", "reviewer": "claude-fable-5-2 high", "writer": "gpt-6.2-sol high"},
+    "max-claude": {"planner": "claude-fable-5-2 high", "designer": "claude-fable-5-2 high", "builder": "claude-opus-5-6 xhigh", "fixer": "claude-opus-5-6 high", "hunter": "claude-fable-5-2 high", "reviewer": "claude-fable-5-2 high", "writer": "claude-sonnet-5-6 high"},
     "max-chatgpt": {"planner": "gpt-6.3-astra high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "gpt-6.3-astra xhigh", "hunter": "gpt-6.3-astra high", "reviewer": "gpt-6.3-astra high", "writer": "gpt-6.2-sol high"},
-    "standard": {"planner": "claude-fable-5-2 high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "claude-opus-5-5 high", "hunter": "gpt-6.3-astra high", "reviewer": "claude-opus-5-5 high", "writer": "gpt-6.2-sol high"},
-    "standard-claude": {"planner": "claude-fable-5-2 high", "designer": "claude-fable-5-2 high", "builder": "claude-opus-5-5 medium", "fixer": "claude-opus-5-5 high", "hunter": "claude-fable-5-2 high", "reviewer": "claude-fable-5-2 high", "writer": "claude-sonnet-5-5 high"},
+    "standard": {"planner": "claude-fable-5-2 high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.2-sol xhigh", "reviewer": "claude-opus-5-6 high", "writer": "claude-sonnet-5-6 medium"},
+    "standard-claude": {"planner": "claude-fable-5-2 high", "designer": "claude-fable-5-2 high", "builder": "claude-opus-5-6 medium", "fixer": "claude-opus-5-6 high", "hunter": "claude-fable-5-2 high", "reviewer": "claude-fable-5-2 high", "writer": "claude-sonnet-5-6 high"},
     "standard-chatgpt": {"planner": "gpt-6.3-astra high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.3-astra high", "reviewer": "gpt-6.3-astra high", "writer": "gpt-6.2-sol high"},
-    "low": {"planner": "gpt-6.2-sol high", "designer": "gpt-6.2-sol medium", "builder": "gpt-6.2-sol high", "fixer": "gpt-6.2-sol xhigh", "hunter": "gpt-6.2-sol high", "reviewer": "claude-sonnet-5-5 high", "writer": "gpt-6.2-sol medium"},
-    "low-claude": {"planner": "claude-sonnet-5-5 high", "designer": "claude-sonnet-5-5 medium", "builder": "claude-sonnet-5-5 high", "fixer": "claude-opus-5-5 medium", "hunter": "claude-sonnet-5-5 high", "reviewer": "claude-sonnet-5-5 high", "writer": "claude-sonnet-5-5 medium"},
+    "low": {"planner": "gpt-6.2-sol high", "designer": "gpt-6.2-sol medium", "builder": "gpt-6.2-sol high", "fixer": "gpt-6.2-sol xhigh", "hunter": "gpt-6.2-sol high", "reviewer": "claude-sonnet-5-6 high", "writer": "gpt-6.2-sol medium"},
+    "low-claude": {"planner": "claude-sonnet-5-6 high", "designer": "claude-sonnet-5-6 medium", "builder": "claude-sonnet-5-6 high", "fixer": "claude-opus-5-6 medium", "hunter": "claude-sonnet-5-6 high", "reviewer": "claude-sonnet-5-6 high", "writer": "claude-sonnet-5-6 medium"},
     "low-chatgpt": {"planner": "gpt-6.2-sol high", "designer": "gpt-6.2-sol medium", "builder": "gpt-6.2-sol high", "fixer": "gpt-6.2-sol xhigh", "hunter": "gpt-6.2-sol high", "reviewer": "gpt-6.2-sol high", "writer": "gpt-6.2-sol medium"},
 }
 # Names of earlier presets, as projects may have chosen them.
