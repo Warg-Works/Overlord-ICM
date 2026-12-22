@@ -675,6 +675,11 @@ class TenetsAndModelNotes(SpecifiedModule):
         self.assertIn("## What the author of this code is known to miss\n\n- Leaves files open after an error.", review)
         self.assertNotIn("Something else", review)
         self.assertNotIn("gpt-5", review)
+        # Notes from before the short names count for them, and the other way round.
+        for heading, model in (("claude-opus-5-6", "opus"), ("opus", "claude-opus-5-6")):
+            (self.root / "overlord/docs/model-notes.md").write_text(f"# Model notes\n\n## {heading}\n\n- Forgets the time zone.\n", encoding="utf-8")
+            work.work("assign", path=self.info, owners=[f"builder=opencode {model} high"])
+            self.assertIn("- Forgets the time zone.", self.brief("3.6", "Review module M1"))
 
 
 class ReviewersAndFixers(SpecifiedModule):

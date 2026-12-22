@@ -1,9 +1,9 @@
 # Assignments
 
-Who does each role, with which model, and who approves each section. Edit any time, or run `work.py assign --owner "builder=codex gpt-5 high" --approval 3.7=auto`. `--owner preset=standard` sets every role to the models that the user chose; also `max` and `low`, each with `-claude` or `-chatgpt` for one provider.
+Who does each role, with which model, and who approves each section. Edit any time, or run `work.py assign --owner "builder=codex gpt-5 high" --approval 3.7=auto`. `--owner preset=standard` sets every role to the models that the user chose; `standard-claude` and `standard-chatgpt` are for people with one provider.
 
 - **Harness:** one word, such as `claude-code`, `codex` or `opencode`. `any` is whichever is running. They take turns and never run at once. When the next section is not yours, follow [Handoff](../agent.md#handoff).
-- **Model:** optional, and may end with an effort: `gpt-5 high`, or only `high`. Blank is what the harness uses by itself.
+- **Model:** optional, and may end with an effort: `gpt-5 high`, or only `high`. Blank is what the harness uses by itself. A short Claude name (`opus`, `sonnet`, `fable`) means the newest version.
 - **Session:** a role that continues keeps its session; `new` starts a fresh session or sub-agent with only the step brief.
 - **Approval:** it holds for everything that comes up in the section: its approval, the decisions written in it, its limits and the agent's own questions. `user` always waits for the user. `auto` never waits: Overlord takes the recommended choice and records it in overlord/docs/auto-choices.md, which `status` shows until the user has looked. `risky` waits only when it is dangerous (stored data, security, the network, money, deleting, a public interface), otherwise as `auto`; it is for 3-plan, 3.4-decide, 3.4-dispute, 3.4-fix, 3.6-hunt and 3.7: `work.py assign --approval 3.7=risky`. Decisions of a module follow 3-plan, those of the design 2.6; the limits of [limits.json](limits.json) follow 3.4-fix and 3.6-hunt. Only the user decides this. Sections whose tests decide are always `auto`.
 

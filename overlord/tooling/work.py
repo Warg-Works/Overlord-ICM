@@ -2580,11 +2580,12 @@ def _known_misses(path, docs):
         row = assignments.lookup(assignments.read(path), "3.4-code")
     except ValueError:
         return []
-    names = {name.lower() for name in (row["model"], row["harness"]) if name and name != "any"}
+    names = [name for name in (row["model"], row["harness"]) if name and name != "any"]
     lines, taken = [], False
     for line in notes.read_text(encoding="utf-8").splitlines():
         if line.startswith("## "):
-            taken = line[3:].strip().lower() in names
+            heading = line[3:].strip()
+            taken = bool(heading) and any(assignments.fits(heading, name) or assignments.fits(name, heading) for name in names)
         elif taken and line.strip().startswith(("-", "*")):
             lines.append(line.strip())
     return lines[:8]
