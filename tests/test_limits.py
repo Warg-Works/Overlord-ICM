@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 class Settings(unittest.TestCase):
     def test_defaults_keep_what_overlord_did_before(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(limits.read(folder), {"builder_tries": 2, "fixer_patches": 3, "fixer_rounds": 2, "failed_hunts": 2})
+            self.assertEqual(limits.read(folder), {"builder_tries": 2, "fixer_patches": 3, "fixer_rounds": 2, "failed_hunts": 2, "max_hunts": 3})
         self.assertEqual(json.loads((REPO / limits.FILE).read_text(encoding="utf-8")), limits.DEFAULTS)  # what a new project gets
 
     def test_a_project_sets_what_it_wants_and_nothing_else(self):
@@ -51,7 +51,7 @@ class Hunts(unittest.TestCase):
         for path, chosen, cap in (("", 2, 2), ("", 3, 3), (" | path: light", 2, 1), (" | path: light", 3, 2), (" | path: light", 1, 1)):
             with self.subTest(path=path, chosen=chosen):
                 rm = Roadmap.parse(self.BOARD.format(path=path))
-                rm.limits = {**limits.DEFAULTS, "failed_hunts": chosen}
+                rm.limits = {**limits.DEFAULTS, "failed_hunts": chosen, "max_hunts": 10}  # the last hunt is test_leftovers
                 self.failing(rm, cap)
                 with self.assertRaisesRegex(GateError, f"hunts of module M1 failed {cap} times: ask the user"):
                     self.failing(rm, 1)

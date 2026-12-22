@@ -2,5 +2,6 @@
   "builder_tries": 2,
   "fixer_patches": 3,
   "fixer_rounds": 2,
-  "failed_hunts": 2
+  "failed_hunts": 2,
+  "max_hunts": 3
 }
