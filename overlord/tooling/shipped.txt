@@ -526,6 +526,7 @@ a0cdfb0a65922679eaefb9804657557acecbf32b overlord/_config/principles.md
 0dc7ebc47be7431391f6f479b792433a130dca7e overlord/agent.md
 10b1fbbc7b4e602890b2e777a9c51123f0b072b9 overlord/agent.md
 13025aa802354f5a9a3756523931343a83f4686f overlord/agent.md
+1757b838d849445ce75987a3cc102baa44948f66 overlord/agent.md
 1a80a63f55e45113a9a895453c9625cc24d8e278 overlord/agent.md
 1aab6a3dc386311bd30d633b9d8c2d3032f67739 overlord/agent.md
 1bac499054a770e9805fdcb586987739cd8a053a overlord/agent.md
@@ -747,6 +748,7 @@ ffdf8d4266f6046e97eb6a60560c4c7c1451fe29 overlord/tooling/info.md
 29c1c05e68e413a56834bc6fa95e7edf1b8081f2 overlord/tooling/intake.py
 3c4c9e2b20b7b0b1b97e0a440c86f2ba18a8b186 overlord/tooling/intake.py
 3e8ab9ff177ec8f689114d3980beacf5f2758428 overlord/tooling/intake.py
+3fc5ed00cf42400c4ac38b1e69098df91277457b overlord/tooling/intake.py
 42362b04cdeddd8187cddfa0636ac139b6b6848f overlord/tooling/intake.py
 4ed29aa35678583e56d578b2927da51a832d8d33 overlord/tooling/intake.py
 56c0ebe081e123b108325592de221cfd1e6851c6 overlord/tooling/intake.py
@@ -1082,6 +1084,7 @@ edee094ef1d4cf3d0c27401fb7b655dde652a41a overlord/tooling/versions.py
 785dc75fff40d7345cc2c4d97ad7bf82c34c33ef overlord/tooling/work.py
 7d79930e6b0c2f6dbb522e176bc557b8be9fa7a1 overlord/tooling/work.py
 81f56139effdbd89f8b78900453f8161d5b99385 overlord/tooling/work.py
+8c93cc58e2a4f307fdf461298568324997df5ec3 overlord/tooling/work.py
 8d3accf552ed83ccdd7d79ccfb56f72e6aca5eef overlord/tooling/work.py
 8d5b2e5566410b989b84abd55748a7361f30244f overlord/tooling/work.py
 8dfbf8d9514e36aecea9344aaf815c970f582398 overlord/tooling/work.py

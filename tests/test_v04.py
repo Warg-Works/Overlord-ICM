@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -194,15 +195,35 @@ class ReadDuringCheck(V04):
         self.assertLess(time.monotonic() - begin, 3)
         self.assertEqual(r["running_check"]["item"], "M1.1.1")
         self.assertIn("check_x.py", r["running_check"]["command"])
-        self.assertIn("Wait", r["next_action"])
+        for words in ("Nothing is blocked", "Wait for it", "`running` status line"):
+            self.assertIn(words, r["next_action"])
+        self.assertNotIn("usual", r["next_action"])  # it never ran before
+        self.assertEqual(set(r["running_check"]), {"command", "item", "started"})
         self.assertIn("roadmap_slice", work.work("roadmap", path=self.info))
         self.assertEqual(work.work("gate", path=self.info, verify=True)["problems"], [])
         with self.assertRaisesRegex(OSError, "A check is running.*check_x.py"):
             work.work("gate", path=self.info, item="M1.1.1")
+        for command in (["work.py", "gate", "--id=M1.1.1"], ["intake.py", "advance", "--step=1.1", "new"]):
+            said = subprocess.run([sys.executable, "-B", str(self.info.parent / command[0]), *command[1:]], capture_output=True, encoding="utf-8")
+            said = json.loads(said.stdout)
+            self.assertEqual((said["status"], "Nothing is blocked" in said["error"]), ("Running", True), said)
         (self.root / "stop").touch()
         thread.join()
         self.assertTrue(done["passed"], done)
         self.assertNotIn("running_check", work.work("resume", path=self.info))
+
+    def test_a_running_check_says_how_long_it_took_when_it_last_passed(self):
+        log = self.root / "overlord/docs/checks/M1.md"
+        self.write("check_x.py", "")
+        self.assertTrue(self.run_check("M1.1.1", ["check_x.py"])["passed"])
+        log.write_text(re.sub(r'"seconds": ?\d+', '"seconds":118', log.read_text(encoding="utf-8")), encoding="utf-8")
+        self.write("check_x.py", "raise SystemExit(1)\n")
+        self.assertFalse(self.run_check("M1.1.1", ["check_x.py"])["passed"])  # a failure ends early and says nothing about it
+        self.start()
+        r = work.work("resume", path=self.info)
+        self.assertEqual(r["running_check"]["usual_seconds"], 118)
+        self.assertRegex(r["next_action"], r"since \d\d:\d\d:\d\d, usually 2 min: `")
+        self.assertEqual(work.work("status", path=self.info)["dashboard"]["running"], r["running_check"])
 
     def test_a_killed_check_leaves_no_trace(self):
         intake._running_path(self.info).write_text('{"command": "old"}', encoding="utf-8")

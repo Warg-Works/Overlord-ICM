@@ -1402,7 +1402,10 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     earlier = _make_room(path, item) if shown else {}
     exit_code = None
     detail = error = ""
-    with _announce(path, shlex.join(command), item) as running, tempfile.TemporaryFile() as output:
+    # A check that fails may end early: only one that passed says how long it takes.
+    usual = next((c.get("seconds", 0) for c in reversed(earlier_checks) if c.get("passed") and private.same(c.get("command"), command)
+                  and c.get("cwd") == directory.relative_to(root).as_posix()), 0)
+    with _announce(path, shlex.join(command), item, usual) as running, tempfile.TemporaryFile() as output:
         _show_status(path, text, running)
         started = time.time()
         try:
@@ -3519,7 +3522,7 @@ def main():
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())
     except (OSError, ValueError) as error:
-        result = {"status": "Blocked", "error": str(error)}
+        result = {"status": "Running" if isinstance(error, BlockingIOError) else "Blocked", "error": str(error)}  # running: it only has to wait
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
 
 
