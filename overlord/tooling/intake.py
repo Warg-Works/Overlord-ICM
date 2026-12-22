@@ -305,14 +305,17 @@ def running_note(running):
     if not running.get("command"):
         return ""
     item = f" for {running['item']}" if running.get("item") else ""
-    return (f"A check is running{item} since {running.get('started', 'a moment ago')}: `{running['command']}`. "
-            "Wait for it to finish, then retry.")
+    usual = running.get("usual_seconds")
+    usual = f", usually {f'{usual} s' if usual < 90 else f'{round(usual / 60)} min'}" if usual else ""
+    return (f"A check is running{item} since {running.get('started', 'a moment ago')}{usual}: `{running['command']}`. Nothing is blocked. "
+            "Wait for it to finish, then retry. If your reply has to end before that, end it with the `running` status line of agent.md.")
 
 
 @contextmanager
-def _announce(info_path, command, item):
-    """Let other commands say what they are waiting for while a check runs."""
-    note, running = _running_path(info_path), {"command": command, "item": item, "started": time.strftime("%H:%M:%S")}
+def _announce(info_path, command, item, usual=0):
+    """Let other commands say what they are waiting for while a check runs, and how many seconds it usually takes when that is known."""
+    note = _running_path(info_path)
+    running = {"command": command, "item": item, "started": time.strftime("%H:%M:%S"), **({"usual_seconds": usual} if usual else {})}
     durable.write(note, json.dumps(running))
     try:
         yield running
@@ -747,7 +750,7 @@ def main():
                 **{field: getattr(args, field) for field in BRIEF_FIELDS},
             )
     except (OSError, ValueError) as error:
-        result = _result(None, None, None, None, "Blocked")
+        result = _result(None, None, None, None, "Running" if isinstance(error, BlockingIOError) else "Blocked")  # running: it only has to wait
         result["error"] = str(error)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return 1

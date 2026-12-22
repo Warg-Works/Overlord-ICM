@@ -359,6 +359,12 @@ class Wording(unittest.TestCase):
             self.assertIn("as regression tests do", (STEP / name / "skills.md").read_text(encoding="utf-8"))
         self.assertIn("filter refuses a request: retry once", (REPO / "overlord/agent.md").read_text(encoding="utf-8"))
 
+    def test_a_running_check_has_a_status_line_of_its_own(self):
+        rules = (REPO / "overlord/agent.md").read_text(encoding="utf-8")
+        self.assertIn("<passed|failed|running|blocked>", rules)
+        self.assertIn("`blocked` is only for something the user must do or decide", rules)
+        self.assertIn("— running: feature check since 14:05", rules)
+
 
 class FixerAndDisputes(test_v04.V04):
     def red(self):
