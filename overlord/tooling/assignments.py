@@ -39,25 +39,20 @@ ROLES = {
     "hunter": ("3.6 hunt, 4.1", ("3.6-hunt", "4.1"), "new for each job"),
     "reviewer": ("3.4 disputes, 3.6 review, 4.3", ("3.4-dispute", "3.6-review", "4.3"), "new for each job"),
 }
-# Models for each role, chosen by the user on 2026-12-19 from the Artificial Analysis general and coding indexes and Bug Hunt Bench
-# (as of 2026-12-16), Overlord's demo runs and the research report: review across models finds more, and effort above high gains little
-# in bug hunts. The user chose standard's hunter, fixer, reviewer and writer on 2026-12-22 (the rest of it on 2026-12-20). Basis: Bug Hunt Bench
-# as of 2026-12-22 at high effort, of 105: GPT-6.3 Astra 59.7, Opus 5.6 52.7, GPT-6.2 Sol 49.7, Sol at about a fifth of Astra's cost.
-# Three levels, max, standard and low, each for both providers, only Claude or only ChatGPT; all run through OpenCode.
-# `assign --owner preset=<name>` sets the roles to one of them; standard is the default.
+# One preset, chosen by the user on 2026-12-22: standard, the default. The other two are for people with only Claude or only ChatGPT.
+# A short Claude name (opus, sonnet, fable) means the newest version; GPT names are full. All run through OpenCode.
+# Bug Hunt Bench: GPT-6.2 Sol at max effort 54.7 of 105 for about $7 a run, against 49.0 at xhigh.
+# `assign --owner preset=<name>` sets the roles to one of them.
 PRESETS = {
-    "max": {"planner": "claude-fable-5-2 high", "designer": "gpt-6.3-astra high", "builder": "claude-opus-5-6 xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.3-astra high", "reviewer": "claude-fable-5-2 high", "writer": "gpt-6.2-sol high"},
-    "max-claude": {"planner": "claude-fable-5-2 high", "designer": "claude-fable-5-2 high", "builder": "claude-opus-5-6 xhigh", "fixer": "claude-opus-5-6 high", "hunter": "claude-fable-5-2 high", "reviewer": "claude-fable-5-2 high", "writer": "claude-sonnet-5-6 high"},
-    "max-chatgpt": {"planner": "gpt-6.3-astra high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "gpt-6.3-astra xhigh", "hunter": "gpt-6.3-astra high", "reviewer": "gpt-6.3-astra high", "writer": "gpt-6.2-sol high"},
-    "standard": {"planner": "claude-fable-5-2 high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.2-sol xhigh", "reviewer": "claude-opus-5-6 high", "writer": "claude-sonnet-5-6 medium"},
-    "standard-claude": {"planner": "claude-fable-5-2 high", "designer": "claude-fable-5-2 high", "builder": "claude-opus-5-6 medium", "fixer": "claude-opus-5-6 high", "hunter": "claude-fable-5-2 high", "reviewer": "claude-fable-5-2 high", "writer": "claude-sonnet-5-6 high"},
+    "standard": {"planner": "opus high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "opus high", "hunter": "gpt-6.2-sol max", "reviewer": "opus high", "writer": "sonnet medium"},
+    "standard-claude": {"planner": "fable high", "designer": "fable high", "builder": "opus medium", "fixer": "opus high", "hunter": "fable high", "reviewer": "fable high", "writer": "sonnet high"},
     "standard-chatgpt": {"planner": "gpt-6.3-astra high", "designer": "gpt-6.3-astra high", "builder": "gpt-6.2-sol xhigh", "fixer": "gpt-6.3-astra high", "hunter": "gpt-6.3-astra high", "reviewer": "gpt-6.3-astra high", "writer": "gpt-6.2-sol high"},
-    "low": {"planner": "gpt-6.2-sol high", "designer": "gpt-6.2-sol medium", "builder": "gpt-6.2-sol high", "fixer": "gpt-6.2-sol xhigh", "hunter": "gpt-6.2-sol high", "reviewer": "claude-sonnet-5-6 high", "writer": "gpt-6.2-sol medium"},
-    "low-claude": {"planner": "claude-sonnet-5-6 high", "designer": "claude-sonnet-5-6 medium", "builder": "claude-sonnet-5-6 high", "fixer": "claude-opus-5-6 medium", "hunter": "claude-sonnet-5-6 high", "reviewer": "claude-sonnet-5-6 high", "writer": "claude-sonnet-5-6 medium"},
-    "low-chatgpt": {"planner": "gpt-6.2-sol high", "designer": "gpt-6.2-sol medium", "builder": "gpt-6.2-sol high", "fixer": "gpt-6.2-sol xhigh", "hunter": "gpt-6.2-sol high", "reviewer": "gpt-6.2-sol high", "writer": "gpt-6.2-sol medium"},
 }
 # Names of earlier presets, as projects may have chosen them.
-PRESET_NAMES = {"recommended": "standard", "claude": "standard-claude", "chatgpt": "standard-chatgpt", "strongest": "max", "cheapest": "low"}
+PRESET_NAMES = {**dict.fromkeys(("max", "low", "strongest", "cheapest", "recommended"), "standard"),
+                **dict.fromkeys(("max-claude", "low-claude", "claude"), "standard-claude"),
+                **dict.fromkeys(("max-chatgpt", "low-chatgpt", "chatgpt"), "standard-chatgpt")}
+CLAUDE = re.compile(r"(?:claude-agent/)?(?:claude-)?(opus|sonnet|fable|haiku)(?:-[\d-]+)?(?:\[1m\])?", re.I)  # any name of a Claude model, with its short one
 ROLE_OF = {key: role for role, (_, keys, _) in ROLES.items() for key in keys}
 ROLE_HEAD = "| Role | Steps | Harness | Model | Session |"
 # Rows of older tables that are gone, with who approved them. What the user chose there stays.
@@ -280,10 +275,16 @@ def read(info_path):
     return parse(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def fits(model, wanted):
+    """Whether `model` does for a step that names `wanted`: a blank name fits every model, a short Claude name such as opus every version of it."""
+    found = CLAUDE.fullmatch(model)
+    return wanted.lower() in ("", model.lower(), found[1].lower() if found else "")
+
+
 def goes_on(rows, key, following):
     """Whether whoever does the section `key` can do `following` too. `any`, a blank model and a blank effort fit everyone."""
     one, other = ({field: lookup(rows, k)[field] for field in ANY} for k in (key, following))
-    return other["harness"] == "any" or all(other[field] in ("", one[field]) for field in ANY)
+    return other["harness"] == "any" or other["harness"] == one["harness"] and fits(one["model"], other["model"]) and other["effort"] in ("", one["effort"])
 
 
 def approvals(info_path):

@@ -198,20 +198,38 @@ class PassingOn(unittest.TestCase):
     def test_a_preset_sets_every_role(self):
         rows = self.run_("assign", owners=["preset=standard", "hunter=codex"])["assignments"]
         self.assertEqual([(rows[k]["harness"], rows[k]["model"], rows[k]["effort"]) for k in ("3-plan", "2.5", "3.4-code", "3.4-fix", "3.6-hunt", "3.6-review")],
-                         [("opencode", "claude-fable-5-2", "high"), ("opencode", "gpt-6.3-astra", "high"), ("opencode", "gpt-6.2-sol", "xhigh"),
-                          ("opencode", "gpt-6.3-astra", "high"), ("codex", "", ""), ("opencode", "claude-opus-5-6", "high")])
-        self.assertEqual(self.run_("assign", owners=["preset=standard-claude"])["assignments"]["3.4-code"]["model"], "claude-opus-5-6")
-        self.assertEqual(self.run_("assign", owners=["preset=cheapest"])["assignments"]["3.6-docs"]["effort"], "medium")  # an earlier name: low
-        self.assertEqual(self.run_("assign", owners=["preset=max-chatgpt"])["assignments"]["3.4-fix"]["effort"], "xhigh")
+                         [("opencode", "opus", "high"), ("opencode", "gpt-6.3-astra", "high"), ("opencode", "gpt-6.2-sol", "xhigh"),
+                          ("opencode", "opus", "high"), ("codex", "", ""), ("opencode", "opus", "high")])
+        self.assertEqual(self.run_("assign", owners=["preset=standard-claude"])["assignments"]["3.4-code"]["model"], "opus")
         self.assertIn("Unknown preset", self.run_("assign", owners=["preset=fast"])["error"])
 
-    def test_the_standard_preset(self):
-        self.run_("assign", owners=["preset=standard"])
-        roles = assignments.roles(self.table.read_text(encoding="utf-8"))
-        self.assertEqual({role: " ".join((row["harness"], row["model"], row["effort"])) for role, row in roles.items()}, {
-            "planner": "opencode claude-fable-5-2 high", "designer": "opencode gpt-6.3-astra high", "builder": "opencode gpt-6.2-sol xhigh",
-            "writer": "opencode claude-sonnet-5-6 medium", "fixer": "opencode gpt-6.3-astra high", "hunter": "opencode gpt-6.2-sol xhigh",
-            "reviewer": "opencode claude-opus-5-6 high"})
+    def test_the_presets(self):
+        want = {
+            "standard": ("opus high", "gpt-6.3-astra high", "gpt-6.2-sol xhigh", "opus high", "gpt-6.2-sol max", "opus high", "sonnet medium"),
+            "standard-claude": ("fable high", "fable high", "opus medium", "opus high", "fable high", "fable high", "sonnet high"),
+            "standard-chatgpt": ("gpt-6.3-astra high", "gpt-6.3-astra high", "gpt-6.2-sol xhigh", "gpt-6.3-astra high", "gpt-6.3-astra high", "gpt-6.3-astra high", "gpt-6.2-sol high")}
+        self.assertEqual(set(assignments.PRESETS), set(want))
+        for name, models in want.items():
+            self.run_("assign", owners=[f"preset={name}"])
+            roles = assignments.roles(self.table.read_text(encoding="utf-8"))
+            self.assertEqual({role: " ".join((row["harness"], row["model"], row["effort"])) for role, row in roles.items()},
+                             dict(zip(("planner", "designer", "builder", "fixer", "hunter", "reviewer", "writer"), ("opencode " + m for m in models))), name)
+
+    def test_earlier_names_of_presets(self):
+        for now, names in {"standard": ("max", "low", "strongest", "cheapest", "recommended"), "standard-claude": ("max-claude", "low-claude", "claude"),
+                           "standard-chatgpt": ("max-chatgpt", "low-chatgpt", "chatgpt")}.items():
+            want = assignments.assign(TABLE, {"preset": now})
+            for name in names:
+                self.assertEqual(assignments.assign(TABLE, {"preset": name}), want, name)
+
+    def test_a_short_claude_name_fits_every_version(self):
+        for model, wanted, fits in (("claude-opus-5-6", "opus", True), ("claude-agent/opus", "opus", True), ("opus[1m]", "opus", True), ("opus", "opus", True),
+                                    ("opus", "claude-opus-5-5", False), ("claude-opus-5-6", "claude-opus-5-5", False), ("claude-sonnet-5-6", "opus", False),
+                                    ("gpt-6.2-sol", "opus", False), ("gpt-6.2-sol", "gpt-6.3-astra", False), ("", "opus", False), ("opus", "", True)):
+            self.assertEqual(assignments.fits(model, wanted), fits, (model, wanted))
+        rows = assignments.parse(assignments.assign(TABLE, {"3.4-test": "opencode claude-opus-5-6 high", "3.4-code": "opencode opus high"}))
+        self.assertTrue(assignments.goes_on(rows, "3.4-test", "3.4-code"))
+        self.assertFalse(assignments.goes_on(rows, "3.4-code", "3.4-test"))  # that one names its version
 
     def test_a_table_from_before_roles_gives_each_role_what_most_of_its_sections_had(self):
         old = "| Key | Section | Harness | Model | Approval |\n|---|---|---|---|---|\n" + "".join(
