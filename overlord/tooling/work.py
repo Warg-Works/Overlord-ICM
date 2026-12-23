@@ -1765,7 +1765,7 @@ def _merge(path, trailers=()):
     _show_status(path, text)
     tags = _new_tags(root, rm, dev)
     return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
-            "next_action": "Commit nothing else." if now in (dev, main) else f"Run the check of the module again on what came in. Then push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
+            "next_action": "Commit nothing else." if now in (dev, main) else f"Code came in: run the command of the module's check again, from a shell. Then push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
 
 
 def _new_tags(root, rm, dev):
