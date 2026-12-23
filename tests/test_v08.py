@@ -58,7 +58,15 @@ class Approvals(test_v07.Loop):
         self.assertIn("Sign module M1 off", now["next_action"])
         self.assertEqual(status.collect(self.info, now, work._roadmap(self.info)[1], "x")["waiting"], [])
         done = self.gate("M1", signoff=True)
-        self.assertEqual((done.get("error"), done["step"], done["review_pending"], done["tag"]), (None, "4.1", ["M1"], "v0.1.0-1"))
+        self.assertEqual((done.get("error"), done["step"], done["tag"]), (None, "4.1", "v0.1.0-1"))
+        # @fault: each module that was signed off on auto stood on the card with an Approve button, as if the work waited for the user.
+        self.assertNotIn("review_pending", done)
+        self.assertNotIn("review_pending", work.work("resume", path=self.info))
+        shown = lambda: [w["title"] for w in status.collect(self.info, work.work("resume", path=self.info), work._roadmap(self.info)[1], "x")["waiting"]]  # noqa: E731
+        self.assertEqual(shown(), [])
+        self.assign("3.7=user")  # who wants to approve modules again also sees those from before
+        self.assertEqual((shown(), work.work("resume", path=self.info)["review_pending"]), (["Look at module Core"], ["M1"]))
+        self.assign("3.7=auto")
         done = self.gate("M1", signoff=True, approved=True)
         self.assertNotIn("review_pending", done)
 

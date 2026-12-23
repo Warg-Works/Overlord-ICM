@@ -2324,8 +2324,9 @@ def _commit_notes(path, rm, item):
     return notes
 
 
-def _review_pending(rm):
-    waiting = [m.id for m in rm.modules() if m.review_pending]
+def _review_pending(path, rm):
+    """The modules that were signed off while the user was away, for a user who approves modules: on auto nobody has to look."""
+    waiting = [m.id for m in rm.modules() if m.review_pending] if assignments.approvals(path)["3.7"] == "user" else []
     return {"review_pending": waiting} if waiting else {}
 
 
@@ -2878,7 +2879,7 @@ def _work(
                 saved.update(damaged=broken, next_action=f"{durable.advice(broken)} Then: {saved.get('next_action') or 'resume again.'}")
             try:
                 rm = _roadmap(path)[1]
-                saved.update(_review_pending(rm))
+                saved.update(_review_pending(path, rm))
                 if (saved["step"] or "").startswith("3.") and (advice := _branch(path.parent.parent.parent, rm, saved.get("item"))):
                     saved["branch"] = advice
                     root = _root(path)
@@ -2990,7 +2991,7 @@ def _work(
                     roadmap.review(rm, item, today=str(date.today()), approved=approved)
                     _atomic_write(doc, rm.render())
                     _show_status(path, text)
-                    return {**saved, "version": rm.version, **_review_pending(rm)}
+                    return {**saved, "version": rm.version, **_review_pending(path, rm)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "renumber":
@@ -3434,7 +3435,7 @@ def _work(
                 result.update({} if later else {"tag": f"v{numbered}"}, **due)
             elif rm.items[item].kind == "feature" and rm.items[item].fields.get("version") == rm.version:
                 result["tag"] = f"v{rm.version}"  # a fix after the signoff: the next pre-release
-            result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(rm), **_tell(
+            result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(path, rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 covered = green.get("inputs") or list(green["files"])
