@@ -1,6 +1,7 @@
 """How often work may fail before the fixer or the user takes over: settings of each project in overlord/_config/limits.json."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,60 @@ class Settings(unittest.TestCase):
                     with self.assertRaises(ValueError) as caught:
                         limits.read(folder)
                     self.assertIn(said, str(caught.exception))
+
+
+class Set(V04):
+    """work.py limits, for an app that offers them: it reads and writes the file, and the app does not."""
+
+    def limits(self, *chosen):
+        return work.work("limits", path=self.info, settings=chosen)["limits"]
+
+    def file(self):
+        return json.loads((self.root / limits.FILE).read_text(encoding="utf-8"))
+
+    def test_each_is_shown_with_all_that_an_app_needs(self):
+        self.assertEqual(self.limits()["max_hunts"], {"value": 3, "default": 3, "smallest": 1, "largest": 10,
+                                                       "meaning": "bug hunts that a module gets; when the last fails, what it found becomes a follow-up module"})
+        self.assertEqual({name: one["value"] for name, one in self.limits().items()}, limits.DEFAULTS)
+        self.assertEqual((self.root / limits.FILE).read_bytes(), (REPO / limits.FILE).read_bytes().replace(b"\r\n", b"\n"))  # looking writes nothing
+
+    def test_what_is_set_holds_and_the_rest_stays(self):
+        (self.root / limits.FILE).write_text('{"fixer_rounds": 4}', encoding="utf-8")
+        found = self.limits("max_hunts=5", "builder_tries = 1")
+        self.assertEqual([found[name]["value"] for name in ("max_hunts", "builder_tries", "fixer_rounds", "failed_hunts")], [5, 1, 4, 2])
+        self.assertEqual(self.file(), {"fixer_rounds": 4, "max_hunts": 5, "builder_tries": 1})
+        self.assertIn('"max_hunts":5', (self.root / status.PAGE).read_text(encoding="utf-8"))
+        (self.root / limits.FILE).unlink()
+        self.limits("max_hunts=10")
+        self.assertEqual(self.file(), {"max_hunts": 10})
+
+    def test_a_wrong_name_or_number_changes_nothing_and_says_what_is_right(self):
+        before = self.file()
+        for wrong, said in (("retries=2", "There is no limit retries. The limits are builder_tries, fixer_patches"), ("max_hunts=0", "max_hunts cannot be 0. It is the number of bug hunts"),
+                            ("max_hunts=11", "a whole number from 1 to 10"), ("max_hunts=-1", "cannot be -1"), ("max_hunts=2.5", "cannot be 2.5"), ("max_hunts=two", "cannot be two"),
+                            ("max_hunts=\u0663", "whole number"), ("max_hunts=1_0", "whole number"), ("max_hunts", "Write --set as NAME=NUMBER, such as max_hunts=4"), ("max_hunts=", "Write --set")):
+            with self.subTest(wrong), self.assertRaises(ValueError) as caught:
+                self.limits("builder_tries=5", wrong)
+            self.assertIn(said, str(caught.exception))
+            self.assertEqual(self.file(), before)
+
+    def test_a_wrong_number_in_the_file_is_repaired_so_and_a_broken_file_is_left(self):
+        (self.root / limits.FILE).write_text('{"fixer_rounds": 0, "max_hunts": 4}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "fixer_rounds in overlord/_config/limits.json is 0"):
+            self.limits("max_hunts=5")
+        self.assertEqual(self.limits("fixer_rounds=2")["fixer_rounds"]["value"], 2)
+        self.assertEqual(self.file(), {"fixer_rounds": 2, "max_hunts": 4})
+        (self.root / limits.FILE).write_text('{"fixer_rounds": ', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "no valid JSON"):
+            self.limits("fixer_rounds=2")
+        self.assertEqual((self.root / limits.FILE).read_text(encoding="utf-8"), '{"fixer_rounds": ')
+
+    def test_from_a_shell(self):
+        run = lambda *args: json.loads(subprocess.run([sys.executable, "-B", str(self.root / "overlord/tooling/work.py"), "limits", *args], capture_output=True, text=True, encoding="utf-8").stdout)  # noqa: E731
+        self.assertEqual(run("--set", "max_hunts=6")["limits"]["max_hunts"]["value"], 6)
+        self.assertEqual(run("--set", "max_hunts=60"), {"status": "Blocked", "error": "max_hunts cannot be 60. It is the number of bug hunts that a module gets; when the last fails, "
+                                                                                      "what it found becomes a follow-up module: a whole number from 1 to 10."})
+        self.assertEqual(run()["limits"]["max_hunts"]["value"], 6)
 
 
 class Hunts(unittest.TestCase):

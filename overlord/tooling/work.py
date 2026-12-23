@@ -2734,7 +2734,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup", "limits")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -2747,7 +2747,8 @@ def work(action, **options):
     path = Path(options.get("path", INFO_PATH)).resolve()
     if action == "stop":
         return _stop(path, options.get("cancel", False))
-    result = _cleanup(path, options) if action == "cleanup" else _work(action, **options)
+    own = {"cleanup": _cleanup, "limits": _set_limits}.get(action)
+    result = own(path, options) if own else _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
         gated = _work("gate", **{k: v for k, v in options.items() if k in {"path", "item", "commit", "trailers", "approved"}})
@@ -2781,6 +2782,16 @@ def _cleanup(path, options):
     merged = lambda name, commit: _remote(root) and _on_github(root, name, commit, lines[2])[0]  # noqa: E731
     return cleanup.run(root, rm, lines, _gh, merged, busy="" if running is None else "a check is running", building=_building(path, saved, lines),
                        dry=options.get("dry", False), approved=options.get("approved", False), only=options.get("files", ()))
+
+
+def _set_limits(path, options):
+    """The limits of the project, after those that the user chose are set. A file with a wrong number stops the other commands, and this one can repair it."""
+    root = _root(path)
+    if wanted := _pairs(options.get("settings", ()), "--set", "NAME=NUMBER, such as max_hunts=4"):
+        with _lock(path, read=True) as running:
+            limits.put(root, wanted)
+            _show_status(path, path.read_text(encoding="utf-8"), running)
+    return {"limits": limits.shown(root)}
 
 
 def _stop_path(path):
@@ -3839,6 +3850,8 @@ def main():
                         f"({', '.join(assignments.KEYS)}). Repeat for each. Without it, only shows them.")
     parser.add_argument("--approval", action="append", default=[], help="With assign: who approves a section, as KEY=user or KEY=auto, "
                         "such as 3.7=auto. Only when the user asks for it.")
+    parser.add_argument("--set", action="append", default=[], help="With limits: a limit as NAME=NUMBER, such as max_hunts=4. Repeat for each. Without it, only shows them. "
+                        "Only when the user asks for it.")
     parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
@@ -3858,7 +3871,7 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(
@@ -3869,6 +3882,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
+            **({"settings": args.set} if args.action == "limits" else {}),
             dry=args.dry_run, to_step=args.step, level=args.level,
         )
         if args.open and "page" in result:

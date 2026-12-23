@@ -13,6 +13,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
+| `limits --set max_hunts=4` | Changes a limit of `limits.json`. Without `--set` it lists each with its value, default, range and meaning |
 | `in_git --on` | Commits Overlord with your project. `--off` keeps it out, as long as no branch has it |
 | `spec --decisions-to-files` | Gives each decision of an older specification a file of its own (`--dry-run` previews) |
 | `redact --dry-run` | Lists old records that hold your home folder; without `--dry-run` it writes `~` there |
