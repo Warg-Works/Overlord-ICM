@@ -560,7 +560,8 @@ class PlanOnDev(Worktrees):
         self.assertEqual(self.advice(), "")
         self.commit(self.dev, "Its test")
         self.assertEqual(self.advice(), "")
-        self.assertEqual(self.listed()["M1"]["start"], "git worktree add ../project-m1-one m1-one")
+        one = self.listed()["M1"]  # the line ends with its own branch, so what it is merged into is said too
+        self.assertEqual((one["start"], one["base"]), ("git worktree add ../project-m1-one m1-one", "dev"))
 
     def test_a_branch_from_before_its_module_got_another_title(self):
         self.git(self.dev, "switch", "-q", "-c", "m2-an-older-name")

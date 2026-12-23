@@ -1798,13 +1798,14 @@ def _copies(root, made, local):
 
 
 def _start(root, module):
-    """(the branch of a module that is built beside others, the command that makes its worktree). A branch whose commits are all in dev
-    begins again from there: it may be older than the plan."""
+    """What a module that is built beside others gets: its branch, the branch that it is merged into, and the command that makes its worktree.
+    A branch whose commits are all in dev begins again from there: it may be older than the plan."""
     _, main, dev, local, known = _lines(root) or ("", "main", "dev", set(), set())
     made = _made_for(module.id.lower(), local, known)
     name = made or _branch_name(module)
     own = made and any(_git(root, "merge-base", "--is-ancestor", copy, dev) is None for copy in _copies(root, made, local))
-    return name, f"git worktree add ../{root.name}-{name} " + (name if own else f"-{'B' if made else 'b'} {name} {dev}")
+    line = f"git worktree add ../{root.name}-{name} " + (name if own else f"-{'B' if made else 'b'} {name} {dev}")
+    return {"branch": name, "base": dev, "start": line}
 
 
 def _plan_on_dev(root, rm, module, step, lines):
@@ -3042,7 +3043,7 @@ def _work(
             except (OSError, ValueError) as error:
                 return refused(str(error))
             return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}),
-                    "parallel": [{"module": m.id, "owns": roadmap.owns(m), **dict(zip(("branch", "start"), _start(root, m)))} for m in roadmap.parallel(rm)]}
+                    "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
         if action == "in_git":
             try:
                 changed = update.in_git(root, chosen, dry=dry)
