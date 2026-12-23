@@ -1217,7 +1217,7 @@ def _check_target(command, root, directory, files):
                          "workspace's Cargo.toml in files.")
     if runner == "go" and args[:1] == ["test"] and (directory / "go.mod").resolve() in tracked:
         return
-    python = re.fullmatch(r"python(?:3(?:\.\d+)?)?", runner)
+    python = re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", runner)
     if runner == "pytest" or (python and args[:2] == ["-m", "pytest"]):
         if executable != runner:
             installed = shutil.which(runner)

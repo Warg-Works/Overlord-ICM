@@ -90,6 +90,20 @@ class Texts(unittest.TestCase):
         self.assertIn("`ruff check --no-cache`", text("2_architecture_and_planning/7_set_up_project/skills.md"))
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 
+    def test_work_goes_on_between_tasks(self):
+        self.assertEqual(text("agent.md").count("Do not end your turn between tasks, features or steps"), 1)
+
+
+class Python(only(test_v04.V04)):
+    def test_python_by_its_windows_name(self):
+        self.write("check_y.py", "pass\n")
+        for name in ("python.exe", "python3.exe", "C:/Tools/Python/python.exe", "/opt/python3.12"):
+            for args in (["check_y.py"], ["-m", "unittest", "check_y.py"]):
+                with self.subTest(name=name, args=args):
+                    work._check_target([name, *args], self.root, self.root, ["check_y.py"])
+        with self.assertRaises(ValueError):
+            work._check_target(["pythonx.exe", "check_y.py"], self.root, self.root, ["check_y.py"])
+
 
 GOALS = "| Goal | Today | Target | Measured |\n|---|---|---|---|\n| No phone calls | unknown | 0 a week | Count the calls in the first month |"
 BREAKS = "| What breaks | What the user sees | Who tries again | How often | When it stops |\n|---|---|---|---|---|\n| The network | “Try again” | the page | every 5 s | after a minute |"
