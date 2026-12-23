@@ -596,7 +596,7 @@ class Runs(Finished):
         self.built("m1-part-one")
         self.git(self.dev, "branch", "m9-part-nine", "dev")
         place = self.worktree("m9-part-nine")
-        self.assertIn(f"own folder: {self.dev}", self.ok("cleanup", place)["next_action"])
+        self.assertEqual(Path(self.ok("cleanup", place)["next_action"].split("own folder: ")[1]), self.dev)
         self.assertIn("m1-part-one", self.here())
         info = workspace.make_workspace(self.base / "plain")
         workspace.set_cursor(info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")

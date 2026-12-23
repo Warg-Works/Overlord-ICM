@@ -191,13 +191,13 @@ def _look(folder, home=None):
                 used = max(used, found.st_mtime, found.st_ctime)
                 python = re.fullmatch(r"python[\d.]*", one.name) and (place.parents[1] / "pyvenv.cfg").is_file()  # the only link out of a virtual environment
                 if one.name.lower() == ".git" or one.name == "objects" and (place.parent / "HEAD").exists():
-                    why = why or f"it holds a git repository: {place.relative_to(folder)}"
+                    why = why or f"it holds a git repository: {place.relative_to(folder).as_posix()}"
                 elif leads and not (home and (python or _inside(place, home))):
-                    why = why or f"it holds a link: {place.relative_to(folder)}"
+                    why = why or f"it holds a link: {place.relative_to(folder).as_posix()}"
                 elif PERSONAL.fullmatch(one.name):
-                    why = why or f"it holds {place.relative_to(folder)}"
+                    why = why or f"it holds {place.relative_to(folder).as_posix()}"
                 elif os.name != "nt" and found.st_uid != os.getuid():
-                    why = why or f"it holds files of another user: {place.relative_to(folder)}"
+                    why = why or f"it holds files of another user: {place.relative_to(folder).as_posix()}"
                 if one.name.lower().endswith(NOTES) and not TOOLS.intersection(place.relative_to(folder).parts):
                     notes.append(place)
     return why, size, used, notes
@@ -214,7 +214,7 @@ def _leads_into(root, place):
     for at, folders, files in os.walk(root):
         for name in folders + files:
             if apart.link(os.path.join(at, name)) and _inside(os.path.join(at, name), place):
-                return os.path.relpath(os.path.join(at, name), root)
+                return Path(at, name).relative_to(root).as_posix()
         folders[:] = [name for name in folders if name != ".git" and name not in BUILDS]
     return ""
 
@@ -322,7 +322,7 @@ def _worktree(root, name, place):
     if hidden := [line[2:] for line in _ask(place, "ls-files", "-v").splitlines() if line[0] != "H"]:
         return f"git does not say whether {hidden[0]} changed (update-index)", 0
     if inner := next((at for at, folders, files in os.walk(place) if ".git" in folders + files and Path(at) != place), ""):  # git does not list one without other files
-        return f"it holds a git repository: {os.path.relpath(inner, place)}", 0
+        return f"it holds a git repository: {Path(inner).relative_to(place).as_posix()}", 0
     size = 0
     for entry in _ask(place, "status", "--porcelain", "-z", "--no-renames", "--ignored", "--untracked-files=normal", "--ignore-submodules=none").split("\0"):
         file = entry[3:]
