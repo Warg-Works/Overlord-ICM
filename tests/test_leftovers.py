@@ -52,9 +52,9 @@ class Setting(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "max_hunts"):
                     limits.read(folder)
 
-    def test_the_readme_says_how_the_two_hunt_limits_go_together(self):
-        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-        self.assertIn("`max_hunts`", readme)
+    def test_the_settings_say_how_the_two_hunt_limits_go_together(self):
+        said = (Path(__file__).resolve().parents[1] / "docs/settings.md").read_text(encoding="utf-8")
+        self.assertIn("`max_hunts`", said)
 
 
 class Auto(unittest.TestCase):
