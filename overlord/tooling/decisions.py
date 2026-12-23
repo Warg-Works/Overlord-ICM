@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 import hashlib
+from itertools import groupby
 from pathlib import Path
 import posixpath
 import re
@@ -20,8 +21,11 @@ import spec
 RECORD = "overlord/docs/design-record.md"
 LOG = "docs/specification/decisions"
 MOVE = "work.py spec --decisions-to-files"
-FILE = re.compile(rf"{LOG}/(D-[1-9]\d*)\.md")
-LINE = re.compile(r"^- \[(D-\d+)\]\(specification/decisions/\1\.md\): ")
+IN_FILES = "<!-- overlord:decisions in files -->"
+FILE = re.compile(rf"{LOG}/(D-\d+)\.md")
+LINE = re.compile(r"^( {0,3}[-*+][ \t]+)\[(D-\d+)\]\(specification/decisions/\2\.md\):")
+# Any line, row or heading that begins with the link to one decision, and not with links to several.
+LISTED = re.compile(r"^[ \t]*(?:[-*+][ \t]+|\d+[.)][ \t]+|\|[ \t]*|#{3,6}[ \t]+)[*_]{0,3}\[[^\]]*\]\(<?(?:\./)?specification/decisions/(D-\d+)\.md>?\)(?![^\[\]:|]{0,8}\[)")
 REPLACES = re.compile(r", replaced by D-\d+(?:, D-\d+)*$")  # behind the title in such a line
 ENTRY = re.compile(r"^###[ \t]+(D-\d+)\b[:.]?[ \t]*(.*?)[ \t]*$", re.M)
 IDS = r"(D-\d+(?:(?:[ \t]*,[ \t]*|[ \t]+and[ \t]+)D-\d+)*)"
@@ -103,12 +107,19 @@ def place(root):
     return f"{LOG}/ (one file each)" if in_files(root) else "section 11 of docs/specification.md"
 
 
+def logged(text):
+    """Whether the decisions of this specification have files of their own: it says so, or it is one from v0.17 on without entries in section 11. Any other
+    project may have files in that folder that are its own."""
+    return IN_FILES in text or spec.form(text) > 2 and not re.search(r"^Level:[ \t]*prototype", text, re.M | re.I) and not _entries(text, r"11\.")
+
+
 def in_files(root):
-    """Whether new decisions get files of their own: in documents from v0.17 on, and where some have one already. Entries in the section stay there until they are moved."""
-    if not spec.exists(root):
-        return False
-    text = spec.read(spec.file(root))
-    return bool(_files(root)) or spec.form(text) > 2 and not re.search(r"^Level:[ \t]*prototype", text, re.M | re.I) and not _entries(text, r"11\.")
+    return spec.exists(root) and logged(spec.read(spec.file(root)))
+
+
+def says_so(text):
+    """The specification with the line that says where its decisions are, so that nothing has to be guessed later."""
+    return text if IN_FILES in text else text.replace(spec.MADE, f"{spec.MADE}\n{IN_FILES}", 1)
 
 
 def _section(text, heading):
@@ -133,24 +144,47 @@ def _entries(text, heading):
 
 def _files(root):
     """The files of the log, in the order of their numbers."""
-    return sorted((file for file in (Path(root) / LOG).glob("D-*.md") if FILE.fullmatch(f"{LOG}/{file.name}")), key=lambda file: int(file.stem[2:]))
+    return sorted((file for file in (Path(root) / LOG).glob("D-*.md") if FILE.fullmatch(f"{LOG}/{file.name}") and file.is_file()), key=lambda file: int(file.stem[2:]))
 
 
-def misnamed(root):
-    """What to do about a text among the decisions that nobody would read, or ""."""
-    folder = Path(root) / LOG
-    for file in sorted(folder.rglob("*")) if spec.exists(root) else ():
-        name = file.relative_to(root).as_posix()
-        if FILE.fullmatch(name) or file.suffix.lower() not in (".md", ".markdown", ".mdx", ".txt") or not file.is_file():
+def _unread(root):
+    """[(name, ID, Decision)] of the texts in that folder that are not read and may be meant as a decision that holds: they have its number, and name a module as one
+    does or are named nearly as one. A README, a template, a copy, or an old one that was replaced is none."""
+    folder, ours = Path(root) / LOG, in_files(root)
+    taken = set(_files(root)) if ours else set()
+    known, found = {one.digest for one in read(root)}, []
+    for file in sorted(folder.rglob("*")) if spec.exists(root) and folder.is_dir() else ():
+        inner = file.relative_to(folder)
+        if file in taken or any(part.startswith(".") for part in inner.parts) or file.suffix.lower() not in (".md", ".markdown", ".mdx", ".txt") or not file.is_file():
             continue
-        number = re.match(r"d[-_ ]?0*([1-9]\d*)(?!\d)", file.stem, re.I)
-        if not number and not in_files(root):
-            continue  # a project from before v0.17 may have files of its own there
-        right = f"D-{number[1]}.md" if number else ""
-        if not right or right in {one.name for one in folder.iterdir()}:
-            right = f"{following(root)}.md"
-        return f"{name} is not read as a decision. Name it {LOG}/{right}, or move it out of that folder when it is none."
+        try:
+            one = parsed(text := spec.read(file), "")
+        except (OSError, ValueError):
+            continue
+        number = re.search(r"^#+[ \t]+D-(\d+)\b", spec._hidden(text), re.M) or re.match(r"D-(\d+)(?!\d)", file.stem, re.I)
+        if number and not one.replaced_by and one.digest not in known and (one.module or ours and len(inner.parts) == 1 and re.match(r"D-\d", file.name)):
+            found.append((file.relative_to(root).as_posix(), f"D-{number[1]}", one))
+    return found
+
+
+def misnamed(root, module=""):
+    """What to do about a decision that waits for the user, or that this module made, and that nobody would read for its name, or "". What else is there may stay."""
+    if not in_files(root):
+        return ""
+    known = {one.id: one.module for one in read(root)}
+    for name, number, one in _unread(root):
+        if one.waits and number not in known or module and one.module == module != known.get(number):
+            right = number if number not in known else following(root)
+            return f"{name} is not read as a decision. Name it {LOG}/{right}.md, or move it out of that folder when it is none."
     return ""
+
+
+def unread(root):
+    """One line about the texts that look like decisions and are not read, or ""."""
+    if not (names := [name for name, _, _ in _unread(root)]):
+        return ""
+    return (f"{', '.join(names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''} {'is' if len(names) == 1 else 'are'} not read as {'a decision' if len(names) == 1 else 'decisions'}. "
+            + (f"One is named D-<number>.md and stands directly in {LOG}/." if in_files(root) else f"New ones go into {place(root)}."))
 
 
 def parsed(text, name, file=None):
@@ -162,7 +196,7 @@ def parsed(text, name, file=None):
 def read(root):
     doc, standard = document(root), spec.exists(root)
     found = _entries(spec.read(doc), r"11\." if standard else r"Decisions\b") if doc.is_file() else []
-    found += [parsed(spec.read(file), file.stem, file) for file in _files(root)] if standard else []
+    found += [parsed(spec.read(file), file.stem, file) for file in _files(root)] if in_files(root) else []
     board = Path(root) / "overlord" / "docs" / "roadmap.md"
     breaking = set(re.findall(r"(?m)^## .*\| *breaks: *(D-\d+)", board.read_text(encoding="utf-8"))) if board.is_file() else set()
     for one in found:
@@ -257,61 +291,72 @@ def _marked(root, entries, words):
     return [(doc, spec.like(doc, text)) for doc, text in made.items()]
 
 
-def listed(text, entries):
-    """The specification with one line in section 11 for each of these decisions, which have files. Only lines exactly as they are made here change: what somebody
-    wrote stays as it is, also behind such a line or below it."""
+def listed(text, entries, merged=False):
+    """The specification with a line in section 11 for each of these decisions, which have files, unless the section lists it in some form already. What somebody wrote
+    stays as it is and where it is: only the end of a line exactly as it is made here changes, when the decision is replaced. `merged`: two branches added such lines."""
     bounds = _section(text, r"11\.")
     if not bounds or not entries:
         return text
     raw, seen, by_id = text[slice(*bounds)].split("\n"), spec._hidden(text)[slice(*bounds)].split("\n"), {one.id: one for one in entries}
-    made = lambda line: (m := LINE.match(line)) and m[1] in by_id and REPLACES.sub("", line.rstrip()) == REPLACES.sub("", by_id[m[1]].line)  # noqa: E731
-    blocks, run = [], []  # [ID or "", its lines]: a line of the list with what stands below it, or anything else
-    for n, (line, bare) in enumerate(zip(raw, seen)):
+    made = lambda m, line: m[2] in by_id and REPLACES.sub("", line[m.end(1):].rstrip()) == REPLACES.sub("", by_id[m[2]].line[2:])  # noqa: E731
+    lines, ends = list(raw), {}  # {line of the list: where what stands below it ends}
+    for n, bare in enumerate(seen):
         if m := LINE.match(bare):
-            blocks.append([m[1], [by_id[m[1]].line if made(bare) else line]])
-        elif blocks and blocks[-1][0] and re.match(r"[ \t]+\S", next((later for later in raw[n:] if later.strip()), "")):
-            blocks[-1][1].append(line)
-        else:
-            blocks.append(["", [line]])
-    again = lambda n, first, *below: not below and made(first) and any(o[1][0] == first and (m < n or o[1][1:] and m > n) for m, o in enumerate(blocks))  # noqa: E731
-    blocks = [block for n, block in enumerate(blocks) if not (block[0] and again(n, *block[1]))]  # both sides of a merge added it
-    have = {name for name, _ in blocks}
-    for one in entries:
-        if one.id not in have:
-            before = [n for n, (name, _) in enumerate(blocks) if name and int(name[2:]) < int(one.id[2:])]
-            after = [n for n, (name, _) in enumerate(blocks) if name]
-            entry = next((n for n, (_, lines) in enumerate(blocks) if ENTRY.match(lines[0])), None)
-            if after:
-                blocks.insert(before[-1] + 1 if before else after[0], [one.id, [one.line]])
-            else:  # the first line of the list, before the entries that are still there
-                at = len(blocks) if entry is None else entry
-                while at > 1 and not "".join(blocks[at - 1][1]).strip():
-                    at -= 1
-                blocks[at:at] = [["", [""]], [one.id, [one.line]], *([] if at < len(blocks) else [["", [""]]])]
-    out = []
-    for block in [*blocks, ["", None]]:  # lines that follow each other stand in the order of their numbers
-        if block[0]:
-            run.append(block)
-            continue
-        out += [line for _, lines in sorted(run, key=lambda one: int(one[0][2:])) for line in lines] + (block[1] or [])
-        run = []
-    return text[:bounds[0]] + "\n".join(out) + text[bounds[1]:]
+            if made(m, bare) and bare[m.end(1):].rstrip() != by_id[m[2]].line[2:]:
+                lines[n] = m[1] + by_id[m[2]].line[2:]
+            ends[n] = n + 1
+            for later in range(n + 1, len(seen)):
+                if raw[later].strip():
+                    if not raw[later].startswith((" ", "\t")) or LINE.match(seen[later]):
+                        break
+                    ends[n] = later + 1
+    number = {n: int(LINE.match(seen[n])[2][2:]) for n in ends}
+    if merged:  # lines that follow each other, exactly as they are made: each once, in the order of their numbers
+        plain, drop = [n for n in ends if ends[n] == n + 1 and lines[n].startswith("- ") and made(LINE.match(seen[n]), seen[n])], set()
+        for _, run in groupby(enumerate(plain), lambda pair: pair[1] - pair[0]):
+            run = [n for _, n in run]
+            new = sorted({lines[n] for n in run}, key=lambda line: int(LINE.match(line)[2][2:]))
+            for n, line in zip(run, [*new, *[None] * (len(run) - len(new))]):
+                lines[n] = line
+        drop = {n for n in plain if lines[n] is None}
+        if drop or any(lines[n] != raw[n] for n in plain):
+            return listed(text[:bounds[0]] + "\n".join(line for n, line in enumerate(lines) if n not in drop) + text[bounds[1]:], entries)
+    have, put = {m[1] for bare in seen if (m := LISTED.match(bare))}, {}  # {where: [new lines]}
+    for one in (one for one in entries if one.id not in have):
+        before = [n for n in ends if number[n] < int(one.id[2:])]
+        flat = [n for n in ends if not raw[n].startswith((" ", "\t"))]
+        if ends:
+            at = ends[before[-1]] if before else flat[0] if flat and flat[0] == min(ends) else ends[max(ends)]
+            sign = raw[before[-1] if before else min(ends)].strip()[0]
+            gap = [""] if before and any(not raw[n].strip() for n in range(before[-1], at)) and at not in put else []
+            put.setdefault(at, []).extend([*gap, f"{sign} {one.line[2:]}"])
+        else:  # the first ones, before the first heading in the section
+            at = next((n for n, bare in enumerate(seen) if n and re.match(r"#{3,6}[ \t]", bare)), len(raw))
+            while at > 1 and not raw[at - 1].strip():
+                at -= 1
+            put.setdefault(at, [""]).append(one.line)
+    if len(raw) in put and not ends:
+        put[len(raw)].append("")
+    out = [line for n in range(len(lines) + 1) for line in [*put.get(n, []), *lines[n:n + 1]]]
+    new = text[:bounds[0]] + "\n".join(out) + text[bounds[1]:]
+    shown = {m[1] for bare in spec._hidden(new)[slice(*(_section(new, r"11\.") or (0, 0)))].split("\n") if (m := LISTED.match(bare))}
+    return new if set(by_id) <= shown else text  # such as below a code block without an end: nobody would see them, and the next time they would come again
 
 
 def stale(root):
-    """[(ID, title)] of decisions whose line in section 11 does not say their title: it was changed, or somebody wrote the line."""
-    lines = {}
-    for line in spec._hidden(spec.read(document(root))).split("\n"):
-        if m := LINE.match(line):
-            lines.setdefault(m[1], []).append(line)
-    return [(one.id, one.title) for one in read(root) if one.file and one.id in lines and not any(one.name in line for line in lines[one.id])]
+    """One line about the lines in section 11 that do not say the title of their decision, or ""."""
+    text, by_id = spec.read(document(root)), {one.id: one for one in read(root) if one.file}
+    bounds = _section(text, r"11\.") or (0, 0)
+    found = dict.fromkeys(f"{one.id} “{one.name}”" for line in spec._hidden(text)[slice(*bounds)].split("\n")
+                          if (m := LINE.match(line)) and (one := by_id.get(m[2])) and one.name not in line)
+    return f"In section 11 a line does not say the title of its decision: {', '.join(found)}. Correct it, unless somebody wrote it on purpose." if found else ""
 
 
 def list_files(root):
     """Bring the lines of section 11 up to date with the files."""
     doc = document(root)
-    if spec.exists(root) and (new := listed(old := spec.read(doc), [one for one in read(root) if one.file])) != old:
-        durable.write(doc, spec.like(doc, new))
+    if in_files(root) and (new := listed(old := spec.read(doc), [one for one in read(root) if one.file])) != old:
+        durable.write(doc, spec.like(doc, says_so(new)))
 
 
 # What only notes what was once there, and names files by their digests.
@@ -415,10 +460,11 @@ def to_files(root, dry_run=False):
     if _words(rest) + sum((_words(text) for text in files.values()), Counter()) != _words(old):
         raise ValueError("The entries could not be moved without a loss. Nothing was changed.")
     left = rest[at:_section(rest, r"11\.")[1]].strip()
-    log = {one.id: one for one in (*(d for d in read(root) if d.file), *(parsed(text, Path(name).stem) for name, text in files.items()))}
+    log = {one.id: one for one in (*(parsed(spec.read(file), file.stem) for file in _files(root)), *(parsed(text, Path(name).stem) for name, text in files.items()))}
     log = sorted(log.values(), key=lambda one: int(one.id[2:]))
-    lines = [] if re.search(LINE.pattern, rest[slice(*_section(rest, r"11\."))], re.M) else ["\n".join(one.line for one in log)]
-    new = relink(listed("\n\n".join([rest[:at].rstrip(), *lines, rest[at:].lstrip()]), log), here, here)
+    listing = spec._hidden(rest)[slice(*_section(rest, r"11\."))].split("\n")
+    lines = [] if any(map(LISTED.match, listing)) else ["\n".join(one.line for one in log)]
+    new = says_so(relink(listed("\n\n".join([rest[:at].rstrip(), *lines, rest[at:].lstrip()]), log), here, here))
     corrected, named = {}, []
     before, after = spec.accepted(old), spec.accepted(new)
     for name in sorted({*project_files(root), *(file.relative_to(root).as_posix() for file in (root / "overlord/docs").rglob("*.md"))} - {here}):

@@ -454,11 +454,11 @@ def parts(root):
     return {name: row for rows in _tables(section.body if section else "") if rows[0][0].lower() == "part" for row in rows[1:] for name in part_names(row[0])}
 
 
-def _command(said):
-    """The one command in backticks in a cell, or "". A file that no system runs is none."""
+def _command(root, said):
+    """The one command in backticks in a cell, or "". A folder, or a file that no system runs, is none."""
     found = [m[0].strip("`").strip() for m in CODE.finditer(said)]
-    runs = len(found) == 1 and not re.fullmatch(r"\S+\.(?!(?:sh|bash|py|ps1|bat|cmd|exe|js|mjs|ts|rb|pl)$)\w+", found[0])
-    return found[0] if runs else ""
+    runs = len(found) == 1 and not re.fullmatch(r"\S+\.(?!(?:sh|bash|py|ps1|bat|cmd|exe|js|mjs|ts|rb|pl)$)\w+|\S*[\\/]|(?:\./)?docs[\\/]\S*", found[0])
+    return found[0] if runs and not (Path(root) / found[0]).is_dir() else ""
 
 
 def _answers(root):
@@ -470,7 +470,7 @@ def _answers(root):
         for names, proof, *more in rows[1:]:
             said, proof = more[0] if more else "", proof.strip("`* ")
             none = re.match(r"none\b", proof, re.I)
-            command = "" if none or re.match(r"(?:no|not|without|normal|n/a)\b|\W*$", proof, re.I) else _command(said)
+            command = "" if none or re.match(r"(?:no|not|without|normal|n/a)\b|\W*$", proof, re.I) else _command(root, said)
             for name in part_names(names):
                 if command or none and re.search(r"\w", said + proof[4:]):
                     found.setdefault(name, []).append((proof, command))

@@ -81,7 +81,8 @@ def _records(root):
     found = [root / name for name in KEPT] + [root / "docs" / name for name in ("specification.md", "style-guide.md")]
     for place in PLACES:
         found += sorted(f for f in (root / place).rglob("*") if f.suffix in TEXT and not any(f.is_relative_to(root / m) for m in MADE))
-    found += sorted((root / "docs/specification/decisions").glob("D-*.md"))
+    if (doc := root / "docs/specification.md").is_file() and b"<!-- overlord:decisions in files -->" in doc.read_bytes():
+        found += sorted((root / "docs/specification/decisions").glob("D-*.md"))
     return [f for f in found if f.is_file() and not f.is_symlink()]
 
 

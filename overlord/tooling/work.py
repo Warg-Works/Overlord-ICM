@@ -852,7 +852,7 @@ def _deviate(path, rm, module, outcome, markdown):
     known = re.findall(r"D-\d+", before)
     if outcome not in (None, "passed", "skipped"):
         raise ValueError("deviate takes no outcome for something new, passed when its entry is written or there is nothing, and skipped when it is no deviation.")
-    if odd := decisions.misnamed(root):
+    if odd := decisions.misnamed(root, module):
         raise ValueError(odd)
     if outcome != "passed" and not markdown.strip():
         raise ValueError("Say with --markdown what the design does not cover or what contradicts it." if not outcome else "Say with --markdown why it is no deviation.")
@@ -1050,7 +1050,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and not early:
         if (left := [d.id for d in decisions.read(root) if not d.file]) and decisions.in_files(root):
             hints.append(f"{', '.join(left)} stand{'s' * (len(left) == 1)} in section 11, and the other decisions in files. {decisions.MOVE} moves them.")
-        hints += [f"The line of {name} in section 11 does not say its title, “{title}”. Correct it, unless somebody wrote it on purpose." for name, title in decisions.stale(root)]
+        hints += filter(None, [decisions.stale(root), decisions.unread(root)])
         if again := spec.twice(root):
             shown["said_twice"] = again
     if hints:
@@ -1854,7 +1854,7 @@ def _merge(path, trailers=()):
     head, (their,) = (_git(root, "rev-parse", "HEAD") or "").strip(), other()
     made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main)))
     result.update({key: value for key, value in made.items() if key != "faults"})
-    if left := merging.conflicts(root):
+    if left := merging.conflicts(root, made.get("faults", ())):
         return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, and run their tests. Then `git add` them and run work.py merge again."}
 
     text, (doc, rm) = path.read_text(encoding="utf-8"), _roadmap(path)

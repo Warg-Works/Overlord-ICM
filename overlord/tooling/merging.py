@@ -228,10 +228,11 @@ def settle(root, head, other, *, head_first=False):
     standard = all(spec.MADE in text(side, SPECIFICATION) for side in (first, second))
     place, heading = (SPECIFICATION, r"11\.") if standard else (DESIGN, r"Decisions\b")
     changed = [{name for name in side if name == place or decisions.FILE.fullmatch(name)} for side in (ones, twos)]
+    logs = {side: standard and decisions.logged(text(side, SPECIFICATION)) for side in (base, first, second)}  # elsewhere such files are the project's own
 
     def made(side):
         """The decisions of a commit. Those whose files neither side changed are the same in all: their IDs do."""
-        listed = (git(root, "ls-tree", "--name-only", "-z", side, "--", f"{decisions.LOG}/") or "").split("\0") if standard else []
+        listed = (git(root, "ls-tree", "--name-only", "-z", side, "--", f"{decisions.LOG}/") or "").split("\0") if logs[side] else []
         return decisions._entries(text(side, place), heading) + [decisions.parsed(text(side, name) if name in changed[0] | changed[1] else "", found[1])
                                                                  for name in listed if (found := decisions.FILE.fullmatch(name))]
     names = again(*map(made, (base, first, second))) if all(changed) else {}
@@ -244,7 +245,7 @@ def settle(root, head, other, *, head_first=False):
         durable.write(file, spec.like(file, new))
         settled.append(name)
 
-    moved = {name: f"{decisions.LOG}/{names[found[1]]}.md" for name in twos if (found := decisions.FILE.fullmatch(name)) and found[1] in names}
+    moved = {name: f"{decisions.LOG}/{names[found[1]]}.md" for name in twos if logs[second] and (found := decisions.FILE.fullmatch(name)) and found[1] in names}
     for name, new in moved.items():  # the later side's decision goes on under its new ID, and the file belongs to the first one
         if theirs := text(second, name):
             put(new, renamed(theirs, names, own=True))
@@ -254,7 +255,7 @@ def settle(root, head, other, *, head_first=False):
                 subprocess.run(["git", "rm", "--quiet", "--force", "--ignore-unmatch", "--", name], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     for name in sorted(ones & twos - moved.keys() | ({BOARD} if BOARD in ones | twos else set())):
         sides = [text(base, name) or before.get(name, ""), text(first, name), text(second, name)]
-        if not is_record(name) or name == SPECIFICATION and not standard:
+        if not is_record(name) or name == SPECIFICATION and not standard or decisions.FILE.fullmatch(name) and not (logs[first] and logs[second]):
             continue
         if PAGES.fullmatch(name):
             if mine := text(head, name):
@@ -284,7 +285,7 @@ def settle(root, head, other, *, head_first=False):
             if name.endswith(".md") and (root / name).is_file() and (new := renamed(old := spec.read(root / name), names, own=bool(decisions.FILE.fullmatch(name)))) != old:
                 put(name, new)
     if standard and SPECIFICATION in settled and SPECIFICATION not in faults and (own := [d for d in decisions.read(root) if d.file]):
-        put(SPECIFICATION, decisions.listed(spec.read(root / SPECIFICATION), own))
+        put(SPECIFICATION, decisions.listed(spec.read(root / SPECIFICATION), own, merged=True))
     if staged := [name for name in settled if name not in faults]:
         subprocess.run(["git", "add", "--", *staged], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     named = re.compile(rf"\b(?:{'|'.join(names) or '(?!)'})\b")
@@ -295,11 +296,11 @@ def settle(root, head, other, *, head_first=False):
     return {**({"new_ids": names} if names else {}), **({"still_named_in": also} if also else {}), **({"faults": faults} if faults else {})}
 
 
-def conflicts(root):
-    """{file: why} for what still has to be put together by hand."""
+def conflicts(root, left=()):
+    """{file: why} for what still has to be put together by hand. `left`: the files in which `settle` left a conflict."""
     open_ones = (git(root, "diff", "--name-only", "--diff-filter=U", "--relative", "-z") or "").split("\0")
     found = {name: "git could not merge it" for name in open_ones if name}
-    for name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION, *(f"{decisions.LOG}/{file.name}" for file in sorted((root / decisions.LOG).glob("D-*.md")))):
+    for name in dict.fromkeys((BOARD, INFO, GRAPH, DESIGN, SPECIFICATION, *left)):
         if (root / name).is_file() and MARKS.search(spec.read(root / name)):
             found[name] = "both sides changed the same words"
     return found
