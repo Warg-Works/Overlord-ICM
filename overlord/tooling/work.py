@@ -2011,8 +2011,14 @@ def _branch_settings(root):
         return False, False
 
 
-def _gh(root, *args, said="", seconds=60):
+_until = None  # when a command stops waiting for what it only sends by the way
+
+
+def _gh(root, *args, said=""):
     """What GitHub's command line prints, or None when it is missing or not logged in. `said` is its input. ConnectionError when GitHub gives no answer."""
+    seconds = min(60, round(_until - time.monotonic(), 1)) if _until else 60
+    if seconds <= 0:
+        raise issues.Later("there was no more time for it")
     try:
         done = subprocess.run(["gh", *args], cwd=root, input=said, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds)
     except OSError:
@@ -2042,6 +2048,8 @@ def _on_github(root, branch, tip, dev):
         pass
     try:
         found = _gh(root, "pr", "list", "--state", "merged", "--head", branch, "--base", dev, "--json", "headRefOid")
+    except issues.Later:
+        raise
     except ConnectionError as error:
         answer = False, f"GitHub: {error}", True
     else:
@@ -2802,15 +2810,30 @@ def _here(path, rm, ask=True):
     lines, out, own = _lines(root), _out_of_git(root), _own_module(root)
     now, main, dev, local, known = lines or ("", "main", "dev", set(), set())
     whole = out or not lines or now == dev or now == main and dev not in known
-    has = lambda ref: _git(root, "rev-parse", "--verify", "--quiet", ref) is not None  # noqa: E731
-    server = lambda: f"refs/remotes/origin/{dev}" if has(f"refs/remotes/origin/{dev}") else f"refs/heads/{dev}"  # noqa: E731
-    within = lambda ref, there: _git(root, "merge-base", "--is-ancestor", ref, there) is not None  # noqa: E731
 
+    @functools.lru_cache(maxsize=None)
+    def refs(*which):
+        """{branch: its last commit}, here and on the server. One question to git for all of them: a project can have many modules."""
+        return dict(line.split() for line in (_git(root, "for-each-ref", "--format=%(refname) %(objectname)", *which, "refs/heads", "refs/remotes/origin") or "").splitlines())
+
+    def server():
+        there = f"refs/remotes/origin/{dev}"
+        return there if there in refs() else f"refs/heads/{dev}"
+
+    @functools.lru_cache(maxsize=None)
     def merged(module, *there):
         """Whether the branches of a module are in one of these. A module without one was built on dev."""
         names = [name for name in sorted(known) if re.match(rf"{module}(?!\d)", name, re.I)] or [dev]
-        return all(any(within(copy, one) for one in there) or ask and name != dev and _on_github(root, name, (_git(root, "rev-parse", copy) or "").strip(), dev)[0]
-                   for name in names for copy in _copies(root, name, local))
+        for name in names:
+            for copy in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):
+                if copy not in refs() or any(copy in refs("--merged", one) for one in there):
+                    continue
+                done, why, asked = _on_github(root, name, refs()[copy], dev) if ask and name != dev else (False, "", False)
+                if why and asked:
+                    raise ConnectionError(why.removeprefix("GitHub: "))
+                if not done:
+                    return False
+        return True
 
     @functools.lru_cache(maxsize=None)
     def board():
@@ -2826,15 +2849,16 @@ def _here(path, rm, ask=True):
         return merged(rm.module_of(item.id), server()) if out else item.id in board().items and issues.finished(board(), board().items[item.id])
 
     def fetch(quick):
-        if lines and (not quick or now == dev and not out):
-            cleanup._run(root, "git", "fetch", "--quiet", "origin", f"+refs/heads/{dev}:refs/remotes/origin/{dev}", seconds=30)  # without an answer the last one holds
-        board.cache_clear()
+        if lines and (not quick or now == dev and not out):  # without an answer the last one holds
+            cleanup._run(root, "git", "fetch", "--quiet", "origin", f"+refs/heads/{dev}:refs/remotes/origin/{dev}", seconds=max(1, min(30, _until - time.monotonic())) if _until else 30)
+        for kept in (refs, merged, board):
+            kept.cache_clear()
         there = f"refs/remotes/origin/{now}"
-        return "" if out or not now or not has(there) or within(there, "HEAD") else f"the server has commits of {now} that this folder lacks. Pull them, then run {issues.COMMAND} again."
+        return "" if out or there not in refs() or there in refs("--merged", "HEAD") else f"the server has commits of {now} that this folder lacks. Pull them, then run {issues.COMMAND} again."
 
     # Where the commits hold the roadmap, the branch of a module knows more about it than dev.
     mine = lambda module: out or not lines or (merged(module, server(), "HEAD") if whole else module == own)  # noqa: E731
-    return issues.Here(rm, dev, mine, whole, reached, fetch)
+    return issues.Here(rm, dev, out, whole, mine, reached, fetch)
 
 
 def _issues(path, options):
@@ -2877,12 +2901,17 @@ def _issues(path, options):
 
 
 def _sent(path):
-    """What a command changed in the plan, sent at once where the user wants it on GitHub. It is no record, so a problem with it stops nothing."""
+    """What a command changed in the plan, sent at once where the user wants it on GitHub. It is no record, so a problem with it stops nothing. A harness may end a
+    command that takes long, so all of it together has its time, and the rest goes with the next command."""
+    global _until
+    _until = time.monotonic() + issues.QUICK
     try:
         root = _root(path)
         return issues.run(root, _gh, _here(path, _roadmap(path)[1]), None, quick=True) if issues.on(issues.read(root)) else {}
     except Exception:  # noqa: BLE001
         return {}
+    finally:
+        _until = None
 
 
 def _issues_due(path, saved):
@@ -2905,7 +2934,7 @@ def _set_limits(path, options):
     root = _root(path)
     if wanted := _pairs(options.get("settings", ()), "--set", "NAME=NUMBER, such as max_hunts=4"):
         with _lock(path, read=True) as running:
-            limits.put(root, wanted)
+            limits.put(root, wanted, options.get("approved", False))
             _show_status(path, path.read_text(encoding="utf-8"), running)
     return {"limits": limits.shown(root)}
 

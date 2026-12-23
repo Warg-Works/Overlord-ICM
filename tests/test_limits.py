@@ -44,8 +44,8 @@ class Settings(unittest.TestCase):
 class Set(V04):
     """work.py limits, for an app that offers them: it reads and writes the file, and the app does not."""
 
-    def limits(self, *chosen):
-        return work.work("limits", path=self.info, settings=chosen)["limits"]
+    def limits(self, *chosen, approved=True):
+        return work.work("limits", path=self.info, settings=chosen, approved=approved)["limits"]
 
     def file(self):
         return json.loads((self.root / limits.FILE).read_text(encoding="utf-8"))
@@ -87,9 +87,20 @@ class Set(V04):
             self.limits("fixer_rounds=2")
         self.assertEqual((self.root / limits.FILE).read_text(encoding="utf-8"), '{"fixer_rounds": ')
 
+    def test_only_the_user_lets_work_go_on_longer(self):
+        before = self.file()
+        with self.assertRaisesRegex(ValueError, "Only the user raises a limit.*max_hunts from 3 to 10.*--approved"):
+            self.limits("max_hunts=10", "fixer_rounds=1", approved=False)
+        self.assertEqual(self.file(), before)
+        self.assertEqual(self.limits("max_hunts=2", "fixer_rounds=2", approved=False)["max_hunts"]["value"], 2)
+        with self.assertRaisesRegex(ValueError, "from 2 to 3"):
+            self.limits("max_hunts=3", approved=False)
+        self.assertEqual(self.limits("max_hunts=10")["max_hunts"]["value"], 10)
+
     def test_from_a_shell(self):
         run = lambda *args: json.loads(subprocess.run([sys.executable, "-B", str(self.root / "overlord/tooling/work.py"), "limits", *args], capture_output=True, text=True, encoding="utf-8").stdout)  # noqa: E731
-        self.assertEqual(run("--set", "max_hunts=6")["limits"]["max_hunts"]["value"], 6)
+        self.assertIn("Only the user", run("--set", "max_hunts=6")["error"])
+        self.assertEqual(run("--set", "max_hunts=6", "--approved")["limits"]["max_hunts"]["value"], 6)
         self.assertEqual(run("--set", "max_hunts=60"), {"status": "Blocked", "error": "max_hunts cannot be 60. It is the number of bug hunts that a module gets; when the last fails, "
                                                                                       "what it found becomes a follow-up module: a whole number from 1 to 10."})
         self.assertEqual(run()["limits"]["max_hunts"]["value"], 6)
