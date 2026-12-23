@@ -652,7 +652,7 @@ class RerunsNeverWider(test_v04.V04):
         self.runs = []
         real = work._run
         self.addCleanup(setattr, work, "_run", real)
-        work._run = lambda command, *rest: (self.runs.append(list(command)), real(command, *rest))[1]
+        work._run = lambda command, *rest, **more: (self.runs.append(list(command)), real(command, *rest, **more))[1]
 
     def check(self):
         return work.work("check", path=self.info, command=["node", "--test", "test/b.test.js"],

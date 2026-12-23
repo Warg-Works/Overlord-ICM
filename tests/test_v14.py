@@ -87,7 +87,7 @@ class Texts(unittest.TestCase):
     def test_the_whole_suite_has_one_rule(self):
         self.assertIn("earlier only when the change calls for it: shared base code, the database schema, dependencies, settings, the build or containers", text("3_development_loop/6_validate_module/skills.md"))
         self.assertIn("without waiting for a server", text("agent.md"))
-        self.assertIn("run the command of that check again, straight from a shell", text("agent.md"))  # a check of a signed-off module is refused
+        self.assertIn("run the command of that check again from a shell, behind `python3 overlord/tooling/batch.py`", text("agent.md"))  # a check of a signed-off module is refused
         self.assertIn("`ruff check --no-cache`", text("2_architecture_and_planning/7_set_up_project/skills.md"))
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 

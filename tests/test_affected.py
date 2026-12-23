@@ -236,7 +236,7 @@ class Lists(test_v04.V04):
         self.assertLess(len(json.dumps(found)), 2500)
         r = work.work("check", path=self.info, command=["python3", "-m", "unittest"], tests_from=listed["file"], files=["shop"], kind="behavior", item="M1.1.1")
         self.assertTrue(r.get("passed"), r)
-        self.assertIn("Ran 45 tests", r["output"])
+        self.assertRegex(r["output"], "45 tests ran|Ran 45 tests")  # in batches, or in one
         self.assertEqual(self.full()[-1]["command"], ["python3", "-m", "unittest", *names])
 
     def test_overlords_files_are_not_the_projects(self):

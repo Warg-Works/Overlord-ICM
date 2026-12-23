@@ -19,6 +19,6 @@ Read with [3.4 Build task](../skills.md), only when the task reads or writes a d
 
 ## Tests
 
-Two callers at once, the program stopped between two writes, the same request twice. Use a real database, not a stand-in.
+Two callers at once, the program stopped between two writes, the same request twice. Use a real database, not a stand-in. Test files run beside each other: each process makes a database of its own, named after `OVERLORD_BATCH`, or its own container on a free port.
 
 The component page of the database lists places that are often wrong under “Worth a look”. Repair them, or mark the line with the comment `overlord: fine`.

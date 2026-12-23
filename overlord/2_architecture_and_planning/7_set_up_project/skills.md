@@ -14,6 +14,12 @@ In a git repository, commit the setup on `main`, with the lines in `.gitignore` 
 
 Write the project's pipeline into [pipeline.json](../../_config/pipeline.json): its check steps in order, fast first, such as lint, unit tests, build, end-to-end and security (the audit of dependencies), each with its command and its input folders. Quick steps that run no tests (lint, type check, build, the audit of dependencies) get `"when": "module"`: every module gate runs those whose inputs changed. Test steps stay at `milestone`, the default: the whole pipeline runs at the tidying up (3.8) and in Stage 4, while the loop runs only the tests that a change affects. All of it runs on the user's computer: Overlord sets up no workflow on a server. Each step gives what a clean computer would: it uses no tool caches that hide problems (such as `ruff check --no-cache`) and runs on the committed state, without unsaved files.
 
+Tests run in several processes at once ([how](../../agent.md#test-runs)), so each process gets its own database, port, folder and container names from the start: take a free port from the system or count from `OVERLORD_BATCH`, name the database after it, and write only below `TMPDIR`. A pipeline step names its test files or, for pytest, its folders.
+
+A script, a container or a runner without named files runs as one command. `OVERLORD_JOBS` tells it how many workers it may start, and it has to pass that on: into a container with `-e OVERLORD_JOBS`, to the runner as `--workers`, `--maxWorkers` or `--test-threads`, or in the runner's settings, such as `workers: Number(process.env.OVERLORD_JOBS) || undefined` for Playwright. Otherwise it takes the whole computer. Cargo's builds and `pytest -n auto` hear it by themselves.
+
+A test that crashes a program on purpose leaves no crash report on the computer. A container that a service starts (Docker, Compose, Podman's socket) needs `--ulimit core=1:1` for that.
+
 When the specification asks for accessibility, set up its automatic test now ([how](../../guides/accessibility.md#3-test-it)), so that it runs with every check.
 
 In a later release, keep the existing launch files and rerun the startup check.

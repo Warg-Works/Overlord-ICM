@@ -54,7 +54,7 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 | --- | --- |
 | [`assignments.md`](overlord/_config/assignments.md) | Tool, model and approval per section |
 | [`principles.md`](overlord/_config/principles.md) | Coding principles |
-| [`checks.json`](overlord/_config/checks.json) | Checks have no time limit. `stop_after_silent_minutes`: stops one that writes nothing for so long, `30` or `"never"` |
+| [`checks.json`](overlord/_config/checks.json) | Checks have no time limit. `stop_after_silent_minutes`: stops one that writes nothing for so long, `30` or `"never"`. `batch`: test files run in several processes, as many at once as the computer has room for; `{"alone": {"tests/timing/*": "measures time"}}` names those that run by themselves, `false` turns it off. `crash_reports`: `true` lets the system report and dump what crashes in a test, which is off |
 | [`limits.json`](overlord/_config/limits.json) | Failed tries of a task before the fixer takes over (`builder_tries`), the fixer's patches a round (`fixer_patches`) and rounds (`fixer_rounds`), failed bug hunts of a module before fixing and hunting again is weighed against going on (`failed_hunts`), and the most hunts a module gets (`max_hunts`): when the last fails, its findings become a follow-up module |
 | [`affected.json`](overlord/_config/affected.json) | `inputs`: changed files to the tests they need, `{"src/page/**": ["test/page-*.test.js"]}`. `runners`: the command for a kind of test file, `{".js": ["node", "--test"]}` |
 | [`notifications.json`](overlord/_config/notifications.json) | Desktop notifications |

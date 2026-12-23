@@ -469,6 +469,117 @@ class OwnBranch(Worktrees):
         self.assertIn("depends on M1, which is not signed off", r["next_action"])
 
 
+class PlanOnDev(Worktrees):
+    """With parallel modules on, their plan is on dev before any of them begins, and the project's own folder stays on dev."""
+    PLAN = "- [ ] M1.1 F Says one\n  - [ ] M1.1.1 T Says it | test: tests/one/test_it.py\n"
+
+    def prepare(self):
+        self.write(self.dev, "overlord/_config/branches.json", '{"parallel_modules": true}')
+
+    def advice(self, root=None):
+        return self.ok("resume", root or self.dev).get("branch", "")
+
+    def follow(self, advice, root=None):
+        for command in re.findall(r"`(git [^`]+)`", advice):
+            self.git(root or self.dev, *command.split()[1:])
+
+    def unplanned(self):
+        self.write(self.dev, "overlord/docs/roadmap.md", self.board.replace(self.PLAN, ""))
+        self.commit(self.dev, "Not planned yet")
+
+    def listed(self):
+        return {one["module"]: one for one in self.ok("parallel", self.dev)["parallel"]}
+
+    def start(self, module):
+        """Run the command that `parallel` gives for a module, as it stands there."""
+        one = self.listed()[module]
+        self.git(self.dev, *one["start"].split()[1:])
+        self.places[module] = self.base / f"project-{one['branch']}"
+        self.assertEqual(self.git(self.places[module], "branch", "--show-current").strip(), one["branch"])
+        return one["start"].split()[-1]
+
+    def test_a_plan_is_written_on_dev(self):
+        self.unplanned()
+        self.assertEqual((self.ok("resume", self.dev)["step"], self.advice()), ("3.1", ""))
+        self.git(self.dev, "switch", "-q", "main")
+        self.follow(self.advice())
+        self.assertEqual(self.git(self.dev, "branch", "--show-current"), "dev\n")
+        self.git(self.dev, "switch", "-q", "main")
+        self.git(self.dev, "branch", "-q", "-D", "dev")
+        self.assertIn("git branch dev main", self.advice())
+        self.follow(self.advice())
+        self.assertEqual(self.git(self.dev, "branch", "--show-current"), "dev\n")
+
+    def test_when_the_plan_stands_each_module_gets_its_worktree_and_this_folder_stays(self):
+        self.write(self.dev, "overlord/docs/roadmap.md", self.board.replace("Says one", "Says one aloud"))
+        said = self.advice()
+        self.assertIn("work.py parallel", said)
+        self.assertNotIn("git switch", said)
+        self.commit(self.dev, "The plan of three modules")
+        self.assertEqual({module: self.start(module) for module in PARTS}, dict.fromkeys(PARTS, "dev"))
+        for module, place in self.places.items():
+            self.assertIn("Says one aloud", self.read("overlord/docs/roadmap.md", place))
+            self.assertEqual((self.ok("resume", place)["item"], self.advice(place)), (f"{module}.1.1", ""))
+        self.build("M2")
+        self.assertEqual(self.advice(self.places["M2"]), "")
+
+    def test_a_plan_on_the_branch_of_a_module_goes_to_dev_first(self):
+        for planned in (False, True):
+            with self.subTest(planned=planned):
+                self.unplanned()
+                self.git(self.dev, "switch", "-q", "-C", "m1-one")
+                self.write(self.dev, "docs/notes.md", f"{planned}\n")
+                self.write(self.dev, "overlord/docs/roadmap.md", self.board if planned else self.board.replace(self.PLAN, "").replace("Three", "Third"))
+                self.commit(self.dev, "Plan")
+                said = self.advice()
+                self.assertIn("`git switch dev` and then `git merge --ff-only m1-one`", said)
+                self.follow(said)
+                self.assertEqual(self.read("docs/notes.md"), f"{planned}\n")
+                self.assertEqual("work.py parallel" in self.advice(), planned)
+        self.assertEqual(self.listed()["M1"]["start"], "git worktree add ../project-m1-one -B m1-one dev")  # its commits are in dev
+        self.assertEqual(self.start("M1"), "dev")
+
+    def test_dev_that_went_on_comes_in_before(self):
+        self.git(self.dev, "switch", "-q", "-c", "m1-one")
+        self.write(self.dev, "docs/notes.md", "Plan\n")
+        self.commit(self.dev, "Plan")
+        self.git(self.dev, "switch", "-q", "dev")
+        self.write(self.dev, "src/shared.py", "A = 2\n")
+        self.commit(self.dev, "A repair")
+        self.git(self.dev, "switch", "-q", "m1-one")
+        self.assertIn("work.py merge", self.advice())
+        self.ok("merge", self.dev)
+        self.assertNotIn("work.py merge", self.advice())
+        self.follow(self.advice())
+        self.assertEqual(self.read("docs/notes.md"), "Plan\n")
+
+    def test_a_module_that_has_begun_stays_on_its_branch(self):
+        self.git(self.dev, "switch", "-q", "-c", "m1-one")
+        self.assertIn("git switch dev", self.advice())
+        self.write(self.dev, "tests/one/test_it.py", "raise SystemExit(1)\n")
+        self.assertEqual(self.advice(), "")
+        self.commit(self.dev, "Its test")
+        self.assertEqual(self.advice(), "")
+        one = self.listed()["M1"]  # the line ends with its own branch, so what it is merged into is said too
+        self.assertEqual((one["start"], one["base"]), ("git worktree add ../project-m1-one m1-one", "dev"))
+
+    def test_a_branch_from_before_its_module_got_another_title(self):
+        self.git(self.dev, "switch", "-q", "-c", "m2-an-older-name")
+        self.write(self.dev, "src/two/it.py", "x = 1\n")
+        self.commit(self.dev, "Begun")
+        self.git(self.dev, "switch", "-q", "dev")
+        self.assertEqual((self.listed()["M2"]["branch"], self.listed()["M1"]["branch"]), ("m2-an-older-name", "m1-one"))
+        self.assertEqual((self.start("M2"), self.start("M1")), ("m2-an-older-name", "dev"))
+        self.assertTrue((self.places["M2"] / "src/two/it.py").is_file())
+
+    def test_a_module_beside_which_nothing_can_be_built_gets_a_branch_here(self):
+        self.write(self.dev, "overlord/docs/roadmap.md", re.sub(r" \| owns: [^\n]*", "", self.board))
+        self.commit(self.dev, "One after the other")
+        self.assertIn("`git switch --no-track -c m1-one dev`", self.advice())
+        self.git(self.dev, "switch", "-q", "-c", "m1-one")
+        self.assertEqual(self.advice(), "")
+
+
 class OneAfterTheOther(Worktrees):
     """Modules that own nothing of their own: as it always was."""
     board = re.sub(r" \| owns: [^\n]*", "", BOARD)

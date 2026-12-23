@@ -7,9 +7,11 @@
 
 ## Process
 
-When `resume` returns `branch`, first go to the module's own branch ([Branches](../../agent.md#branches)).
+When `resume` returns `branch`, do what it says first ([Branches](../../agent.md#branches)).
 
-Parallel modules are off unless the user turns them on (`"parallel_modules": true` in [branches.json](../../_config/branches.json)), and need Overlord in git ([Branches](../../agent.md#branches)): a worktree holds only what is committed. Then a module that keeps to its own files declares them: `| owns: src/print, tests/print`. `work.py parallel` lists the modules that can be built at the same time: they wait for nothing unfinished and own different files, so no two edit one file. Each gets its own worktree and branch (the `start` it gives) and its own builder session; on a module's branch `resume` works on that module only. Files another of them owns are refused. They pass the same gates and merge in any order, each after `work.py merge` and through its own reviewed pull request. Modules get their version in the order in which they reach `dev`, so put their tags on after that.
+Parallel modules are off unless the user turns them on (`"parallel_modules": true` in [branches.json](../../_config/branches.json)), and need Overlord in git ([Branches](../../agent.md#branches)): a worktree holds only what is committed. Then a module that keeps to its own files declares them: `| owns: src/print, tests/print`. `work.py parallel` lists the modules that can be built at the same time: they wait for nothing unfinished and own different files, so no two edit one file.
+
+Their plan is made on `dev`, in the project's own folder: the `owns:` lines of all of them, and the features and tasks as far as they are planned now. Commit it there before any of them begins, since the worktrees start from `dev`. Then each gets its own worktree and branch by the `start` that `work.py parallel` gives, and its own builder session; what is not planned yet is planned there. Make no branch of a module by hand: the project's folder stays on `dev`, because git allows a branch in one worktree only. On a module's branch `resume` works on that module only. Files another of them owns are refused. They pass the same gates and merge in any order, each after `work.py merge` and through its own reviewed pull request. Modules get their version in the order in which they reach `dev`, so put their tags on after that.
 
 When the user wants a limit, put `| budget: <minutes>` into the module's heading in the roadmap. Once its work reaches it, `resume` stops and asks them whether to go on. `work.py metrics` shows for each module the minutes of work and of tests, the checks and the hunts, failed or not.
 

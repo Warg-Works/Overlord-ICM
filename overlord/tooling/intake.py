@@ -13,6 +13,7 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+from apart import try_lock as _try_lock
 import assignments
 import decisions
 import durable
@@ -262,20 +263,6 @@ def _running_path(info_path):
     return _lock_path(info_path).with_suffix(".running.json")
 
 
-def _try_lock(handle):
-    try:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    return True
-
-
 @contextmanager
 def _lock(info_path, *, wait=3, read=False):
     """Hold the project lock. With `read`, go on without it when someone else keeps it.
@@ -307,7 +294,8 @@ def running_note(running):
         return ""
     item = f" for {running['item']}" if running.get("item") else ""
     last = f", its last run {running['last_run']}" if running.get("last_run") else ""
-    return (f"A check is running{item} since {running.get('started', 'a moment ago')}{last}: `{running['command']}`. Nothing is blocked. "
+    far = f" So far {running['progress']}." if running.get("progress") else ""
+    return (f"A check is running{item} since {running.get('started', 'a moment ago')}{last}: `{running['command']}`.{far} Nothing is blocked. "
             "Wait for it to finish, then retry. If your reply has to end before that, end it with the `running` status line of agent.md.")
 
 
@@ -329,6 +317,12 @@ def _announce(info_path, command, item, runs=()):
         yield running
     finally:
         note.unlink(missing_ok=True)
+
+
+def _progress(info_path, running, text):
+    """Say how far the check is, for whoever asks."""
+    running["progress"] = text
+    durable.write(_running_path(info_path), json.dumps(running))
 
 
 def _atomic_write(path, text, exact=False):
