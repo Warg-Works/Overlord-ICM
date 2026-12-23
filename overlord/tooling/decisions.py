@@ -1,17 +1,27 @@
-"""The decisions of a project, "### D-1 <title>": in section 11 of the specification, or without one under "## Decisions" in the design record.
+"""The decisions of a project: each in a file of its own, docs/specification/decisions/D-1.md ("# D-1 <title>"), with a line in section 11 of the
+specification. Prototypes and projects from before v0.17 have them as entries in that section, "### D-1 <title>", and projects without a
+specification under "## Decisions" in the design record.
 
 An entry that a module made names it ("Module: M5."). Unless it says "Ask the user: no", it waits for the user's yes."""
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 import hashlib
 from pathlib import Path
+import posixpath
 import re
+from urllib.parse import unquote
 
 import durable
+from project_files import project_files
 import roadmap
 import spec
 
 RECORD = "overlord/docs/design-record.md"
+LOG = "docs/specification/decisions"
+MOVE = "work.py spec --decisions-to-files"
+FILE = re.compile(rf"{LOG}/(D-\d+)\.md")
+LINE = re.compile(r"^- \[D-\d+\]\(specification/decisions/D-\d+\.md\)")
 ENTRY = re.compile(r"^###[ \t]+(D-\d+)\b[:.]?[ \t]*(.*?)[ \t]*$", re.M)
 IDS = r"(D-\d+(?:(?:[ \t]*,[ \t]*|[ \t]+and[ \t]+)D-\d+)*)"
 REPLACED = re.compile(rf"\bReplaced by:?[ \t]*{IDS}\.?")
@@ -25,6 +35,7 @@ class Decision:
     title: str
     body: str
     end: int  # where the entry ends in its document
+    file: Path = None  # its own file, or None when it stands in the document
 
     @property
     def module(self):
@@ -64,6 +75,12 @@ class Decision:
                     and self.digest not in AGREED.findall(self.body))
 
     @property
+    def line(self):
+        """Its line in section 11, when it has a file."""
+        title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", self.title)
+        return f"- [{self.id}](specification/decisions/{self.id}.md): {title}" + (f", replaced by {', '.join(self.replaced_by)}" if self.replaced_by else "")
+
+    @property
     def short(self):
         """One line for a brief or a summary."""
         choice = re.search(r"\bChoice\**:?\**[ \t]*(.+)", self.body)
@@ -75,8 +92,18 @@ def document(root):
 
 
 def place(root):
-    """What to call the part of the document that holds the decisions."""
-    return "section 11 of docs/specification.md" if spec.exists(root) else f"“## Decisions” in {RECORD}"
+    """What to call the place where a new decision goes."""
+    if not spec.exists(root):
+        return f"“## Decisions” in {RECORD}"
+    return f"{LOG}/ (one file each)" if in_files(root) else "section 11 of docs/specification.md"
+
+
+def in_files(root):
+    """Whether new decisions get files of their own: in documents from v0.17 on, and where some have one already. Entries in the section stay there until they are moved."""
+    if not spec.exists(root):
+        return False
+    text = spec.read(spec.file(root))
+    return bool(_files(root)) or spec.form(text) > 2 and not re.search(r"^Level:[ \t]*prototype", text, re.M | re.I) and not _entries(text, r"11\.")
 
 
 def _section(text, heading):
@@ -99,9 +126,21 @@ def _entries(text, heading):
     return [Decision(h[1], text[h.start(2):h.end(2)], text[h.end():stop].strip("\n"), h.end() + len(text[h.end():stop].rstrip())) for h, stop in zip(heads, stops)]
 
 
+def _files(root):
+    """The files of the log, in the order of their numbers."""
+    return sorted((file for file in (Path(root) / LOG).glob("D-*.md") if FILE.fullmatch(f"{LOG}/{file.name}")), key=lambda file: int(file.stem[2:]))
+
+
+def parsed(text, name, file=None):
+    """The decision in the text of a file of the log. The name of the file is its ID."""
+    head = re.search(r"^#[ \t]+(?:D-\d+\b[:.]?[ \t]*)?(.*?)[ \t]*$", spec._hidden(text), re.M)
+    return Decision(name, text[slice(*head.span(1))] if head else "", text[head.end() if head else 0:].strip("\n"), len(text.rstrip()), file)
+
+
 def read(root):
-    doc = document(root)
-    found = _entries(spec.read(doc), r"11\." if spec.exists(root) else r"Decisions\b") if doc.is_file() else []
+    doc, standard = document(root), spec.exists(root)
+    found = _entries(spec.read(doc), r"11\." if standard else r"Decisions\b") if doc.is_file() else []
+    found += [parsed(spec.read(file), file.stem, file) for file in _files(root)] if standard else []
     board = Path(root) / "overlord" / "docs" / "roadmap.md"
     breaking = set(re.findall(r"(?m)^## .*\| *breaks: *(D-\d+)", board.read_text(encoding="utf-8"))) if board.is_file() else set()
     for one in found:
@@ -130,6 +169,9 @@ def lacking(root, entry):
 def faults(root, judged):
     """Where the references between decisions do not fit, for those that a module in `judged` made or that such a one touches."""
     entries, problems = read(root), []
+    for one in entries:
+        if one.file and not re.search(rf"^#[ \t]+{one.id}\b", spec._hidden(spec.read(one.file)), re.M):
+            problems.append(f"{LOG}/{one.id}.md does not begin with “# {one.id} <title>”")
     by_id = {}
     for one in entries:
         by_id.setdefault(one.id, []).append(one)
@@ -171,22 +213,162 @@ def settle(root, approvals):
     free = [d for d in read(root) if d.waits and not asks(d, approvals)]
     if not free:
         return []
-    doc = document(root)
-    text = spec.read(doc)
-    for one in sorted(free, key=lambda d: -d.end):
-        text = (f"{text[:one.end]}\nApproved by the agent on {date.today()} (approval of {one.section} is {approvals[one.section]}): its choice stands. "
-                f"<!-- overlord:agreed {one.digest} -->{text[one.end:]}")
-    durable.write(doc, spec.like(doc, text))
+    for doc, text in _marked(root, free, lambda one: f"Approved by the agent on {date.today()} (approval of {one.section} is {approvals[one.section]}): its choice stands."):
+        durable.write(doc, text)
     return [{"id": d.id, "section": d.section, "approval": approvals[d.section]} for d in free]
 
 
 def agree(root):
-    """(document, text) with the user's yes in each entry that waited for it."""
+    """[(document, text)] with the user's yes in each entry that waited for it."""
+    return _marked(root, [d for d in read(root) if d.waits], lambda one: f"Agreed by the user on {date.today()}.")
+
+
+def _marked(root, entries, words):
+    """[(document, text)] with these words and the mark below each of the entries."""
+    made = {}
+    for one in sorted(entries, key=lambda d: -d.end):
+        doc = one.file or document(root)
+        text = made.get(doc) or spec.read(doc)
+        made[doc] = f"{text[:one.end]}\n{words(one)} <!-- overlord:agreed {one.digest} -->{text[one.end:]}"
+    return [(doc, spec.like(doc, text)) for doc, text in made.items()]
+
+
+def listed(text, entries):
+    """The specification with one line in section 11 for each of these decisions, which have files. They stand before entries that are still there."""
+    bounds = _section(text, r"11\.")
+    lines, seen = ([*part[slice(*bounds)].split("\n")] if bounds else [] for part in (text, spec._hidden(text)))
+    ours = [n for n, line in enumerate(seen) if LINE.match(line)]
+    if not bounds or not (entries or ours):
+        return text
+    first = next((n for n, line in enumerate(seen) if ENTRY.match(line)), None)
+    at = ours[0] if ours else first if first is not None else len(lines)
+    parts = lines[:at], [one.line for one in entries], [line for n, line in enumerate(lines) if n >= at and n not in ours]
+    body = "\n\n".join(part for lines in parts if (part := "\n".join(lines).strip("\n")))
+    return f"{text[:bounds[0]]}\n\n{body}\n" + ("\n" + text[bounds[1]:] if text[bounds[1]:] else "")
+
+
+def list_files(root):
+    """Bring the lines of section 11 up to date with the files."""
     doc = document(root)
-    text = spec.read(doc)
-    for one in sorted((d for d in read(root) if d.waits), key=lambda d: -d.end):
-        text = f"{text[:one.end]}\nAgreed by the user on {date.today()}. <!-- overlord:agreed {one.digest} -->{text[one.end:]}"
-    return doc, spec.like(doc, text)
+    if spec.exists(root) and (new := listed(old := spec.read(doc), [one for one in read(root) if one.file])) != old:
+        durable.write(doc, spec.like(doc, new))
+
+
+# What only notes what was once there, and names files by their digests.
+NOT_CORRECTED = re.compile(r"overlord/docs/(?:checks/|map/|(?:test|validation)-results\.md)")
+FURTHER = re.compile(r"(?:\n[ \t]*)+\n(?=(?:Sources?|Further reading)\b[^\n]*|(?![-*+>|#\s]|\d+[.)] )[^\n]*\]\(https?:)", re.I)
+
+
+OTHER = re.compile(r"^#{1,3}[ \t]", re.M)
+
+
+def _bounds(text):
+    """[(begin, end)] of the entries in section 11, each without other headings below it and the last one without the sources. What has a mark below it stays with its entry."""
+    entries, seen, found = _entries(text, r"11\."), spec._hidden(text), []
+    ends = lambda at, end: at and not AGREED.search(text, at.start(), end) and not REPLACED.search(text, at.start(), end)  # noqa: E731
+    section = _section(text, r"11\.")
+    heads = [h.start() for h in ENTRY.finditer(seen, *section)] if entries else []
+    for n, begin in enumerate(heads):
+        end = heads[n + 1] if n + 1 < len(heads) else section[1]
+        if ends(other := OTHER.search(seen, begin + 3, end), end):
+            end = other.start()
+        if n == len(heads) - 1 and (last := re.compile(PARTS["when to look at it again"]).search(seen, begin, end)) and ends(sources := FURTHER.search(text, last.end(), end), end):
+            end = sources.start()
+        found.append((begin, end))
+    return found
+
+
+def _words(text):
+    """The words of a text without the marks of headings and approvals and without where its links lead: what a move may never change."""
+    text = re.sub(r"overlord:agreed \w+|\b(?:src|href)=[\"'][^\"']*[\"']|^#+[ \t]+(D-\d+)\b[:.]?|^( {0,3}\[[^\]]+\]:).*$", r"\1\2", text, flags=re.M)
+    return Counter(spec._bare(text).split())
+
+
+def to_files(root, dry_run=False):
+    """Give each entry of section 11 a file of its own. Every word, mark and date stays, and the links to the entries are corrected."""
+    root, doc = Path(root).resolve(), spec.file(Path(root).resolve())
+    old = spec.read(doc)
+    if spec.level(old) == "prototype":
+        raise ValueError("A prototype keeps its decisions in section 11.")
+    entries = _entries(old, r"11\.")
+    if not entries:
+        return {"moved": [], "note": "Section 11 has no entries “### D-1 <title>” to move."}
+    if twice := [i for i, n in Counter(one.id for one in entries).items() if n > 1]:
+        raise ValueError(f"{twice[0]} stands twice in section 11. Give the later one the next free ID first.")
+    here, names, where = "docs/specification.md", spec.anchors(old), {}  # {anchor in the document: (file, anchor there)}
+    raw, bounds = {}, _bounds(old)
+    for one, (begin, end) in zip(entries, bounds):
+        head = ENTRY.match(old, begin)
+        raw[one.id] = f"# {one.id} {one.title}".rstrip() + old[head.end():end].rstrip() + "\n"
+        inside, first, by_hand = spec.anchors(raw[one.id]), *(len(part) for part in spec.anchors(old[:begin]))
+        for n, there in enumerate(inside[0]):
+            where[names[0][first + n]] = (one.id, f"#{there}" if n else "")
+        where.update({name: (one.id, f"#{name}") for name in names[1][by_hand:by_hand + len(inside[1])]})
+
+    def relink(text, was, now):
+        """A text of the file `was` as it stands in the file `now`, with links to the entries' files."""
+        def moved(target, anchor):
+            aim = was if not target else posixpath.normpath(target[1:] if target[:1] == "/" else posixpath.join(posixpath.dirname(was), target))
+            to = where.get(unquote(anchor[1:])) if unquote(aim) == here else None
+            if not to and (was == now or target[:1] == "/"):
+                return target + anchor
+            aim, anchor = (f"{LOG}/{to[0]}.md", to[1]) if to else (aim, anchor)
+            if target[:1] == "/":
+                return f"/{aim}{anchor}"
+            return ("" if aim == now and anchor else posixpath.relpath(aim, posixpath.dirname(now)) + "/" * (target[-1:] == "/")) + anchor
+        return spec.relinked(text, moved)
+
+    files, look, breaks = {}, [], {d.id for d in read(root) if d.breaks}
+    for one in entries:
+        name = f"{LOG}/{one.id}.md"
+        text = relink(raw[one.id], here, name)
+        text = text.replace(f"overlord:agreed {one.digest} ", f"overlord:agreed {parsed(text, one.id).digest} ")  # an older mark stays one that no longer holds
+        made = parsed(text, one.id)
+        made.breaks = one.breaks = one.id in breaks
+        if (made.waits, made.module, made.replaces, made.replaced_by) != (one.waits, one.module, one.replaces, one.replaced_by):
+            raise ValueError(f"{one.id} would not be the same in its file. Nothing was changed.")
+        if (root / name).is_file() and spec.read(root / name) != text:
+            raise ValueError(f"{name} exists already, with other words than {one.id} in section 11. Nothing was changed. Keep one of them, or give one the next free ID.")
+        files[name] = text
+        if re.search(r"\]\[[^\]]+\]|\[\^[^\]]+\]", seen := spec._hidden(text)):
+            look.append(f"{one.id} has links by name or footnotes: what they point at has to stand in its file")
+        if OTHER.search(seen, 1):
+            look.append(f"{one.id} has a heading below it that may belong to the section")
+    rest = "".join(old[a:b] for a, b in zip([0, *(end for _, end in bounds)], [*(begin for begin, _ in bounds), len(old)]))
+    at = bounds[0][0]
+    if _words(rest) + sum((_words(text) for text in files.values()), Counter()) != _words(old):
+        raise ValueError("The entries could not be moved without a loss. Nothing was changed.")
+    left = rest[at:_section(rest, r"11\.")[1]].strip()
+    log = {one.id: one for one in (*(d for d in read(root) if d.file), *(parsed(text, Path(name).stem) for name, text in files.items()))}
+    lines = "\n".join(one.line for one in log.values())
+    new = listed(f"{rest[:at].rstrip()}\n\n{lines}\n\n{rest[at:].lstrip()}", sorted(log.values(), key=lambda one: int(one.id[2:])))
+    new = relink(new, here, here)
+    corrected, named = {}, []
+    before, after = spec.accepted(old), spec.accepted(new)
+    for name in sorted({*project_files(root), *(file.relative_to(root).as_posix() for file in (root / "overlord/docs").rglob("*.md"))} - {here}):
+        if NOT_CORRECTED.match(name) or name in files or not (root / name).is_file() or (root / name).stat().st_size > 2_000_000:
+            continue
+        text = spec.read(root / name)
+        if name.endswith(".md"):
+            text = changed = relink(text, name, name)
+            if name == "overlord/docs/scope-and-acceptance.md":  # what the user accepted holds: only a link in it changed
+                changed = re.sub(r"\b(N?FR-\d+)=(\w+)", lambda m: f"{m[1]}={after[m[1]]}" if before.get(m[1]) == m[2] else m[0], text)
+            if changed != spec.read(root / name):
+                corrected[name] = changed
+        if any(f"specification.md#{anchor}" in unquote(text) for anchor in where):
+            named.append(name)
+    writes = {spec.inside(root, root / name): text for name, text in {**files, **corrected, here: new}.items()}  # the document last: a move that was interrupted runs again
+    if not dry_run:
+        read_before = [part for part in ("what", "how") if spec.reviewed(root, part)[1]]
+        digest = spec.digest(root)
+        (root / LOG).mkdir(parents=True, exist_ok=True)
+        for file, text in writes.items():
+            durable.write(file, spec.like(file if file.is_file() else doc, text))
+        if read_before:  # the second reader read these words
+            log = spec._reviews(root)
+            durable.write(log, spec.like(log, spec.read(log).replace(f" {digest} -->", f" {spec.digest(root)} -->")))
+    return {("would_move" if dry_run else "moved"): [f"{LOG}/{one.id}.md" for one in entries], "links_corrected": sorted(corrected),
+            **({"stays_in_section_11": left[:300]} if left else {}), **({"still_named_in": named} if named else {}), **({"look_at": look} if look else {})}
 
 
 def kept(text, template):

@@ -9,7 +9,7 @@
 
 Use the user’s description. Ask “What should the project do?” only if the goal is missing. Capture a name, audience, or stack if supplied. Carry concrete requirements into 1.3 without asking for them again.
 
-Then ask two things in one call:
+Then ask two things in one call, with the question of `ask_team` when the result has it:
 
 1. “How thorough should the specification be?” Prototype, standard or technical. Recommend one for this project and say why.
 2. “Do you have a document already?” An outline, a specification, notes, or none. Look into the project for one first. Ask them to put the file into the project, such as into `docs/`.

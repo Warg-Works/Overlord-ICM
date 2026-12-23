@@ -21,9 +21,9 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
+    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, TEAM, WORKED_ON, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, team as _team,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -161,6 +161,7 @@ def _roadmap(path):
     rm.drift = lambda module: _drift(path, rm, module)
     rm.deviation = lambda module: _deviation(path, rm, module)
     rm.unsecured = lambda module: _unsecured(path, module)
+    rm.unproven = lambda module: _unproven(path, rm, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
     rm.left_out = lambda: _out_of_git(root)
     rm.parallel_on = _wants_parallel(root) and not rm.left_out()
@@ -718,7 +719,49 @@ def _drift(path, rm, module):
         problems.append(f"no test of {module} cites {', '.join(uncited)}: put “@spec {uncited[0]}” in the test that checks it")
     if wrong := sorted({f"{name} cites {i}" for i, names in cited.items() if i not in known for name in names}):
         problems.append(f"{', '.join(wrong)}, which the specification does not have")
+    if (built := spec.parts(root)) is not None and _begun_since(path, module, (0, 17, 0)):
+        if "parts" not in rm.items[module].fields:
+            problems.append(f"the heading of {module} in the roadmap does not say which parts of section 7 it builds: add “| parts: {next(iter(built), 'core')}”, or “| parts: none”")
+        elif strange := [name for name in _parts(rm.items[module]) if name not in built]:
+            problems.append(f"section 7 has no part {', '.join(strange)}, which {module} builds")
+        elif why := _unproven(path, rm, module, models=True) or spec.unanswered(root):
+            problems.append(why.rstrip("."))
     return "; ".join(problems)
+
+
+def _parts(module):
+    """The parts of section 7 that a module builds, from “| parts: jobs, api” in its heading."""
+    return [name for name in spec.part_names(module.fields.get("parts", "")) if name != "none"]
+
+
+def _proof_words(command):
+    """The words of a command in section 14."""
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return [command]
+
+
+def _unproven(path, rm, module, models=False):
+    """What to run while a proof that section 14 chose for a part of this module has not passed on the files as they are, or "". `models`: only
+    those that are made before the code."""
+    root = _root(path)
+    if not (mine := _parts(rm.items[module])) or spec.parts(root) is None:
+        return ""
+    chosen, checks = spec.proofs(root), None
+    for part in mine:
+        proof, commands = chosen.get(part, ("", []))
+        if models and not re.search(r"TLA|PlusCal|TLC", proof):
+            continue
+        for words in map(_proof_words, commands):
+            checks = checks or _checks(path)
+            last = next((c for c in reversed(checks) if private.same(c.get("command"), words) and not c.get("partial")), None)
+            if last and last.get("passed") and not (changed := _changed(path, last)):
+                continue
+            why = "has not run" if not last else "failed" if not last.get("passed") else f"is older than {_few(changed)}"
+            return (f"The proof of {part} ({proof}) {why}. Run work.py check --id {module} --kind behavior {' '.join(f'--command={shlex.quote(word)}' for word in words)}, "
+                    "with --file for the model or harness and the code that it proves.")
+    return ""
 
 
 def _deviation(path, rm, module):
@@ -865,7 +908,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and not spec.exists(root) and not (to or files or outcome) and (wait := decisions.undecided(root)):  # in the design record
         shown = {"decisions": _waiting_entries(root), "document": decisions.RECORD}
         if approved and _was_shown(text, path):
-            _atomic_write(*decisions.agree(root))
+            for record in decisions.agree(root):
+                _atomic_write(*record)
             return text, {"requirements_accepted": True, "document": decisions.RECORD}
         return _show(text, path), {**shown, "requirements_changed": wait, **({"error": NOT_SHOWN} if approved else {})}
     if not doc.is_file() and not to:
@@ -928,8 +972,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 if gap := spec.unread(root, part) or _uncovered(path, rm, still=""):
                     raise ValueError(gap)
                 _atomic_write(*_accept(path))
-                if decisions.undecided(root):
-                    _atomic_write(*decisions.agree(root))
+                for record in decisions.agree(root):
+                    _atomic_write(*record)
                 shown["requirements_accepted"] = True
                 if step[:1] in ("4", "5"):  # what changed is built and checked before the release goes on
                     at, _, action = roadmap.position(rm, _checks(path))
@@ -946,6 +990,11 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
             hints.append("No requirement names a standard for accessibility. When people see a screen, propose the one in overlord/guides/accessibility.md.")
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
     shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
+    if kind == spec.SPEC and not early:
+        if (left := [d.id for d in decisions.read(root) if not d.file]) and decisions.in_files(root):
+            hints.append(f"{', '.join(left)} stand{'s' * (len(left) == 1)} in section 11, and the other decisions in files. {decisions.MOVE} moves them.")
+        if again := spec.twice(root):
+            shown["said_twice"] = again
     if hints:
         shown["hints"] = hints
     if kind == spec.STYLE and not missing:
@@ -1186,6 +1235,8 @@ def _build_target(runner, args, root, directory, tracked):
 def _ran_no_test(command, directory, started, output):
     """Why a passing Java, C or C++ run proves nothing: these tools succeed when there is no test at all."""
     tool = re.sub(r"\.(?:cmd|bat|exe)$", "", Path(command[0]).name, flags=re.I)
+    if tool == "cargo" and "kani" in command:
+        return "Kani found no proof harness." if re.search(r"No proof harnesses", output, re.I) else ""
     if tool in {"cmake", "ctest"}:
         return "No tests were found. Add them with add_test and enable_testing." if "No tests were found" in output else ""
     reports = {"mvn": ("surefire-reports", "failsafe-reports"), "gradle": ("test-results",)}.get(tool.replace("mvnw", "mvn").replace("gradlew", "gradle"))
@@ -1354,6 +1405,16 @@ def _ends(output, size, change=lambda part: part):
     return f"{head[:2200]}\n... output omitted ...\n{tail[-1300:]}".strip()
 
 
+def _is_proof(command, root, directory, files):
+    """Whether section 14 of the specification names this command as a proof. Its evidence holds for the files that it reads."""
+    if not spec.parts(root) or not any(private.same(command, _proof_words(one)) for _, commands in spec.proofs(root).values() for one in commands):
+        return False
+    tracked = {(root / file).resolve() for file in files}
+    if left := [word for word in command[1:] if (directory / word).is_file() and (directory / word).resolve() not in tracked]:
+        raise ValueError(f"The proof reads {_few(left)}: include it in files.")
+    return True
+
+
 def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=()):
     step = saved["step"]
     module = None
@@ -1388,7 +1449,11 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     root = path.parent.parent.parent
     directory = _check_directory(root, cwd)
     if not rerun:  # a rerun runs part of a command that was checked before
-        _check_target(command, root, directory, files)
+        try:
+            _check_target(command, root, directory, files)
+        except ValueError:
+            if not _is_proof(command, root, directory, files):
+                raise
     before = _hash_files(root, files)
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
     earlier = _make_room(path, item) if shown else {}
@@ -2212,6 +2277,17 @@ def _review_log(path, item, heading, markdown):
     _atomic_write(log, _record(log.read_text(encoding="utf-8"), f"## {date.today()}: {heading}\n\n{markdown.strip()}"))
 
 
+README = 300  # words
+
+
+def _long_readme(root):
+    """{"hints": [...]} when the README is clearly longer than what a new user needs. Code does not count."""
+    file = next((file for file in root.glob("*.md") if file.name.lower() == "readme.md"), None)
+    long = sum(bool(re.search(r"\w", word)) for word in spec._hidden(spec.read(file)).split()) if file else 0
+    return {"hints": [f"{file.name} has {long} words, and about {README} are enough (3.6, document, item 1). Cut what somebody who wants to use the project would not miss, or "
+                      "move it to docs/. One that was long before this module changes only when the user wants it."]} if long > README * 4 / 3 else {}
+
+
 def _planned_or_documented(text, path, action, item, outcome, markdown, files):
     """Record the UX and UI plan of a module, or its documentation. `skipped` with a reason: it needs none."""
     doc, rm = _roadmap(path)
@@ -2822,6 +2898,7 @@ def _brief(path, saved, notes=("", "", "")):
         needed.append("docs/style-guide.md")
     if step in ("3.1", "3.2", "3.3") or key == "3.6-review":
         needed.append("docs/specification.md" if spec.exists(root) else "overlord/docs/scope-and-acceptance.md")
+        needed += [doc.relative_to(root).as_posix() for doc in spec.about(root, _parts(rm.items[module]))] if module else []
     if key in ("3.6-hunt", "3.6-review", "3-tidy"):
         needed.append("overlord/_config/principles.md")
     lines += ["", "## Read", "", *[f"- {name}" for name in needed if name], "", "Open other documents only when this brief or the task points there."]
@@ -2947,6 +3024,7 @@ def _settle(path):
     root = _root(path)
     try:
         settled = decisions.settle(root, assignments.approvals(path))
+        decisions.list_files(root)
     except (OSError, ValueError):
         return  # a document that cannot be read reports itself where it is used
     for one in settled:
@@ -3001,7 +3079,7 @@ def _work(
             except (OSError, ValueError):
                 pass  # the time log is no record that work depends on
         if action in ("resume", "status"):
-            saved.update(_in_git(root))
+            saved.update(_in_git(root), **_team(text, path))
         if action == "resume":
             if broken:
                 saved.update(damaged=broken, next_action=f"{durable.advice(broken)} Then: {saved.get('next_action') or 'resume again.'}")
@@ -3046,9 +3124,17 @@ def _work(
                     "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
         if action == "in_git":
             try:
-                changed = update.in_git(root, chosen, dry=dry)
+                changed = update.in_git(root, {"team": "on", "alone": ""}.get(chosen, chosen), dry=dry)
             except (OSError, ValueError) as error:
                 return refused(str(error))
+            if chosen in TEAM:
+                begin, end = _section(text, "### Project Info")
+                if f"\n- {WORKED_ON}:" not in text[begin:end]:  # a project from before v0.17, whose user says it unasked
+                    text = f"{text[:begin]}{text[begin:end].rstrip()}\n- {WORKED_ON}:\n\n{text[end:]}"
+                text = _edit_section(text, "### Project Info", _field_changes({WORKED_ON: TEAM[chosen]}))
+                if not dry:
+                    _atomic_write(path, text)
+                changed.update(_team(text, path))
             return {**saved, **changed, **({"parallel_off": PARALLEL_OFF} if not changed["overlord_in_git"] and _wants_parallel(root) else {})}
         if action == "lesson":
             try:
@@ -3211,10 +3297,14 @@ def _work(
                 return refused(str(error))
             _atomic_write(path, updated)
             _show_status(path, updated)
-            return _pending(updated, path)
+            return {**_pending(updated, path), **(_long_readme(_root(path)) if action == "document" and outcome != "skipped" else {})}
 
         if action in ("spec", "style"):
             try:
+                if chosen == "files":
+                    if not spec.exists(root):
+                        raise ValueError("Only the decisions of a docs/specification.md go into files. The design record keeps its own.")
+                    return {**saved, **decisions.to_files(root, dry)}
                 updated, shown = _documents(text, path, spec.SPEC if action == "spec" else spec.STYLE, level, files, outcome, markdown, approved)
             except (OSError, ValueError) as error:
                 return refused(str(error))
@@ -3267,7 +3357,7 @@ def _work(
                 return refused("Pass the full design Markdown as markdown.")
             root = _root(path)
             if spec.exists(root):
-                missing = spec.problems(root)[0] or list(filter(None, [spec.unread(root, "how")]))
+                missing = spec.problems(root, design=True)[0] or list(filter(None, [spec.unread(root, "how")]))
                 if missing:
                     return refused("The specification is not ready for review: " + " ".join(missing[:8]))
             if conflict := _launch_conflict(body):
@@ -3371,7 +3461,7 @@ def _work(
                 known = {d.id for d in decisions.read(root)}
                 if unknown := [k[len("breaks: "):] for _, _, _, kinds in rm._headings() for k in kinds if k.startswith("breaks: ") and k[len("breaks: "):] not in known]:
                     raise RoadmapError(f"A milestone breaks with {unknown[0]}, which is not in {decisions.place(root)}. Write the decision there: what changes for the users, and how they move on.")
-                if spec.exists(root) and (missing := spec.unread(root, "how")):
+                if spec.exists(root) and (missing := spec.unread(root, "how") or spec.unanswered(root)):
                     raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):
@@ -3516,7 +3606,7 @@ def _work(
                     if changed and (code or not newer):
                         return refused(_before_signoff(item, changed, code, newer))
                     newer = newer and bool(changed)
-                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or _pipeline_problem(path, "module")
+                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or rm.unproven(item) or _pipeline_problem(path, "module")
                         or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
                             + roadmap.SECURITY.format(mid=item))):
                     return refused(wrong)
@@ -3637,6 +3727,8 @@ def main():
     parser.add_argument("--full", dest="chosen", action="store_const", const="full", help="With weigh: the full path.")
     parser.add_argument("--on", dest="chosen", action="store_const", const="on", help="With in_git: the project's commits hold Overlord too.")
     parser.add_argument("--off", dest="chosen", action="store_const", const="off", help="With in_git: git leaves Overlord out. Both only when the user asks for it.")
+    parser.add_argument("--team", dest="chosen", action="store_const", const="team", help="With in_git: the user works in a team. The same as --on, and nobody asks again.")
+    parser.add_argument("--alone", dest="chosen", action="store_const", const="alone", help="With in_git: the user works alone. Git goes on as before, and nobody asks again.")
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
@@ -3670,7 +3762,9 @@ def main():
                         "--file names a document that the user brought.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
-    parser.add_argument("--dry-run", action="store_true", help="With update, renumber, redact and in_git: only say what would change.")
+    parser.add_argument("--decisions-to-files", dest="chosen", action="store_const", const="files", help="With spec, only when the user asks: move the decisions of section 11 into docs/specification/decisions/, "
+                        "one file each. Every word, mark and date stays.")
+    parser.add_argument("--dry-run", action="store_true", help="With update, renumber, redact, in_git and spec --decisions-to-files: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     project_files.end_with_me()

@@ -1,8 +1,11 @@
 {
   "script": ["Python"],
-  "web_ui": ["React", "TypeScript", "Tailwind CSS"],
-  "desktop_ui": ["React", "Electron"],
+  "cli": ["Rust"],
   "native": ["Rust"],
+  "web_ui": ["React", "TypeScript", "Tailwind CSS"],
+  "desktop_ui": ["Rust", "Tauri", "React", "TypeScript"],
   "backend_api": ["FastAPI"],
+  "backend_heavy": ["Rust"],
+  "local_db": ["SQLite"],
   "relational_db": ["PostgreSQL"]
 }

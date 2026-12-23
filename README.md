@@ -14,7 +14,7 @@ python3 path/to/overlord-ICM/overlord/tooling/update.py --install path/to/projec
 
 `--tool claude-code`, `--tool codex` or `--tool opencode` installs one tool only.
 
-`.gitignore` keeps Overlord out of your commits, so Git doesn't back up the roadmap and records. To commit them with your project, add `--in-git`, or later run `in_git --on`.
+`.gitignore` keeps Overlord out of your commits, so Git doesn't back up the roadmap and records. To commit them with your project, add `--in-git`, or say that you work in a team when Overlord asks.
 
 | Tool | Start |
 | --- | --- |

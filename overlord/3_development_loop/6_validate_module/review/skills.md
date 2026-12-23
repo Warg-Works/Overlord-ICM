@@ -18,7 +18,7 @@ Nobody told you what to expect, on purpose. Read the brief, then every change, a
 3. **Wrong behavior** where you meet it on the way.
 4. **What it breaks elsewhere.** Callers of everything that changed. `python3 overlord/tooling/work.py affected --since <base>` names the components.
 5. **Tests that prove nothing.** A test that would still pass if the code were wrong.
-6. **Documentation that is not true.** Follow it as a new user would. Run its commands and examples. What this module wrote into the README against [the rule for it](../document/skills.md), item 1, is a Backlog line.
+6. **Documentation that is not true.** Follow it as a new user would. Run its commands and examples. What this module wrote into the README against [the rule for it](../document/skills.md), item 1, gets a line `- Repair: README.md: <what to cut>`, not a Backlog line.
 7. **What the user would stumble over.** Unclear messages, dead ends, missing feedback. Open the pictures in `overlord/docs/pictures/<feature>/` and say what looks wrong, cut off, careless, or different from `docs/style-guide.md`. Try two points of `## Accessibility` in the brief yourself.
 
 Try a suspicion before you report it: run the code or a small script in a temporary folder, or follow the code to the exact line. Leave out style, taste and "could be". On a second round, look only at the fixes and at what they touch.

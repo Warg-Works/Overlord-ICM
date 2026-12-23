@@ -10,6 +10,7 @@ Task:      - [ ] M<N>.F.K T <title> | test: <path>
 Evaluation:  - [ ] M<N>.F.K E <title> | report: <path>   (a comparison ending in a decision the user approves; no test:)
 Optional feature field: look: empty, filled, dark, small window   (what the user sees; the check saves one picture of each, and the agent looks at them)
 Module field, with a specification: covers: FR-1, NFR-2   (the requirements that it builds)
+Module field, at technical: parts: jobs, api   (the parts of section 7 that it builds; their proofs have to pass)
 Optional module field: platforms: win32, linux   (sys.platform names; the module needs a passing check from each)
 Modules tested together stand under one heading `## Milestone <letters> <title>`. The last one, the final checking of everything, is `## Milestone Omega <title>`.
 All milestones stand here from the first design on. One whose turn has not come has only its heading and below it one line: what one can do when it is finished.

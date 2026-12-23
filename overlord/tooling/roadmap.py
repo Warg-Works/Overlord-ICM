@@ -89,6 +89,7 @@ class Roadmap:
         self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.deviation = lambda module: ""  # why a module that leaves the design, or does not say whether it does, has to wait
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
+        self.unproven = lambda module: ""  # which proof of a part that a module builds has not passed
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.focus = ""  # the module whose branch this is
         self.parallel_on = False  # the user turned parallel modules on (branches.json): `work.py parallel` offers them
@@ -772,7 +773,8 @@ def _no_fixes(rm, mod):
 
 def _leftovers(rm, mod):
     """The follow-up module for what the last hunt of a module found."""
-    new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md"})
+    new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md",
+                                                             **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})})
     mod.fields["leftovers"] = new.id
     return new
 
@@ -1186,6 +1188,8 @@ def position(rm, checks):
             return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
         if not mod.done and (word := risky(rm, mod)) and rm.unsecured(mid):
             return "3.6", mid, f"Do the security pass of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
+        if not mod.done and (why := rm.unproven(mid)):
+            return "3.6", mid, why
         if not mod.done:
             after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
             missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))

@@ -12,11 +12,23 @@ Part 1 of it says what is built and why: sections 1 to 5, 15, 17 and 18. Part 2 
 | `standard` | Software that people use | Also flows, diagrams, interfaces, data, security, operation, milestones, words |
 | `technical` | Others build on it, or mistakes are expensive: an engine, a language, a protocol, money, safety | Also exact contracts, performance, required test results |
 
-Recommend one and say why in a sentence. When in doubt recommend `standard`. The level can be raised at any time: `work.py spec --level technical` adds the new sections and says in the written ones what is missing. Nothing written is lost. A specification from before Overlord v0.14 is asked for the tables of sections 2 and 5 and the records of 7 and 12 once its level is raised or the next release begins, not before.
+Recommend one and say why in a sentence. When in doubt recommend `standard`. The level can be raised at any time: `work.py spec --level technical` adds the new sections and says in the written ones what is missing. Nothing written is lost. What a newer Overlord asks for holds in an older specification once its level is raised or the next release begins, not before: the tables of sections 2 and 5 and the records of 7 and 12 (v0.14), and at `technical` the 8,000 words and the proofs (v0.17).
 
 **One model writes the whole document.** Everything later depends on the first part, so it does not go to a weaker model than the rest. A prototype needs a fast model (such as Claude Sonnet), `standard` a strong one (Claude Opus), `technical` the strongest (Claude Fable or its equal). After raising the level, the new model first reads the old text critically and corrects it, before it adds to it.
 
 **Short enough to be read.** Each statement has one home. A requirement names the rule that it checks and links to it; it does not say it again. Rules of a subject stand in section 5, or in a chapter when they are long (`docs/specification/<subject>.md`), and what others must meet exactly in section 12. The main document stays readable in one sitting, at most about 8,000 words.
+
+At `technical` the limit is checked, and the main document stays high-level: goals, requirements, how the parts connect, and what concerns the whole system. Each part or subject has a chapter, by subject and never by module: a module ends, the part lives on. It is short at first and gets its detail when the first module that touches it is planned. Each module updates the chapters of the parts that it changes. `work.py spec` names as `said_twice` what stands in two places: keep it at its home and link to it.
+
+**Proofs, at `technical`.** Section 14 answers for each part of section 7 which proof it gets: “Part | Proof | Command, or why none”, the command in backticks. You choose, unless the user says otherwise. Ask what the worst is that happens when this part is wrong:
+
+- Several things happen at once (jobs, locks, protocols): TLA+ or PlusCal with TLC, the model in `docs/specification/models/`. It has to pass before the part is built.
+- A critical pure function in Rust: Kani.
+- A critical calculation in another language: property-based tests (Hypothesis, fast-check).
+- Rules that must be right in themselves, such as a type system: Lean 4 (`lake build --wfail`), rarely, mostly on request. Dafny hardly ever: the code would have to be written in it.
+- Everything else: normal tests, so `none` with the reason.
+
+The heading of a module names the parts that it builds (`| parts: jobs, api`). Its gate waits until their proofs passed through `work.py check` on the files as they are.
 
 Settle here what is expensive to change later: goals, requirements, interfaces, data, formats, security. How a module works inside is decided with that module. What nobody can know yet is an open question with a date, not a guess.
 
@@ -52,7 +64,7 @@ Then the standard document counts. Ask the user whether the old one may move to 
 
 From `standard` on a second agent, who did not write the document, reads it: part 1 before “approve requirements”, all of it before “approve design”. Start a sub-agent, on another model if your harness has one, and give it only the document, the user's own document if there is one, and this task:
 
-> You have to build this without being able to ask anybody. Report at most fifteen places, worst first, each with its section and what would go wrong: contradictions between two places; a requirement whose check two people would judge differently; something needed that is nowhere said, such as wrong input, nothing there yet, limits, an interruption, old data; a number without its source or measurement; a goal that no requirement serves, or a requirement that no goal needs; a part that no requirement needs; what a mistake would make expensive and is not decided. Nothing about style. Report only.
+> You have to build this without being able to ask anybody. Report at most fifteen places, worst first, each with its section and what would go wrong: contradictions between two places; a requirement whose check two people would judge differently; something needed that is nowhere said, such as wrong input, nothing there yet, limits, an interruption, old data; a number without its source or measurement; a goal that no requirement serves, or a requirement that no goal needs; a part that no requirement needs; a part without a proof for a weak reason (section 14); what a mistake would make expensive and is not decided. Nothing about style. Report only.
 
 Correct what is right, answer the rest in a sentence, and record it: `work.py spec --outcome passed --markdown-file FINDINGS`. With `failed` it has to be read again. One reading and one look at the corrections are enough. Only the user can leave it out (`--outcome skipped --approved --markdown WHY`).
 
@@ -60,10 +72,10 @@ Correct what is right, answer the rest in a sentence, and record it: `work.py sp
 
 When the work shows that the document is wrong, do not work around it. Ask the user about a change of meaning, then change the document, add a row to section 18, and run `work.py spec`. When section 3 differs from what the user accepted, it says so (`requirements_changed`). Show the user the old words (from git) and the new ones; after their yes, `work.py spec --approved` accepts section 3 as it was shown. In stage 4 or 5 the work then goes back to what has to be built and checked. Until then, signoff, reviews, validation, handoff and the next release wait.
 
-**A module that leaves the design** gets a decision in section 11 (without a specification: under `## Decisions` in the design record), written by the planner, with the next free ID:
+**A module that leaves the design** gets a decision, written by the planner, with the next free ID, in a file of its own: `docs/specification/decisions/D-21.md`. `work.py` keeps the list in section 11.
 
 ```
-### D-21 Notes live in one file
+# D-21 Notes live in one file
 Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
 - Problem: ...
 - Choice: ...
@@ -71,6 +83,8 @@ Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
 - Cost: ...
 - Look at it again when: ...
 ```
+
+A prototype has its decisions in section 11 as `### D-21 <title>`, and so does an older document until the user wants them moved (`work.py spec --decisions-to-files`, with `--dry-run` first). Without a specification they stand under `## Decisions` in the design record.
 
 The old entry stays and gets the line `Replaced by D-21.` Then correct the sections that it changes, and add a row that names D-21 to section 18.
 

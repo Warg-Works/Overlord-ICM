@@ -18,7 +18,10 @@ import private
 LEVELS = ("prototype", "standard", "technical")
 SPEC, STYLE = "specification", "style-guide"
 MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the project with the same name
-FORM = "<!-- overlord:form 2 -->"  # in documents that were made, raised or reopened since v0.14: only these are asked for the tables and records below
+FORM = "<!-- overlord:form 3 -->"  # what a document is asked for: that of the version by which it was made, raised or reopened for a release. 2 is v0.14 (the tables and
+FORMS = re.compile(r"<!-- overlord:form (\d+) -->")  # records below), 3 is v0.17 (new decisions in files of their own; at technical the proofs and the length)
+LONGEST = 8000  # words of the main document at technical
+PROOFS = "Part | Proof | Command, or why none"
 TABLES = {2: "Goal | Today | Target | Measured", 5: "What breaks | What the user sees | Who tries again | How often | When it stops"}
 RECORD = ("Offered by", "Used by", "Input", "Result", "Errors", "Time limit", "Repeated or late", "Older versions")
 REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of new projects, and of those that made a specification
@@ -182,9 +185,15 @@ def _joined(head, sections, rest):
                         *([rest.strip("\n")] if rest.strip() else [])]) + "\n"
 
 
+def form(text):
+    """The number of what the document is asked for."""
+    found = FORMS.search(text)
+    return int(found[1]) if found else 1
+
+
 def reopened(text):
-    """The document with the line by which it is asked for the tables and records of today."""
-    return text if FORM in text else text.replace(MADE, f"{MADE}\n{FORM}", 1)
+    """The document with the line by which it is asked for what is asked today."""
+    return FORMS.sub(FORM, text, count=1) if FORMS.search(text) else text.replace(MADE, f"{MADE}\n{FORM}", 1)
 
 
 def grown(text, kind, to, name=""):
@@ -325,6 +334,19 @@ def finished(root):
     return {r.id: r for r in _requirements_in(read(doc))} if doc.is_file() else {}
 
 
+def too_long(root):
+    """What to say when the main document of level technical is more than one sitting, or ""."""
+    text = read(file(root))
+    long = len(_uncommented(text).split())
+    if level(text) != "technical" or long <= LONGEST:
+        return ""
+    sections = _split(text)[1]
+    most = sorted(((len(_uncommented(s.body).split()), n) for n, s in sections.items()), reverse=True)[:3]
+    return (f"docs/specification.md has {long:,} words, and at technical at most {LONGEST:,}. The longest sections are {', '.join(f'{n} ({count:,})' for count, n in most)}. "
+            "Move the detail of a part into its chapter, docs/specification/<subject>.md"
+            + (", and the decisions into files of their own: work.py spec --decisions-to-files." if 11 in sections and re.search(r"^### D-\d+\b", sections[11].body, re.M) else "."))
+
+
 def words(root, kind=SPEC):
     """How many words the document has, and those that it was made from."""
     count = lambda docs: sum(len(_uncommented(read(doc)).split()) for doc in docs)  # noqa: E731
@@ -404,6 +426,60 @@ def _unformed(number, body):
 
 def _links_to(root, kind, chapter, body):
     return f"{kind}/{chapter.relative_to(file(root, kind).with_suffix('')).as_posix()}" in unquote(body)
+
+
+def _with_chapters(root, kind, body):
+    """A section with the chapters that it links to."""
+    return "\n\n".join([body, *(read(doc) for doc in chapters(root, kind) if _links_to(root, kind, doc, body))])
+
+
+def part_names(text):
+    """The parts that a cell or a list names: “`api`, `cli` (Rust)” names api and cli."""
+    plain = re.sub(r"\([^()]*\)|[`*]", "", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text))
+    return [" ".join(name.split()).casefold() for name in plain.split(",") if name.strip()]
+
+
+def parts(root):
+    """{part: its row} from the tables of section 7 that begin with “Part”, or None when the project is not asked for proofs."""
+    text = read(file(root)) if exists(root) else ""
+    if form(text) < 3 or not re.search(r"^Level:[ \t]*technical[ \t]*$", text, re.M | re.I):
+        return None
+    section = _split(text)[1].get(7)
+    return {name: row for rows in _tables(section.body if section else "") if rows[0][0].lower() == "part" for row in rows[1:] for name in part_names(row[0])}
+
+
+def proofs(root):
+    """{part: (its proof, its commands)} for each answer in the table of section 14. “none” with a reason has no commands."""
+    section, found = _split(read(file(root)))[1].get(14), {}
+    for rows in _tables(_with_chapters(root, SPEC, section.body) if section else ""):
+        if [cell.lower() for cell in rows[0][:2]] != ["part", "proof"]:
+            continue
+        for names, proof, *more in rows[1:]:
+            said = more[0] if more else ""
+            none = re.match(r"none\b", proof, re.I)
+            if re.search(r"\w", proof) and re.search(r"\w", said + (proof[4:] if none else "")):
+                found.update({name: (proof, [] if none else re.findall(r"`([^`]+)`", said) or [said]) for name in part_names(names)})
+    return found
+
+
+def unanswered(root):
+    """What section 14 has to say about proofs and does not, or ""."""
+    known = parts(root)
+    if known is None:
+        return ""
+    if not known:
+        return "7. Parts and interfaces needs the table that begins with “Part”, a row for each part."
+    if open_ones := [name for name in known if name not in proofs(root)]:
+        return (f"14. Verification needs the table “{PROOFS}” with an answer for each part of section 7: {', '.join(open_ones)}. “none” needs its reason "
+                "(guides/specification.md, 1).")
+    return ""
+
+
+def about(root, names):
+    """The chapters of these parts: those that their rows in section 7 link to, and those that have their name."""
+    known = parts(root) or {}
+    linked = " ".join(" ".join(known[name]) for name in names if name in known)
+    return [doc for doc in chapters(root) if doc.stem.casefold() in {name.replace(" ", "-") for name in names} or _links_to(root, SPEC, doc, linked)]
 
 
 def _cell(text):
@@ -596,15 +672,19 @@ def _over(front, back):
     return "#" + "".join(f"{round(int(front[n:n + 2], 16) * share + int(back[n:n + 2], 16) * (1 - share)):02X}" for n in (1, 3, 5))
 
 
-def _anchors(text):
-    """The names that GitHub gives to headings, and those set by hand."""
-    seen, names, count = UNDERLINED.sub(r"# \1", _hidden(text)), set(), Counter()
+def anchors(text):
+    """(the names that GitHub gives to the headings, in their order; those set by hand)"""
+    seen, names, count = UNDERLINED.sub(r"# \1", _hidden(text)), [], Counter()
     for heading in re.findall(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", seen, re.M):
         name = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).lower()
         name = re.sub(r"[^\w\- ]", "", name).replace(" ", "-")
-        names.add(f"{name}-{count[name]}" if count[name] else name)
+        names.append(f"{name}-{count[name]}" if count[name] else name)
         count[name] += 1
-    return {*names, *re.findall(r"<[a-z][^>]*?\s(?:id|name)=[\"']([^\"']+)", seen, re.I)}
+    return names, re.findall(r"<[a-z][^>]*?\s(?:id|name)=[\"']([^\"']+)", seen, re.I)
+
+
+def _anchors(text):
+    return {name for names in anchors(text) for name in names}
 
 
 def belongs(root, name):
@@ -632,8 +712,8 @@ def chapters(root, kind=SPEC):
     return sorted((Path(root) / "docs" / kind).glob("**/*.md"))
 
 
-def problems(root, kind=SPEC, parts=("what", "how", "all")):
-    """What is still missing in the document for its level, and what a second look should go to."""
+def problems(root, kind=SPEC, parts=("what", "how", "all"), design=False):
+    """What is still missing in the document for its level, and what a second look should go to. `design`: while the design is written, its length counts too."""
     text = read(file(root, kind))
     try:
         at = level(text)
@@ -654,8 +734,7 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             found.append(f"{name} is empty.")
         elif number != 15 and (word := UNSAID.search(_hidden(own.body))):
             found.append(f"{name} says “{word[0]}”. Decide it{', or make it an open question in 15' if kind == SPEC else ''}.")
-        elif kind == SPEC and FORM in text and at != "prototype" and number in (*TABLES, 7, 12) and (
-                gap := _unformed(number, "\n\n".join([own.body, *(read(doc) for doc in chapters(root, kind) if _links_to(root, kind, doc, own.body))]))):
+        elif kind == SPEC and form(text) > 1 and at != "prototype" and number in (*TABLES, 7, 12) and (gap := _unformed(number, _with_chapters(root, kind, own.body))):
             found.append(name + gap)
         elif number != 15 and (word := LATE.search(_hidden(own.body))):
             hints.append(f"{name} says “{word[0]}”. If that is about this project, decide it{' or make it an open question in 15' if kind == SPEC else ''}.")
@@ -676,6 +755,11 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
         hints += vague
         early = [p for p in more if not p.startswith(("6.", "14."))]
         found += more if "how" in parts else early
+        if "how" in parts and not any(gap.startswith(("7.", "14.")) for gap in found) and (gap := unanswered(root)):
+            found.append(gap)
+        if "how" in parts and (long := too_long(root)):  # never in the middle of the work: from the next release or a change of level, until the second reader has read it
+            binds = form(text) > 2 and (design or unread(root, "how"))
+            (found if binds else hints).append(long + ("" if binds else " It binds from the next release or a change of level."))
     else:
         whole = _whole(root)
         found += _colors(whole) + tokens(whole)[1]
@@ -780,6 +864,31 @@ def lost(root, kind=SPEC, least=0.7):
     return gone
 
 
+def twice(root, least=0.9, most=10):
+    """Statements of a technical specification that stand nearly word for word in more than one place: [{words, in}]. A hint: which place is the home?"""
+    if level(read(file(root))) != "technical":
+        return []
+    said = []
+    for doc in (file(root), *chapters(root)):
+        if doc.parent.name == "decisions" or doc == Path(root) / FINISHED:
+            continue  # a decision says again what it decided, and a finished requirement what holds
+        text = read(doc)
+        if doc == file(root):
+            text = "\n\n".join(f"## {s.number}. {s.title}\n\n{s.body}" for s in _split(text)[1].values() if s.number not in (11, 18))
+        said += [(f"{doc.relative_to(root).as_posix()}: {heading}", part, words) for heading, part, words in _statements(_hidden(text)) if len(words) >= 8]
+    often, rare, found = Counter(word for _, _, words in said for word in words), {}, {}
+    for n, (place, part, words) in enumerate(said):
+        ordered = sorted(words, key=lambda word: (often[word], word))[:len(words) - int(least * len(words)) + 1]  # two that are alike share one of these
+        near = sorted({other for word in ordered for other in rare.get(word, ())})
+        first = next((other for other in near if len(words & said[other][2]) >= least * max(len(words), len(said[other][2]))), None)
+        if first is not None:
+            found.setdefault(first, []).append(place)
+            continue
+        for word in ordered:
+            rare.setdefault(word, []).append(n)
+    return [{"words": said[n][1][:160], "in": [said[n][0], *places]} for n, places in list(found.items())[:most]] + ([{"more": len(found) - most}] if len(found) > most else [])
+
+
 def add(text, functional=(), quality=(), floors=None):
     """Put requirements into section 3 with the next free IDs, or with their own as (ID, text, check). An empty check is still to be written."""
     head, sections, rest = _split(text)
@@ -819,25 +928,28 @@ def _bare(text):
     return " ".join(re.sub(r"\]\([^)]*\)", "]", text).split())
 
 
-def _from_chapter(rows):
-    """The rows with links that hold in docs/specification/ instead of docs/."""
-    def moved(link):
-        begin, target, anchor = link[1], link[2], link[3] or ""
-        if FAR.match(target) or target[:1] == "/" or not (target or anchor):
-            return link[0]
-        target = target.removeprefix("./")
-        return begin + (target.removeprefix("specification/") if target.startswith("specification/") else f"../{target or 'specification.md'}") + anchor
+def relinked(text, moved):
+    """The text with moved(target, anchor) for each link in the project, outside of code. The anchor begins with “#” or is empty."""
+    def change(link):
+        target, anchor = link[2], link[3] or ""
+        return link[0] if FAR.match(target) or not (target or anchor) else link[1] + moved(target, anchor)
     out = []
-    for line, seen in zip(rows.split("\n"), _hidden(rows).split("\n")):
+    for line, seen in zip(text.split("\n"), _hidden(text).split("\n")):
         if line.strip() and not seen.strip():
             out.append(line)  # code
             continue
         at, new = 0, ""
         for code in [*CODE.finditer(line), None]:  # between the pieces of code in the line
-            new += re.sub(r"(\]\(<?)([^)>#\s]*)(#[^)>\s]*)?", moved, line[at:code.start() if code else None]) + (code[0] if code else "")
+            new += re.sub(r"""(\]\(<?|\b(?:src|href)=["']|^ {0,3}\[[^\]]+\]:[ \t]+<?)([^)>#\s"']*)(#[^)>\s"']*)?""", change, line[at:code.start() if code else None]) + (code[0] if code else "")
             at = code.end() if code else at
         out.append(new)
     return "\n".join(out)
+
+
+def _from_chapter(target, anchor):
+    """A link of docs/ as it holds in docs/specification/."""
+    target = target.removeprefix("./")
+    return (target if target[:1] == "/" else target.removeprefix("specification/") if target.startswith("specification/") else f"../{target or 'specification.md'}") + anchor
 
 
 def finish(text, ids, version, known=()):
@@ -856,7 +968,7 @@ def finish(text, ids, version, known=()):
     if not taken:
         return text, ""
     sections[3].body = re.sub(r"\n{3,}", "\n\n", "\n".join(line for n, line in enumerate(lines) if n not in taken)).strip("\n")
-    return with_finished(_joined(head, sections, rest)), _from_chapter("\n".join(mine))
+    return with_finished(_joined(head, sections, rest)), relinked("\n".join(mine), _from_chapter)
 
 
 def with_finished(text):

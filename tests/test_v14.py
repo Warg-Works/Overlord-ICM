@@ -108,6 +108,7 @@ class Python(only(test_v04.V04)):
 
 GOALS = "| Goal | Today | Target | Measured |\n|---|---|---|---|\n| No phone calls | unknown | 0 a week | Count the calls in the first month |"
 BREAKS = "| What breaks | What the user sees | Who tries again | How often | When it stops |\n|---|---|---|---|---|\n| The network | “Try again” | the page | every 5 s | after a minute |"
+PART = "| Part | Job |\n|---|---|\n| page | shows and books |\n\n"
 CALL = """### Interface: book a seat
 
 - Offered by: the server
@@ -135,7 +136,7 @@ class NewParts(only(test_v10.Documents)):
 
     def test_a_new_document_is_asked_for_the_tables_and_records(self):
         self.spec(level="technical")
-        self.assertEqual(self.open(s2=GOALS, s5=BREAKS, s7=CALL, s12=CALL), "")
+        self.assertEqual(self.open(s2=GOALS, s5=BREAKS, s7=PART + CALL, s12=CALL), "")
         self.assertIn("2. Goals and limits needs the table “Goal | Today | Target | Measured”", self.open(s2="### Goals\n\n- No calls."))
         self.assertIn("unknown", self.open(s2=GOALS.replace("unknown", "")))
         self.assertIn("5. Main flows and rules needs the table “What breaks |", self.open(s5="A visitor picks a seat."))
@@ -144,7 +145,7 @@ class NewParts(only(test_v10.Documents)):
             self.assertIn(f"{number}. {name} needs a record “### Interface: <name>”", self.open(**{f"s{number}": "The page asks the server."}))
             self.assertIn(f"{number}. {name}: the interface “book a seat” does not say: Errors, Time limit.",
                           self.open(**{f"s{number}": re.sub(r"- (Errors|Time limit):.*", r"- \1:", CALL)}))
-            self.assertEqual(self.open(**{f"s{number}": "### Interface: none\n\nThere is one part."}), "")
+            self.assertEqual(self.open(**{f"s{number}": PART + "### Interface: none\n\nThere is one part."}), "")
 
     def test_a_chapter_counts_when_the_section_links_to_it(self):
         self.spec(level="standard")
@@ -187,7 +188,7 @@ class NewParts(only(test_v10.Documents)):
             self.assertNotIn(line, document)
         # What it shows is what the tool asks for.
         body = lambda title: example.partition(f"\n## {title}\n")[2].partition("\n## ")[0]  # noqa: E731
-        self.assertEqual(self.open(s2=body("2. Goals and limits"), s5=body("5. Main flows and rules"), s7=body("7. Parts and interfaces")), "")
+        self.assertEqual(self.open(s2=body("2. Goals and limits"), s5=body("5. Main flows and rules"), s7=PART + body("7. Parts and interfaces")), "")
 
 
 GH = """#!{python}

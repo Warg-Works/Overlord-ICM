@@ -38,7 +38,7 @@ WRITTEN = {
     11: "### D-1 SQLite\n\nChoice: SQLite. Rejected: Postgres, since one server is enough.",
     12: "The code is eight letters from A to Z.\n\n" + CALL,
     13: "| Situation | Target |\n|---|---|\n| 50 visitors at once | 200 ms |",
-    14: "| ID | Requirement | Situation | Result |\n|---|---|---|---|\n| T1 | FR-1 | last seat, two visitors | one booking |\n| T2 | NFR-1 | 50 visitors | 200 ms |",
+    14: "| ID | Requirement | Situation | Result |\n|---|---|---|---|\n| T1 | FR-1 | last seat, two visitors | one booking |\n| T2 | NFR-1 | 50 visitors | 200 ms |\n\n| Part | Proof | Command, or why none |\n|---|---|---|\n| page | none | a mistake is seen at once |",
     15: "### Open questions\n\n- **Q-1**: Are there season tickets? Until then: no. Decide by: M2",
     16: "| Milestone | Check |\n|---|---|\n| A | Book one seat |",
     17: "**Show**: one evening of a play.",

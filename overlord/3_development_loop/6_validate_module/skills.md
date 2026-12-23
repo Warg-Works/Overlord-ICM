@@ -29,6 +29,10 @@ Check each finding yourself before you believe it. Save the report, with what be
 
 A module whose plan names something risky (stored data, security, the network, money, deleting, a public interface) gets a security pass from the hunter before its gate: `resume` says what goes into `overlord/docs/security/<module>.md`. The gate refuses the module without it.
 
+### Proofs
+
+At `technical` the gate also waits for the [proofs](../../guides/specification.md#1-the-level) of the module's parts. `resume` names the command.
+
 ### Write the documentation
 
 Follow [document](./document/skills.md). The writer does it from the finished module: the diff, its component pages, its part of the specification and the docs that exist, not the builder's session. It comes before the review, so that the reviewer can hold it against the code.
@@ -51,7 +55,7 @@ A module on the light path has no review of its own: its hunt is enough. Otherwi
 
 Check each finding yourself before you believe it. Save the review, with what became of each finding, as text in a file:
 
-- Nothing serious found: `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
+- Nothing serious found: make what it lists as `- Repair:` first, then `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
 - Serious defects: the same with `--outcome=failed`. Add the kinds that your tests missed to `## Missed so far`. Reopen the module, add a task for each, build them, gate again, and have the fixes reviewed.
 - A deviation from the design that no decision records: `deviate --id=<module> --markdown "<what>"` ([3.1](../1_finalize_module_plan/skills.md)), whatever the outcome.
 - The user does not want a review: `--outcome=skipped --approved`.
