@@ -12,7 +12,7 @@ Part 1 of it says what is built and why: sections 1 to 5, 15, 17 and 18. Part 2 
 | `standard` | Software that people use | Also flows, diagrams, interfaces, data, security, operation, milestones, words |
 | `technical` | Others build on it, or mistakes are expensive: an engine, a language, a protocol, money, safety | Also exact contracts, performance, required test results |
 
-Recommend one and say why in a sentence. When in doubt recommend `standard`. The level can be raised at any time: `work.py spec --level technical` adds the new sections and says in the written ones what is missing. Nothing written is lost.
+Recommend one and say why in a sentence. When in doubt recommend `standard`. The level can be raised at any time: `work.py spec --level technical` adds the new sections and says in the written ones what is missing. Nothing written is lost. A specification from before Overlord v0.14 is asked for the tables of sections 2 and 5 and the records of 7 and 12 once its level is raised or the next release begins, not before.
 
 **One model writes the whole document.** Everything later depends on the first part, so it does not go to a weaker model than the rest. A prototype needs a fast model (such as Claude Sonnet), `standard` a strong one (Claude Opus), `technical` the strongest (Claude Fable or its equal). After raising the level, the new model first reads the old text critically and corrects it, before it adds to it.
 
@@ -80,3 +80,57 @@ The old entry stays and gets the line `Replaced by D-21.` Then correct the secti
 In doubt it is yes. An entry that does not say it counts as yes.
 
 The next release goes on in the same document. `next_release` moves what is finished to `docs/specification/finished.md`, marked with `Done:`. New requirements get new IDs. When one changes a finished requirement, move its row back into section 3 with its ID, without the `Done:` line. Take what comes from “Not in this release” off that list.
+
+## 6. An example
+
+One thread from goal to test, from an invented project that lends tools. Take the form, never the words.
+
+````markdown
+## 2. Goals and limits
+
+| Goal | Today | Target | Measured |
+|---|---|---|---|
+| Tools come back on time | unknown, nobody counts | 9 of 10 (proposed) | Share of loans returned by their date, from the loan list, 3 months after the start |
+
+## 3. Requirements
+
+- **FR-4**: A member can extend a loan once, unless somebody waits for the tool.
+  - Check: Anna extends drill 12, due on 3 May: it is due on 10 May. Ben waits for saw 7: extending it is refused, and it stays due on 3 May.
+
+## 5. Main flows and rules
+
+A member opens “My loans”, presses “Extend” and reads the new date, or why there is none (FR-4).
+
+| What breaks | What the user sees | Who tries again | How often | When it stops |
+|---|---|---|---|---|
+| No network | “Not extended yet” at the loan | the app | every 10 s | after 2 minutes: “Not extended”, with a button |
+| The loan list is locked | nothing | the server | 3 times, 100 ms apart | then error `busy` |
+
+## 7. Parts and interfaces
+
+### Interface: extend a loan
+
+- Offered by: server
+- Used by: app
+- Input: loan and a key that the app makes once for each press: `{"loan": 31, "key": "b7f2"}`
+- Result: the new date: `{"due": "2027-05-10"}`
+- Errors: `waiting` (somebody waits), `twice` (extended before), `closed` (the tool is back), `busy`
+- Time limit: 5 s, then the app counts it as no network
+- Repeated or late: the same key gets the first answer again and extends nothing
+- Older versions: an app without `key` is served until version 2.0
+
+## 14. Verification
+
+| ID | Requirement | Situation | Required result |
+|---|---|---|---|
+| T-9 | FR-4 | The same request twice, 1 s apart | Both answers say 10 May; the loan was extended once |
+
+The test names its requirement:
+
+```python
+def test_extending_twice_with_one_key_extends_once(self):  # @spec FR-4
+    first, second = (self.extend(loan=31, key="b7f2") for _ in range(2))
+    self.assertEqual((first, second), ({"due": "2027-05-10"},) * 2)
+    self.assertEqual(self.loan(31).extended, 1)
+```
+````

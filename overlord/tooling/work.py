@@ -2397,7 +2397,7 @@ def _next_release(text, path):
         records.append((listed, re.sub(rf"^\| overlord/docs/(?=(?:{'|'.join(RELEASE_DOCS)}) \|)", f"| overlord/docs/releases/v{done}/", spec.read(listed), flags=re.M)))
     if accepted is not None:
         spec.read_again(root)
-        rest, rows = spec.finish(spec.read(document), accepted, f"v{done}", spec.finished(root))
+        rest, rows = spec.finish(spec.reopened(spec.read(document)), accepted, f"v{done}", spec.finished(root))
         if not rows and rest != spec.read(document):
             records.append((document, spec.like(document, rest)))
         if rows:

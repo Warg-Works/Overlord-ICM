@@ -18,6 +18,9 @@ import private
 LEVELS = ("prototype", "standard", "technical")
 SPEC, STYLE = "specification", "style-guide"
 MADE = "<!-- overlord:standard-document -->"  # tells it from a file of the project with the same name
+FORM = "<!-- overlord:form 2 -->"  # in documents that were made, raised or reopened since v0.14: only these are asked for the tables and records below
+TABLES = {2: "Goal | Today | Target | Measured", 5: "What breaks | What the user sees | Who tries again | How often | When it stops"}
+RECORD = ("Offered by", "Used by", "Input", "Result", "Errors", "Time limit", "Repeated or late", "Older versions")
 REQUIRED = "<!-- overlord:require-specification -->"  # in info.md of new projects, and of those that made a specification
 PICTURE = "docs/style-guide.png"
 NARROW = "docs/style-guide-narrow.png"
@@ -179,6 +182,11 @@ def _joined(head, sections, rest):
                         *([rest.strip("\n")] if rest.strip() else [])]) + "\n"
 
 
+def reopened(text):
+    """The document with the line by which it is asked for the tables and records of today."""
+    return text if FORM in text else text.replace(MADE, f"{MADE}\n{FORM}", 1)
+
+
 def grown(text, kind, to, name=""):
     """The document at a level: new sections come in, written ones stay as they are and say what the level adds."""
     if to not in LEVELS:
@@ -190,6 +198,7 @@ def grown(text, kind, to, name=""):
         if LEVELS.index(to) < LEVELS.index(before):
             raise ValueError(f"The document is at level {before} already, and nothing is taken out again. For a lower one change its “Level:” line yourself.")
         head = re.sub(r"^Level:.*$", f"Level: {to}", head, count=1, flags=re.M)
+        head = reopened(head) if kind == SPEC and to != before else head
     else:
         sections, rest, before = {}, "", ""
         head = head.replace("<name>", name or "Project").replace("<level>", to)
@@ -367,6 +376,36 @@ def _quality(text, at, early, before=()):
     return problems, hints
 
 
+def _unformed(number, body):
+    """What the table or the records of a section lack, or ""."""
+    if number in TABLES:
+        names = TABLES[number].lower().split(" | ")
+        for rows in _tables(body):
+            head = [cell.lower() for cell in rows[0]]
+            if head[0] == names[0] and set(names) <= set(head) and rows[1:] and all(re.search(r"\w", row[head.index(name)]) for row in rows[1:] for name in names):
+                return ""
+        return f" needs the table “{TABLES[number]}” with every cell filled. What nobody knows is “unknown”, never invented."
+    seen = _hidden(body)
+    records = list(re.finditer(r"^###+[ \t]+(?:[\d.]+[ \t]+)?Interface:[ \t]*(\S.*?)[ \t]*$", seen, re.M | re.I))
+    if not records:
+        return " needs a record “### Interface: <name>” for each interface (guides/specification.md, 6), or “### Interface: none” with the reason below it."
+    for record in records:
+        if re.match(r"none\b", record[1], re.I):
+            continue
+        after = re.search(r"^#", seen[record.end():], re.M)
+        end = record.end() + after.start() if after else len(body)
+        lines = list(re.finditer(rf"^[ \t]*[-*+][ \t]+[*_]{{0,2}}({'|'.join(RECORD)})[*_]{{0,2}}:", seen[:end], re.M | re.I))
+        lines = [line for line in lines if line.start() > record.end()]
+        said = {line[1].lower() for line, following in zip(lines, [*(one.start() for one in lines[1:]), end]) if re.search(r"[^\W_]", body[line.end():following])}
+        if missing := [name for name in RECORD if name.lower() not in said]:
+            return f": the interface “{record[1]}” does not say: {', '.join(missing)}."
+    return ""
+
+
+def _links_to(root, kind, chapter, body):
+    return f"{kind}/{chapter.relative_to(file(root, kind).with_suffix('')).as_posix()}" in unquote(body)
+
+
 def _cell(text):
     """A cell without the marks of code around all of it, and without a line that would end it."""
     return re.sub(r"^`([^`]*)`$", r"\1", text.strip().replace("|", "/"))
@@ -491,7 +530,7 @@ def _whole(root):
     for number in (2, 3, 4, 9, 11, *sections):  # the sections with tables of tokens first, each chapter once
         section = sections.get(number)
         for chapter in list(left) if section else ():
-            if f"{STYLE}/{chapter.relative_to(file(root, STYLE).with_suffix('')).as_posix()}" in unquote(section.body):
+            if _links_to(root, STYLE, chapter, section.body):
                 left.remove(chapter)
                 section.body += "\n\n" + "\n".join(line for line in _hidden(read(chapter)).split("\n") if not re.match(r"##? ", line))
     return _joined(head, sections, rest)
@@ -615,6 +654,9 @@ def problems(root, kind=SPEC, parts=("what", "how", "all")):
             found.append(f"{name} is empty.")
         elif number != 15 and (word := UNSAID.search(_hidden(own.body))):
             found.append(f"{name} says “{word[0]}”. Decide it{', or make it an open question in 15' if kind == SPEC else ''}.")
+        elif kind == SPEC and FORM in text and at != "prototype" and number in (*TABLES, 7, 12) and (
+                gap := _unformed(number, "\n\n".join([own.body, *(read(doc) for doc in chapters(root, kind) if _links_to(root, kind, doc, own.body))]))):
+            found.append(name + gap)
         elif number != 15 and (word := LATE.search(_hidden(own.body))):
             hints.append(f"{name} says “{word[0]}”. If that is about this project, decide it{' or make it an open question in 15' if kind == SPEC else ''}.")
     for doc in chapters(root, kind) if "how" in parts else ():

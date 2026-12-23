@@ -91,6 +91,90 @@ class Texts(unittest.TestCase):
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 
 
+GOALS = "| Goal | Today | Target | Measured |\n|---|---|---|---|\n| No phone calls | unknown | 0 a week | Count the calls in the first month |"
+BREAKS = "| What breaks | What the user sees | Who tries again | How often | When it stops |\n|---|---|---|---|---|\n| The network | “Try again” | the page | every 5 s | after a minute |"
+CALL = """### Interface: book a seat
+
+- Offered by: the server
+- Used by: the page
+- Input: the seat, such as
+
+  ```json
+  {"seat": "A7"}
+  ```
+- Result: the code, such as `KQZTRWAB`
+- Errors: `taken` when the seat is gone
+- Time limit: 2 s, then the page asks again
+- Repeated or late: the same visitor gets the same code
+- Older versions: none before this one"""
+
+
+class NewParts(only(test_v10.Documents)):
+    def open(self, **changes):
+        self.fill({int(n[1:]): body for n, body in changes.items()})
+        return " ".join(spec.problems(self.root)[0])
+
+    def old(self):
+        """As a version before v0.14 wrote it."""
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(spec.FORM + "\n", ""), encoding="utf-8")
+
+    def test_a_new_document_is_asked_for_the_tables_and_records(self):
+        self.spec(level="technical")
+        self.assertEqual(self.open(s2=GOALS, s5=BREAKS, s7=CALL, s12=CALL), "")
+        self.assertIn("2. Goals and limits needs the table “Goal | Today | Target | Measured”", self.open(s2="### Goals\n\n- No calls."))
+        self.assertIn("unknown", self.open(s2=GOALS.replace("unknown", "")))
+        self.assertIn("5. Main flows and rules needs the table “What breaks |", self.open(s5="A visitor picks a seat."))
+        self.assertIn("5. Main flows", self.open(s5=BREAKS.replace("after a minute", "-")))
+        for number, name in ((7, "Parts and interfaces"), (12, "Exact contracts")):
+            self.assertIn(f"{number}. {name} needs a record “### Interface: <name>”", self.open(**{f"s{number}": "The page asks the server."}))
+            self.assertIn(f"{number}. {name}: the interface “book a seat” does not say: Errors, Time limit.",
+                          self.open(**{f"s{number}": re.sub(r"- (Errors|Time limit):.*", r"- \1:", CALL)}))
+            self.assertEqual(self.open(**{f"s{number}": "### Interface: none\n\nThere is one part."}), "")
+
+    def test_a_chapter_counts_when_the_section_links_to_it(self):
+        self.spec(level="standard")
+        chapter = self.root / "docs/specification/calls.md"
+        chapter.parent.mkdir()
+        chapter.write_text(f"# Calls\n\n{CALL}\n", encoding="utf-8")
+        self.assertIn("7. Parts and interfaces needs a record", self.open(s7="One call."))
+        self.assertEqual(self.open(s7="See [calls](specification/calls.md)."), "")
+
+    def test_a_prototype_is_not_asked(self):
+        self.spec(level="prototype")
+        self.assertEqual(self.open(s2="### Goals\n\n- No calls."), "")
+
+    def test_a_document_from_before_is_asked_only_when_it_is_raised(self):
+        self.spec(level="standard")
+        self.old()
+        before = {"s2": "### Goals\n\n- No calls.", "s5": "A visitor picks a seat.", "s7": "The page asks the server."}
+        self.assertEqual(self.open(**before), "")
+        self.spec(level="standard")  # the same level is no raise
+        self.assertEqual(self.open(**before), "")
+        self.spec(level="technical")
+        said = self.open(**before)
+        for number in (2, 5, 7):
+            self.assertIn(f"{number}. ", said)
+        self.assertEqual(self.doc.read_text(encoding="utf-8").count(spec.FORM), 1)
+
+    def test_the_next_release_reopens_it(self):
+        self.spec(level="standard")
+        self.old()
+        made = spec.reopened(self.doc.read_text(encoding="utf-8"))
+        self.assertEqual((made.count(spec.FORM), spec.reopened(made)), (1, made))
+
+    def test_the_example_stays_in_the_guide(self):
+        guide = (REPO / "overlord/guides/specification.md").read_text(encoding="utf-8")
+        example = guide.partition("## 6. An example")[2]
+        self.assertLess(len(example.split()), 450)
+        self.spec(level="technical")
+        document = self.doc.read_text(encoding="utf-8")
+        for line in (line for line in example.splitlines() if re.match(r"[-|] ?\w", line) and len(line) > 40):
+            self.assertNotIn(line, document)
+        # What it shows is what the tool asks for.
+        body = lambda title: example.partition(f"\n## {title}\n")[2].partition("\n## ")[0]  # noqa: E731
+        self.assertEqual(self.open(s2=body("2. Goals and limits"), s5=body("5. Main flows and rules"), s7=body("7. Parts and interfaces")), "")
+
+
 GH = """#!{python}
 import json, os, sys
 folder = os.path.dirname(os.path.abspath(__file__))

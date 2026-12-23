@@ -15,18 +15,28 @@ import zlib
 from tests.workspace import intake, make_workspace, set_cursor, spec, work
 import roadmap  # noqa: E402
 
+CALL = """### Interface: book a seat
+
+- Offered by: the server
+- Used by: the page
+- Input: the seat, such as `A7`
+- Result: the code, such as `KQZTRWAB`
+- Errors: `taken`
+- Time limit: 2 s
+- Repeated or late: the same visitor gets the same code
+- Older versions: none before this one"""
 WRITTEN = {
     1: "A booking page for a small theatre. Visitors book seats, today by phone.",
-    2: "### Goals\n\n- No phone calls for bookings.\n\n### Non-goals\n\n- Payment, since the theatre takes cash.",
+    2: "### Goals\n\n| Goal | Today | Target | Measured |\n|---|---|---|---|\n| No phone calls for bookings | unknown | 0 a week | Count the calls in the first month |\n\n### Non-goals\n\n- Payment, since the theatre takes cash.",
     4: "Any browser of the last two years.",
-    5: "A visitor opens a show, picks a seat and gets a code (FR-1). When the seat is gone meanwhile, the plan shows it and they pick another.",
+    5: "A visitor opens a show, picks a seat and gets a code (FR-1). When the seat is gone meanwhile, the plan shows it and they pick another.\n\n| What breaks | What the user sees | Who tries again | How often | When it stops |\n|---|---|---|---|---|\n| The network | “Try again” | the page | every 5 s | after a minute |",
     6: "```mermaid\nflowchart LR\n  visitor --> page --> database\n```",
-    7: "| Part | Job |\n|---|---|\n| page | shows and books |",
+    7: "| Part | Job |\n|---|---|\n| page | shows and books |\n\n" + CALL,
     8: "Shows, seats and bookings, in one SQLite file.",
     9: "Names of visitors are personal data. They are deleted a week after the show.",
     10: "One program, started by the theatre's server. Settings in one file.",
     11: "### D-1 SQLite\n\nChoice: SQLite. Rejected: Postgres, since one server is enough.",
-    12: "The code is eight letters from A to Z.",
+    12: "The code is eight letters from A to Z.\n\n" + CALL,
     13: "| Situation | Target |\n|---|---|\n| 50 visitors at once | 200 ms |",
     14: "| ID | Requirement | Situation | Result |\n|---|---|---|---|\n| T1 | FR-1 | last seat, two visitors | one booking |\n| T2 | NFR-1 | 50 visitors | 200 ms |",
     15: "### Open questions\n\n- **Q-1**: Are there season tickets? Until then: no. Decide by: M2",
@@ -497,8 +507,10 @@ class Intake(Documents):
         spec.add_source(self.root, spec.SPEC, "overlord/docs/design-record.md")
         listed = self.root / "overlord/docs/specification-sources.md"
         listed.write_text(listed.read_text(encoding="utf-8").replace("text |  |", "text | 4 |"), encoding="utf-8")
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(spec.FORM + "\n", ""), encoding="utf-8")  # as before v0.14
         result = work.work("next_release", path=self.info)
         self.assertEqual((result.get("error"), result["step"]), (None, "1.3"))
+        self.assertIn(spec.FORM, self.doc.read_text(encoding="utf-8"))  # from now on it is asked for the tables and records
         self.assertEqual([row[0] for row in spec.sources(self.root)], ["overlord/docs/releases/v0.1.0/design-record.md"])
         self.assertEqual(spec.reviewed(self.root, "how"), ("", False))  # the next release is read again
         self.assertIn("v0.1.0 handed off; its records are in overlord/docs/releases/v0.1.0/.", self.info.read_text(encoding="utf-8"))

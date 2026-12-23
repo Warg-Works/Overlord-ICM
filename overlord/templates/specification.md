@@ -3,9 +3,10 @@
 Level: <level>
 
 <!-- overlord:standard-document -->
+<!-- overlord:form 2 -->
 
 <!-- Every project has the same numbers. A section that this level does not need is left out, and its number stays free.
-The notes in these marks say what belongs there. They disappear once the section is written. The line above stays: by it Overlord knows its document. -->
+The notes in these marks say what belongs there. They disappear once the section is written. The two lines above stay: by them Overlord knows its document. -->
 
 ## 1. Purpose and users
 <!-- level: prototype; part: what -->
@@ -15,7 +16,7 @@ The notes in these marks say what belongs there. They disappear once the section
 ## 2. Goals and limits
 <!-- level: prototype; part: what -->
 <!-- prototype: "### Goals": at most five, each so that one can see whether it was reached. "### Non-goals": what one could expect and will not get, with the reason. For a prototype also "### The question": what it has to find out, what answer would end the project, and whether the code is thrown away afterwards. -->
-<!-- standard: "### Tenets": three to seven tie-breakers for when two goals collide, most important first, each "A over B" where B is a reasonable choice too, such as "- Safety over speed". Every step brief carries them. -->
+<!-- standard: The goals as a table “Goal | Today | Target | Measured”: the value of today, the target, and how and when it is measured. What nobody knows is “unknown”, never invented. "### Tenets": three to seven tie-breakers for when two goals collide, most important first, each "A over B" where B is a reasonable choice too, such as "- Safety over speed". Every step brief carries them. -->
 
 ## 3. Requirements
 <!-- level: prototype; part: what -->
@@ -39,7 +40,7 @@ None.
 
 ## 5. Main flows and rules
 <!-- level: standard; part: what -->
-<!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. Last "### Invariants and protocols", in plain words: the rules that must always hold, such as "a seat is sold at most once", and the steps of each protocol, such as sync, locking, retries and handoffs. Tests, hunts and reviews hold the code against them. -->
+<!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. Then a table of what can break, “What breaks | What the user sees | Who tries again | How often | When it stops”, such as a lost network or a full disk. Last "### Invariants and protocols", in plain words: the rules that must always hold, such as "a seat is sold at most once", and the steps of each protocol, such as sync, locking, retries and handoffs. Tests, hunts and reviews hold the code against them. -->
 <!-- technical: A table of every state against every event for everything that changes its state, such as an order, a download or a connection. No empty cell. A part marked concurrent or protocol-like also gets a TLA+ or PlusCal model in docs/specification/models/, checked by TLC through work.py check before it is built, so that TLC's result is evidence. A few critical pure functions may be marked for a proof, by a verifier that fits the language (Kani or Verus for Rust, Dafny), run the same way; normal code needs none. -->
 
 ## 6. System overview
@@ -49,7 +50,7 @@ None.
 
 ## 7. Parts and interfaces
 <!-- level: standard; part: how -->
-<!-- standard: A table: part, its one job, what it owns, what it uses, what it offers to others. Then the interfaces between parts: calls with input, result and errors. Plain options first; a pattern needs a problem that is there. -->
+<!-- standard: A table: part, its one job, what it owns, what it uses, what it offers to others. Then a record for each interface between parts, "### Interface: <name>", with the lines Offered by, Used by, Input and Result (each with an example), Errors, Time limit, Repeated or late (what a request does that comes twice or too late) and Older versions (what still works with them). What does not apply says why (example: guides/specification.md, 6). Plain options first; a pattern needs a problem that is there. -->
 <!-- technical: Which part may use which, where threads and processes meet, who owns what at each moment, and what is meant to be replaceable. -->
 
 ## 8. Data
@@ -74,7 +75,7 @@ None.
 
 ## 12. Exact contracts
 <!-- level: technical; part: how -->
-<!-- technical: Whatever others build on or files depend on, so exact that two teams could build the two sides apart: file formats with an example, network messages, public functions, command line, grammar, units, number formats, rounding, error codes, limits. Long ones go into docs/specification/<name>.md and are linked here. -->
+<!-- technical: Whatever others build on or files depend on, each with a record as in section 7, which then links here, and so exact that two teams could build the two sides apart: file formats with an example, network messages, public functions, command line, grammar, units, number formats, rounding, error codes, limits. Long ones go into docs/specification/<name>.md and are linked here. -->
 
 ## 13. Performance and capacity
 <!-- level: technical; part: how -->

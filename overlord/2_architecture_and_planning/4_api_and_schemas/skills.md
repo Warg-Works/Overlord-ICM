@@ -6,7 +6,7 @@
 
 ## Process
 
-From `standard` on, add the calls to section 7 and write section 8; for `technical` also 12 and 14. What others depend on is written so exactly that two teams could build the two sides apart.
+From `standard` on, add a record for each interface to section 7 ([example](../../guides/specification.md#6-an-example)) and write section 8; for `technical` also 12 and 14. What others depend on is written so exactly that two teams could build the two sides apart.
 
 Record affected interfaces, callers, inputs, results, and errors. Include authorization and compatibility as needed, or record a skip when there are no affected APIs.
 
