@@ -697,6 +697,7 @@ b83c6fd2ef6b065bac0c6c6cafabd1d751d217b6 overlord/guides/security.md
 79b9dd6362d3a7b13aa61a077999cf9ee71f622d overlord/guides/specification.md
 7a6e18bfc898c404cfa2bb58ec651f7539825526 overlord/guides/specification.md
 83198ec464eb83dbebd69f3f39cd88748e0ccd35 overlord/guides/specification.md
+92b557da8d5b92e790c67c7d6c86ac15b831b7fb overlord/guides/specification.md
 94acf409368507b2f92d82c046f036195a6de0d3 overlord/guides/specification.md
 a60c319ee2b4f4471a6335be7cd960d0f052540e overlord/guides/specification.md
 ac04e7737ce72620fcc3a2a3eb1e7a9378e86fdb overlord/guides/specification.md
@@ -764,6 +765,7 @@ a530af4e971de655f6e79d4f66c16cd4d088e8d7 overlord/tooling/codemap.py
 eb29a12e61ed63d04227763610c71ab5a13e9851 overlord/tooling/codemap.py
 40c11ca622e505584bafeea5fb5fcd2413ea7768 overlord/tooling/decisions.py
 65ff8101df9f186733abf9be70cb0a5ff1daa54b overlord/tooling/decisions.py
+694c6efdb9f39744846303c1fc2f0cf0957cbb72 overlord/tooling/decisions.py
 e1f409b3844ada58bfd63627a71e6143aa2c8446 overlord/tooling/decisions.py
 f8849980bd83caa024312d90fcde1b38e7a08050 overlord/tooling/decisions.py
 0a058f647f0b92d0502ee4420cc57ef2e5977861 overlord/tooling/durable.py
@@ -805,6 +807,7 @@ ffdf8d4266f6046e97eb6a60560c4c7c1451fe29 overlord/tooling/info.md
 23a9fdd2d42981006026d6a223fb93f1b680c097 overlord/tooling/intake.py
 29c1c05e68e413a56834bc6fa95e7edf1b8081f2 overlord/tooling/intake.py
 330bd9be8db71c0ca743d15e413f2dd17134e20b overlord/tooling/intake.py
+39b6b663143227125d7cec8671ae9f2f8d17f68b overlord/tooling/intake.py
 3c4c9e2b20b7b0b1b97e0a440c86f2ba18a8b186 overlord/tooling/intake.py
 3e8ab9ff177ec8f689114d3980beacf5f2758428 overlord/tooling/intake.py
 3fc5ed00cf42400c4ac38b1e69098df91277457b overlord/tooling/intake.py
@@ -869,6 +872,7 @@ fcd5dd9f6c342b687083125206266f7eb6c20fae overlord/tooling/map_view.html
 82e7a4c214376364e555401d0eb24a94644befb9 overlord/tooling/merging.py
 aac30e52608cacb52eeef88e41d7d8c30b1b8223 overlord/tooling/merging.py
 d3a2cd39d95755139c888827e1e3bed57ad0e901 overlord/tooling/merging.py
+db36441d7eeab11139ea8e9a1d9878d7f4dea4c1 overlord/tooling/merging.py
 1e31ece8ab82ac8201592461363bb033c16f72e8 overlord/tooling/notify.py
 591adb0480b0284f4b544b95644a0675d0ca7c12 overlord/tooling/pipeline.py
 5d7d5ca273a2fae97d5884b66059c6a1eeadb526 overlord/tooling/pipeline.py
@@ -1015,6 +1019,7 @@ ffd8fbe1f51d09b8c6cdf2d09a9e70e18110f973 overlord/tooling/roadmap.py
 676958532285dc07615eeabc180ae261a3778765 overlord/tooling/spec.py
 7c9020349aad2eff132632d89e6f02b053002316 overlord/tooling/spec.py
 888dea72f1d01cd0cf8314452096c8c828f281d1 overlord/tooling/spec.py
+946e250b7dbc72d335391591a54698ae2b7e6fb7 overlord/tooling/spec.py
 96bc0c8b1722a842f8f60d41319ecef4749e64ee overlord/tooling/spec.py
 9c8d14612964e8f245c7da056d79975596c18154 overlord/tooling/spec.py
 a7b071d5214b124276074cac373921dd872eaad2 overlord/tooling/spec.py
@@ -1118,6 +1123,7 @@ edee094ef1d4cf3d0c27401fb7b655dde652a41a overlord/tooling/versions.py
 06ea9740338514a3f340487d360e85105943080d overlord/tooling/work.py
 0b3ee84719bda019fa5dcb45c65d6fa185fa2aa3 overlord/tooling/work.py
 0b49f4678bc6b2b0c96c53c13e8cd75bb69e9bc4 overlord/tooling/work.py
+0d4254778153332b1a0f8fe3419064a78506922b overlord/tooling/work.py
 0e1289253974ba003b790b253430a9291130482b overlord/tooling/work.py
 0f492614d79fb73b1b7319a011b2698b9e343a94 overlord/tooling/work.py
 10dbb0152b792ff7488006a5d15b4d06047d728e overlord/tooling/work.py
