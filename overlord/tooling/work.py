@@ -41,7 +41,7 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import CHECK_CONFIG, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -59,6 +59,8 @@ SETUP_STEP = "2.7"
 CHECK_GATE = "<!-- overlord:require-checks -->"
 CHECK_EVIDENCE = r"^<!-- overlord-check (.+) -->$"
 BRANCH_CONFIG = "overlord/_config/branches.json"
+PARALLEL_OFF = ("Modules cannot be built in parallel while git leaves Overlord out: each needs a worktree, which holds only what is in git. "
+                "`work.py in_git --on` puts Overlord into git.")
 LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release ([\d.]+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
 # Reset to these when a new milestone starts; the previous copies move to docs/releases/v<version>/.
@@ -158,10 +160,8 @@ def _roadmap(path):
     rm.deviation = lambda module: _deviation(path, rm, module)
     rm.unsecured = lambda module: _unsecured(path, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
-    try:
-        rm.parallel_on = json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8")).get("parallel_modules") is True
-    except (OSError, ValueError, AttributeError):
-        rm.parallel_on = False
+    rm.left_out = lambda: _out_of_git(root)
+    rm.parallel_on = _wants_parallel(root) and not rm.left_out()
     if (own := _own_module(root)) in rm.items:
         rm.focus = own  # a module's branch builds that module, whatever else is open
     try:
@@ -170,6 +170,19 @@ def _roadmap(path):
     except (OSError, ValueError, KeyError):
         pass  # without a design nobody can tell
     return doc, rm
+
+
+def _wants_parallel(root):
+    try:
+        return json.loads((root / BRANCH_CONFIG).read_text(encoding="utf-8")).get("parallel_modules") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _in_git(root):
+    """Whether the project's commits hold Overlord, and why no modules are built in parallel although the user turned that on."""
+    out = _out_of_git(root)
+    return {"overlord_in_git": not out, **({"parallel_off": PARALLEL_OFF} if out and _wants_parallel(root) else {})}
 
 
 def _current_module(rm, checks):
@@ -300,8 +313,8 @@ def _redact(path, text, dry):
         if shown:
             _atomic_write(path, spec.like(path, _show(path.read_text(encoding="utf-8"), path, shown[0] and shown[0]())))
     left += [file.relative_to(root).as_posix() for file in sorted((workflow / "_config").glob("*.json")) if private.count(spec.read(file))]
-    return {"files": files, **({"left_alone": left} if left else {}), "history": "Git's history still holds the old text. Only rewriting the history removes it there, "
-            "which changes every commit since. The user decides about that."}
+    return {"files": files, **({"left_alone": left} if left else {}), **({} if _out_of_git(root) else {"history": "Git's history still holds the old text. Only rewriting the history removes it there, "
+            "which changes every commit since. The user decides about that."})}
 
 
 def _stamp(docs):
@@ -1744,7 +1757,7 @@ def _merge(path, trailers=()):
             codemap.update(path, _project_fields(text)["name"])
         except Exception as error:  # noqa: BLE001
             result["map"] = f"{error} Fix it, then run work.py map."
-    for place in (merging.BOARD, merging.INFO, merging.GRAPH, "overlord/docs/map"):
+    for place in () if _out_of_git(root) else (merging.BOARD, merging.INFO, merging.GRAPH, "overlord/docs/map"):
         run("add", "-A", "--", place)
     done = run("commit", "--quiet", "--no-edit", *(f"--trailer={t}" for t in trailers))
     if done.returncode:
@@ -1763,6 +1776,9 @@ def _new_tags(root, rm, dev):
     except RoadmapError:
         known = set()
     tags = {i.id: f"v{i.fields['version']}" for i in rm.items.values() if i.id not in known and i.fields.get("version") and not versions.old(i.fields["version"])}
+    if tags and _out_of_git(root):  # dev holds no roadmap to compare with: what is new here is of this branch's module, and has no tag yet
+        own, made = _own_module(root), set((_git(root, "tag", "--list") or "").split())
+        tags = {i: tag for i, tag in tags.items() if tag not in made and (not own or rm.module_of(i) == own)}
     return {"tag_after_merge": tags} if tags else {}
 
 
@@ -1800,7 +1816,27 @@ def _branch(root, rm, item):
         go = f"git switch --no-track -c {name} {source}"
         if dev not in known:
             go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
-    return f"{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
+    behind = f"{behind} is finished and not in {dev} here: merge it first, or bring {dev} up to date. Then: " if (behind := _behind(root, rm, module)) else ""
+    return f"{behind}{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
+
+
+def _inside(root, one, other):
+    """Whether a commit is in this branch, here or on the server."""
+    return any(_git(root, "merge-base", "--is-ancestor", one, there) is not None for there in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"))
+
+
+def _behind(root, rm, module=""):
+    """The branch of a finished module, other than this one, that dev lacks, or "". Only while git leaves Overlord out: the roadmap is then the
+    same on every branch, and says that a module is signed off also where its code is missing."""
+    if not _out_of_git(root):
+        return ""
+    dev, local = _lines(root)[2:4]
+    for name in sorted(local):
+        found = re.match(r"m(\d+)(?!\d)", name, re.I)
+        it = rm.items.get(f"M{found[1]}") if found else None
+        if it and it.id != module and "signoff" in it.fields and all(d.done for d in rm.descendants(it.id)) and not _inside(root, f"refs/heads/{name}", dev):
+            return name
+    return ""
 
 
 def _branch_settings(root):
@@ -1884,8 +1920,8 @@ def _unmerged(root, module):
             "A merge on this computer alone does not count.")
 
 
-def _merges(root, rm, done="signoff", complete=False):
-    """Where finished work goes: a module into dev, and dev into main once its milestone is complete."""
+def _merges(root, rm, done="signoff", complete=False, bring=False):
+    """Where finished work goes: a module into dev, and dev into main once its milestone is complete. `bring`: dev has commits that come in first."""
     lines = _lines(root)
     if not lines:
         return {}
@@ -1906,8 +1942,13 @@ def _merges(root, rm, done="signoff", complete=False):
         own = ""
     person = f" Merging into {main} always needs the user." if own and steps else ""
     person += " Ask Copilot for a review of each pull request as soon as it is open (overlord/guides/merging.md)." if copilot else ""
-    return {"merge": " ".join(filter(None, (f"Commit the {done} first.", own, ask + ", and after that merge for ".join(steps) + "." if steps else ""))) + person
-            + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
+    out = _out_of_git(root)
+    said = " ".join(filter(None, (
+        "" if out and not _open(root) else f"Commit the {done} first.",  # only records changed, and git leaves them out
+        bring and f"Then run work.py merge: it brings {dev} in" + ("" if out else ", settles Overlord's records") + " and names the tag.",
+        own, ask + ", and after that merge for ".join(steps) + "." if steps else "")))
+    said = said if said.startswith("Commit") else said[5:6].upper() + said[6:]  # without the “Then ” of the next sentence
+    return {"merge": said + person + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
 
 
 def _open_merge(root, rm, finished=False):
@@ -1916,15 +1957,15 @@ def _open_merge(root, rm, finished=False):
     if not lines:
         return ""
     now, main, dev, *_ = lines
-    inside = lambda one, other: any(_git(root, "merge-base", "--is-ancestor", one, there) is not None  # noqa: E731
-                                    for there in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"))
     name = re.match(r"m(\d+)(?!\d)", now, re.I)
     module = rm.items.get(f"M{name[1]}") if name else None
     begun = module and roadmap.tidying(module) and module.fields["tidy"] != "due"
-    if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not inside("HEAD", dev):
+    if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not _inside(root, "HEAD", dev):
         return f"{now} into {dev}"
+    if now == dev and (behind := _behind(root, rm)):
+        return f"{behind} into {dev}"
     signed = [m for m in rm.modules() if "signoff" in m.fields]
-    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or rm.completes(signed[-1])) and not roadmap.tidying(signed[-1]) and not inside("HEAD", main):
+    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or rm.completes(signed[-1])) and not roadmap.tidying(signed[-1]) and not _inside(root, "HEAD", main):
         return f"{dev} into {main}, as the milestone is complete"
     return ""
 
@@ -2005,16 +2046,41 @@ def _secrets(root, names):
     return found
 
 
+def _open(root):
+    """The files that differ from the last commit, without those that git leaves out. None without git."""
+    listed = _git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--", ".")
+    if listed is None:
+        return None
+    prefix = (_git(root, "rev-parse", "--show-prefix") or "").strip()
+    return [entry[3:].removeprefix(prefix) for entry in listed.split("\0") if entry]
+
+
+def _checked(names, inputs):
+    """Those of these files that belong to the inputs of a check."""
+    patterns = [_pattern(i) if re.search(r"[*?[]", i) else re.compile(re.escape(i.rstrip("/")) + r"(?:/.*)?\Z") for i in inputs]
+    return [n for n in names if any(p.match(n) for p in patterns)]
+
+
+def _for_commit(root, names, inputs):
+    """Those of these files that a commit after a check takes: what was checked, the standard documents, and Overlord's records where git holds them."""
+    taken = {*_checked(names, inputs), *update.switched(root, names)}
+    return [n for n in names if n in taken or n.startswith("overlord/") or spec.belongs(root, n)]
+
+
+def _keep_out(root):
+    """A branch from before the lines in .gitignore gets them before anybody commits there: the commit would take Overlord with it, and
+    git would delete the records on the way to a branch that leaves them out."""
+    if _out_of_git(root) and not project_files.ignored(root):
+        update.in_git(root, "off")
+
+
 def _commit(path, message, inputs, trailers=()):
     """Commit the files of a check and Overlord's records, and nothing else that happens to be changed."""
     root = path.parent.parent.parent
-    listed = _git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--", ".")
-    if listed is None:
+    dirty = _open(root)
+    if dirty is None:
         return {"commit_error": "This is no git repository."}
-    prefix = (_git(root, "rev-parse", "--show-prefix") or "").strip()
-    dirty = [entry[3:].removeprefix(prefix) for entry in listed.split("\0") if entry]
-    patterns = [_pattern(i) if re.search(r"[*?[]", i) else re.compile(re.escape(i.rstrip("/")) + r"(?:/.*)?\Z") for i in inputs]
-    ours = [n for n in dirty if n.startswith("overlord/") or spec.belongs(root, n) or any(p.match(n) for p in patterns)]
+    ours = _for_commit(root, dirty, inputs)
     left = sorted(set(dirty) - set(ours))
     if not ours:
         return {"commit_error": "Nothing to commit."}
@@ -2053,7 +2119,8 @@ def _code_since(root, rm, tree):
     """The code, without tests, that differs from this git tree. None when git cannot say."""
     if not tree or _git(root, "cat-file", "-e", tree) is None or not (now := _source_tree(root)):
         return None
-    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n)]
+    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n)
+            and not (n in update.MARKS and update.own_lines(root, n, _git(root, "show", f"{tree}:./{n}") or ""))]
 
 
 def _unhunted(root, rm, module):
@@ -2303,14 +2370,28 @@ def _backlog(text, item, markdown):
     return head + mark + tail[:at].rstrip("\n") + "\n" + "\n".join(new) + "\n" + ("\n" + tail[at:] if end else "")
 
 
-def _commit_notes(path, rm, item):
+def _uncommitted(root, rm, item, dirty, checks):
+    """The earlier tasks that never got a commit, where git leaves the roadmap out: their files are still open, and no commit has their name."""
+    made = {c["id"]: c for c in checks if c.get("id")}
+    inputs = lambda task: (check := made.get(roadmap._evidence(task), {})).get("inputs") or list(check.get("files") or {})  # noqa: E731
+    waiting = [i.id for i in rm.items.values() if i.kind == "task" and i.done and i.id != item and _checked(dirty, inputs(i))]
+    said = _git(root, "log", "--format=%s", "--extended-regexp", f"--grep=^({'|'.join(map(re.escape, waiting))}):") if waiting else ""
+    named = {line.partition(":")[0] for line in (said or "").splitlines()}
+    return [i for i in waiting if i not in named]
+
+
+def _commit_notes(path, rm, item, inputs, checks):
     """In a git repository: the commit a gated item needs, and earlier tasks that never got one."""
     root = path.parent.parent.parent
     if _git(root, "rev-parse", "--is-inside-work-tree") is None:
         return {}
     notes = {}
-    if rm.items[item].done and "signoff" not in rm.items[item].fields:
+    out = _out_of_git(root)
+    dirty = _open(root) or [] if out else []
+    if rm.items[item].done and "signoff" not in rm.items[item].fields and (not out or _for_commit(root, dirty, inputs)):
         notes["commit"] = f"{item}: " + re.sub(r"^(?:M\d+|[FTE]) ", "", rm.items[item].title)
+    if out:
+        return {**notes, **({"uncommitted": missing} if (missing := _uncommitted(root, rm, item, dirty, checks)) else {})}
     committed = _git(root, "show", "HEAD:./overlord/docs/roadmap.md")
     if committed is not None:
         try:
@@ -2479,9 +2560,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -2843,7 +2924,7 @@ def _work(
         raise ValueError("info.md must be a regular file.")
     path = path.resolve()
     markdown, notes = private.deep(markdown), private.deep(notes)
-    reading = action in {"resume", "roadmap", "affected", "status", "metrics", "parallel", "assign"} or (action == "gate" and verify)
+    reading = action in {"resume", "roadmap", "affected", "status", "metrics", "parallel", "assign"} or (action == "gate" and verify) or action == "in_git" and not chosen
     with _lock(path, read=reading) as running:
         root = _root(path)
         if running is None and action == "resume":
@@ -2874,6 +2955,8 @@ def _work(
                 _clock(path, step, item, saved.get("next_action"))
             except (OSError, ValueError):
                 pass  # the time log is no record that work depends on
+        if action in ("resume", "status"):
+            saved.update(_in_git(root))
         if action == "resume":
             if broken:
                 saved.update(damaged=broken, next_action=f"{durable.advice(broken)} Then: {saved.get('next_action') or 'resume again.'}")
@@ -2915,8 +2998,14 @@ def _work(
             except (OSError, ValueError) as error:
                 return refused(str(error))
             dev = (_lines(_root(path)) or ("", "main", "dev"))[2]
-            return {**saved, "parallel": [{"module": m.id, "owns": roadmap.owns(m), "branch": (name := _branch_name(m)),
+            return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}), "parallel": [{"module": m.id, "owns": roadmap.owns(m), "branch": (name := _branch_name(m)),
                                            "start": f"git worktree add ../{_root(path).name}-{name} -b {name} {dev}"} for m in roadmap.parallel(rm)]}
+        if action == "in_git":
+            try:
+                changed = update.in_git(root, chosen, dry=dry)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            return {**saved, **changed, **({"parallel_off": PARALLEL_OFF} if not changed["overlord_in_git"] and _wants_parallel(root) else {})}
         if action == "lesson":
             try:
                 return {**saved, "lessons": _learn(path, markdown, to_step)}
@@ -3001,15 +3090,18 @@ def _work(
                 done = renumber.renumber(path, _roadmap(path)[1], _log_checks, dry=dry, handed=handed)
             except (OSError, ValueError) as error:
                 return refused(str(error))
+            out = _out_of_git(root)
+            done.update({"no_way_back": update.NO_COPY} if out else {})
             if dry:
                 return {**saved, "status": "Preview", "renumber": done}
             text = path.read_text(encoding="utf-8")
             _show_status(path, text)
             problems = roadmap.verify(_roadmap(path)[1], _checks(path))
             return {**_pending(text, path), **_refresh_map(path, text), "renumber": done, "problems": problems,
-                    **({"error": "The evidence no longer fits. Undo this with git restore and git clean in overlord/docs."} if len(problems) > len(before) else {}),
-                    "commit": "Give work its own names and count versions by finished work",
-                    "next_action": "Commit. Show the user the list of tags. Rename tags only when they say so, also on the server."}
+                    **({"error": "The evidence no longer fits. " + ("Take overlord/ from a backup." if out else "Undo this with git restore and git clean in overlord/docs.")}
+                       if len(problems) > len(before) else {}),
+                    **({} if out else {"commit": "Give work its own names and count versions by finished work"}),
+                    "next_action": ("" if out else "Commit. ") + "Show the user the list of tags. Rename tags only when they say so, also on the server."}
         if action == "next_release":
             if saved["status"] != "Complete":
                 return refused("Start the next release after handoff. This workflow is not complete.")
@@ -3038,6 +3130,7 @@ def _work(
                         raise ValueError("The names in the list start at the project's root: leave --cwd out.")
                     listed = affected.named(_root(path), tests_from)
                     command, files = [*command, *listed], [*files, *listed]
+                _keep_out(root)
                 result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun)
             except (OSError, ValueError) as error:
                 return refused(str(error))
@@ -3420,7 +3513,9 @@ def _work(
         if action == "weigh":
             result.update(weighed)
         if action == "gate":
-            notes = _commit_notes(path, rm, item)
+            covered = green.get("inputs") or list(green["files"]) if not (signoff or reopen) else []
+            _keep_out(_root(path))
+            notes = _commit_notes(path, rm, item, covered, checks)
             if code:
                 result["review_again"] = f"Code that the review read changed: {_few(code)}."
             if rm.items[item].kind == "module" and not (signoff or reopen) and rm.visual and not any(f.states for f in rm.children(item)):
@@ -3429,16 +3524,13 @@ def _work(
                 root, numbered = _root(path), rm.items[item].fields["version"]
                 lines, together = _lines(root), roadmap.owns(rm.items[item])
                 later = lines and lines[0] not in lines[1:3] and (together or _ahead(root, lines[2]))
-                due = _merges(root, rm, complete=rm.completes(rm.items[item]))
-                if later and due:
-                    due["merge"] = due["merge"].replace("Commit the signoff first.", f"Commit the signoff first. Then run work.py merge: it brings {lines[2]} in, settles Overlord's records and names the tag.", 1)
+                due = _merges(root, rm, complete=rm.completes(rm.items[item]), bring=bool(later))
                 result.update({} if later else {"tag": f"v{numbered}"}, **due)
             elif rm.items[item].kind == "feature" and rm.items[item].fields.get("version") == rm.version:
                 result["tag"] = f"v{rm.version}"  # a fix after the signoff: the next pre-release
             result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(path, rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
-                covered = green.get("inputs") or list(green["files"])
                 made = _commit(path, notes["commit"], covered, trailers)
                 notes = {k: v for k, v in notes.items() if k != "commit"} if "committed" in made else notes
                 result.update(made)
@@ -3497,6 +3589,8 @@ def main():
     parser.add_argument("--kind", choices=("startup", "behavior"))
     parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path, also against the plan with --approved.")
     parser.add_argument("--full", dest="chosen", action="store_const", const="full", help="With weigh: the full path.")
+    parser.add_argument("--on", dest="chosen", action="store_const", const="on", help="With in_git: the project's commits hold Overlord too.")
+    parser.add_argument("--off", dest="chosen", action="store_const", const="off", help="With in_git: git leaves Overlord out. Both only when the user asks for it.")
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
@@ -3530,14 +3624,14 @@ def main():
                         "--file names a document that the user brought.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
-    parser.add_argument("--dry-run", action="store_true", help="With update, renumber and redact: only say what would change.")
+    parser.add_argument("--dry-run", action="store_true", help="With update, renumber, redact and in_git: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     project_files.end_with_me()
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "metrics", "stop") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop", "in_git") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(

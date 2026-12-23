@@ -14,6 +14,8 @@ python3 path/to/overlord-ICM/overlord/tooling/update.py --install path/to/projec
 
 `--tool claude-code`, `--tool codex` or `--tool opencode` installs one tool only.
 
+`.gitignore` keeps Overlord out of your commits, so Git doesn't back up the roadmap and records. To commit them with your project, add `--in-git`, or later run `in_git --on`.
+
 | Tool | Start |
 | --- | --- |
 | Claude Code | `claude --agent overlord --effort high` |
@@ -43,6 +45,7 @@ From the project root, `python3 overlord/tooling/work.py <command>`:
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
+| `in_git --on` | Commits Overlord with your project. `--off` keeps it out, as long as no branch has it |
 | `redact --dry-run` | Lists old records that hold your home folder; without `--dry-run` it writes `~` there |
 
 ## Settings

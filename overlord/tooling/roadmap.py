@@ -92,6 +92,7 @@ class Roadmap:
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.focus = ""  # the module whose branch this is
         self.parallel_on = False  # the user turned parallel modules on (branches.json): `work.py parallel` offers them
+        self.left_out = lambda: False  # whether git leaves Overlord out of the project's commits
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
@@ -1079,7 +1080,7 @@ def _build(rm, checks, features):
                 if tries >= rm.limits["builder_tries"]:
                     return "3.4", t.id, (f"Fix {t.id}: {tries} tries to make its test pass failed. Start fresh with the step brief (the test, its output, the diff), "
                                          f"make the test pass without changing it: try up to {rm.limits['fixer_patches']} candidate patches, each from the same start "
-                                         "(a git stash or worktree), run check on each and keep the first that passes. Then gate it.")
+                                         f"({'a git stash' if rm.left_out() else 'a git stash or worktree'}), run check on each and keep the first that passes. Then gate it.")
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
         if light(rm.items[rm.module_of(f.id)]):
@@ -1193,8 +1194,8 @@ def position(rm, checks):
             if len(mod.platforms) == 1:
                 return "3.6", mid, f"Run the tests that its changes affect on {missing[0]}, then gate module {mid}."
             if mod.platforms:
-                return "3.6", mid, (f"Run the tests that its changes affect on {', '.join(missing)} (commit the roadmap and check "
-                                    f"logs before switching machines), then gate module {mid}.")
+                carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
+                return "3.6", mid, f"Run the tests that its changes affect on {', '.join(missing)} ({carry}), then gate module {mid}."
             return "3.6", mid, f"Run the module's tests and those that work.py affected names for its changes, then gate module {mid}."
         if "inspected" not in mod.fields and not light(mod):
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"

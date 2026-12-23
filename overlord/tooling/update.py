@@ -1,7 +1,8 @@
 """Puts this version of Overlord into a folder, or into a project that has an older one, or takes it out again. Keeps everything that belongs to the project.
 
 The new version does the work: run `python <new Overlord>/overlord/tooling/update.py <project>`, or `work.py update` in the
-project, which fetches the new version and runs it. An update commits Overlord's own files and nothing else.
+project, which fetches the new version and runs it. An update commits Overlord's own files and nothing else, and nothing at
+all where git leaves Overlord out of the project's commits, as it does unless the user wants it in them.
 """
 import argparse
 import hashlib
@@ -17,7 +18,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 import durable
 from intake import _lock
-from project_files import git
+from project_files import CURSOR, IGNORE, git, ignored, left_out
 import spec
 from unsaved import MADE, by_itself, last_commit, unsaved
 
@@ -35,8 +36,15 @@ TOOLS = {"claude-code": (".claude/agents/overlord.md",), "codex": (".agents/skil
 SHIPPED = "overlord/tooling/shipped.txt"
 PLACES = ("overlord", *ENTRIES)
 ATTRIBUTES = ".gitattributes"
-OUT = ("overlord", ".claude/agents/overlord.md", ".agents/skills/overlord", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
-OUTSIDE = b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release."
+OUT = ("overlord/", ".claude/agents/overlord.md", ".agents/skills/overlord/", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
+# The files of git that name these places: the comment above the lines, and how a line is made of a place.
+MARKS = {
+    ATTRIBUTES: (b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release.",
+                 lambda place: f"/{place.rstrip('/')} export-ignore".encode()),
+    IGNORE: (b"# Overlord helps to build this project and stays out of its commits. To have it in them: python3 overlord/tooling/work.py in_git --on",
+             lambda place: f"/{place}".encode()),
+}
+NO_COPY = "Git leaves Overlord out of this project's commits, so it cannot bring this back."
 OLD_WORKFLOW = ".github/workflows/overlord-pipeline.yml"  # that Overlord wrote before v0.14
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 # The roadmap explains its own lines in a comment. It is the project's record, so an update changes only that comment.
@@ -111,8 +119,9 @@ def plan(source, project):
             "remove": sorted(set(gone) & known), "own_files": sorted(set(gone) - known)}
 
 
-def install(source, folder, *, tools=(), dry=False):
-    """Add Overlord to a folder that has none, with the entry files of these tools (default: all). Never replaces a file."""
+def install(source, folder, *, tools=(), in_git=False, dry=False):
+    """Add Overlord to a folder that has none, with the entry files of these tools (default: all). Never replaces a file.
+    Git leaves it out of the project's commits, unless `in_git` or when some branch holds it already."""
     if (folder / "overlord").exists():
         raise ValueError(f"{folder} has a folder named overlord already. Update it instead. If it holds only records, move it away, install, and put them back.")
     unknown = sorted(set(tools) - set(TOOLS))
@@ -127,38 +136,127 @@ def install(source, folder, *, tools=(), dry=False):
     outside = [n for n in names if not (folder / n).resolve().is_relative_to(folder.resolve())]
     if outside:
         raise ValueError(f"{outside[0]} leads out of the project.")
+    held = "" if in_git else _held(folder, _places(folder, IGNORE, names))
+    writes = _marks(folder.resolve(), {ATTRIBUTES if in_git or held else IGNORE: True}, names)
     if not dry:
+        folder.mkdir(parents=True, exist_ok=True)
+        for write in writes.values():  # first, so that no commit in between takes a part of it
+            write()
         for name in names:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             durable.write(folder / name, (source / name).read_bytes())
-    if (write := _keep_out_of_releases(folder.resolve())) and not dry:
-        write()
-    return {"version": _name(version(source)), "added": names, **({"also_changed": [ATTRIBUTES]} if write else {}), "status": "Preview" if dry else "Installed",
-            "next_action": "Start an agent in this folder and describe the project."}
+    return {"version": _name(version(source)), "added": names, **({"also_changed": [*writes]} if writes else {}), "status": "Preview" if dry else "Installed",
+            "overlord_in_git": bool(in_git or held), **({"why_in_git": held} if held else {}),
+            "next_action": (f"Commit {IGNORE}. " if IGNORE in writes and git(folder, "rev-parse", "--verify", "--quiet", "HEAD") is not None else "") + "Start an agent in this folder and describe the project."}
 
 
-def _rest(data):
-    """The lines of .gitattributes that are not Overlord's."""
-    ours = (OUTSIDE, *(b"/" + e.encode() + b" export-ignore" for e in OUT))
-    kept = [line for line in data.splitlines() if line.strip() not in ours]
+def _places(project, file, names=()):
+    """Which of Overlord's places a project has, or gets with these names. For .gitignore without settings of OpenCode that do not know Overlord: they are the user's."""
+    found = [place for place in OUT if any(project.glob(place.rstrip("/"))) or any(name.startswith(place.rstrip("*")) for name in names)]
+    mine = project / ".opencode/opencode.jsonc"
+    if file == IGNORE and mine.is_file() and b"overlord" not in mine.read_bytes():
+        found.remove(".opencode/opencode.jsonc")
+    return found
+
+
+def _rest(file, data):
+    """The lines of .gitattributes or .gitignore that are not Overlord's."""
+    comment, line = MARKS[file]
+    ours = (comment, *map(line, OUT))
+    kept = [one for one in data.splitlines() if one.strip() not in ours]
     while kept and not kept[-1].strip():
         kept.pop()
     return kept
 
 
-def _keep_out_of_releases(project, away=False):
-    """What .gitattributes has to say so that releases come without Overlord, or without these lines, as a function that writes it.
-    None when it says so already. Everything else in the file stays."""
-    file = project / ATTRIBUTES
-    before = file.read_bytes() if file.is_file() else b""
-    end = b"\r\n" if b"\r\n" in before else b"\n"
-    here, kept = [b"/" + e.encode() + b" export-ignore" for e in OUT if any(project.glob(e))], _rest(before)
-    lines = kept if away else [*kept, *([b""] if kept else []), OUTSIDE, *here]
-    after = b"".join(line + end for line in lines)
-    if after == before:
-        return None
-    spec.inside(project, file)
-    return lambda: durable.write(file, after) if after else file.unlink()
+def _marks(project, wanted, names=()):
+    """{file: a function that writes it} for each of these files, {name: whether it names Overlord's places}, that does not say so yet.
+    Everything else in the file stays. `names`: files of Overlord that are not there yet."""
+    writes = {}
+    for name, there in wanted.items():
+        file, (comment, line) = project / name, MARKS[name]
+        before = file.read_bytes() if file.is_file() else b""
+        end, kept = b"\r\n" if b"\r\n" in before else b"\n", _rest(name, before)
+        after = b"".join(one + end for one in ([*kept, *([b""] if kept else []), comment, *map(line, _places(project, name, names))] if there else kept))
+        if after != before:
+            spec.inside(project, file)
+            writes[name] = lambda file=file, after=after: durable.write(file, after) if after else file.unlink()
+    return writes
+
+
+def _wanted(project):
+    """What an update brings up to date: the lines for releases, or those that keep Overlord out of git. A rule of the user's own needs none."""
+    if not left_out(project):
+        return {ATTRIBUTES: True}
+    return {} if ignored(project) and not _has_marks(project, IGNORE) else {IGNORE: True}
+
+
+def _has_marks(project, name):
+    file = project / name
+    return file.is_file() and MARKS[name][0] in map(bytes.strip, file.read_bytes().splitlines())
+
+
+def _held(project, places):
+    """Why git cannot leave these places out any more, or "". On a branch that holds them git would put its old records in place of those of
+    now without a word, and delete them on the way back."""
+    tips, holding = {}, []
+    for line in (git(project, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads", "refs/remotes") or "").splitlines():
+        tip, _, name = line.partition(" ")
+        tips.setdefault(tip, []).append(name)
+    begins = tuple(place.rstrip("/*") for place in places)
+    asked = [".opencode/plugins/" if place.endswith("*") else place.rstrip("/") for place in places]
+    for tip, names in tips.items():
+        if any(name.startswith(begins) for name in (git(project, "ls-tree", "--name-only", tip, "--", *asked) or "").splitlines()):
+            holding += names
+    if holding:
+        return (f"Overlord is in git on {', '.join(holding[:5])}{' and others' if len(holding) > 5 else ''}. Going to such a branch would put its old records in place "
+                "of yours, and coming back would delete them. So Overlord stays in git.")
+    if git(project, "ls-files", "--", *places):
+        return "Overlord is staged for the next commit. `git rm -r --cached overlord` takes the folder out again and deletes nothing; do the same with its other files."
+    return ""
+
+
+def in_git(project, wanted="", *, dry=False):
+    """Whether the project's commits hold Overlord. `on` lets them, `off` leaves it out. Only lines of .gitignore and .gitattributes change: no
+    record, and nothing is committed."""
+    out = left_out(project)
+    if not wanted:
+        return {"overlord_in_git": not out}
+    if wanted == "off" and not out and (why := _held(project, _places(project, IGNORE))):
+        raise ValueError(why)
+    away = wanted == "off"
+    writes = _marks(project, _wanted(project) if away and out else {ATTRIBUTES: not away, IGNORE: away})
+    changed = {"also_changed": sorted(writes)} if writes else {}
+    if dry:
+        return {"status": "Preview", "overlord_in_git": not away, **changed}
+    for write in writes.values():
+        write()
+    result = {"overlord_in_git": not left_out(project), **changed}
+    if result["overlord_in_git"] != away:
+        return {**result, "next_action": "Nothing to do: it was so already." if not writes else
+                f"Commit {IGNORE}. Tell the user that the roadmap and the records are now on this computer only." if away else
+                "The next commit of a gate takes Overlord with it. A branch without that commit has no overlord/ folder: bring it into dev soon."}
+    if away:
+        why = f"Git does not follow the lines in {IGNORE}. Look at that file."
+    elif rule := (git(project, "check-ignore", "--verbose", CURSOR) or "").partition("\t")[0]:
+        why = f"Git still leaves overlord/ out, because of {rule}. Take that rule out."
+    else:
+        why = f"Git still leaves overlord/ out, as the {IGNORE} of another branch says so. Set it on that branch."
+    return {**result, "error": why}
+
+
+def switched(project, names):
+    """Which of these open files belong to Overlord's coming into git or staying out of it, when that changed since the last commit."""
+    if IGNORE not in names or not own_lines(project, IGNORE):
+        return []
+    begins = tuple(place.rstrip("*") for place in _places(project, IGNORE))
+    return [name for name in names if name == IGNORE or name.startswith(begins) or name == ATTRIBUTES and own_lines(project, name)]
+
+
+def own_lines(project, name, before=None):
+    """Whether .gitattributes or .gitignore differs from an earlier text, or the one of the last commit, only in Overlord's lines."""
+    before, file = last_commit(project, name) if before is None else before, project / name
+    return _rest(name, _text(file.read_bytes() if file.is_file() else b"")) == _rest(name, _text((before or "").encode("utf-8")))
 
 
 def _blob(data):
@@ -230,9 +328,10 @@ def _uninstall(source, project, records, force, dry):
     result = {"version": _name(version(project)) if (project / "overlord/agent.md").is_file() else "", "remove": gone,
               **({"records_kept": sorted(of_project)} if of_project and not records else {}), **({"changed_here": changed} if changed and not force else {}),
               **({"own_files": own} if own else {})}
-    clean = not any(name.startswith("overlord/") for name in set(contents) - set(gone))  # then the project's releases need no lines about Overlord
-    if clean and _keep_out_of_releases(project, away=True):
-        result["also_changed"] = [ATTRIBUTES]
+    clean = not any(name.startswith("overlord/") for name in set(contents) - set(gone))  # then git needs no lines about Overlord
+    out, writes = left_out(project), _marks(project, dict.fromkeys(MARKS, False)) if clean else {}
+    if writes:
+        result["also_changed"] = [*writes]
     # What the last commit holds: what is only staged or marked as unchanged does not count.
     saved = {name: entry.split()[2] for line in (git(project, "ls-tree", "-r", "-z", "HEAD", "--", *PLACES) or "").split("\0") if line for entry, name in [line.split("\t", 1)]}
     lost = [name for name in gone if name not in ours and not by_itself(project, name) and not {_blob(_text(data := (project / name).read_bytes())), _blob(data)} & {saved.get(name)}]
@@ -241,20 +340,22 @@ def _uninstall(source, project, records, force, dry):
     if dry:
         return {**result, "status": "Preview"}
     if lost and not force:
-        return {**result, "status": "Blocked", "error": "Nothing was removed. " + result["no_way_back"] + " Commit it first, or pass --force when the user agrees."}
+        return {**result, "status": "Blocked", "error": "Nothing was removed. " + result["no_way_back"] + (" Copy it to another place" if out else " Commit it")
+                + " first, or pass --force when the user agrees."}
     last = ["overlord/tooling/info.md", "overlord/agent.md"]  # as long as these are there, it can be tried again
     stuck = _delete(project, [name for name in gone if name not in last])
     if not stuck:
         stuck = _delete(project, [name for name in last if name in gone])
     if stuck:
         return {**result, "status": "Incomplete", "stuck": stuck, "error": "Another program has these files open. Close it, then run the same command again."}
-    if clean and (write := _keep_out_of_releases(project, away=True)):
+    for write in writes.values():
         write()
     left = sorted(set(contents) - set(gone))
     mentions = git(project, "grep", "-l", "-i", "-I", "overlord", "--", ".", ":!overlord")
     return {**result, "status": "Removed", "left": left, **({"still_mentioned_in": mentions.split("\n")[:20]} if (mentions := (mentions or "").strip()) else {}),
-            "commit": "Remove Overlord",
-            "next_action": "Show the user what was removed and what is left. Their code, docs/, branches and tags were not touched. Commit if they want commits; undoing that commit brings Overlord back."}
+            **({"commit": "Remove Overlord"} if writes or not out else {}),
+            "next_action": "Show the user what was removed and what is left. Their code, docs/, branches and tags were not touched. "
+                           + (NO_COPY if out else "Commit if they want commits; undoing that commit brings Overlord back.")}
 
 
 def _run_work(project, *args):
@@ -286,8 +387,8 @@ def _by_overlord(source, project, name):
     if not (project / name).is_file():  # gone: did that update take it away, or the user?
         return not (source / name).exists() and bool(_originals(source, {name: _text((last_commit(project, name) or "").encode("utf-8"))}))
     now, before = _text((project / name).read_bytes()), last_commit(project, name)
-    if name == ATTRIBUTES:
-        return _rest(now) == _rest(_text((before or "").encode("utf-8")))
+    if name in MARKS:
+        return own_lines(project, name)
     if name == PRINCIPLES:  # its last section is the project's
         own = lambda text: text.replace("\r\n", "\n").partition(EXCEPTIONS)[2]  # noqa: E731
         shipped = (source / name).read_text(encoding="utf-8")
@@ -322,25 +423,27 @@ def update(source, project, *, dry=False, replace=False):
     if new < old:
         raise ValueError(f"The project has {_name(old)}, which is newer than {_name(new)}.")
     with _lock(info):
-        found = plan(source, project)
+        found, out, writes = plan(source, project), left_out(project), _marks(project, _wanted(project))
         if (board := _explained(source, project)) and not unsaved(project, BOARD, new=False):
             found["write"][BOARD] = board
         if replace:
             found["write"].update(found["replacements"])
-        touched = [*found["write"], *found["remove"], *([ATTRIBUTES] if _keep_out_of_releases(project) else [])]
+        touched = [*found["write"], *found["remove"], *writes]
         result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
-                  "replaced": sorted(set(found["write"]) - set(found["added"])), **({"also_changed": [ATTRIBUTES]} if _keep_out_of_releases(project) else {})}
+                  "replaced": sorted(set(found["write"]) - set(found["added"])), **({"also_changed": [*writes]} if writes else {}),
+                  **({"overlord_in_git": False, "no_way_back": NO_COPY} if out else {})}
         if (project / OLD_WORKFLOW).is_file():
             result["no_longer_used"] = (f"{OLD_WORKFLOW}: Overlord's checks run on this computer now and wait for no server. Tell the user, and delete it when the user "
                                         "agrees. If GitHub requires its check “pipeline” before a merge, they have to end that rule first.")
         if found["changed_here"] and not replace:
             return {**result, "status": "Blocked", "changed_here": found["changed_here"],
                     "error": "These workflow files were changed in this project. Nothing was written. Show the user what differs. "
-                             "With --replace the new version takes their place; settings and records are kept in any case."}
+                             "With --replace the new version takes their place; settings and records are kept in any case."
+                             + (" Git has no copy of them: keep one of what the user still wants." if out else "")}
         if dry:
             return {**result, "status": "Preview"}
-        left = [name for name in unsaved(project, *PLACES, ATTRIBUTES) if _by_overlord(source, project, name)]
-        if mine := [name for name in (unsaved(project, *touched, new=False) if touched else []) if name not in left]:
+        left = [name for name in unsaved(project, *PLACES, *MARKS) if _by_overlord(source, project, name)]
+        if mine := [name for name in (unsaved(project, *touched, new=False) if touched and not out else []) if name not in left]:
             raise ValueError("Commit these changes first, so that the update can be undone:\n" + "\n".join(mine))
         for name, data in found["write"].items():
             file = project / name
@@ -350,14 +453,14 @@ def update(source, project, *, dry=False, replace=False):
             durable.write(file, data)
         for name in found["remove"]:
             (project / name).unlink()
-        if write := _keep_out_of_releases(project):
+        for write in writes.values():
             write()
         # Pages for the browser change with every gate. In git they only cause conflicts between branches.
         for name in BROWSER:
             if git(project, "ls-files", "--", name) or last_commit(project, name) is not None:
                 git(project, "rm", "--cached", "--quiet", "--", name)
                 result.setdefault("out_of_git", []).append(name)
-        committed, why = _commit(project, list(dict.fromkeys([*touched, *left])), result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
+        committed, why = (None, "") if out else _commit(project, list(dict.fromkeys([*touched, *left])), result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
     made = _run_work(project, "map")
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))
@@ -369,6 +472,8 @@ def update(source, project, *, dry=False, replace=False):
     if committed:
         return {**result, "status": "Updated", "committed": committed,
                 "next_action": f"Read the new overlord/agent.md. Tell the user what changed. The update is commit {committed}; git revert {committed} undoes it."}
+    if out:
+        return {**result, "status": "Updated", "next_action": "Read the new overlord/agent.md. Tell the user what changed." + (f" Commit {IGNORE}." if writes else "")}
     return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}", "not_committed": why,
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
 
@@ -400,6 +505,7 @@ def main():
     parser.add_argument("project", help="The folder of the project to update, or with --shipped this copy of Overlord.")
     parser.add_argument("--install", action="store_true", help="The folder has no Overlord yet: add it. Nothing is replaced.")
     parser.add_argument("--tool", action="append", default=[], help=f"With --install: {', '.join(TOOLS)}. Repeat for each. Default: all.")
+    parser.add_argument("--in-git", action="store_true", help="With --install: the project's commits hold Overlord. Without it .gitignore keeps Overlord out of them.")
     parser.add_argument("--uninstall", action="store_true", help="Take Overlord out of the project. Its code, docs/ and the records in overlord/ stay.")
     parser.add_argument("--records", action="store_true", help="With --uninstall: also remove the project's records (roadmap, reviews, checks, notes, settings).")
     parser.add_argument("--force", action="store_true", help="With --uninstall: also remove changed workflow files, and files that git cannot bring back.")
@@ -410,7 +516,7 @@ def main():
     try:
         source, project = Path(__file__).resolve().parents[2], Path(args.project).resolve()
         result = ship(project) if args.shipped else uninstall(source, project, records=args.records, force=args.force, dry=args.dry_run) if args.uninstall else install(
-            source, project, tools=args.tool, dry=args.dry_run) if args.install else update(
+            source, project, tools=args.tool, in_git=args.in_git, dry=args.dry_run) if args.install else update(
             source, project, dry=args.dry_run, replace=args.replace)
     except (OSError, ValueError) as error:
         result = {"status": "Blocked", "error": str(error)}

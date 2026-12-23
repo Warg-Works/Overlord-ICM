@@ -249,10 +249,10 @@ class Update(unittest.TestCase):
         folder.mkdir()
         (folder / "main.py").write_text("mine", encoding="utf-8")
         preview = update.install(REPO, folder, tools=["codex"], dry=True)
-        self.assertEqual(preview["also_changed"], [".gitattributes"])
+        self.assertEqual(preview["also_changed"], [".gitignore"])
         self.assertEqual([f.name for f in folder.iterdir()], ["main.py"])
         done = update.install(REPO, folder, tools=["codex"])
-        self.assertEqual(done["also_changed"], [".gitattributes"])
+        self.assertEqual(done["also_changed"], [".gitignore"])
         self.assertEqual((done["added"], done["status"]), (preview["added"], "Installed"))
         self.assertTrue((folder / ".agents/skills/overlord/SKILL.md").is_file())
         self.assertFalse((folder / ".claude").exists() or (folder / ".opencode").exists())
@@ -389,7 +389,7 @@ class Update(unittest.TestCase):
 
     def test_without_git_it_asks_first(self):
         folder = self.new.parent / "plain"
-        update.install(self.new, folder)
+        update.install(self.new, folder, in_git=True)
         (folder / "app.py").write_text("print(1)", encoding="utf-8")
         (folder / "overlord/docs/session-notes.md").write_text("mine", encoding="utf-8")
         self.assertEqual(update.uninstall(self.new, folder, records=True)["status"], "Blocked")

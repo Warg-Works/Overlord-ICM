@@ -14,7 +14,7 @@ Show the user what is in the release and what is known not to work, and wait for
 
 When the outline has nothing left and Omega is not planned yet, propose it as the next milestone.
 
-Is the project finished, with no next release planned? Then offer once to take Overlord out of it: `python3 OVERLORD/overlord/tooling/update.py --uninstall PROJECT`, run from another copy of Overlord (`git clone https://github.com/Warg-Works/overlord-ICM.git`), first with `--dry-run`. With `--records` the roadmap, reviews and notes go too. Git keeps all of it, so it can come back.
+Is the project finished, with no next release planned? Then offer once to take Overlord out of it: `python3 OVERLORD/overlord/tooling/update.py --uninstall PROJECT`, run from another copy of Overlord (`git clone https://github.com/Warg-Works/overlord-ICM.git`), first with `--dry-run`. With `--records` the roadmap, reviews and notes go too. What is in git can come back; with `overlord_in_git: false` that is nothing of Overlord, so say so first.
 
 ## Outputs
 

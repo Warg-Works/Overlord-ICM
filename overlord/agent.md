@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.14.2, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.15.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -57,9 +57,9 @@ Each step belongs to a role in [assignments.md](_config/assignments.md): planner
 - OpenCode (plugin `overlord-guard`) and Claude Code (hook of the `overlord` agent) refuse some edits themselves: the evidence that work.py writes, a task's test while its code is built, a step that another harness owns, and everything after a stop. The refusal says what to do instead; on Codex keep these rules yourself.
 - A model provider's filter refuses a request: retry once, worded as a test of the project's own code. Refused again: hand the step to another harness or model (`handoff --to X`) and tell the user why.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first, unless nothing was begun yet: the cursor is at 1.1 and there is no project brief. Write there what the user wants from now on and what you learned about working on this project, as soon as you know it.
-- When `resume` returns `damaged`, a record was wiped or cut off, mostly by a power cut: show the user its `next_action`, which says how to get each one back from git, and do nothing else until they are back. Every other command refuses while the cursor or the roadmap is broken, and `gate --verify` lists the rest.
+- When `resume` returns `damaged`, a record was wiped or cut off, mostly by a power cut: show the user its `next_action`, which says how to get each one back, and do nothing else until they are back. Every other command refuses while the cursor or the roadmap is broken, and `gate --verify` lists the rest.
 - In Stages 3 to 5 resume also returns a `step_brief`: the step, its task and test, the last check, the files that matter, what changed and what to read. Work from it; open other documents only when it points there or the task needs them. A handoff writes it for the next model, with your `--done`, `--next` and `--watch`.
-- A module with `platforms:` needs its module check from each listed system. Commit `overlord/docs/` before switching machines so the roadmap and check logs travel with the code.
+- A module with `platforms:` needs its module check from each listed system. Before switching machines commit `overlord/docs/`, or copy `overlord/` over when git leaves it out, so the roadmap and check logs travel with the code.
 
 ## Intake
 
@@ -93,6 +93,14 @@ After a gate, commit with the returned `commit` message if the user wants commit
 When the user said to go on without them, sign a module off with `signoff:true, approved:true, delegated:true`. Never use `delegated` on your own judgment. `review_pending` lists those modules: when the user is back, show them first. Their “approve module <id>” clears one with an ordinary signoff.
 
 ## Branches
+
+`overlord_in_git` in `resume` says whether the project's commits hold Overlord. By default they do not:
+
+- `.gitignore` names Overlord's files. Commit that file with the project's setup, before you make branches.
+- Commit the project's own files, also `docs/`, and never Overlord's: no `git add -f`. What is said here about committing or merging records is for projects that have them in git.
+- The roadmap and the records are the same on every branch, and only on this computer. Never run `git clean -x` or `-X`: it deletes them.
+
+`work.py in_git --on` puts Overlord into git and `--off` leaves it out, only when the user asks. `--off` is refused once a branch holds Overlord.
 
 In a git repository, `main` is always stable and `dev` collects finished work:
 
@@ -134,7 +142,7 @@ Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roa
 
 Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overlord/tooling/work.py` from the project root (`python` on Windows). For checks, use `work.py check --id ITEM --kind=behavior --command=EXECUTABLE --command=ARG --file=PATH` with an option for each argument, file or folder. Quote patterns: `--file='src/**/*.py'`. Tick items with `work.py gate --id ITEM [--signoff --approved | --reopen]` and audit with `work.py gate --verify`. Gate an evaluation task with `work.py gate --id ITEM --approved`. Use `--check-id` on checkpoints. Pass a design or any long text with `--markdown-file PATH`, not `--markdown`. These have no native tool, so run them from a shell in every harness:
 
-- `check ... --gate --commit`: check, gate and commit in one step. It commits only the checked files, the specification, the style guide and Overlord's records. `--trailer 'Co-Authored-By: ...'` adds a last line.
+- `check ... --gate --commit`: check, gate and commit in one step. It commits only the checked files, the specification, the style guide and, where they are in git, Overlord's records. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
@@ -147,6 +155,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
+- `in_git [--on | --off] [--dry-run]`: see [Branches](#branches).
 - `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `redact [--dry-run]`, only when the user asks: puts `~` for their home folder in the records written before v0.12.23; tell them what it says about Git's history. `next_release`: starts the next release.
 
