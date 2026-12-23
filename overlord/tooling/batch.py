@@ -30,7 +30,7 @@ import links  # noqa: E402
 import project_files  # noqa: E402
 
 LOOK, TICK = 3, 0.1  # seconds between two looks at the computer, and between two at the batches
-LEAST, MOST = 15, 120  # seconds that a batch should take: starting a process costs time too, and a long one cannot make room
+LEAST, MOST = 5, 120  # seconds that a batch should take: starting a process costs time too, and a long one cannot make room
 AGAIN = 10  # files that failed beside others and run once more alone; with more of them the project's tests share something, or are broken
 NEED = 300  # MB that one more batch may take, until the runs of the project say it
 WORKER = 1024  # MB for each worker of a command that is not split: a compiler or a browser takes about that
@@ -91,8 +91,7 @@ def _times():
         if not ctypes.windll.kernel32.GetSystemTimes(*map(ctypes.byref, (idle, kernel, user))):
             raise OSError
         return kernel.value + user.value - idle.value, kernel.value + user.value  # idle is a part of kernel
-    with open("/proc/stat", encoding="ascii") as file:
-        spent = [int(n) for n in file.readline().split()[1:9]]
+    spent = [int(n) for n in Path("/proc/stat").read_text(encoding="ascii").split(maxsplit=9)[1:9]]
     return sum(spent) - spent[3] - spent[4], sum(spent)
 
 

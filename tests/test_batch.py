@@ -180,7 +180,7 @@ class Taken(unittest.TestCase):
             self.assertEqual(sorted(f for one in self.all(files, known) for f in one), sorted(files))
 
     def test_without_knowledge_it_begins_small(self):
-        self.assertEqual([len(one) for one in self.all([f"t{n}" for n in range(40)], {})][:4], [1, 2, 4, 8])
+        self.assertEqual([len(one) for one in self.all([f"t{n}" for n in range(144)], {})][:4], [1, 2, 4, 8])
 
     def test_the_longest_come_first_and_the_batches_take_about_the_same_time(self):
         known = {"long": 100, **{f"t{n}": 10 for n in range(60)}}
@@ -189,7 +189,8 @@ class Taken(unittest.TestCase):
         times = [sum(known[f] for f in one) for one in made]
         self.assertLessEqual(max(times), batch.MOST)
         self.assertEqual(times, sorted(times, reverse=True))  # small ones at the end: nobody waits for one long batch then
-        self.assertEqual(self.all(["a", "b", "c"], {"a": 2, "b": 3, "c": 4}), [["c", "b", "a"]])  # not worth a second process
+        self.assertEqual(self.all(["a", "b", "c"], {"a": 1, "b": 1.5, "c": 2}), [["c", "b", "a"]])  # not worth a second process
+        self.assertEqual([len(one) for one in self.all([f"t{n}" for n in range(20)], {f"t{n}": 2 for n in range(20)}, 1)][:2], [5, 3])  # nor does a short run wait for a long batch
 
 
 class Whole(unittest.TestCase):
@@ -768,6 +769,14 @@ class Checks(test_v04.V04):
         last = work._checks(self.info)[-1]
         self.assertEqual((r["passed"], last["passed"], last["exit_code"], last["error"]), (False, False, -signal.SIGABRT, None))
         self.assertIn("what it said", r["output"])
+
+    def test_a_wrong_setting_is_said(self):
+        self.write("run.py", "")
+        self.command = ["python3", "run.py"]
+        self.write("overlord/_config/checks.json", '{"crash_reports": "yes"}')
+        self.assertIn("crash_reports in overlord/_config/checks.json", self.check([])["error"])
+        self.write("overlord/_config/checks.json", '{"batch": 4}')
+        self.assertIn("overlord/_config/checks.json is false, or", self.check([])["error"])
 
     def test_others_see_how_far_it_is(self):
         seen = []
