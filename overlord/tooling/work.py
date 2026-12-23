@@ -1787,7 +1787,52 @@ def _branch_name(module):
     return "-".join([module.id.lower(), *re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", module.title).lower())[:4]])
 
 
-def _branch(root, rm, item):
+def _made_for(start, local, known):
+    """The branch that a module has already, such as m3-save-the-file for m3, or "". Its title may have changed since."""
+    return next((n for n in (*sorted(local), *sorted(known - local)) if re.match(rf"{start}(?!\d)", n, re.I)), "")
+
+
+def _copies(root, made, local):
+    """Both copies of a branch count: the server may have newer commits than this computer."""
+    there = f"refs/remotes/origin/{made}"
+    return [f"refs/heads/{made}"] * (made in local) + [there] * (_git(root, "rev-parse", "--verify", "--quiet", there) is not None)
+
+
+def _start(root, module):
+    """(the branch of a module that is built beside others, the command that makes its worktree). A branch whose commits are all in dev
+    begins again from there: it may be older than the plan."""
+    _, main, dev, local, known = _lines(root) or ("", "main", "dev", set(), set())
+    made = _made_for(module.id.lower(), local, known)
+    name = made or _branch_name(module)
+    own = made and any(_git(root, "merge-base", "--is-ancestor", copy, dev) is None for copy in _copies(root, made, local))
+    return name, f"git worktree add ../{root.name}-{name} " + (name if own else f"-{'B' if made else 'b'} {name} {dev}")
+
+
+def _plan_on_dev(root, rm, module, step, lines):
+    """What to do in the project's own folder while modules may be built in parallel, or None where the usual rule holds. Their worktrees start from
+    dev, so the plan has to be there. Git allows a branch in one worktree only, so this folder stays on dev."""
+    now, main, dev, _, known = lines
+    places = (_git(root, "rev-parse", "--git-dir", "--git-common-dir") or "").splitlines()
+    planning, together = step in ("3.1", "3.2", "3.3"), rm.items[module] in roadmap.parallel(rm)
+    if len({(root / place).resolve() for place in places}) != 1 or not (planning or together):
+        return None  # a worktree is the place of its module, and a module beside which nothing is built gets its branch here
+    why = f"With parallel modules their plan is made and committed on {dev}, and this folder stays there"
+    if now == dev:
+        return "" if planning else f"{why}. Then each module that `work.py parallel` lists gets its worktree by the `start` it gives. Build none of them here."
+    if now == main:
+        return f"{why}: `" + ("" if dev in known else f"git branch {dev} {main}` and then `") + f"git switch {dev}`."
+    if not (named := re.match(r"m(\d+)(?!\d)", now, re.I)):
+        return None
+    if f"M{named[1]}" != module:
+        return f"{why}: `git switch {dev}`."
+    base = (_git(root, "merge-base", dev, "HEAD") or "").strip()
+    if not base or any(not n.startswith(("overlord/", "docs/")) for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", base, "HEAD") + (_open(root) or [])):
+        return None  # its code has begun here
+    first = "" if _git(root, "merge-base", "--is-ancestor", dev, "HEAD") is not None else "`work.py merge`, then "
+    return f"{why}. Commit the plan, then {first}`git switch {dev}` and then `git merge --ff-only {now}`."
+
+
+def _branch(root, rm, item, step=""):
     """What to do when the current branch is not the one for this module, or ""."""
     lines, module = _lines(root), rm.module_of(item) if item in rm.items else ""
     if not lines or not module:
@@ -1795,19 +1840,19 @@ def _branch(root, rm, item):
     now, main, dev, local, known = lines
     fix, tidy = "signoff" in rm.items[module].fields, roadmap.tidying(rm.items[module])
     other = re.match(r"m(\d+)(?!\d)", now, re.I)
+    if now and rm.parallel_on and not fix and (said := _plan_on_dev(root, rm, module, step, lines)) is not None:
+        return said
     if now and now not in (main, dev) and (fix or not other or f"M{other[1]}" == module):
         return ""
     start = module.lower() + ("-tidy" if tidy else "-fix" if fix else "")
-    fits = [n for n in (*sorted(local), *sorted(known - local)) if re.match(rf"{start}(?!\d)", n, re.I)]
-    made = next(iter(fits), "")
+    made = _made_for(start, local, known)
     source = dev if dev in local or dev not in known else f"origin/{dev}"
     words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
     name = "-".join([start, *words])
     if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
         fresh = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 100))) if n not in known)
         return f"You are on no branch, and no branch holds the last commits. Keep them first: `git switch -c {fresh}`. See Branches in overlord/agent.md."
-    # Both copies of the branch count: the server may have newer commits than this computer.
-    copies = [f"refs/heads/{made}"] * (made in local) + [f"refs/remotes/origin/{made}"] * (_git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{made}") is not None)
+    copies = _copies(root, made, local)
     if made and dev in known and all(_git(root, "merge-base", "--is-ancestor", copy, source) is not None for copy in copies):
         go = f"git switch --no-track -C {made} {source}"  # its work is in dev already: begin again from there
     elif made:
@@ -2963,7 +3008,7 @@ def _work(
             try:
                 rm = _roadmap(path)[1]
                 saved.update(_review_pending(path, rm))
-                if (saved["step"] or "").startswith("3.") and (advice := _branch(path.parent.parent.parent, rm, saved.get("item"))):
+                if (saved["step"] or "").startswith("3.") and (advice := _branch(path.parent.parent.parent, rm, saved.get("item"), saved["step"])):
                     saved["branch"] = advice
                     root = _root(path)
                     if (own := _own_module(root)) and own != rm.module_of(saved.get("item")):
@@ -2997,9 +3042,8 @@ def _work(
                 rm = _roadmap(path)[1]
             except (OSError, ValueError) as error:
                 return refused(str(error))
-            dev = (_lines(_root(path)) or ("", "main", "dev"))[2]
-            return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}), "parallel": [{"module": m.id, "owns": roadmap.owns(m), "branch": (name := _branch_name(m)),
-                                           "start": f"git worktree add ../{_root(path).name}-{name} -b {name} {dev}"} for m in roadmap.parallel(rm)]}
+            return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}),
+                    "parallel": [{"module": m.id, "owns": roadmap.owns(m), **dict(zip(("branch", "start"), _start(root, m)))} for m in roadmap.parallel(rm)]}
         if action == "in_git":
             try:
                 changed = update.in_git(root, chosen, dry=dry)
@@ -3020,7 +3064,7 @@ def _work(
             data = _show_status(path, text, running)
             try:
                 rm, root = _roadmap(path)[1], path.parent.parent.parent
-                due = {"merge": _open_merge(root, rm, saved["status"] == "Complete"), "branch": _branch(root, rm, saved.get("item")) if (saved["step"] or "").startswith("3.") else ""}
+                due = {"merge": _open_merge(root, rm, saved["status"] == "Complete"), "branch": _branch(root, rm, saved.get("item"), saved["step"]) if (saved["step"] or "").startswith("3.") else ""}
                 saved.update({key: value for key, value in due.items() if value})
             except (OSError, ValueError):
                 pass  # no roadmap yet
