@@ -250,7 +250,7 @@ class OpenCode(only(test_v10.Plugins)):
 
 class Texts(unittest.TestCase):
     def test_nothing_names_the_old_limits(self):
-        files = [REPO / "README.md", *(f for place in ("overlord", ".opencode", ".claude", ".agents") for f in (REPO / place).rglob("*")
+        files = [REPO / "README.md", REPO / "docs/settings.md", *(f for place in ("overlord", ".opencode", ".claude", ".agents") for f in (REPO / place).rglob("*")
                                        if f.is_file() and f.suffix in (".md", ".json", ".py", ".ts", ".html") and "node_modules" not in f.parts)]
         for file in files:
             said = file.read_text(encoding="utf-8")
@@ -258,7 +258,7 @@ class Texts(unittest.TestCase):
                 self.assertNotIn(old, said, file)
 
     def test_the_setting_is_explained_where_it_is_looked_for(self):
-        for name in ("README.md", "overlord/agent.md"):
+        for name in ("docs/settings.md", "overlord/agent.md"):
             self.assertIn("stop_after_silent_minutes", (REPO / name).read_text(encoding="utf-8"), name)
 
 

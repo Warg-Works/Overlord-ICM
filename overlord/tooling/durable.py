@@ -6,6 +6,7 @@ old file or the new one, never an empty or half one. `damaged` names a record th
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 
@@ -81,6 +82,7 @@ def _records(root):
     found = [root / name for name in KEPT] + [root / "docs" / name for name in ("specification.md", "style-guide.md")]
     for place in PLACES:
         found += sorted(f for f in (root / place).rglob("*") if f.suffix in TEXT and not any(f.is_relative_to(root / m) for m in MADE))
+    found += sorted(f for f in (root / "docs/specification/decisions").glob("D-*.md") if f.stem[2:].isdigit())
     return [f for f in found if f.is_file() and not f.is_symlink()]
 
 
@@ -121,6 +123,8 @@ def damaged(root, names=None):
                 problem = "is cut off: no valid JSON"
         if problem:
             committed = git(root, "cat-file", "-e", f"HEAD:./{name}") is not None
+            if committed and file.parent.name == "decisions" and not re.search(r"^#[ \t]+D-\d", git(root, "show", f"HEAD:./{name}") or "", re.M):
+                continue  # a file of the project's own
             found.append({"file": name, "problem": problem, **({"restore": f"git restore --source=HEAD -- {name}"} if committed else {})})
     return found
 

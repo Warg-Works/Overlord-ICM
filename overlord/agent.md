@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.16.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.17.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -106,7 +106,7 @@ A file that fails beside others runs once more alone. When it passes then, the c
 - Commit the project's own files, also `docs/`, and never Overlord's: no `git add -f`. What is said here about committing or merging records is for projects that have them in git.
 - The roadmap and the records are the same on every branch, and only on this computer. Never run `git clean -x` or `-X`: it deletes them.
 
-`work.py in_git --on` puts Overlord into git and `--off` leaves it out, only when the user asks. `--off` is refused once a branch holds Overlord.
+`work.py in_git --on` puts Overlord into git and `--off` leaves it out, only when the user asks. `--team` and `--alone` record their answer to `ask_team`. `--off` is refused once a branch holds Overlord.
 
 In a git repository, `main` is always stable and `dev` collects finished work:
 
@@ -137,7 +137,7 @@ Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, ta
 - Each milestone is a release, given at its handoff. It raises MINOR when it adds something, PATCH when it only repairs (`| fixes` after its title), and MAJOR when it breaks what users have, such as stored data, a public interface or commands (`| breaks: D-<n>`, with the decision; it waits for the user's yes as the approval of 2.6 says). Below 1.0.0 a break raises MINOR. Each milestone knows its version from the plan on; `status` shows it.
 - 1.0.0 is Milestone Omega, which completes the specification, or an earlier milestone when the user says so: `| release: 1.0.0`.
 - Before its release, each signed-off module is a pre-release of it, numbered: `0.4.0-1`, `0.4.0-2`, then `0.4.0`. A fix of a signed-off module takes the next number. Parallel modules get theirs in the order in which they reach `dev`. Features and tasks give no version.
-- Where a tool wants another form, keep the SemVer in the records and tags and say in the project's README how it maps: Python (PEP 440) `0.4.0.dev2` for `0.4.0-2`; four numbers, such as a Windows file version, `0.4.0.2` for `0.4.0-2` and `0.4.0.65535` for `0.4.0`.
+- Where a tool wants another form, keep the SemVer in the records and tags and say in the project's docs how it maps: Python (PEP 440) `0.4.0.dev2` for `0.4.0-2`; four numbers, such as a Windows file version, `0.4.0.2` for `0.4.0-2` and `0.4.0.65535` for `0.4.0`.
 - Versions from before v0.13, with four numbers, stay as they are, and so do their tags. They count as their first three numbers, so every new version comes after them.
 
 After handoff the cursor is Complete. Only when the user asks for the next release or milestone, call `overlord_work next_release` ([Start the Next Release](1_intake/established/next_release/skills.md)), then run intake for the new scope.
@@ -150,18 +150,18 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 
 - `check ... --gate --commit`: check, gate and commit in one step. It commits only the checked files, the specification, the style guide and, where they are in git, Overlord's records. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
-- `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
+- `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run: `closest` after a task or feature, `commands` at the end of the module. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
 - `deviate --id MODULE`: whether a module leaves the design ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). With `--markdown WHAT` it reports a deviation, `--outcome passed` says that all have their decision or that there are none.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
 - `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
-- `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found.
+- `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found. `spec --decisions-to-files [--dry-run]`, only when the user asks: gives each decision of section 11 a file of its own.
 - `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
-- `in_git [--on | --off] [--dry-run]`: see [Branches](#branches).
+- `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `redact [--dry-run]`, only when the user asks: puts `~` for their home folder in the records written before v0.12.23; tell them what it says about Git's history. `next_release`: starts the next release.
 

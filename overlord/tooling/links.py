@@ -168,6 +168,14 @@ class Links:
         entries = sorted({used for t in far for f in self.near[t] for used in self.uses[f] if used in self.shared and self._closure(used, ()) & hit})
         return near, far, entries
 
+    def closest(self, changed):
+        """The tests one step of use away: changed themselves, or using a changed file or one that uses it. What a test reaches only through a helper is further,
+        and a changed helper that many tests need says nothing about a single one."""
+        many = lambda f: f in self.side - self.tests and (f in self.shared or sum(f in near for near in self.near.values()) >= MANY)  # noqa: E731
+        changed = {f for f in changed if not many(f)}
+        reached = changed | {f for f, used in self.uses.items() if f not in self.side and used & changed}
+        return {t for t in self.tests if t in changed or self.uses[t] & reached}
+
     def failures(self):
         """{test or helper: why it cannot run}, with how many tests need a helper."""
         need = {f: sum(f in self.near[t] or f in self.far[t] for t in self.tests) for f in self.broken if f not in self.tests}

@@ -25,6 +25,7 @@ Project profile, resume cursor, and implementation log.
 - Project Purpose:
 - Tech Stack:
 - Reference documents:
+- Worked on:
 
 ## Resume Cursor
 

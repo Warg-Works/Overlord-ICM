@@ -10,7 +10,7 @@ Run the feature's tests with `overlord_check` (`id:"<feature>"`, `kind:"behavior
 
 When the feature has `look:`, its check also takes pictures of the running program. Before the gate [look at them](./pictures/skills.md).
 
-When the feature changed code that other components use, run the commands of `python3 overlord/tooling/work.py affected --since <commit before the feature>` too. What breaks there is cheaper to fix now than at the full suite.
+Add only the tests that `python3 overlord/tooling/work.py affected --since <commit before the feature>` names as `closest`: they are one step of use away from the change. Everything else that it affects runs once, at the end of the module ([3.6](../6_validate_module/skills.md#run-the-affected-tests)). Run it here only when a change to the schema, shared base code, dependencies or settings gives reason for doubt, and say why in one line.
 
 A feature whose tasks are all evaluations still needs one passing check recorded against the feature ID. Rerun a comparison command for it.
 

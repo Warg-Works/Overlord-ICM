@@ -307,7 +307,9 @@ class Affected(Loop):
             self.write(f"crates/{name}/Cargo.toml", f'[package]\nname = "{name}"\n[dependencies]\n{uses}')
             self.write(f"crates/{name}/src/lib.rs", "pub struct X;\n")
         self.write("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
-        self.assertIn(["cargo", "test", "-p", "a", "-p", "b"], affected.affected(self.root, "x", ["crates/a/src/lib.rs"])["commands"])
+        found = affected.affected(self.root, "x", ["crates/a/src/lib.rs"])
+        self.assertIn(["cargo", "test", "-p", "a", "-p", "b"], found["commands"])
+        self.assertIn(["cargo", "test", "-p", "a", "-p", "b"], found["closest"])
 
 
 class Commands(unittest.TestCase):

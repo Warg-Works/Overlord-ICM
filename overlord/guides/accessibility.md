@@ -42,7 +42,7 @@ Do not add a widget that promises to repair accessibility afterwards. Repair the
 
 ## 3. Test it
 
-**With every check:** an automatic test of every screen in its main states, light and dark, in the project's own tests. For pages and Electron: [axe-core](https://github.com/dequelabs/axe-core), such as through Playwright, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. Windows programs: Accessibility Insights. Android and Apple: the accessibility checks of their test tools. An exception stands in the test with its reason.
+**With every check:** an automatic test of every screen in its main states, light and dark, in the project's own tests. For pages, also in Tauri or Electron: [axe-core](https://github.com/dequelabs/axe-core), such as through Playwright, with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. Windows programs: Accessibility Insights. Android and Apple: the accessibility checks of their test tools. An exception stands in the test with its reason.
 
 **By hand, for each main flow:** tools cannot decide it alone ([W3C](https://www.w3.org/WAI/test-evaluate/tools/selecting/)). Run the program and note for each line what you saw:
 

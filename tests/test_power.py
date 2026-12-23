@@ -123,6 +123,19 @@ class Damaged(V04):
         self.assertEqual(found, {"overlord/docs/checks/M1.md": "is cut off", "overlord/_config/checks.json": "is cut off", "overlord/_config/branches.json": "is cut off: no valid JSON",
                                  "overlord/docs/session-notes.md": "holds null bytes"})
 
+    def test_decisions_and_not_the_files_of_the_projects_own(self):
+        folder = self.root / "docs/specification/decisions"
+        folder.mkdir(parents=True)
+        (folder / "D-1.md").write_text("# D-1 One file\n\nChoice: a.\n", encoding="utf-8")
+        for name in ("D-2.md", "D-3-notes.md"):
+            (folder / name).write_text("# Notes\n", encoding="utf-16")
+        self.git("add", "-f", ".")
+        self.git("commit", "-qm", "decided")
+        self.assertNotIn("damaged", work.work("resume", path=self.info))
+        for file in folder.iterdir():
+            file.write_bytes(b"\0" * 40)
+        self.assertEqual([d["file"] for d in work.work("resume", path=self.info)["damaged"]], ["docs/specification/decisions/D-1.md"])
+
     def test_a_new_record_without_a_commit_and_a_record_the_user_shortened(self):
         self.check("M1.1.1")
         log = self.docs / "checks" / "M1.md"

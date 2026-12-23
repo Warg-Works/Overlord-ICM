@@ -38,7 +38,7 @@ WRITTEN = {
     11: "### D-1 SQLite\n\nChoice: SQLite. Rejected: Postgres, since one server is enough.",
     12: "The code is eight letters from A to Z.\n\n" + CALL,
     13: "| Situation | Target |\n|---|---|\n| 50 visitors at once | 200 ms |",
-    14: "| ID | Requirement | Situation | Result |\n|---|---|---|---|\n| T1 | FR-1 | last seat, two visitors | one booking |\n| T2 | NFR-1 | 50 visitors | 200 ms |",
+    14: "| ID | Requirement | Situation | Result |\n|---|---|---|---|\n| T1 | FR-1 | last seat, two visitors | one booking |\n| T2 | NFR-1 | 50 visitors | 200 ms |\n\n| Part | Proof | Command, or why none |\n|---|---|---|\n| page | none | a mistake is seen at once |",
     15: "### Open questions\n\n- **Q-1**: Are there season tickets? Until then: no. Decide by: M2",
     16: "| Milestone | Check |\n|---|---|\n| A | Book one seat |",
     17: "**Show**: one evening of a play.",
@@ -1075,7 +1075,7 @@ class Plugins(Documents):
         log = open(os.path.join(os.path.dirname(__file__), "opened"), "a", encoding="utf-8")
         looks = sys.orig_argv[-2].endswith("intake.py") and sys.orig_argv[-1] == "resume" or any("ui_preview.py" in one for one in sys.orig_argv)
         def note(event, args):
-            if looks and str(args[0]).endswith(("specification.md", "style-guide.md")):
+            if looks and args and str(args[0]).endswith(("specification.md", "style-guide.md")):
                 return  # only for the mark of the document
             if event == "open" and isinstance(args[0], (str, os.PathLike)) and args[1] != "a" and not os.path.isdir(args[0]):
                 print("edit" if "w" in (args[1] or "r") else "read", os.path.abspath(args[0]).replace(os.sep, "/"), file=log, flush=True)

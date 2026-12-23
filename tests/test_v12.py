@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments  # noqa: E402
+import choices  # noqa: E402
 import roadmap  # noqa: E402
 import work  # noqa: E402
 import test_release_cycle  # noqa: E402
@@ -32,7 +33,7 @@ class Serious(unittest.TestCase):
     def test_only_serious_problems_fail_a_hunt_or_a_review(self):
         for name in ("skills.md", "hunt/skills.md", "review/skills.md"):
             text = " ".join((STEP / name).read_text(encoding="utf-8").split())
-            for words in ("lost data", "a skipped or wrong approval", "a crash", "breaks in normal use", "test code", "rare input", "- Backlog: "):
+            for words in ("lost data", "a skipped or wrong approval", "a crash", "however rare", "an ordinary user meets", "accessibility", "test code", "rare combination", "- Backlog: "):
                 with self.subTest(name, words=words):
                     self.assertIn(words, text)
 
@@ -234,7 +235,9 @@ class Reruns(test_v04.V04):
 
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
-        self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)
+        self.assertIn("tests that `python3 overlord/tooling/work.py affected` names as `closest`", build)
+        feature = (REPO / "overlord/3_development_loop/5_validate_feature/skills.md").read_text(encoding="utf-8")
+        self.assertRegex(feature, r"affected --since <commit before the feature>` names as `closest`.*once, at the end of the module.*schema, shared base code, dependencies or settings.*in one line")
         self.assertIn("When the whole suite runs, [3.6]", build)
         self.assertIn("`check --rerun`", build)
         module = (STEP / "skills.md").read_text(encoding="utf-8")
@@ -261,13 +264,31 @@ class LightPath(test_v09.Fixing):
         self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
         self.assertIn("already signed off", work.work("weigh", path=self.info, item="M1", chosen="full")["error"])
 
+    def test_accounts_stored_things_and_payments_are_risky_and_pages_are_not(self):
+        for words in ("Sign-in", "Sign up", "Log-out", "Accounts and roles", "Access rights", "Save notes", "Stored lists", "Checkout", "Refunds", "Subscriptions"):
+            self.assertTrue(roadmap.RISKY.search(words), words)
+        for words in ("Project cards", "Accessibility statement", "Restored colors", "Signs and symbols", "Seven project pages", "A guided tour"):
+            self.assertFalse(roadmap.RISKY.search(words), words)
+
     def test_risky_words_take_the_full_path_unless_the_user_says(self):
         (self.docs / "roadmap.md").write_text(self.roadmap().replace("Adds two numbers", "Deletes the saved numbers"), encoding="utf-8")
         r = self.weigh()
         self.assertEqual(r["path"], "full")
         self.assertIn("Deletes", r["why"])
-        self.assertIn("Only the user", self.weigh(chosen="light")["error"])
+        for words in ("", "It only shows the numbers."):
+            self.assertIn("Only the user", self.weigh(chosen="light", markdown=words)["error"])
         self.assertEqual(self.weigh(chosen="light", approved=True)["path"], "light")
+
+    def test_a_large_module_that_only_shows_things_takes_the_light_path_for_a_reason(self):
+        self.add("".join(f"- [ ] M1.{n} F Page {n}\n  - [ ] M1.{n}.1 T Shows page {n} | test: test_t.py\n" for n in range(2, 9)))
+        self.assertEqual(self.weigh()["path"], "full")
+        self.assertIn("--markdown", self.weigh(chosen="light")["error"])
+        self.assertIn("| path: full", self.roadmap())
+        said = self.weigh(chosen="light", markdown="Eight pages,\nand nothing is saved.")
+        self.assertEqual((said["path"], said["why"]), ("light", "Eight pages, and nothing is saved."))
+        self.assertIn("| path: light", self.roadmap())
+        chosen = choices.new(self.root)[-1]
+        self.assertEqual((chosen["section"], chosen["item"], chosen["what"]), ("3-plan", "M1", "light path, as it only shows things: Eight pages, and nothing is saved."))
 
     def test_a_light_module_gets_one_hunt(self):
         self.weigh()
@@ -736,7 +757,7 @@ class ReviewersAndFixers(SpecifiedModule):
 class SecurityAndRisk(unittest.TestCase):
     """A module that names something risky gets a security pass before its gate, and the user approves only risky modules where they chose `risky`."""
     BOARD = ("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 {title} | depends: none | hunted: 2026-12-19 | docs: 2026-12-19{more}\n"
-             "- [x] M1.1 F Sign in | gate: g1\n  - [x] M1.1.1 T Checks it | test: t.py | red: r1 | green: g1\n## Backlog\n")
+             "- [x] M1.1 F Shows the list | gate: g1\n  - [x] M1.1.1 T Checks it | test: t.py | red: r1 | green: g1\n## Backlog\n")
 
     def position(self, title, more="", unsecured=True, approval="user"):
         board = self.BOARD.format(title=title, more=more)

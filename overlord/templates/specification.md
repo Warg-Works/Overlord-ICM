@@ -3,7 +3,7 @@
 Level: <level>
 
 <!-- overlord:standard-document -->
-<!-- overlord:form 2 -->
+<!-- overlord:form 3 -->
 
 <!-- Every project has the same numbers. A section that this level does not need is left out, and its number stays free.
 The notes in these marks say what belongs there. They disappear once the section is written. The two lines above stay: by them Overlord knows its document. -->
@@ -41,7 +41,7 @@ None.
 ## 5. Main flows and rules
 <!-- level: standard; part: what -->
 <!-- standard: For each main task: where it begins, the steps, the result, what can go wrong and how the user gets on from there. Name the requirements, such as FR-3. Use a small diagram (mermaid sequenceDiagram) where several parts or people take turns. Below, the rules of each subject (prices, travel, health), which hold in every flow. Long subjects get a chapter of their own, docs/specification/<subject>.md, linked from here. Then a table of what can break, “What breaks | What the user sees | Who tries again | How often | When it stops”, such as a lost network or a full disk. Last "### Invariants and protocols", in plain words: the rules that must always hold, such as "a seat is sold at most once", and the steps of each protocol, such as sync, locking, retries and handoffs. Tests, hunts and reviews hold the code against them. -->
-<!-- technical: A table of every state against every event for everything that changes its state, such as an order, a download or a connection. No empty cell. A part marked concurrent or protocol-like also gets a TLA+ or PlusCal model in docs/specification/models/, checked by TLC through work.py check before it is built, so that TLC's result is evidence. A few critical pure functions may be marked for a proof, by a verifier that fits the language (Kani or Verus for Rust, Dafny), run the same way; normal code needs none. -->
+<!-- technical: A table of every state against every event for everything that changes its state, such as an order, a download or a connection. No empty cell. -->
 
 ## 6. System overview
 <!-- level: prototype; part: how -->
@@ -50,8 +50,8 @@ None.
 
 ## 7. Parts and interfaces
 <!-- level: standard; part: how -->
-<!-- standard: A table: part, its one job, what it owns, what it uses, what it offers to others. Then a record for each interface between parts, "### Interface: <name>", with the lines Offered by, Used by, Input and Result (each with an example), Errors, Time limit, Repeated or late (what a request does that comes twice or too late) and Older versions (what still works with them). What does not apply says why (example: guides/specification.md, 6). Plain options first; a pattern needs a problem that is there. -->
-<!-- technical: Which part may use which, where threads and processes meet, who owns what at each moment, and what is meant to be replaceable. -->
+<!-- standard: A table “Part | Its one job | Owns | Uses | Offers”. Then a record for each interface between parts, "### Interface: <name>", with the lines Offered by, Used by, Input and Result (each with an example), Errors, Time limit, Repeated or late (what a request does that comes twice or too late) and Older versions (what still works with them). What does not apply says why (example: guides/specification.md, 6). Plain options first; a pattern needs a problem that is there. -->
+<!-- technical: Which part may use which, where threads and processes meet, who owns what at each moment, and what is meant to be replaceable. The detail of a part goes into its chapter, docs/specification/<subject>.md, linked from its row: short at first, in full when the first module that touches it is planned. -->
 
 ## 8. Data
 <!-- level: standard; part: how -->
@@ -71,7 +71,7 @@ None.
 ## 11. Decisions
 <!-- level: prototype; part: how -->
 <!-- prototype: Only what would be costly to change later, at least the choice of technology: what was chosen, why, the best option that was rejected and why. -->
-<!-- standard: One short entry each, "### D-1 <title>", with: Problem. Choice. Rejected, and why. Cost. Look at it again when. A decision that a module makes later also names the module and what it replaces (guides/specification.md, 5). Sources and further reading below. -->
+<!-- standard: Each in a file of its own, docs/specification/decisions/D-1.md, with "# D-1 <title>" and: Problem. Choice. Rejected, and why. Cost. Look at it again when (guides/specification.md, 5). work.py lists them here. Sources and further reading below. -->
 
 ## 12. Exact contracts
 <!-- level: technical; part: how -->
@@ -83,7 +83,7 @@ None.
 
 ## 14. Verification
 <!-- level: technical; part: how -->
-<!-- technical: Which kinds of tests there are and what each has to prove. Then a table of required results: ID, requirement, input or situation, required result. Every requirement of this release is in it, also with wrong input and at its limits. -->
+<!-- technical: Which kinds of tests there are and what each has to prove. Then a table of required results: ID, requirement, input or situation, required result. Every requirement of this release is in it, also with wrong input and at its limits. Last a table “Part | Proof | Command, or why none” with an answer for each part of section 7 (guides/specification.md, 1). -->
 
 ## 15. Risks and open questions
 <!-- level: prototype; part: what -->

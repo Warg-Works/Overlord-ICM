@@ -18,7 +18,7 @@ import assignments
 import decisions
 import durable
 import private
-from project_files import span
+from project_files import left_out, span
 import spec
 from requirements_draft import parse_draft, render_draft
 
@@ -84,6 +84,12 @@ STATUS_ANSWERS = {
         "existing", "existing project", "an existing project",
     ),
 }
+WORKED_ON = "Worked on"  # in info.md of projects that began with v0.17: how the user works on it, or blank until they said so
+TEAM = {"alone": "Alone", "team": "In a team"}
+ASK_TEAM = (
+    "Ask this in the same call as your next question: “Do you work on this project alone or in a team?” Alone: Overlord's plan and records stay on this "
+    "computer. In a team: they are committed with the project, so that everybody has the same plan. Then run work.py in_git --alone or --team."
+)
 BRIEF_FIELDS = {
     "name": "Project Name",
     "audience": "Audience",
@@ -168,6 +174,18 @@ def _intake_result(step, action=None):
     if step == SCOPE_STEP:
         result["draft_file"] = DRAFT_FILE
     return result
+
+
+def team(text, info_path):
+    """{"team": whether several people work on the project}, {"ask_team": the question} while nobody knows, or {} for a project from before v0.17.
+    One whose commits hold Overlord from the start is not asked: that is what a team needs."""
+    try:
+        said = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text[slice(*_section(text, "### Project Info"))], re.M)
+    except ValueError:
+        said = None  # no such part, or two: whoever changes a field there says so
+    if not said or not said[1] and _read_cursor(text, info_path)["step"] == "1.1":  # there the first question is what to build
+        return {}
+    return {"team": said[1] != TEAM["alone"]} if said[1] or not left_out(_root(info_path)) else {"ask_team": ASK_TEAM}
 
 
 def _root(info_path):
@@ -518,7 +536,7 @@ def resume(info_path=INFO_PATH):
     path = Path(info_path).resolve()
     text = path.read_bytes().decode("utf-8")
     documents = [name for name, there in ((SPEC_FILE, _has_spec(text, path)), (f"docs/{spec.STYLE}.md", spec.exists(_root(path), spec.STYLE))) if there]
-    return assignments.attach({**_read_cursor(text, path), "documents": documents}, path)
+    return assignments.attach({**_read_cursor(text, path), "documents": documents, **team(text, path)}, path)
 
 
 def advance(
@@ -709,7 +727,7 @@ def advance(
             if update:
                 _atomic_write(update[0], spec.like(*update))
         _atomic_write(path, text)
-        return assignments.attach(_shown(result, path, text), path)
+        return assignments.attach({**_shown(result, path, text), **team(text, path)}, path)
 
 
 def main():

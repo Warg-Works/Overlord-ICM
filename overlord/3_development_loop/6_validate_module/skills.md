@@ -9,7 +9,7 @@
 
 ### What blocks
 
-Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. A missing test, a finding in test code or one that needs rare input is not. Each of these is a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
+Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval or a hole in security, however rare, and a crash or another fault that an ordinary user meets at usual sizes, speeds and settings, accessibility included. A missing test, a finding in test code or any other that needs rare input or a rare combination is not: it gets no repair and no new hunt, but a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
 
 ### Hunt for bugs
 
@@ -29,13 +29,17 @@ Check each finding yourself before you believe it. Save the report, with what be
 
 A module whose plan names something risky (stored data, security, the network, money, deleting, a public interface) gets a security pass from the hunter before its gate: `resume` says what goes into `overlord/docs/security/<module>.md`. The gate refuses the module without it.
 
+### Proofs
+
+At `technical` the gate also waits for the [proofs](../../guides/specification.md#1-the-level) of the module's parts. `resume` names the command.
+
 ### Write the documentation
 
 Follow [document](./document/skills.md). The writer does it from the finished module: the diff, its component pages, its part of the specification and the docs that exist, not the builder's session. It comes before the review, so that the reviewer can hold it against the code.
 
 ### Run the affected tests
 
-Run the module's task tests and the tests that `python3 overlord/tooling/work.py affected --since <the commit before the module>` names, in one check with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths, best given as folders such as `crates`; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. When the answer has `lists`, add `--tests-from=FILE` instead of naming the tests: it runs exactly that list. Run the `shared` list too when the module changed what every test of it relies on, such as how the program starts. A link that nothing in the code shows, such as a page that a group of tests looks at, goes into [affected.json](../../_config/affected.json). The whole suite runs when a milestone ends (3.8) and in Stage 4, and earlier only when the change calls for it: shared base code, the database schema, dependencies, settings, the build or containers, or when it is unclear what is affected. Have the suite identify the behaviors it actually checked. List tests that were skipped for a missing device as unverified.
+Run the module's task tests and the tests that `python3 overlord/tooling/work.py affected --since <the commit before the module>` names, in one check with `overlord_check` (`id:"<module>"`, `kind:"behavior"`, `command` argv array, `files` = every one of the module's task `test:` paths + changed source paths, best given as folders such as `crates`; the gate refuses a check missing any of them) or `python3 overlord/tooling/work.py check --kind=behavior --id=<module> --command=EXECUTABLE --command=ARG --file=PATH`. When the answer has `lists`, add `--tests-from=FILE` instead of naming the tests: it runs exactly that list. Here it is the full list, not the `closest-` one. Run the `shared` list too when the module changed what every test of it relies on, such as how the program starts. A link that nothing in the code shows, such as a page that a group of tests looks at, goes into [affected.json](../../_config/affected.json). The whole suite runs when a milestone ends (3.8) and in Stage 4, and earlier only when the change calls for it: shared base code, the database schema, dependencies, settings, the build or containers, or when it is unclear what is affected. Have the suite identify the behaviors it actually checked. List tests that were skipped for a missing device as unverified.
 
 Run it once, on the module's final code. It has no time limit; while it runs, `status` says how long its last run took. A test that fails with nothing beside it and passes when it runs again is flaky: it does not fail the check, but goes into `overlord/docs/flaky.md` and the Backlog. Flaky three times in a row, it fails. A test that fails beside others and passes alone does fail the check: it shares something with them. Repair that ([Test runs](../../agent.md#test-runs)).
 
@@ -51,7 +55,7 @@ A module on the light path has no review of its own: its hunt is enough. Otherwi
 
 Check each finding yourself before you believe it. Save the review, with what became of each finding, as text in a file:
 
-- Nothing serious found: `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
+- Nothing serious found: make what it lists as `- Repair:` first, then `python3 overlord/tooling/work.py review --id=<module> --outcome=passed --markdown-file=PATH`.
 - Serious defects: the same with `--outcome=failed`. Add the kinds that your tests missed to `## Missed so far`. Reopen the module, add a task for each, build them, gate again, and have the fixes reviewed.
 - A deviation from the design that no decision records: `deviate --id=<module> --markdown "<what>"` ([3.1](../1_finalize_module_plan/skills.md)), whatever the outcome.
 - The user does not want a review: `--outcome=skipped --approved`.

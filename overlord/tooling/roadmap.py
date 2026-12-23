@@ -16,9 +16,9 @@ HEADING = re.compile(r"(?:fixes|breaks: D-\d+|release: \d+\.\d+\.\d+)")
 GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the user signed it off
 # Words of a plan that need the full path: stored data, security, the network, money, deleting, a public interface.
-RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|log ?ins?|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
-                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|"
-                   r"delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
+RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|(?:log|sign)[ -]?(?:ins?|ups?|outs?)|accounts?|sessions?|roles?|access|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
+                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|checkout|refund\w*|subscri\w*|"
+                   r"sav(?:es?|ed|ing)|stor(?:es?|ed|ing|age)|delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
 ASK_DEVIATIONS = True  # every module says whether it leaves the design; off only in the tests of older versions
 OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone: all the final checking, and 1.0.0
 OLD_NUMBERS = "This project has the numbers from before v0.7.1. Run work.py renumber, commit, and go on."
@@ -89,6 +89,7 @@ class Roadmap:
         self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.deviation = lambda module: ""  # why a module that leaves the design, or does not say whether it does, has to wait
         self.unsecured = lambda module: False  # a risky module whose security pass is not written
+        self.unproven = lambda module: ""  # which proof of a part that a module builds has not passed
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.focus = ""  # the module whose branch this is
         self.parallel_on = False  # the user turned parallel modules on (branches.json): `work.py parallel` offers them
@@ -690,8 +691,9 @@ def light(mod):
     return mod.fields.get("path") == "light"
 
 
-def choose_path(rm, item_id, outcome=None, *, approved=False):
-    """Record the path of a module before it is built. Without an outcome its plan decides; light against the plan needs the user."""
+def choose_path(rm, item_id, outcome=None, *, approved=False, reason=""):
+    """Record the path of a module before it is built. Without an outcome its plan decides. Light against the plan needs the user, or, when it names nothing risky,
+    the reason why it only shows things."""
     it = _open_module(rm, item_id)
     if not rm.children(item_id) or any(not rm.children(f.id) for f in rm.children(item_id)):
         raise GateError(f"plan module {item_id} first: every feature needs tasks")
@@ -699,7 +701,11 @@ def choose_path(rm, item_id, outcome=None, *, approved=False):
         raise GateError(f"work on module {item_id} has begun; its path stays {it.fields.get('path', 'full')}")
     chosen, why = weigh(rm, it)
     if outcome == "light" and chosen == "full" and not approved:
-        raise GateError(f"module {item_id} takes the full path: {why}. Only the user can choose the light one")
+        if risky(rm, it):
+            raise GateError(f"module {item_id} takes the full path: {why}. Only the user can choose the light one")
+        if not reason:
+            raise GateError(f"module {item_id} takes the full path: {why}. When it only shows things (pages, texts, looks), say so with --light --markdown WHY. Otherwise only the user can choose the light one")
+        why = reason
     it.fields["path"] = outcome or chosen
     return why
 
@@ -772,7 +778,8 @@ def _no_fixes(rm, mod):
 
 def _leftovers(rm, mod):
     """The follow-up module for what the last hunt of a module found."""
-    new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md"})
+    new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md",
+                                                             **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})})
     mod.fields["leftovers"] = new.id
     return new
 
@@ -1186,6 +1193,8 @@ def position(rm, checks):
             return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
         if not mod.done and (word := risky(rm, mod)) and rm.unsecured(mid):
             return "3.6", mid, f"Do the security pass of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
+        if not mod.done and (why := rm.unproven(mid)):
+            return "3.6", mid, why
         if not mod.done:
             after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
             missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))

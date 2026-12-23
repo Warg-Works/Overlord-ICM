@@ -11,7 +11,7 @@ LINK = re.compile(r"\]\(([^)\s]+)\)")
 class LinkTests(unittest.TestCase):
     def test_relative_links_resolve(self):
         broken = []
-        for md in sorted(p for place in (OVERLORD, REPO / ".opencode", REPO / ".agents", REPO / ".claude", REPO / "README.md")
+        for md in sorted(p for place in (OVERLORD, REPO / ".opencode", REPO / ".agents", REPO / ".claude", REPO / "docs", REPO / "README.md", REPO / "CONTRIBUTING.md")
                          for p in ([place] if place.is_file() else place.rglob("*.md"))):
             if {OVERLORD / "docs", OVERLORD / "templates"} & set(md.parents):  # links of a template count where it is copied to
                 continue

@@ -465,7 +465,7 @@ export default Plugin.define({
             stack_needs: {
               type: "array",
               items: { type: "string", enum: stackNeeds },
-              description: "For propose_stack or save_design with no user-chosen stack. Select only needed parts: script, web_ui, desktop_ui, native, backend_api, or relational_db. Omit to keep a saved proposal on revisions.",
+              description: "For propose_stack or save_design with no user-chosen stack. Select only the needed parts, as step 2.2 says. Omit to keep a saved proposal on revisions.",
             },
             files: {
               type: "array",

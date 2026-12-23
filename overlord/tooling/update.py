@@ -235,6 +235,7 @@ def in_git(project, wanted="", *, dry=False):
     if result["overlord_in_git"] != away:
         return {**result, "next_action": "Nothing to do: it was so already." if not writes else
                 f"Commit {IGNORE}. Tell the user that the roadmap and the records are now on this computer only." if away else
+                "There is no git repository yet. Its first commit takes Overlord with it." if git(project, "rev-parse", "--git-dir") is None else
                 "The next commit of a gate takes Overlord with it. A branch without that commit has no overlord/ folder: bring it into dev soon."}
     if away:
         why = f"Git does not follow the lines in {IGNORE}. Look at that file."

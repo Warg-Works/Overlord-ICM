@@ -27,7 +27,7 @@ CURSOR, GROWING = "## Resume Cursor", re.compile(r"## (?:11\.|18\.|Decisions\b|B
 
 
 def is_record(name):
-    return name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION) or bool(PAGES.fullmatch(name) or LOGS.fullmatch(name))
+    return name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION) or bool(PAGES.fullmatch(name) or LOGS.fullmatch(name) or decisions.FILE.fullmatch(name))
 
 
 def _lines(text):
@@ -188,22 +188,23 @@ def documents(base, first, second):
     return _by_parts(base, first, second, lambda name, *sides: three_way(*sides, both=bool(GROWING.match(name))))
 
 
-def again(base, first, second, heading):
-    """{ID: new ID} for decisions that both sides made under the same ID. The side that comes later gives way."""
-    old, one, two = ({d.id: d for d in decisions._entries(text, heading)} for text in (base, first, second))
+def again(base, first, second, taken=()):
+    """{ID: new ID} for decisions that both sides made under the same ID. The side that comes later gives way. `taken`: further IDs that are not free."""
+    old, one, two = ({d.id: d for d in side} for side in (base, first, second))
     clash = [i for i in two if i in one and i not in old and (one[i].title, one[i].body) != (two[i].title, two[i].body)]
-    free = max((int(i[2:]) for i in {*old, *one, *two}), default=0)
+    free = max((int(i[2:]) for i in {*old, *one, *two, *taken}), default=0)
     return {i: f"D-{free + n}" for n, i in enumerate(sorted(clash, key=lambda i: int(i[2:])), 1)}
 
 
-def renamed(text, names, heading=""):
-    """The text with the new IDs. A yes of the user goes on holding for its entry."""
+def renamed(text, names, heading="", own=False):
+    """The text with the new IDs. A yes of the user goes on holding for its entry, also in the file of a decision (`own`)."""
     if not names:
         return text
     change = lambda words: re.sub(r"\bD-\d+\b", lambda m: names.get(m[0], m[0]), words)  # noqa: E731
     new = change(text)
-    if heading:
-        for before, after in zip(decisions._entries(text, heading), decisions._entries(new, heading)):
+    if heading or own:
+        entries = (lambda words: [decisions.parsed(words, "")]) if own else lambda words: decisions._entries(words, heading)
+        for before, after in zip(entries(text), entries(new)):
             new = new.replace(f"overlord:agreed {before.digest} ", f"overlord:agreed {after.digest} ")
     return new
 
@@ -226,8 +227,20 @@ def settle(root, head, other, *, head_first=False):
     ones, twos = _changed(root, base, first), _changed(root, base, second)
     standard = all(spec.MADE in text(side, SPECIFICATION) for side in (first, second))
     place, heading = (SPECIFICATION, r"11\.") if standard else (DESIGN, r"Decisions\b")
-    names = again(*(text(side, place) for side in (base, first, second)), heading) if place in ones & twos else {}
+    changed = [{name for name in side if name == place or decisions.FILE.fullmatch(name)} for side in (ones, twos)]
+
+    def logged(side, name):
+        """The decision in a file as a commit has it, or None for a file of the project's own. One that neither side changed is the same in all, and only its ID counts."""
+        if found := decisions.FILE.fullmatch(name):
+            one = decisions.parsed(text(side, name) if name in changed[0] | changed[1] else f"# {found[1]}", found[1])
+            return one if one.log else None
+
+    def made(side):
+        files = (git(root, "ls-tree", "--name-only", "-z", side, "--", f"{decisions.LOG}/") or "").split("\0")
+        return decisions._entries(text(side, place), heading) + list(filter(None, (logged(side, name) for name in files)))
+    names = again(*map(made, (base, first, second)), [file.stem for file in decisions._files(root)]) if all(changed) else {}
     faults, settled = {}, []
+    before = decisions.filed(text(base, SPECIFICATION)) if standard else {}  # what the entries of section 11 are in files, where both sides moved them
 
     def put(name, new):
         file = root / name
@@ -235,9 +248,17 @@ def settle(root, head, other, *, head_first=False):
         durable.write(file, spec.like(file, new))
         settled.append(name)
 
-    for name in sorted(ones & twos | ({BOARD} if BOARD in ones | twos else set())):
-        sides = [text(side, name) for side in (base, first, second)]
-        if not is_record(name) or name == SPECIFICATION and not standard:
+    moved = {name: f"{decisions.LOG}/{names[one.id]}.md" for name in twos if (one := logged(second, name)) and one.id in names}
+    for name, new in moved.items():  # the later side's decision goes on under its new ID, and the file belongs to the first one
+        if theirs := text(second, name):
+            put(new, renamed(theirs, names, own=True))
+            if mine := text(first, name):
+                put(name, mine)
+            else:
+                subprocess.run(["git", "rm", "--quiet", "--force", "--ignore-unmatch", "--", name], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    for name in sorted(ones & twos - moved.keys() | ({BOARD} if BOARD in ones | twos else set())):
+        sides = [text(base, name) or before.get(name, ""), text(first, name), text(second, name)]
+        if not is_record(name) or name == SPECIFICATION and not standard or decisions.FILE.fullmatch(name) and not (logged(first, name) and logged(second, name)):
             continue
         if PAGES.fullmatch(name):
             if mine := text(head, name):
@@ -247,7 +268,7 @@ def settle(root, head, other, *, head_first=False):
             continue
         if not all(sides[1:]):
             continue  # one side deleted it: git says so
-        sides[2] = renamed(sides[2], names, heading if name == place else "")
+        sides[2] = renamed(sides[2], names, heading if name == place else "", own=bool(decisions.FILE.fullmatch(name)))
         if name == BOARD:
             new, wrong = boards(*sides)
         elif name == INFO:
@@ -263,9 +284,11 @@ def settle(root, head, other, *, head_first=False):
         if wrong:
             faults[name] = wrong
     if names:
-        for name in sorted(twos - ones):
-            if name.endswith(".md") and (root / name).is_file() and (new := renamed(old := spec.read(root / name), names)) != old:
+        for name in sorted(twos - ones - moved.keys()):
+            if name.endswith(".md") and (root / name).is_file() and (new := renamed(old := spec.read(root / name), names, own=bool(decisions.FILE.fullmatch(name)))) != old:
                 put(name, new)
+    if standard and SPECIFICATION in settled and SPECIFICATION not in faults and (own := [d for d in decisions.read(root) if d.log]):
+        put(SPECIFICATION, decisions.listed(spec.read(root / SPECIFICATION), own, merged=True))
     if staged := [name for name in settled if name not in faults]:
         subprocess.run(["git", "add", "--", *staged], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     named = re.compile(rf"\b(?:{'|'.join(names) or '(?!)'})\b")
@@ -276,11 +299,11 @@ def settle(root, head, other, *, head_first=False):
     return {**({"new_ids": names} if names else {}), **({"still_named_in": also} if also else {}), **({"faults": faults} if faults else {})}
 
 
-def conflicts(root):
-    """{file: why} for what still has to be put together by hand."""
+def conflicts(root, left=()):
+    """{file: why} for what still has to be put together by hand. `left`: the files in which `settle` left a conflict."""
     open_ones = (git(root, "diff", "--name-only", "--diff-filter=U", "--relative", "-z") or "").split("\0")
     found = {name: "git could not merge it" for name in open_ones if name}
-    for name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION):
+    for name in dict.fromkeys((BOARD, INFO, GRAPH, DESIGN, SPECIFICATION, *left)):
         if (root / name).is_file() and MARKS.search(spec.read(root / name)):
             found[name] = "both sides changed the same words"
     return found
