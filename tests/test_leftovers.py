@@ -90,6 +90,41 @@ class Auto(unittest.TestCase):
         self.assertIn("overlord/docs/reviews/M1.md", said)
 
 
+class Urgent(unittest.TestCase):
+    """A finding that loses, falsifies or exposes data, or lets somebody in, does not wait for the end of the milestone."""
+
+    def placed(self, *others, urgent=True, later=""):
+        rm = board("auto")
+        text = rm.render().replace("### [ ] M2 Other | depends: none\n", "".join(f"### {line}\n" for line in others)).replace("More.\n", f"More.\n{later}")
+        rm = Roadmap.parse(text)
+        rm.approvals, rm.limits = {"3.6-hunt": "auto"}, {**limits.DEFAULTS, "max_hunts": 1}
+        self.choice = roadmap.hunt(rm, "M1", "failed", today="2026-12-21", urgent=urgent)
+        again = Roadmap.parse(rm.render())
+        self.assertEqual([m.id for m in again.modules() if roadmap._depends(again, m)], [])  # nothing waits for a module that comes later
+        return {m.id: m.fields.get("depends") for m in again.modules()}
+
+    def test_it_comes_before_the_first_module_that_builds_on_the_faulty_one(self):
+        found = self.placed("[ ] M2 Looks | depends: none", "[ ] M3 Report | depends: M1", "[ ] M4 Export | depends: M2, M3", "[ ] M5 Help | depends: M2")
+        self.assertEqual(list(found.items()), [("M1", "none"), ("M2", "none"), ("M6", "M1"), ("M3", "M1, M6"), ("M4", "M2, M3, M6"), ("M5", "M2")])
+        self.assertIn("M6 M1 leftovers before M3, M4, which build on M1", self.choice)
+
+    def test_other_findings_wait_for_the_end_of_the_milestone_as_before(self):
+        found = self.placed("[ ] M2 Report | depends: M1", "[ ] M3 Help | depends: none", urgent=False)
+        self.assertEqual(list(found.items()), [("M1", "none"), ("M2", "M1"), ("M3", "none"), ("M4", "M1")])
+        self.assertNotIn("before", self.choice)
+
+    def test_with_nothing_that_builds_on_it_so_does_an_urgent_one(self):
+        self.assertEqual(list(self.placed("[ ] M2 Help | depends: none")), ["M1", "M2", "M3"])
+
+    def test_a_module_of_a_later_milestone_waits_for_it_too(self):
+        found = self.placed("[ ] M2 Help | depends: none", later="\n### [ ] M3 Report | depends: M1\n")
+        self.assertEqual(list(found.items()), [("M1", "none"), ("M2", "none"), ("M4", "M1"), ("M3", "M1, M4")])
+
+    def test_one_that_has_begun_is_not_interrupted_and_one_that_builds_on_it_waits(self):
+        found = self.placed("[ ] M2 Report | depends: M1\n- [x] M2.1 F X | gate: g\n  - [x] M2.1.1 T Y | test: u.py | red: a | green: b", "[ ] M3 Export | depends: M2")
+        self.assertEqual(list(found.items()), [("M1", "none"), ("M2", "M1"), ("M4", "M1"), ("M3", "M2, M4")])
+
+
 class User(unittest.TestCase):
     def test_the_user_chooses_with_the_follow_up_module_recommended(self):
         rm, choice = hunts(board("user"), 3, approved=True)
@@ -125,6 +160,34 @@ class Project(test_v12.Finish):
         self.assertIn("### [ ] M2 M1 leftovers | depends: M1 | findings: overlord/docs/reviews/M1.md", self.roadmap())
         self.assertIn("main.py:3 is wrong", (self.docs / "reviews/M1.md").read_text(encoding="utf-8"))
         self.assertIn("follow-up module M2", (self.root / choices.FILE).read_text(encoding="utf-8"))
+
+    def last_hunt(self, approval, found):
+        """The third hunt fails, with a module after this one that builds on it."""
+        work.work("assign", path=self.info, approvals=[f"3.6-hunt={approval}"])
+        self.fail_twice()
+        self.add("- [ ] M1.3 F Fix: two\n  - [ ] M1.3.1 T Two | test: check_x.py\n")
+        self.build("M1.3.1", "M1.3")
+        board = self.docs / "roadmap.md"
+        board.write_text(self.roadmap().replace("## Backlog", "### [ ] M2 Report | depends: M1\n### [ ] M3 Help | depends: none\n\n## Backlog"), encoding="utf-8")
+        return self.hunt("failed", found, approved=approval == "user")
+
+    def order(self):
+        return [m.id for m in work._roadmap(self.info)[1].modules()]
+
+    def test_the_hunter_marks_what_must_not_wait(self):
+        self.last_hunt("auto", "- Urgent: main.py:3 writes the old sum over the new one\n- Backlog: main.py:9 is slow")
+        self.assertEqual(self.order(), ["M1", "M4", "M2", "M3"])
+        self.assertIn("| depends: M1, M4", self.roadmap())
+
+    def test_the_mark_holds_when_the_user_chooses_the_follow_up_module_later(self):
+        self.last_hunt("user", "- Urgent: main.py:3 writes the old sum over the new one")
+        self.assertEqual(self.order(), ["M1", "M2", "M3"])
+        self.hunt("passed", "The user wants it so.", approved=True)
+        self.assertEqual(self.order(), ["M1", "M4", "M2", "M3"])
+
+    def test_without_the_mark_it_waits(self):
+        self.last_hunt("auto", "main.py:3 is wrong")
+        self.assertEqual(self.order(), ["M1", "M2", "M3", "M4"])
 
 
 for _name in [n for n in dir(Project) if n.startswith("test_") and n not in vars(Project)]:

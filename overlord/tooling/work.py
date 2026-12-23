@@ -2554,7 +2554,9 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         seen = _code_state(root)
         if seen:
             seen = f"{seen} {_source_tree(root)[:12]}".strip()
-        if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen):
+        log = path.parent.parent / "docs" / "reviews" / f"{item}.md"  # the follow-up module may also be chosen later, for what the last hunt found
+        found = markdown if outcome == "failed" else spec.read(log).rpartition(": bug hunt, failed\n")[2] if log.is_file() else ""
+        if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen, urgent=bool(re.search(r"^- Urgent:", found, re.M))):
             choices.note(_root(path), "3.6-hunt", item, f"{choice}; this hunt {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])

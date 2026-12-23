@@ -297,10 +297,11 @@ class Roadmap:
                 out.append(raw)
         return "\n".join(out)
 
-    def add_module(self, title, after, fields):
-        """A new module at the end of the milestone of `after`, with the next free ID."""
+    def add_module(self, title, after, fields, before=None):
+        """A new module with the next free ID at the end of the milestone of `after`, or in front of the module `before` when that comes earlier."""
         number = max((int(m.id[1:]) for m in self.modules()), default=0) + 1
         line = next((n for n in range(self.items[after].line + 1, len(self._lines)) if self._lines[n].startswith("## ")), len(self._lines))
+        line = min(line, before.line) if before else line
         while line > 0 and not self._lines[line - 1].strip():
             line -= 1
         for one in self.items.values():
@@ -778,10 +779,18 @@ def _no_fixes(rm, mod):
     return bool(before) and _tasks(rm) <= int(before[1])
 
 
-def _leftovers(rm, mod):
-    """The follow-up module for what the last hunt of a module found."""
+def _leftovers(rm, mod, urgent=False):
+    """The follow-up module for what the last hunt of a module found, at the end of the milestone. With an `urgent` finding it comes before the
+    modules that build on this one, also through others, and have not begun; they depend on it then."""
+    built, waiting = {mod.id}, []
+    for one in rm.modules() if urgent else ():
+        if built & set(_needs(one)):
+            built.add(one.id)
+            waiting += [one] * ("signoff" not in one.fields and not any(i.done for i in rm.descendants(one.id)))
     new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md",
-                                                             **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})})
+                                                             **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})}, waiting[0] if waiting else None)
+    for one in waiting:
+        one.fields["depends"] += f", {new.id}"
     mod.fields["leftovers"] = new.id
     return new
 
@@ -856,8 +865,9 @@ def document(rm, item_id, *, today, needed=True):
     _built_module(rm, item_id).fields["docs"] = today if needed else "none"
 
 
-def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
-    """Record a bug hunt in a module whose features are done, or that the user does without. `seen` is the code it saw."""
+def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False):
+    """Record a bug hunt in a module whose features are done, or that the user does without. `seen` is the code it saw, `urgent` whether a
+    finding loses, falsifies or exposes data, or lets somebody in."""
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
@@ -868,20 +878,22 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "passed" and approved and _at_last(rm, it) and _no_fixes(rm, it):  # the user chose the follow-up module
-        _leftovers(rm, it)
+        _leftovers(rm, it, urgent)
         it.fields["hunted"] = f"{today} {seen}".strip()
         return ""
     if outcome != "skipped" and not tidying(it):
         it.fields["hunts"] = str(_hunts(it) + 1)
     if outcome == "failed" and rm.named and _hunts(it) >= rm.limits["max_hunts"] and _approval(rm, "3.6-hunt") != "user":
         it.fields["failed hunts"] = str(_failed(it) + 1)
-        new = _leftovers(rm, it)
+        new = _leftovers(rm, it, urgent)
+        waiting = [m.id for m in rm.modules() if new.id in _needs(m)]
+        order = f" before {', '.join(waiting)}, which build on {item_id}" if waiting else ""
         if "signoff" not in it.fields:
             it.done = False  # its tests run once more at the gate
             for key in [k for k in it.fields if GATE_FIELD.match(k)]:
                 del it.fields[key]
         it.fields["hunted"] = f"{today} {seen}".strip()
-        return (f"{_hunts(it)} hunts, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}, "
+        return (f"{_hunts(it)} hunts, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}{order}, "
                 f"and {item_id} goes on, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}")
     if outcome == "failed":
         if "signoff" not in it.fields:
