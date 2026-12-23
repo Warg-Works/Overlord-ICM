@@ -503,6 +503,10 @@ class Runs(Project):
 
     def gone(self, pids):
         for pid in pids:
+            if os.name == "nt":  # there os.kill with 0 is Ctrl+C
+                listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout
+                self.assertNotIn(f'"{pid}"', listed)
+                continue
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
 
