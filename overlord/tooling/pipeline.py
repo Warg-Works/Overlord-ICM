@@ -5,7 +5,8 @@
     pipeline.py --ci       runs every step, also those that passed before; for a project that calls it from a workflow of its own
 
 A step: {"name": "unit", "command": ["python3", "-m", "unittest"], "inputs": ["src", "tests"], "when": "milestone"}. Inputs are files
-or folders. `when` is "module" for quick steps that run no tests (lint, type check, build, audit of dependencies): every module gate
+or folders. A step has no time limit but its own `"timeout": SECONDS`; without one it is stopped when it writes nothing for a long time,
+like every check (overlord/_config/checks.json). `when` is "module" for quick steps that run no tests (lint, type check, build, audit of dependencies): every module gate
 runs those. Test steps stay at "milestone", the default: the whole pipeline runs at the tidying up (3.8) and in Stage 4.
 """
 import hashlib
@@ -27,7 +28,6 @@ import project_files  # noqa: E402
 CONFIG = "overlord/_config/pipeline.json"
 STATE = "overlord/docs/pipeline-state.json"  # what passed last, on this computer only
 SKIP = {".git", "node_modules", "__pycache__", "target", "dist", "build", "venv", ".venv"}
-LIMIT = 1800  # seconds for one step
 
 
 def steps(root):
@@ -93,7 +93,10 @@ def run(root, ci=False, when=None):
         started = time.time()
         with tempfile.TemporaryFile() as output:
             try:
-                code, why = project_files.run(_argv(step["command"]), root, step.get("timeout", LIMIT), output), ""
+                own = step.get("timeout")
+                code, why = project_files.run(_argv(step["command"]), root, own, output, project_files.silence(root) if own is None else None), ""
+            except project_files.Silent as error:
+                code, why = None, str(error)
             except subprocess.TimeoutExpired as error:
                 code, why = None, f"timed out after {error.timeout} seconds"
             except OSError as error:
@@ -121,6 +124,7 @@ def main(argv):
         print(json.dumps({"error": f"pipeline.py does not know {', '.join(sorted(unknown))}."}))
         return 1
     root = Path(__file__).resolve().parents[2]
+    project_files.end_with_me()
     try:
         result = run(root, ci="--ci" in argv)
     except (OSError, ValueError) as error:

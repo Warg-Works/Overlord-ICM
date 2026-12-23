@@ -9,4 +9,4 @@ Read with [3.4 Build task](../skills.md).
 - Compare rendered output with a golden image using a bounded pixel metric and a short failure message.
 - Simulation tests fix the seed and the step count and compare state, not timing.
 - What only a person can judge (how it looks, sounds or feels) goes under `## Look and listen` in `docs/modules/M<n>.md`: one line each, saying what to run and what to expect.
-- Pass a longer `--timeout` for a first build or a benchmark. The maximum is set in [checks.json](../../../_config/checks.json).
+- A first build or a benchmark needs no `--timeout`. For one that writes nothing for more than 30 minutes, raise `stop_after_silent_minutes` in [checks.json](../../../_config/checks.json).

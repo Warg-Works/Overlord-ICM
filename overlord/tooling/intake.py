@@ -17,6 +17,7 @@ import assignments
 import decisions
 import durable
 import private
+from project_files import span
 import spec
 from requirements_draft import parse_draft, render_draft
 
@@ -305,17 +306,24 @@ def running_note(running):
     if not running.get("command"):
         return ""
     item = f" for {running['item']}" if running.get("item") else ""
-    usual = running.get("usual_seconds")
-    usual = f", usually {f'{usual} s' if usual < 90 else f'{round(usual / 60)} min'}" if usual else ""
-    return (f"A check is running{item} since {running.get('started', 'a moment ago')}{usual}: `{running['command']}`. Nothing is blocked. "
+    last = f", its last run {running['last_run']}" if running.get("last_run") else ""
+    return (f"A check is running{item} since {running.get('started', 'a moment ago')}{last}: `{running['command']}`. Nothing is blocked. "
             "Wait for it to finish, then retry. If your reply has to end before that, end it with the `running` status line of agent.md.")
 
 
+def _took(runs):
+    """“took 2 minutes”. A run that failed may have ended early, so the last one that passed is named too."""
+    if runs[-1]["passed"]:
+        return f"took {span(runs[-1]['seconds'])}"
+    passed = next((f", and the last that passed took {span(c['seconds'])}" for c in reversed(runs) if c["passed"]), "")
+    return f"failed after {span(runs[-1]['seconds'])}{passed}"
+
+
 @contextmanager
-def _announce(info_path, command, item, usual=0):
-    """Let other commands say what they are waiting for while a check runs, and how many seconds it usually takes when that is known."""
+def _announce(info_path, command, item, runs=()):
+    """Let other commands say what they are waiting for while a check runs, and how long the last of `runs` took: the earlier checks of the same command."""
     note = _running_path(info_path)
-    running = {"command": command, "item": item, "started": time.strftime("%H:%M:%S"), **({"usual_seconds": usual} if usual else {})}
+    running = {"command": command, "item": item, "started": time.strftime("%H:%M:%S"), **({"last_run": _took(runs)} if runs else {})}
     durable.write(note, json.dumps(running))
     try:
         yield running

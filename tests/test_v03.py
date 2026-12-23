@@ -74,30 +74,6 @@ class Launcher(unittest.TestCase):
 
 
 class Timeouts(Base):
-    def config(self, text):
-        (self.root / "overlord" / "_config" / "checks.json").write_text(text, encoding="utf-8")
-
-    def test_default_cap_is_300(self):
-        self.assertIn("between 1 and 300", self.check("M1.1.1", timeout_seconds=301)["error"])
-        self.assertIn("checks.json", self.check("M1.1.1", timeout_seconds=301)["error"])
-        (self.root / "overlord" / "_config" / "checks.json").unlink()
-        self.assertIn("between 1 and 300", self.check("M1.1.1", timeout_seconds=301)["error"])
-
-    def test_configured_maximum_and_default(self):
-        self.config('{"default_timeout_seconds": 40, "max_timeout_seconds": 7200}')
-        r = self.check("M1.1.1", timeout_seconds=3600)
-        self.assertNotIn("error", r, r)
-        self.assertEqual(self.records("checks/M1.md")[-1]["timeout_seconds"], 3600)
-        self.check("M1.1.1")
-        self.assertEqual(self.records("checks/M1.md")[-1]["timeout_seconds"], 40)
-        self.assertIn("between 1 and 7200", self.check("M1.1.1", timeout_seconds=7201)["error"])
-
-    def test_bad_config_is_named(self):
-        for text in ("[]", "{", '{"max_timeout_seconds": 0}', '{"max_timeout_seconds": 90000}',
-                     '{"default_timeout_seconds": 400}', '{"max_timeout_seconds": "600"}'):
-            self.config(text)
-            self.assertIn("overlord/_config/checks.json", self.check("M1.1.1")["error"], text)
-
     def test_timeout_is_never_red(self):
         (self.root / "check_x.py").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
         r = self.check("M1.1.1", timeout_seconds=1)

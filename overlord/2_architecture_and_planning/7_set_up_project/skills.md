@@ -8,7 +8,7 @@
 
 First ask once: "Who should run each section (harness, optional model), and which ones may go on without your approval? Default: any, and you approve requirements, design, decisions, modules and the release." Write the answer into [assignments.md](../../_config/assignments.md).
 
-For a compiled stack, time one cold build, then ask once: "How long may one check run?" Set `default_timeout_seconds` and `max_timeout_seconds` in [checks.json](../../_config/checks.json). Also read [native](./native/skills.md).
+For a compiled stack, also read [native](./native/skills.md). A check has no time limit, also not for a cold build.
 
 In a git repository, commit the setup on `main` and make the branch `dev` from it ([Branches](../../agent.md#branches)).
 

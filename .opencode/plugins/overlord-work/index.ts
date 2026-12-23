@@ -30,7 +30,6 @@ const script = resolve(root, "overlord/tooling/work.py")
 const previewScript = resolve(dirname(script), "ui_preview.py")
 const info = resolve(dirname(script), "info.md")
 const defaults = resolve(dirname(script), "stack-defaults.json")
-const checkConfig = resolve(root, "overlord/_config/checks.json")
 const design = "design-record.md"
 const scope = "scope-and-acceptance.md"
 const architecture = "overlord/2_architecture_and_planning/2_high_level_architecture/skills.md"
@@ -93,13 +92,8 @@ async function automatic(...keys: string[]) {  // later keys: its rows before v0
   return row?.length === 5 && row[4].toLowerCase() === "auto"
 }
 
-// A check's default time limit, or with "max_timeout_seconds" its maximum; work.py owns both and may raise the limit up to the maximum.
-async function checkLimit(key = "default_timeout_seconds", otherwise = 25) {
-  try {
-    const seconds = JSON.parse(await readFile(checkConfig, "utf8"))[key]
-    return Number.isInteger(seconds) && seconds > 0 ? seconds as number : otherwise
-  } catch { return otherwise }
-}
+// These run the project's tests or its pipeline, for as long as they take: work.py stops one that hangs.
+const unlimited = ["check", "gate", "checkpoint"]
 
 function commandResource(command: string[]) {
   return command.map((arg) => /^[a-zA-Z0-9_./:=@+,%\-]+$/.test(arg)
@@ -328,7 +322,6 @@ export default Plugin.define({
           }
         }
 
-        const seconds = timeout_seconds ?? await checkLimit()
         if (action === "check") {
           await assertDoc(phaseDocs.testing, true)
           if (kind === "startup") {
@@ -336,7 +329,6 @@ export default Plugin.define({
             await assertDoc(scope)
           }
           if (!rerun) await assert("shell", commandResource(command))  // a rerun runs part of the item's last command
-          if (!Number.isInteger(seconds) || seconds < 1) return fail("Choose a whole number of seconds for the timeout.")
           args.push("--cwd=" + cwd, "--kind=" + kind)
           if (timeout_seconds !== undefined) args.push("--timeout=" + timeout_seconds)
           if (rerun) args.push("--rerun")
@@ -345,7 +337,7 @@ export default Plugin.define({
 
         let result
         try {
-          const { stdout } = await python(args, { signal: context.signal, timeout: action === "check" ? (Math.max(seconds, await checkLimit("max_timeout_seconds", 300)) + 10) * 1000 : 30000, input: markdown || undefined })
+          const { stdout } = await python(args, { signal: context.signal, timeout: unlimited.includes(action) ? 0 : 30000, input: markdown || undefined })
           result = JSON.parse(stdout)
         } catch (error) {
           return fail(`Could not run the Overlord work helper: ${(error as { killed?: boolean }).killed ? "it took too long" : (error as Error).message.trim().slice(-200)}`)
@@ -548,7 +540,7 @@ export default Plugin.define({
               description: "Workspace-relative paths to the test script and the source it checks. A folder such as src stands for every project file below it; a pattern such as src/**/*.ts for the matching ones.",
             },
             cwd: { type: "string", description: "Workspace-relative working directory. Defaults to the root." },
-            timeout_seconds: { type: "integer", minimum: 1, description: "Allow more time for a full suite, a cold build or a benchmark. The default and the maximum come from overlord/_config/checks.json (25 and 300 unless changed)." },
+            timeout_seconds: { type: "integer", minimum: 1, description: "Only to stop the check after this many seconds. Leave it out otherwise: a check has no time limit, and one that writes nothing for 30 minutes is stopped by itself (overlord/_config/checks.json)." },
             kind: { type: "string", enum: ["startup", "behavior"], description: "Use startup for launch/import checks. Defaults to behavior." },
             id: { type: "string", description: "Roadmap item ID. Required for checks in the development loop (Stage 3)." },
           },
@@ -564,7 +556,7 @@ export default Plugin.define({
           if (state.status !== "Active" || !candidate) {
             return { content: JSON.stringify({ error: "No saved check to repeat. Supply command and files." }) }
           }
-          const { command, files, cwd, kind, timeout_seconds = input.timeout_seconds ?? 25 } = candidate
+          const { command, files, cwd, kind, timeout_seconds = input.timeout_seconds } = candidate
           const settings = { command, files, cwd, kind, timeout_seconds }
           for (const [key, expected] of Object.entries(settings)) {
             const given = input[key]

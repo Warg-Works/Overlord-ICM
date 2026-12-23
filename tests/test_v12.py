@@ -232,14 +232,6 @@ class Reruns(test_v04.V04):
         self.assertEqual(work.work("status", path=self.info)["flaky_tests"], ["test_t.T.test_f"])
         self.assertFalse(self.check()["passed"])
 
-    def test_the_time_limit_follows_the_last_run(self):
-        self.write("check_x.py", "import time\ntime.sleep(30)\n")  # longer than any limit here, also on a busy machine
-        for _ in range(2):
-            work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py"], kind="behavior", item="M1.1.1", timeout_seconds=2)
-        first, second = self.full()[-2:]
-        self.assertEqual((first["timeout_seconds"], second["timeout_seconds"]), (2, 2 * first["seconds"]))  # a run that timed out counts too
-        self.assertGreaterEqual(second["timeout_seconds"], 4)
-
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
         self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)

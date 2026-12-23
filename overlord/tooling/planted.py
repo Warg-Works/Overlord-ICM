@@ -10,7 +10,7 @@ import tempfile
 import time
 
 import durable
-from project_files import run
+from project_files import Silent, run
 
 EXAMPLE = '[{"file": "src/price.py", "old": "total > limit", "new": "total >= limit", "name": "limit included"}]'
 
@@ -68,19 +68,22 @@ def _last_lines(output):
     return "\n".join(line[:200] for line in lines[-3:])
 
 
-def plant(root, source, command, cwd, seconds, note, allowed):
-    """Run `command` without a bug, then once with each. It has to fail every time there is one."""
+def plant(root, source, command, cwd, seconds, note, allowed, silent=None):
+    """Run `command` without a bug, then once with each. It has to fail every time there is one. `seconds` and `silent` as in `run`, for the first one."""
     bugs = _bugs(root, source, allowed)
     caught, survived = [], []
     started = time.monotonic()
     with tempfile.TemporaryFile() as output:
         try:
-            code = run(command, cwd, seconds, output)
+            code = run(command, cwd, seconds, output, silent)
+        except Silent as stop:
+            raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
         except subprocess.TimeoutExpired:
             raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
         if code:
             raise ValueError(f"The tests must pass before bugs are planted:\n{_last_lines(output)}")
-    limit = min(seconds, int((time.monotonic() - started) * 3) + 30)  # a bug can make a program run forever
+    limit = int((time.monotonic() - started) * 3) + 30  # a bug can make a program run forever, and write all the time
+    limit = min(seconds, limit) if seconds else limit
     for name, path, original, planted in bugs:
         durable.write(note, json.dumps({"path": str(path), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
