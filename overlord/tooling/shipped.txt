@@ -19,6 +19,7 @@ e6d921c4615e90d80505032bbe05bb642bc3e796 .opencode/plugins/overlord-continue/ind
 f1a687868adf578114ad9312e5a9e06799bcf324 .opencode/plugins/overlord-continue/index.ts
 97f08b033714587625ef51a156cc1e5239b8e463 .opencode/plugins/overlord-file/index.ts
 9c9c4435521c1b2239df63f8f12b2941f8279f21 .opencode/plugins/overlord-file/index.ts
+afd27019102d590e5fb93942100a6df2a48de697 .opencode/plugins/overlord-guard/index.ts
 d2242a8dc0c7ad9cd8a1f552462ced230e913f61 .opencode/plugins/overlord-guard/index.ts
 0a9e806e8221befa1b0de8ce285956069932bf3a .opencode/plugins/overlord-intake/index.ts
 0cc55eb66c195ef13cb536cd8208f6e766441fa3 .opencode/plugins/overlord-intake/index.ts
@@ -81,6 +82,7 @@ defcc0fc182fab964878a236c9d2c6b97de70f93 .opencode/plugins/overlord-work/index.t
 ee0b48e92d6167fcade9c07c093d4a4ae4c45582 .opencode/plugins/overlord-work/index.ts
 f7894e287b242d61c907d7ca282c2a176aed3134 .opencode/plugins/overlord-work/index.ts
 f795fa5864f2c32e00cd1a20ae71589680745dae .opencode/plugins/overlord-work/index.ts
+fac65183964da9e30dd9a52dcef122d97374e4da .opencode/plugins/overlord-work/index.ts
 ffbb09e9bf946368ae9b325616f945ee67e2f8fa .opencode/plugins/overlord-work/index.ts
 73ba3110c8689070a78b2fd78592eef6b2a91b6b .opencode/skills/architecture-planning/SKILL.md
 460b364e5222f4b8bf87b7385352a0b015a5e922 .opencode/skills/bug-hunter/SKILL.md
@@ -567,6 +569,7 @@ a0cdfb0a65922679eaefb9804657557acecbf32b overlord/_config/principles.md
 63a657799a57038f6d20cab2c7e9edbcb559fb98 overlord/agent.md
 65cc5f3a7cdbaf3560444bdfef96fc7e3948ed33 overlord/agent.md
 68db3a4790d20f0abfe3923f9bce90e47e547ded overlord/agent.md
+729063fa615ceeb2dcedbdef09ba6af144d48b78 overlord/agent.md
 778abc63b2603b3be87060f6fe81d9d15d051cec overlord/agent.md
 77bf1565dd74e9e79a4323f20b65aa54ec89482e overlord/agent.md
 77e770028bf2e8a6d6df29614e85035a9a898fa2 overlord/agent.md
