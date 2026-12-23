@@ -84,7 +84,7 @@ Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
 - Look at it again when: ...
 ```
 
-A prototype has them in section 11 as `### D-21 <title>`, and so does an older document until the user wants them moved (`work.py spec --decisions-to-files`). Without a specification they stand under `## Decisions` in the design record.
+A prototype has them in section 11 as `### D-21 <title>`. Such entries count in every document; `work.py spec --decisions-to-files` moves them, when the user wants it. Without a specification they stand under `## Decisions` in the design record.
 
 The old entry stays and gets the line `Replaced by D-21.` Then correct the sections that it changes, and add a row that names D-21 to section 18.
 

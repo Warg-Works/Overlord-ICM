@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments  # noqa: E402
+import choices  # noqa: E402
 import roadmap  # noqa: E402
 import work  # noqa: E402
 import test_release_cycle  # noqa: E402
@@ -32,7 +33,7 @@ class Serious(unittest.TestCase):
     def test_only_serious_problems_fail_a_hunt_or_a_review(self):
         for name in ("skills.md", "hunt/skills.md", "review/skills.md"):
             text = " ".join((STEP / name).read_text(encoding="utf-8").split())
-            for words in ("lost data", "a skipped or wrong approval", "a crash", "breaks in normal use", "test code", "rare input", "- Backlog: "):
+            for words in ("lost data", "a skipped or wrong approval", "a crash", "however rare", "an ordinary user meets", "accessibility", "test code", "rare combination", "- Backlog: "):
                 with self.subTest(name, words=words):
                     self.assertIn(words, text)
 
@@ -234,7 +235,9 @@ class Reruns(test_v04.V04):
 
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
-        self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)
+        self.assertIn("tests that `python3 overlord/tooling/work.py affected` names as `closest`", build)
+        feature = (REPO / "overlord/3_development_loop/5_validate_feature/skills.md").read_text(encoding="utf-8")
+        self.assertRegex(feature, r"affected --since <commit before the feature>` names as `closest`.*once, at the end of the module.*schema, shared base code, dependencies or settings.*in one line")
         self.assertIn("When the whole suite runs, [3.6]", build)
         self.assertIn("`check --rerun`", build)
         module = (STEP / "skills.md").read_text(encoding="utf-8")
@@ -266,8 +269,20 @@ class LightPath(test_v09.Fixing):
         r = self.weigh()
         self.assertEqual(r["path"], "full")
         self.assertIn("Deletes", r["why"])
-        self.assertIn("Only the user", self.weigh(chosen="light")["error"])
+        for words in ("", "It only shows the numbers."):
+            self.assertIn("Only the user", self.weigh(chosen="light", markdown=words)["error"])
         self.assertEqual(self.weigh(chosen="light", approved=True)["path"], "light")
+
+    def test_a_large_module_that_only_shows_things_takes_the_light_path_for_a_reason(self):
+        self.add("".join(f"- [ ] M1.{n} F Page {n}\n  - [ ] M1.{n}.1 T Shows page {n} | test: test_t.py\n" for n in range(2, 9)))
+        self.assertEqual(self.weigh()["path"], "full")
+        self.assertIn("--markdown", self.weigh(chosen="light")["error"])
+        self.assertIn("| path: full", self.roadmap())
+        said = self.weigh(chosen="light", markdown="Eight pages,\nand nothing is saved.")
+        self.assertEqual((said["path"], said["why"]), ("light", "Eight pages, and nothing is saved."))
+        self.assertIn("| path: light", self.roadmap())
+        chosen = choices.new(self.root)[-1]
+        self.assertEqual((chosen["section"], chosen["item"], chosen["what"]), ("3-plan", "M1", "light path, as it only shows things: Eight pages, and nothing is saved."))
 
     def test_a_light_module_gets_one_hunt(self):
         self.weigh()

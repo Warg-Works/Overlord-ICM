@@ -9,7 +9,7 @@
 
 ### What blocks
 
-Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval, a crash, or something that breaks in normal use. A missing test, a finding in test code or one that needs rare input is not. Each of these is a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
+Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval or a hole in security, however rare, and a crash or another fault that an ordinary user meets at usual sizes, speeds and settings, accessibility included. A missing test, a finding in test code or any other that needs rare input or a rare combination is not: it gets no repair and no new hunt, but a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
 
 ### Hunt for bugs
 

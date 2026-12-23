@@ -50,7 +50,7 @@ class App(unittest.TestCase):
         return affected.affected(self.root, "app", list(files))
 
     def named(self, *files):
-        return sorted(name for key, (_, names) in self.ask(*files).get("lists", {}).items() if not key.startswith(("shared", "component")) for name in names)
+        return sorted(name for key, (_, names) in self.ask(*files).get("lists", {}).items() if not key.startswith(("shared", "component", "closest")) for name in names)
 
     def test_a_case_and_its_helper_lead_to_the_test_that_quotes_it(self):
         self.assertEqual(self.named("test/help/opens.js"), ["test/opens.test.js"])
@@ -69,6 +69,27 @@ class App(unittest.TestCase):
         found = self.ask("src/clock.js")
         self.assertEqual(found["lists"]["node"][1], ["test/clock.test.js"])
         self.assertEqual((found["same_component"], found["lists"]["component-node"][1]), (1, ["test/notes.test.js"]))
+
+    def closest(self, *files):
+        return sorted(name for key, (_, names) in self.ask(*files)["lists"].items() if key.startswith("closest") for name in names)
+
+    def test_the_closest_are_one_step_of_use_away(self):
+        self.write("src/list.js", 'require("./notes")\n')
+        self.write("src/shop/cart.js", 'require("../notes")\n')
+        self.write("src/shop/page.js", 'require("./cart")\n')
+        for name, used in (("list", "../src/list"), ("cart", "../src/shop/cart"), ("page-of-shop", "../src/shop/page"), ("helped", "./help/shared")):
+            self.write(f"test/{name}.test.js", f'require("{used}")\n')
+        self.write("test/help/shared.js", 'require("../../src/notes")\n')
+        found = self.ask("src/notes.js", "test/clock.test.js")
+        self.assertEqual(self.closest("src/notes.js", "test/clock.test.js"), [f"test/{name}.test.js" for name in ("cart", "clock", "list", "notes")])
+        self.assertEqual(found["closest"], [["node", "--test", "--test-concurrency=2", *found["lists"]["closest-node"][1]]])
+        self.assertLess(set(found["lists"]["closest-node"][1]), set(found["lists"]["node"][1]))
+        self.assertIn("test/helped.test.js", found["lists"]["node"][1])  # it runs with the module
+        self.assertNotIn("closest", self.ask("test/help/card.js"))
+        for n in range(9):
+            self.assertIn("test/helped.test.js", self.closest("test/help/shared.js"))
+            self.write(f"test/more-{n}.test.js", 'require("./help/shared")\n')
+        self.assertEqual(self.closest("test/help/shared.js", "src/clock.js"), ["test/clock.test.js"])  # a helper of many is no change of one feature
 
     def test_a_vendored_folder(self):
         self.assertEqual(self.named("vendor/tool/run.py"), ["test/tool.test.js"])
@@ -133,6 +154,7 @@ class Python(App):
 
     def test_links(self):
         self.assertEqual(self.named("schema.sql"), ["tests/test_table.py"])
+        self.assertEqual((self.closest("schema.sql"), self.closest("shop/price.py")), (["tests/test_table.py"], ["tests/test_cart.py"]))
         self.assertIn("tests/test_made.py", self.named("tests/make.py"))
         self.assertEqual(len(self.named("tests/conftest.py")), 3)
 
@@ -228,8 +250,8 @@ class Lists(test_v04.V04):
 
     def test_every_test_is_in_the_file_and_the_check_runs_exactly_those(self):
         found = self.ask(files=["shop/price.py"])
-        listed, = found["lists"]
-        self.assertEqual(listed["tests"], 45)
+        closest, listed = found["lists"]
+        self.assertEqual((closest["file"], closest["tests"], listed["tests"]), ("overlord/docs/affected/closest-python3.txt", 45, 45))
         names = (self.root / listed["file"]).read_text(encoding="utf-8").split()
         self.assertEqual(len(set(names)), 45)
         self.assertEqual(listed["check"], f"--command=python3 --command=-m --command=unittest --tests-from={listed['file']}")
@@ -246,7 +268,7 @@ class Lists(test_v04.V04):
         ask = lambda file: work.work("check", path=self.info, command=["python3"], tests_from=file, files=["shop"], kind="behavior", item="M1.1.1")["error"]  # noqa: E731
         self.assertIn("no file of the project", ask("overlord/docs/affected/none.txt"))
         self.assertIn("no file of the project", ask("../x.txt"))
-        listed, = self.ask(files=["shop/price.py"])["lists"]
+        listed = self.ask(files=["shop/price.py"])["lists"][0]
         (self.root / "tests/test_p3.py").unlink()
         self.assertIn("not there any more: tests/test_p3.py", ask(listed["file"]))
 

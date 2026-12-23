@@ -80,7 +80,7 @@ class Milestones(test_v10.Documents):
         board = self.root / "overlord/docs/roadmap.md"
         board.write_text(board.read_text(encoding="utf-8").replace("## Milestone A First", "## Milestone A First | breaks: D-9"), encoding="utf-8")
         self.assertNotIn("error", self.save())
-        self.assertIn("breaks with D-9, which is not in section 11", work.work("approve_design", path=self.info, approved=True)["error"])
+        self.assertIn("breaks with D-9, which is no decision yet. Write it into docs/specification/decisions/ (one file each): what changes", work.work("approve_design", path=self.info, approved=True)["error"])
 
     def test_the_line_is_needed_without_a_specification_too(self):
         self.info.write_text(self.info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")

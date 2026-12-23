@@ -1075,7 +1075,7 @@ class Plugins(Documents):
         log = open(os.path.join(os.path.dirname(__file__), "opened"), "a", encoding="utf-8")
         looks = sys.orig_argv[-2].endswith("intake.py") and sys.orig_argv[-1] == "resume" or any("ui_preview.py" in one for one in sys.orig_argv)
         def note(event, args):
-            if looks and str(args[0]).endswith(("specification.md", "style-guide.md")):
+            if looks and args and str(args[0]).endswith(("specification.md", "style-guide.md")):
                 return  # only for the mark of the document
             if event == "open" and isinstance(args[0], (str, os.PathLike)) and args[1] != "a" and not os.path.isdir(args[0]):
                 print("edit" if "w" in (args[1] or "r") else "read", os.path.abspath(args[0]).replace(os.sep, "/"), file=log, flush=True)

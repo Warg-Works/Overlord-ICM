@@ -819,7 +819,7 @@ def _deviation(path, rm, module):
     """Why no code of a module may be written yet: it does not say whether it leaves the design, the entry of a deviation is missing, or
     the user has not agreed. "" when the work can go on."""
     mod, root = rm.items[module], _root(path)
-    if odd := decisions.misnamed(root):
+    if odd := decisions.misnamed(root, module):
         return odd
     said = mod.fields.get("deviates", "")
     if not said:
@@ -833,11 +833,11 @@ def _deviation(path, rm, module):
     entries = [d for d in decisions.read(root) if d.module == module]
     named = set(re.findall(r"D-\d+", said))
     if odd := sorted(named ^ {d.id for d in entries}):
-        return (f"The roadmap and {decisions.place(root)} differ about {', '.join(odd)} of module {module}. Correct the entries, then run work.py deviate "
+        return (f"The roadmap and the decisions differ about {', '.join(odd)} of module {module}. Correct the decisions, then run work.py deviate "
                 f"--id {module} --outcome passed.")
     if not roadmap.light(mod) and (lacking := "; ".join(filter(None, (decisions.lacking(root, d) for d in entries)))):
         return f"Complete the deviation of module {module}: {lacking}."
-    if waiting := [d.id for d in entries if d.waits]:
+    if waiting := dict.fromkeys(d.id for d in entries if d.waits):
         return f"Ask the user about {', '.join(waiting)} of module {module}. {decisions.undecided(root)}"
     return ""
 
@@ -865,7 +865,7 @@ def _deviate(path, rm, module, outcome, markdown):
     else:
         entries = [d for d in decisions.read(root) if d.module == module]
         if before.startswith("open") and not {d.id for d in entries} - set(known):
-            raise ValueError(f"There is no new entry with “Module: {module}” in {decisions.place(root)}. If it is no deviation after all: --outcome skipped --markdown WHY.")
+            raise ValueError(f"There is no new entry with “Module: {module}” yet. It goes into {decisions.place(root)}. If it is no deviation after all: --outcome skipped --markdown WHY.")
         if not roadmap.light(mod) and (lacking := "; ".join(filter(None, (decisions.lacking(root, d) for d in entries)))):
             raise ValueError(lacking + ".")
         mod.fields["deviates"] = ", ".join(dict.fromkeys(d.id for d in entries)) or "none"
@@ -889,7 +889,7 @@ def _touching(path, rm, module):
 def _unlinked(path, rm):
     """Faults in the references between decisions, of modules that began on v0.12.25 or later."""
     made = {d.module for d in decisions.read(_root(path))} & rm.items.keys()
-    return [*filter(None, [decisions.misnamed(_root(path))]), *(decisions.faults(_root(path), {module for module in made if _begun_since(path, module, (0, 12, 25))}) if made else [])]
+    return decisions.faults(_root(path), {module for module in made if _begun_since(path, module, (0, 12, 25))}) if made else []
 
 
 def _uncited(path, rm, module):
@@ -1003,8 +1003,6 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         spec.add_source(root, kind, name)
     part = "what" if early else "how"
     missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
-    if kind == spec.SPEC and (odd := decisions.misnamed(root)):
-        missing = [odd, *missing]
     if outcome:
         if kind != spec.SPEC:
             raise ValueError("Only the specification has a second reader. The user looks at the style guide.")
@@ -1048,9 +1046,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     unread = "" if kind != spec.SPEC or missing else spec.unread(root, part)
     shown.update(document=doc.relative_to(root).as_posix(), level=spec.level(spec.read(doc)), open=missing or [unread] if missing or unread else [])
     if kind == spec.SPEC and not early:
-        if (left := [d.id for d in decisions.read(root) if not d.file]) and decisions.in_files(root):
-            hints.append(f"{', '.join(left)} stand{'s' * (len(left) == 1)} in section 11, and the other decisions in files. {decisions.MOVE} moves them.")
-        hints += filter(None, [decisions.stale(root), decisions.unread(root)])
+        hints += decisions.hints(root)
         if again := spec.twice(root):
             shown["said_twice"] = again
     if hints:
@@ -3418,7 +3414,7 @@ def _work(
                 return refused("Pass the full design Markdown as markdown.")
             root = _root(path)
             if spec.exists(root):
-                missing = list(filter(None, [decisions.misnamed(root)])) or spec.problems(root, design=True)[0] or list(filter(None, [spec.unread(root, "how")]))
+                missing = spec.problems(root, design=True)[0] or list(filter(None, [spec.unread(root, "how")]))
                 if missing:
                     return refused("The specification is not ready for review: " + " ".join(missing[:8]))
             if conflict := _launch_conflict(body):
@@ -3521,8 +3517,8 @@ def _work(
                 rm.check_milestones()
                 known = {d.id for d in decisions.read(root)}
                 if unknown := [k[len("breaks: "):] for _, _, _, kinds in rm._headings() for k in kinds if k.startswith("breaks: ") and k[len("breaks: "):] not in known]:
-                    raise RoadmapError(f"A milestone breaks with {unknown[0]}, which is not in {decisions.place(root)}. Write the decision there: what changes for the users, and how they move on.")
-                if spec.exists(root) and (missing := decisions.misnamed(root) or spec.unread(root, "how") or spec.unanswered(root)):
+                    raise RoadmapError(f"A milestone breaks with {unknown[0]}, which is no decision yet. Write it into {decisions.place(root)}: what changes for the users, and how they move on.")
+                if spec.exists(root) and (missing := spec.unread(root, "how") or spec.unanswered(root)):
                     raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):
@@ -3621,8 +3617,11 @@ def _work(
         elif action == "weigh":
             try:
                 doc, rm = _roadmap(path)
-                why = roadmap.choose_path(rm, item, chosen or None, approved=approved)
+                reason = " ".join(markdown.split())
+                why = roadmap.choose_path(rm, item, chosen or None, approved=approved, reason=reason)
                 chosen = rm.items[item].fields["path"]
+                if why == reason:
+                    choices.note(_root(path), "3-plan", item, f"light path, as it only shows things: {reason}")
                 updated, records = _move(text, step, f"Module {item} takes the {chosen} path.", saved["next_action"]), [(doc, rm.render())]
                 weighed = {"path": chosen, "why": why}
             except (OSError, ValueError) as error:
@@ -3784,7 +3783,7 @@ def main():
     parser.add_argument("--tests-from", default="", help="With check: a list that affected wrote. Its tests are added to the command and the files.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
-    parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path, also against the plan with --approved.")
+    parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path. Against the plan with --markdown WHY for a module that only shows things, or with --approved.")
     parser.add_argument("--full", dest="chosen", action="store_const", const="full", help="With weigh: the full path.")
     parser.add_argument("--on", dest="chosen", action="store_const", const="on", help="With in_git: the project's commits hold Overlord too.")
     parser.add_argument("--off", dest="chosen", action="store_const", const="off", help="With in_git: git leaves Overlord out. Both only when the user asks for it.")

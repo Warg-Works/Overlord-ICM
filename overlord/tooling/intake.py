@@ -183,11 +183,9 @@ def team(text, info_path):
         said = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text[slice(*_section(text, "### Project Info"))], re.M)
     except ValueError:
         said = None  # no such part, or two: whoever changes a field there says so
-    if not said:
+    if not said or not said[1] and _read_cursor(text, info_path)["step"] == "1.1":  # there the first question is what to build
         return {}
-    if said[1] or not left_out(_root(info_path)):
-        return {"team": said[1] != TEAM["alone"]}
-    return {"ask_team": ASK_TEAM} if _read_cursor(text, info_path)["step"] != "1.1" else {}  # there the first question is what to build
+    return {"team": said[1] != TEAM["alone"]} if said[1] or not left_out(_root(info_path)) else {"ask_team": ASK_TEAM}
 
 
 def _root(info_path):

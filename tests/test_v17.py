@@ -15,6 +15,7 @@ import intake  # noqa: E402
 import roadmap  # noqa: E402
 import spec  # noqa: E402
 import ui_plan  # noqa: E402
+import update  # noqa: E402
 import work  # noqa: E402
 import test_deviation  # noqa: E402
 import test_merging  # noqa: E402
@@ -199,22 +200,22 @@ class Log(Documents):
                 self.spec()
                 self.assertEqual(self.section(), after)
 
-    def test_prototypes_and_older_documents_keep_them_in_section_11(self):
-        for level, form in (("prototype", spec.FORM), ("standard", ""), ("technical", "<!-- overlord:form 2 -->")):
-            with self.subTest(level=level):
+    def test_both_places_are_read_in_every_document(self):
+        for level, form in (("prototype", spec.FORM), ("standard", ""), ("technical", "<!-- overlord:form 2 -->"), ("standard", spec.FORM)):
+            with self.subTest(level=level, form=form):
                 self.setUp()
-                self.fill({7: test_v10.CALL}, level=level)
+                self.fill({7: test_v10.CALL} if form != spec.FORM else {}, level=level)
                 self.older(form)
                 before = self.doc.read_bytes()
-                self.assertEqual(decisions.place(self.root), "section 11 of docs/specification.md")
-                self.assertEqual([(d.id, d.file) for d in decisions.read(self.root)], [("D-1", None)])
+                self.assertEqual(decisions.place(self.root), "section 11 of docs/specification.md" if level == "prototype" else "docs/specification/decisions/ (one file each)")
                 self.assertNotIn("--decisions-to-files", json.dumps(self.spec()))
                 self.assertEqual(self.doc.read_bytes(), before)
-        self.decision(2, body())  # one that got a file all the same is named, and nothing else happens
-        hints = " ".join(self.spec()["hints"])
-        self.assertIn("docs/specification/decisions/D-2.md is not read as a decision. New ones go into section 11 of docs/specification.md", hints)
-        self.assertEqual([d.id for d in decisions.read(self.root)], ["D-1"])
-        self.assertEqual(self.doc.read_bytes(), before)
+                self.decision(21, body(ask="yes"))
+                self.assertEqual([(d.id, bool(d.file), d.waits) for d in decisions.read(self.root)], [("D-1", False, False), ("D-21", True, True)])
+                self.assertEqual(decisions.following(self.root), "D-22")
+                self.assertIn("D-21 waits for the user", decisions.undecided(self.root))
+                self.assertNotIn("--decisions-to-files", json.dumps(self.spec()))
+                self.assertEqual(self.section(), "- [D-21](specification/decisions/D-21.md): One file\n\n" + test_v10.WRITTEN[11])
 
     OWN = {"README.md": "# Our decisions\n", "0001-sqlite.md": "# 1. SQLite\n\nStatus: accepted\n", "D-1.md": "# SQLite, in detail\n", "D-1-sqlite.md": "# D-1 SQLite, in detail\n", "d3-charts.md": "# D3 for the charts\n",
            "template.md": "# D-<n> <title>\n\n" + body(ask="yes"), "._D-1.md": "\0\1Mac", ".draft/D-9.md": "# D-9 x\n\n" + body(ask="yes"), "archive/D-4.md": "# D-4 Old\n\n" + body(ask="yes") + "Replaced by D-9.\n",
@@ -233,34 +234,33 @@ class Log(Documents):
                 self.fill({7: test_v10.CALL} if form != spec.FORM else {}, level=level)
                 self.older(form)
                 self.own()
-                before = self.doc.read_bytes()
+                before = self.every()
                 shown = self.spec()
-                self.assertEqual((self.doc.read_bytes(), decisions.misnamed(self.root), decisions.undecided(self.root)), (before, "", ""))
-                self.assertEqual([(d.id, d.file) for d in decisions.read(self.root)], [("D-1", None)])
-                self.assertNotIn("decisions/", " ".join(shown["open"] + shown.get("hints", [])))
-        self.fill({11: "None."})  # a new document whose decisions have files
+                self.assertEqual((self.every(), decisions.misnamed(self.root, "M7"), decisions.undecided(self.root), decisions.faults(self.root, {"M1"})), (before, "", "", []))
+                self.assertEqual([d.waits for d in decisions.read(self.root)], [False, False])
+                self.assertEqual([one for one in shown["open"] if "decisions/" in one], [])
+                self.assertEqual([hint.split(" is not read")[0][:16] for hint in shown["hints"] if "decisions/" in hint], ["D-1 stands twice"])  # the other one is a copy of it
         (self.root / decisions.LOG / "D-1.md").unlink()
-        shown = self.spec()
-        self.assertEqual((decisions.misnamed(self.root), decisions.undecided(self.root), decisions.read(self.root), self.section()), ("", "", [], "None."))
-        self.assertEqual([hint for hint in shown["hints"] if "decisions/" in hint], ["docs/specification/decisions/D-1-sqlite.md is not read as a decision. One is named D-<number>.md and stands directly in docs/specification/decisions/."])
+        self.assertIn("docs/specification/decisions/D-1-sqlite.md is not read as a decision. One is named D-<number>.md and stands directly in docs/specification/decisions/.", self.spec()["hints"])
+
+    def every(self):
+        return {file.relative_to(self.root).as_posix(): file.read_bytes() for file in (self.root / "docs").rglob("*") if file.is_file()}
 
     def test_a_level_that_is_raised_in_the_middle_of_the_work(self):
         self.fill(level="prototype")
         self.spec(level="standard")
-        self.assertEqual(decisions.place(self.root), "section 11 of docs/specification.md")  # beside those that stand there
         self.assertIn("### D-1 SQLite", self.section())
         self.assertEqual(self.spec(chosen="files")["moved"], ["docs/specification/decisions/D-1.md"])
         self.assertEqual(decisions.place(self.root), "docs/specification/decisions/ (one file each)")
-        self.fill({11: "### D-2 By hand\n\nChoice: a."})  # an entry in the wrong place does not make the files unread
+        self.fill({11: "### D-2 By hand\n\nChoice: a."})
         self.assertEqual([d.id for d in decisions.read(self.root)], ["D-2", "D-1"])
-        self.assertIn("D-2 stands in section 11, and the other decisions in files", " ".join(self.spec()["hints"]))
 
     def test_the_first_line_and_the_name_of_a_file_agree(self):
         self.fill({11: "None."}, level="standard")
-        file = self.decision(3, "Choice: a.")
-        self.assertEqual(decisions.faults(self.root, set()), [])
-        file.write_text("# D-4 One file\n\nChoice: a.\n", encoding="utf-8")
-        self.assertEqual(decisions.faults(self.root, set()), ["docs/specification/decisions/D-3.md does not begin with “# D-3 <title>”"])
+        file = self.decision(3, body())
+        self.assertEqual(decisions.faults(self.root, {"M1"}), [])
+        file.write_text("# D-4 One file\n\n" + body(), encoding="utf-8")
+        self.assertEqual(decisions.faults(self.root, {"M1"}), ["docs/specification/decisions/D-3.md does not begin with “# D-3 <title>”"])
 
 
 class Deviations(only(test_deviation.Specified)):
@@ -306,19 +306,19 @@ class Deviations(only(test_deviation.Specified)):
         self.log(1, "Choice: a.\n")
         folder = self.root / decisions.LOG
         for name, right in (("D-21-one-file.md", "D-21.md"), ("d-21.md", "D-21.md"), ("D-21.markdown", "D-21.md"), ("old/D-21.md", "D-21.md"), ("D-1 again.md", "D-21.md"),
-                            ("one-file.md", "D-21.md")):
+                            ("one-file.md", "D-21.md"), ("why.md", "D-2.md")):
             with self.subTest(name=name):
                 file = folder / name
                 file.parent.mkdir(exist_ok=True)
-                file.write_text(f"# D-21 One file\n\n{body(ask='yes')}", encoding="utf-8")
+                file.write_text(f"# {'D-21 ' * (name != 'why.md')}One file\n\n{body(ask='yes')}", encoding="utf-8")
                 says = f"docs/specification/decisions/{name} is not read as a decision. Name it docs/specification/decisions/{right}"
                 self.assertIn(says, self.deviate("passed").get("error", ""))
                 self.assertIsNone(self.field())
                 self.assertIn(says, self.now()["next_action"])
-                self.assertIn(says, " ".join(work.work("gate", path=self.info, verify=True)["problems"]))
-                self.assertIn(says, " ".join(self.spec()["open"]))
-                self.assertIn("error", self.spec(approved=True))
                 self.assertIn(says, work.work("gate", path=self.info, item="M1.1.1")["error"])
+                self.assertIn(f"docs/specification/decisions/{name} is not read as a decision", " ".join(self.spec()["hints"]))
+                file.write_text(file.read_text(encoding="utf-8").replace("M1", "M2"), encoding="utf-8")  # that module asks when it is built
+                self.assertTrue(self.now()["next_action"].startswith("Say whether module M1 "))
                 file.unlink()
         (folder / "D-1.png").write_bytes(test_v10.png())  # a picture of a decision
         self.assertNotIn("error", self.deviate("passed"))
@@ -340,17 +340,60 @@ class Deviations(only(test_deviation.Specified)):
         self.assertTrue(self.now()["next_action"].startswith("Write a failing test"), self.now()["next_action"])
 
     def test_an_older_project_goes_on_where_it_is(self):
-        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(spec.FORM, "<!-- overlord:form 2 -->").replace("\n## 12.", "\n### D-1 SQLite\n\nChoice: SQLite.\n\n## 12."), encoding="utf-8")
-        self.decide_none()
-        for name, text in {**Log.OWN, "D-3-charts.md": "# D-3 Charts\n\n" + body(ask="yes")}.items():
+        self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(spec.FORM, "<!-- overlord:form 2 -->").replace("\n## 15.", "\n### D-1 SQLite\n\nChoice: SQLite.\n\n## 15."), encoding="utf-8")
+        self.assertNotIn("error", self.deviate("passed"))
+        self.assertEqual(self.field(), "none")
+        for name, text in {**Log.OWN, "D-3-charts.md": "# D-3 Charts\n\n" + body("M3", ask="yes")}.items():
             (self.root / decisions.LOG / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / decisions.LOG / name).write_text(text, encoding="utf-8")
             self.assertTrue(self.now()["next_action"].startswith("Write a failing test"), name)
-        self.assertNotIn("not read", json.dumps(self.red()))
+        self.red()
 
-    def decide_none(self):
-        self.assertNotIn("error", self.deviate("passed"))
-        self.assertEqual(self.field(), "none")
+    def test_no_question_is_lost_whatever_the_document_says(self):
+        """What a waiting approval was lost for: an older project with a file, one that moved with an earlier version, and a list that the agent wrote itself."""
+        listed = "- [D-20](specification/decisions/D-20.md): One file\n- [D-21](specification/decisions/D-21.md): One file"
+        for name, form, section in (("older", "<!-- overlord:form 2 -->", "### D-20 One file\n\nChoice: a."), ("moved", "", listed), ("moved, with an entry", "", f"{listed}\n\n### D-5 By hand\n\nChoice: a."), ("new", spec.FORM, listed)):
+            with self.subTest(name):
+                self.setUp()
+                self.doc.write_text(self.doc.read_text(encoding="utf-8").replace(spec.FORM, form).replace("\n## 15.", f"\n{section}\n\n## 15."), encoding="utf-8")
+                if name != "older":
+                    self.log(20, "Choice: a.\n")
+                self.log(21, body(ask="yes"))
+                self.assertEqual(decisions.following(self.root), "D-22")
+                self.assertTrue(self.deviate("passed")["next_action"].startswith("Ask the user about D-21"))
+                self.assertEqual(self.field(), "D-21")
+                self.assertIn("Ask the user about D-21", work.work("gate", path=self.info, item="M1.1.1")["error"])
+                self.assertTrue(self.spec()["decisions"][0].startswith("### D-21 One file"))
+                self.assertTrue(self.spec(approved=True).get("requirements_accepted"))
+                self.assertTrue(self.now()["next_action"].startswith("Write a failing test"))
+
+    def test_a_number_that_stands_in_both_places(self):
+        entry, before = "### D-21 One file\n\n{}", self.doc.read_text(encoding="utf-8")
+        write = lambda words: self.doc.write_text(before.replace("\n## 15.", f"\n{entry.format(words)}\n## 15."), encoding="utf-8")  # noqa: E731
+        write(body(ask="yes"))
+        self.log(21, body(ask="yes"))
+        self.assertTrue(self.deviate("passed")["next_action"].startswith("Ask the user about D-21 of"))
+        shown = self.spec()  # the same words count once
+        self.assertEqual((len(shown["decisions"]), "twice" in json.dumps(shown), "D-21.md" in self.doc.read_text(encoding="utf-8")), (1, False, False))
+        for ours, theirs, waits in (("no", "yes", 1), ("yes", "no", 1), ("yes", "yes", 2)):  # a question is asked, whichever place holds it
+            with self.subTest(section=ours, file=theirs):
+                write(body(ask=ours))
+                self.log(21, body(ask=theirs).replace("a day", "a week"))
+                self.assertEqual([d.waits for d in decisions.read(self.root)].count(True), waits)
+                self.assertTrue(self.now()["next_action"].startswith("Ask the user about D-21 of"))
+                shown = self.spec()
+                self.assertEqual(len(shown["decisions"]), 2)
+                self.assertEqual([hint for hint in shown["hints"] if "twice" in hint],
+                                 ["D-21 stands twice, in section 11 and in docs/specification/decisions/, with different words. Keep one, or give the later one the next free ID, D-22."])
+                self.assertTrue(self.spec(approved=True).get("requirements_accepted"))
+                self.assertTrue(self.now()["next_action"].startswith("Write a failing test"))  # it stops nothing
+                self.assertEqual(work.work("gate", path=self.info, verify=True)["problems"], [])
+        write(body(ask="yes"))
+        (self.root / decisions.LOG / "D-21.md").unlink()
+        self.spec()
+        self.spec(approved=True)
+        self.log(21, body(ask="yes"))  # its words were agreed to in the other place
+        self.assertEqual(decisions.undecided(self.root), "")
 
     def test_one_that_replaces_another_shows_both(self):
         self.log(21, body())
@@ -474,12 +517,17 @@ class Move(Documents):
 
     def test_a_move_that_was_interrupted_runs_again(self):
         self.maxDiff = None
-        self.begin()
-        self.spec(chosen="files")
-        after = self.every()
-        self.doc.write_text(self.files["docs/specification.md"], encoding="utf-8")  # the document comes last
-        self.spec(chosen="files")
-        self.assertEqual(self.every(), after)
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                self.begin(newline)
+                before = self.doc.read_bytes()
+                self.spec(chosen="files")
+                after = self.every()
+                self.doc.write_bytes(before)  # the document comes last
+                work.work("status", path=self.info)
+                self.assertEqual(self.doc.read_bytes(), before)
+                self.spec(chosen="files")
+                self.assertEqual(self.every(), after)
 
     def test_numbers_with_a_zero_in_front(self):
         self.begin()
@@ -488,20 +536,10 @@ class Move(Documents):
         before = decisions.read(self.root)
         self.assertEqual(self.spec(chosen="files")["moved"], [f"docs/specification/decisions/D-0{n}.md" for n in (1, 2, 3, 4)])
         self.assertEqual([(d.id, d.title, d.replaces) for d in decisions.read(self.root)], [(d.id, d.title, d.replaces) for d in before])
-        self.assertEqual((decisions.misnamed(self.root), decisions.following(self.root)), ("", "D-5"))
+        self.assertEqual(decisions.following(self.root), "D-5")
         self.assertIn("- [D-01](specification/decisions/D-01.md): SQLite\n", self.section())
         self.assertIn("([why](specification/decisions/D-01.md))", self.section(3))
         self.assertEqual(self.spec()["open"][1:], [])
-
-    def test_an_older_document_stays_moved(self):
-        self.begin()
-        for name, text in {"D-1-sqlite.md": "# D-1 SQLite, in detail\n", "README.md": "# Ours\n"}.items():
-            (self.root / decisions.LOG).mkdir(exist_ok=True)
-            (self.root / decisions.LOG / name).write_text(text, encoding="utf-8")
-        self.assertEqual(len(self.spec(chosen="files")["moved"]), 4)
-        self.fill({11: "| Decision |\n|---|\n| [D-1](specification/decisions/D-1.md) |"})  # somebody writes the list in another form
-        self.assertEqual(len(decisions.read(self.root)), 4)
-        self.assertEqual(decisions.place(self.root), "docs/specification/decisions/ (one file each)")
 
     def test_what_it_refuses(self):
         self.begin()
@@ -636,15 +674,28 @@ class Branches(only(test_merging.Worktrees)):
 
     def test_files_of_the_projects_own_are_left_to_git(self):
         self.older()
+        charts = "# Charts\n\nHow a conflict looks:\n\n<<<<<<< one\n=======\n>>>>>>> two\n"
         for module in ("M1", "M2"):
             root = self.branch(module)
-            self.write(root, f"{decisions.LOG}/D-7.md", "# Charts\n\nHow a conflict looks:\n\n<<<<<<< one\n=======\n>>>>>>> two\n")
+            self.write(root, f"{decisions.LOG}/D-7.md", charts)
             self.write(root, f"{decisions.LOG}/D-{module[1]}.md", f"# Notes of {module}\n")
             self.commit(root, "Notes")
         self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m1-one")
         result = self.ok("merge", root)
         self.assertFalse({"conflicts", "new_ids"} & result.keys(), result)
-        self.assertEqual([(d.id, d.file) for d in decisions.read(root)], [("D-1", None), ("D-2", None)])
+        self.assertEqual([self.read(f"{decisions.LOG}/D-{n}.md", root) for n in (1, 2, 7)], ["# Notes of M1\n", "# Notes of M2\n", charts])
+        self.assertNotIn("specification/decisions", self.read("docs/specification.md", root))
+
+    def test_a_new_number_is_free(self):
+        for module in ("M1", "M2"):
+            root = self.branch(module)
+            self.add(module, root)
+            if module == "M1":
+                self.write(root, f"{decisions.LOG}/D-4.md", "# Our own notes\n")
+            self.commit(root, f"{module}: decided")
+        self.bring("M1")
+        self.assertEqual(self.ok("merge", root)["new_ids"], {"D-2": "D-5"})
+        self.assertEqual(self.read(f"{decisions.LOG}/D-4.md", root), "# Our own notes\n")
 
     def test_with_overlord_out_of_git(self):
         self.git(self.dev, "rm", "-rq", "--cached", "overlord")
@@ -958,7 +1009,8 @@ class Team(only(test_v15.Folder)):
                     self.setUp()
                     self.repository()
                     self.install()
-                    self.assertNotIn("ask_team", self.do("resume"))  # first what to build
+                    with mock.patch.object(intake, "left_out", side_effect=AssertionError):  # git is asked only when the answer counts
+                        self.assertNotIn("ask_team", intake.resume(self.info))  # first what to build
                     self.assertIn("alone or in a team", self.advance(**(self.NEW if answer == "new" else {"answer": answer}))["ask_team"])
                     self.do("handoff", sender="claude-code", receiver="codex")
                     for asked in (self.do("resume"), self.do("status"), intake.resume(self.info)):  # the next model asks it, when the first one did not
@@ -966,8 +1018,9 @@ class Team(only(test_v15.Folder)):
                     result = self.do("in_git", chosen=chosen)
                     self.assertNotIn("error", result)
                     self.assertEqual((result["team"], result["overlord_in_git"], self.field()), (team, team, field))
-                    for said in (self.do("resume"), intake.resume(self.info)):
-                        self.assertEqual((said.get("ask_team"), said["team"]), (None, team))
+                    with mock.patch.object(intake, "left_out", side_effect=AssertionError):
+                        for said in (self.do("resume"), intake.resume(self.info)):
+                            self.assertEqual((said.get("ask_team"), said["team"]), (None, team))
                     self.assertEqual(self.git("check-ignore", "overlord/agent.md", fails=team).strip(), "" if team else "overlord/agent.md")
 
     def test_nobody_is_asked_whose_commits_hold_overlord(self):
@@ -1005,15 +1058,20 @@ class Team(only(test_v15.Folder)):
             self.assertEqual((self.read("overlord/tooling/info.md"), self.git("status", "--porcelain", "--ignored")), (bad, before))  # nothing half done
 
     def test_an_older_project_is_not_asked_and_can_say_it(self):
-        self.repository()
-        self.install()
-        self.write("overlord/tooling/info.md", self.read("overlord/tooling/info.md").replace("- Worked on:\n", ""))
-        for said in (self.advance(**self.NEW), self.do("resume")):
-            self.assertFalse({"team", "ask_team"} & said.keys())
-        self.assertEqual(self.do("in_git", chosen="team", dry=True)["status"], "Preview")
-        self.assertNotIn("Worked on", self.read("overlord/tooling/info.md"))
-        self.assertTrue(self.do("in_git", chosen="team")["team"])
-        self.assertIn("- Reference documents:\n- Worked on: In a team\n\n## Resume Cursor", self.read("overlord/tooling/info.md"))
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                self.setUp()
+                self.repository()
+                self.install()
+                info = "overlord/tooling/info.md"
+                self.write(info, self.read(info).replace("\r\n", "\n").replace("- Worked on:\n", "").replace("\n", newline))
+                update.update(REPO, self.root)
+                for said in (self.advance(**self.NEW), self.do("resume"), self.do("status")):
+                    self.assertFalse({"team", "ask_team"} & said.keys())
+                self.assertEqual(self.do("in_git", chosen="team", dry=True)["status"], "Preview")
+                self.assertNotIn("Worked on", self.read(info))
+                self.assertTrue(self.do("in_git", chosen="team")["team"])
+                self.assertIn("- Reference documents:\n- Worked on: In a team\n\n## Resume Cursor", self.read(info).replace("\r\n", "\n"))
 
 
 if __name__ == "__main__":

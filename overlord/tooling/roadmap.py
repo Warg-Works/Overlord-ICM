@@ -691,8 +691,9 @@ def light(mod):
     return mod.fields.get("path") == "light"
 
 
-def choose_path(rm, item_id, outcome=None, *, approved=False):
-    """Record the path of a module before it is built. Without an outcome its plan decides; light against the plan needs the user."""
+def choose_path(rm, item_id, outcome=None, *, approved=False, reason=""):
+    """Record the path of a module before it is built. Without an outcome its plan decides. Light against the plan needs the user, or, when it names nothing risky,
+    the reason why it only shows things."""
     it = _open_module(rm, item_id)
     if not rm.children(item_id) or any(not rm.children(f.id) for f in rm.children(item_id)):
         raise GateError(f"plan module {item_id} first: every feature needs tasks")
@@ -700,7 +701,11 @@ def choose_path(rm, item_id, outcome=None, *, approved=False):
         raise GateError(f"work on module {item_id} has begun; its path stays {it.fields.get('path', 'full')}")
     chosen, why = weigh(rm, it)
     if outcome == "light" and chosen == "full" and not approved:
-        raise GateError(f"module {item_id} takes the full path: {why}. Only the user can choose the light one")
+        if risky(rm, it):
+            raise GateError(f"module {item_id} takes the full path: {why}. Only the user can choose the light one")
+        if not reason:
+            raise GateError(f"module {item_id} takes the full path: {why}. When it only shows things (pages, texts, looks), say so with --light --markdown WHY. Otherwise only the user can choose the light one")
+        why = reason
     it.fields["path"] = outcome or chosen
     return why
 
