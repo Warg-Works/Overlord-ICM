@@ -37,7 +37,7 @@ BUILDS = {"target": ("Cargo.toml", "pom.xml"), "dist": ("package.json", *PYTHON)
           "node_modules": ("package.json",), ".venv": PYTHON, "venv": PYTHON, "__pycache__": (), ".pytest_cache": (), ".mypy_cache": (), ".ruff_cache": ()}
 AGAIN = re.compile(r"(?:.*/)?(?:[^/]+\.(?:pyc|tsbuildinfo)|\.coverage|\.DS_Store)")
 PERSONAL = re.compile(r"\.env(?!\.(?:example|sample|template)$)(?:\..+)?|(?!cache\.db$).+\.(?:db3?|sqlite3?|duckdb|mdb)", re.I)  # the cache.db is mypy's
-NOTES = (".md", ".txt", ".rst", ".org", ".adoc")
+NOTES, TOOLS = (".md", ".txt", ".rst", ".org", ".adoc"), {"node_modules", ".venv", ".pytest_cache"}  # nobody's own notes are in the last ones
 SMALL, DAY = 10_000_000, 86400  # bytes: a smaller build is not worth a question; seconds
 
 MAY = {"branch": "it is merged into dev, and its module is finished", "worktree": "its branch is merged, and nothing in it is only there", "server branch": "it is merged, and went here already",
@@ -174,11 +174,11 @@ def _inside(place, home):
 
 
 def _look(folder, home=None):
-    """(why a folder stays or "", its bytes, when something in it last changed, when it was last used, its notes). No link may lead out of `home`;
+    """(why a folder stays or "", its bytes, when something in it was last read or changed, its notes). No link may lead out of `home`;
     without `home` it may hold none at all. OSError when something in it cannot be read."""
     if mounted := next((point for point, _ in apart.mounts() if point.startswith(f"{os.path.realpath(folder)}/")), ""):
         raise OSError(f"{mounted} is mounted in it")
-    why, size, changed, used, notes, todo = "", 0, 0, 0, [], [folder]
+    why, size, used, notes, todo = "", 0, 0, [], [folder]
     while todo:
         with os.scandir(todo.pop()) as entries:
             for one in entries:
@@ -188,7 +188,7 @@ def _look(folder, home=None):
                 else:
                     size += found.st_size // max(1, found.st_nlink)  # what has other names too gives no space
                     used = max(used, found.st_atime)
-                changed = max(changed, found.st_mtime, found.st_ctime)
+                used = max(used, found.st_mtime, found.st_ctime)
                 python = re.fullmatch(r"python[\d.]*", one.name) and (place.parents[1] / "pyvenv.cfg").is_file()  # the only link out of a virtual environment
                 if one.name.lower() == ".git" or one.name == "objects" and (place.parent / "HEAD").exists():
                     why = why or f"it holds a git repository: {place.relative_to(folder)}"
@@ -198,9 +198,9 @@ def _look(folder, home=None):
                     why = why or f"it holds {place.relative_to(folder)}"
                 elif os.name != "nt" and found.st_uid != os.getuid():
                     why = why or f"it holds files of another user: {place.relative_to(folder)}"
-                if one.name.lower().endswith(NOTES):
+                if one.name.lower().endswith(NOTES) and not TOOLS.intersection(place.relative_to(folder).parts):
                     notes.append(place)
-    return why, size, changed, max(used, changed), notes
+    return why, size, used, notes
 
 
 def _made_again(folder, name):
@@ -345,9 +345,11 @@ def _scratch(root, rm, dev, folder, left):
     """The second value: its bytes."""
     if still := next((name for name in left if re.match(rf"{folder.name}(?!\d)", name, re.I)), ""):
         return f"the branch {still} is still there", 0
-    why, size, changed, _, notes = _look(folder)
-    if why or changed > time.time() - DAY:
-        return why or "something in it changed in the last day", size
+    why, size, used, notes = _look(folder)
+    if why or used > time.time() - DAY:
+        return why or "something in it was used in the last day", size
+    if link := _leads_into(root, folder):
+        return f"{link} leads into it", size
     if notes:
         ids = _ask(root, "hash-object", "--stdin-paths", said=os.fsencode("\n".join(map(str, notes)))).split()
         known = {line.split(" ")[0] for line in _ask(root, "rev-list", "--objects", f"refs/heads/{dev}").splitlines()}
@@ -357,7 +359,7 @@ def _scratch(root, rm, dev, folder, left):
 
 def _build(root, folder, days, busy):
     """The second value: its bytes."""
-    why, size, _, used, _ = _look(folder, folder)
+    why, size, used, _ = _look(folder, folder)
     return why or busy or (f"used less than {days} days ago" if time.time() - used < days * DAY else "") or _used(root, folder), size
 
 
@@ -408,7 +410,8 @@ def _take(root, one):
     if one.kind == "branch" and _ask(root, "rev-parse", ref).strip() != one.commit:
         return "it got new commits", 0
     found, why = _run(root, "git", *{
-        "worktree": ("-c", "status.showUntrackedFiles=normal", "worktree", "remove", str(one.place)), "branch": ("update-ref", "-d", ref, one.commit) if one.squashed else ("branch", "-d", one.name),
+        "worktree": ("-c", "status.showUntrackedFiles=normal", "worktree", "remove", str(one.place)),
+        "branch": ("branch", "-D" if one.squashed else "-d", one.name),  # both refuse while a folder uses it, also in the middle of a rebase
         "server branch": ("push", "--quiet", f"--force-with-lease={ref}:{one.commit}", "origin", f":{ref}")}[one.kind], seconds=900)
     return "" if found is not None else f"git refuses: {why}", 0
 
@@ -469,7 +472,8 @@ def run(root, rm, lines, gh, merged, *, busy="", building="", dry=False, approve
         "cleaned": _said(gone), "removed": [one.shown() for one in gone], "stays": stuck, "asks": [one.shown() for one in new],
         "error": unknown and f"There is no {unknown[0]} to clean up. {COMMAND} --dry-run lists the names.",
         "ask_once": once and f"May Overlord from now on also delete merged branches on the server, such as {once[0].name}? Ask the user, whatever is on auto, and write the answer into "
-                             f"{SERVER} in {FILE}: \"auto\" for yes, \"off\" for no.",
+                             f"{SERVER} in {FILE}: \"auto\" for yes, \"off\" for no. Say that it counts for everybody who uses the project when that file is in git, "
+                             "and also for a colleague's merged branch that was once checked out here.",
         "next_action": new and f"Ask the user which of `asks` may go, whatever is on auto, and run it with those names: {COMMAND} --approved {names}. Without an answer they stay, and you go on.",
     }.items() if value}
 

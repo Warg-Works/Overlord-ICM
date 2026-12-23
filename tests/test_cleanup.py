@@ -170,7 +170,9 @@ class Branches(Finished):
 
     def test_the_server_is_asked_about_once_and_the_answer_is_kept(self):
         self.built("m1-part-one")
-        self.assertIn("server_branches in overlord/_config/cleanup.json", self.clean()["ask_once"])
+        asked = self.clean()["ask_once"]
+        for words in ("server_branches in overlord/_config/cleanup.json", "for everybody who uses the project when that file is in git", "a colleague's merged branch that was once checked out here"):
+            self.assertIn(words, asked)
         self.assertNotIn("ask_once", self.clean())
         self.assertIn("m1-part-one", self.there())
         self.settings(server_branches="off")
@@ -267,6 +269,30 @@ class OnGitHub(Finished):
         self.assertEqual(self.names(self.clean()), {"m1-part-one", "origin/m1-part-one"})
         self.assertIn(f"branch m1-part-one · {tip}", self.log())
         self.assertEqual(self.there(), {"main", "dev"})
+
+
+    def test_a_squashed_branch_that_a_folder_uses_stays_here_and_on_the_server(self):
+        for name in ("m1-part-one", "m2-part-two"):
+            self.merged[name] = self.built(name, merged=False)
+        self.write(self.dev, "src/m1-part-one.txt", "squashed")
+        self.commit(self.dev, "Squashed")
+        place = self.worktree("m1-part-one")
+        self.git(place, "rebase", "dev", fails=True)  # it stops at a conflict, and git lists no folder for the branch
+        log = cleanup._log
+        def meanwhile(root, one, *more):
+            if one.name == "m2-part-two" and not more:  # after the look another session opens it
+                self.git(self.dev, "worktree", "add", "-q", str(self.base / "elsewhere"), "m2-part-two")
+            log(root, one, *more)
+        with mock.patch.object(cleanup, "_log", meanwhile):
+            stays = {one["name"]: one["why"] for one in self.clean()["stays"]}
+        self.assertEqual(set(stays), {"m1-part-one", "m2-part-two"})
+        for name, why in stays.items():
+            self.assertIn(f"git refuses: cannot delete branch '{name}'", why)
+        self.assertEqual((self.here(), self.there()), ({"main", "dev", "m1-part-one", "m2-part-two"},) * 2)
+        self.write(place, "src/m1-part-one.txt", "both")
+        self.git(place, "add", "-A")
+        self.git(place, "-c", "core.editor=true", "rebase", "--continue")
+        self.assertEqual(self.git(place, "branch", "--show-current").strip(), "m1-part-one")
 
 
 class Folders(Finished):
@@ -367,6 +393,8 @@ class Scratch(Finished):
         self.write(place, "copy/src/shared.py", "planted = 1\n")
         self.write(place, "run.log", "1\n")
         self.write(place, "copy/.env.example", "KEY=\n")
+        for name in ("node_modules/x", ".pytest_cache", ".venv/lib/x"):
+            self.write(place, f"copy/{name}/README.md", "A tool wrote this.\n")
         self.assertEqual(self.names(self.clean()), {str(place)})
         self.assertFalse(place.exists())
 
@@ -393,12 +421,24 @@ class Scratch(Finished):
             self.assertIn(said, why.get(name, ""), name)
         self.assertTrue((self.scratch("M7") / "junction/mine.py").is_file())
 
-    def test_what_changed_in_the_last_day_or_during_the_look_stays(self):
-        place = self.scratch("M1")
+    def test_what_was_changed_or_read_in_the_last_day_stays(self):
+        place, words = self.scratch("M1"), "something in it was used in the last day"
         self.write(place, "a.py", "1")
+        file = place / "a.py"
+        os.utime(file, (0, 0))  # unpacked just now, with the dates of long ago
         with mock.patch.object(cleanup, "time", time):
-            self.assertEqual(self.why(), {str(place): "something in it changed in the last day"})
+            self.assertEqual(self.why(), {str(place): words})
+        os.utime(file, (time.time() + 30 * cleanup.DAY - 60, file.stat().st_mtime))  # read a minute ago, by the clock of these tests
+        self.assertEqual(self.why(), {str(place): words})
+        os.utime(file, (time.time(), file.stat().st_mtime))
         self.assertEqual(self.names(self.clean()), {str(place)})
+
+    def test_one_that_a_link_of_the_project_leads_into_stays(self):
+        place = self.scratch("M1")
+        self.write(place, "data/a.csv", "1")
+        (self.dev / "data").symlink_to(place / "data", target_is_directory=True)
+        self.assertEqual(self.why(), {str(place): "data leads into it"})
+        self.assertTrue((self.dev / "data/a.csv").is_file())
 
     @unittest.skipIf(os.name == "nt" or not hasattr(os, "getuid") or os.getuid() == 0, "needs a folder that this user cannot read")
     def test_one_that_cannot_be_judged_keeps_only_itself(self):
