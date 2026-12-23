@@ -30,6 +30,7 @@ export default Plugin.define({
     if (typeof ctx.permission.hook !== "function") return  // an OpenCode without permission hooks: the rules stay with the agent
     await ctx.permission.hook("evaluate", async (event) => {
       if (event.action !== "edit" || event.effect === "deny") return
+      if (event.metadata?.writer === "work.py") return  // overlord-work asks for what work.py writes, and work.py holds the rules itself
       const named: string[] = event.resources ?? event.patterns ?? []
       const files = named.map((file) => isAbsolute(file) ? file : resolve(root, file))
       if (!files.length) return

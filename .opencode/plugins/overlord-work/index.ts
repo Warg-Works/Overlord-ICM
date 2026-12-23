@@ -222,6 +222,7 @@ export default Plugin.define({
           action,
           resources: [path],
           save: [path],
+          metadata: { writer: "work.py" },  // overlord-guard lets it write the evidence; an agent's own edit cannot say this
         })
         const assertDoc = async (file: string, edit = false) => {
           const path = await realpath(resolve(root, "overlord/docs", file))

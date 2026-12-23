@@ -532,6 +532,35 @@ class GuardPlugin(test_v04.V04):
         self.assertEqual(denied["effect"], "deny")
         self.assertIn("only work.py writes", denied["message"])
 
+    # What the plugins say to each other: the tool asks as in OpenCode, which hands the question to the hook.
+    CHECK = """
+        const hooks = {}, tools = {}, asked = []
+        await (await import("./.opencode/plugins/overlord-guard/index.ts")).default.setup({ permission: { hook: async (name, run) => { hooks[name] = run } } })
+        const assert = async (question) => {
+          const event = { ...question, effect: "allow" }
+          await hooks.evaluate(event)
+          asked.push([event.action, String(event.resources[0]).replaceAll("\\\\", "/"), event.effect])
+          if (event.effect === "deny") throw new Error(event.message)
+        }
+        const add = (tool) => { tools[tool.name] = tool }
+        await (await import("./.opencode/plugins/overlord-work/index.ts")).default.setup({
+          permission: { assert }, session: { context: async () => [], hook: async () => {} }, tool: { transform: async (run) => run({ add }) } })
+        const context = { sessionID: "s", messageID: "m", id: "i", agent: "overlord", signal: new AbortController().signal }
+        const said = await tools.overlord_check.execute({ id: "M1.1.1", command: [process.argv[2], "check_x.py"], files: ["check_x.py", "main.py"] }, context)
+          .catch((error) => ({ content: String(error.message) }))
+        console.log(JSON.stringify({ said: said.content, asked }))"""
+
+    def test_the_check_tool_of_overlord_may_write_its_evidence(self):
+        """@fault: the guard refused the evidence file to overlord_check itself, so each check needed work.py in the shell."""
+        self.green()
+        (self.root / "check.mjs").write_text(self.CHECK, encoding="utf-8")
+        done = subprocess.run([test_v10.NODE, "check.mjs", sys.executable], cwd=self.root, capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        told = json.loads(done.stdout)
+        self.assertNotIn("only work.py writes", told["said"])
+        self.assertIn("check_id", told["said"])
+        self.assertTrue(any(action == "edit" and name.endswith("overlord/docs/checks/M1.md") for action, name, _ in told["asked"]), told["asked"])
+
 
 class EndToEnd(test_v04.V04):
     """A feature that users go through (`flow:`) passes only with a task that tests the flow end to end."""
