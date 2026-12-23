@@ -179,7 +179,10 @@ def _intake_result(step, action=None):
 def team(text, info_path):
     """{"team": whether several people work on the project}, {"ask_team": the question} while nobody knows, or {} for a project from before v0.17.
     One whose commits hold Overlord from the start is not asked: that is what a team needs."""
-    said = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text[slice(*_section(text, "### Project Info"))], re.M)
+    try:
+        said = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text[slice(*_section(text, "### Project Info"))], re.M)
+    except ValueError:
+        said = None  # no such part, or two: whoever changes a field there says so
     if not said:
         return {}
     if said[1] or not left_out(_root(info_path)):

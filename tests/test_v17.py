@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -95,6 +96,12 @@ class Length(Documents):
         self.assertIn("8,000", said)
         self.assertIn("work.py spec --decisions-to-files", said)
 
+    def test_the_lines_of_a_table_are_no_words(self):
+        self.fill({**self.LONG, 9: "| a | - |\n|---|---|\n" + "| one | - |\n" * 900}, level="technical")
+        said = " ".join(self.spec()["open"])
+        self.assertIn("8 (8,100), 9 (901)", said)
+        self.assertEqual(spec.count("| one | - | -- | 2 |\n|---|:-:|\n\n- **three** <!-- not this -->"), 3)
+
     def test_what_stands_in_two_places_is_a_hint(self):
         said = "A visitor who comes back within ten minutes finds the same seat still reserved under their name."
         self.fill({8: f"Seats.\n\n{said}\n\n```\nthe same example line of code with nine words stands here twice\n```"}, level="technical")
@@ -124,8 +131,27 @@ class Log(Documents):
         old.unlink()
         self.doc.write_text(self.doc.read_text(encoding="utf-8").replace("\nSee the list.", "\nAll:"), encoding="utf-8")
         self.spec()
-        self.assertEqual(self.section(), "<!-- write: x -->\n\nAll:\n\n" + "\n".join(row for row in rows.split("\n") if "D-2]" not in row))
-        self.assertNotIn("D-2.md", " ".join(spec.problems(self.root)[0]))
+        self.assertEqual(self.section(), "<!-- write: x -->\n\nAll:\n\n" + rows)  # a line is never taken away
+        self.assertIn("D-2.md", " ".join(spec.problems(self.root)[0]))  # and one that leads nowhere is named
+
+    def test_the_list_leaves_what_somebody_wrote(self):
+        link = "[D-{0}](specification/decisions/D-{0}.md)".format
+        self.fill({11: "None."}, level="standard")
+        for number, title in ((1, "SQLite"), (2, "Tokio"), (3, "Axum"), (4, "Tauri")):
+            self.decision(number, "Choice: a.", title)
+        theirs = (f"- {link(1)} and {link(2)} belong together: both are about one server.\n- {link(1)}: SQLite, which the hosting asked for\n"
+                  f"- {link(2)}: Tokio\n  - and a note below it\n\nWords between.\n\n- {link(9)}: once planned")
+        self.fill({11: theirs})
+        for _ in range(2):
+            work.work("status", path=self.info)
+            self.assertEqual(self.section(), theirs.replace("a note below it", f"a note below it\n- {link(3)}: Axum\n- {link(4)}: Tauri"))
+        self.decision(2, "Choice: a.\n\nReplaced by D-4.", "Tokio")
+        self.decision(4, "Choice: a.", "Tauri 2")
+        hints = " ".join(self.spec()["hints"])
+        self.assertIn(f"- {link(2)}: Tokio, replaced by D-4\n  - and a note", self.section())
+        self.assertIn(f"- {link(4)}: Tauri\n", self.section())  # its older title may be somebody's words
+        self.assertIn("The line of D-4 in section 11 does not say its title, “Tauri 2”", hints)
+        self.assertNotIn("The line of D-1", hints)
 
     def test_prototypes_and_older_documents_keep_them_in_section_11(self):
         for level, form in (("prototype", spec.FORM), ("standard", ""), ("technical", "<!-- overlord:form 2 -->")):
@@ -144,6 +170,18 @@ class Log(Documents):
         self.assertIn("work.py spec --decisions-to-files", hints)
         self.assertEqual([d.id for d in decisions.read(self.root)], ["D-1", "D-2"])
         self.assertIn("### D-1 SQLite", self.section())
+
+    def test_an_older_project_with_files_of_its_own_there_goes_on(self):
+        self.fill(level="standard")
+        self.older("<!-- overlord:form 2 -->")
+        file = self.decision(1, "Ours.")
+        file = file.rename(file.with_name("0001-one-file.md"))
+        self.assertEqual(decisions.misnamed(self.root), "")
+        file = file.rename(file.with_name("D-21-one-file.md"))  # this one is meant as one of ours
+        self.assertIn("Name it docs/specification/decisions/D-21.md", decisions.misnamed(self.root))
+        file = file.rename(file.with_name("one-file.md"))
+        self.spec(chosen="files")
+        self.assertIn("one-file.md is not read as a decision. Name it docs/specification/decisions/D-2.md", decisions.misnamed(self.root))
 
     def test_a_level_that_is_raised_in_the_middle_of_the_work(self):
         self.fill(level="prototype")
@@ -199,6 +237,28 @@ class Deviations(only(test_deviation.Specified)):
         self.assertIn("Approved by the agent on ", file.read_text(encoding="utf-8"))
         self.assertIn("- [D-21](specification/decisions/D-21.md): One file\n", self.doc.read_text(encoding="utf-8"))
         self.assertEqual([d.waits for d in decisions.read(self.root)], [False])
+
+    def test_a_file_with_another_name_is_not_passed_over(self):
+        self.log(1, "Choice: a.\n")
+        folder = self.root / decisions.LOG
+        for name, right in (("D-21-one-file.md", "D-21.md"), ("d-21.md", "D-21.md"), ("D-021.md", "D-21.md"), ("D-21.markdown", "D-21.md"), ("old/D-21.md", "D-21.md"),
+                            ("D-1 again.md", "D-2.md"), ("one-file.md", "D-2.md")):
+            with self.subTest(name=name):
+                file = folder / name
+                file.parent.mkdir(exist_ok=True)
+                file.write_text(f"# D-21 One file\n\n{body(ask='yes')}", encoding="utf-8")
+                says = f"docs/specification/decisions/{name} is not read as a decision. Name it docs/specification/decisions/{right}"
+                self.assertIn(says, self.deviate("passed").get("error", ""))
+                self.assertIsNone(self.field())
+                self.assertIn(says, self.now()["next_action"])
+                self.assertIn(says, " ".join(work.work("gate", path=self.info, verify=True)["problems"]))
+                self.assertIn(says, " ".join(self.spec()["open"]))
+                self.assertIn("error", self.spec(approved=True))
+                self.assertIn(says, work.work("gate", path=self.info, item="M1.1.1")["error"])
+                file.unlink()
+        (folder / "D-1.png").write_bytes(test_v10.png())  # a picture of a decision
+        self.assertNotIn("error", self.deviate("passed"))
+        self.assertEqual(self.field(), "none")
 
     def test_one_that_replaces_another_shows_both(self):
         self.log(21, body())
@@ -332,6 +392,7 @@ class Move(Documents):
     def test_what_it_refuses(self):
         self.begin()
         file = self.decision(4, "Choice: another one.\n")
+        self.spec()
         before = self.every()
         self.assertIn("docs/specification/decisions/D-4.md exists already", self.spec(chosen="files")["error"])
         file.unlink()
@@ -352,6 +413,17 @@ class Move(Documents):
         self.assertEqual([re.match(r"D-\d", one)[0] for one in said], ["D-4", "D-4"])
         self.assertIn("links by name", said[0])
         self.assertIn("heading below it", said[1])
+
+
+    def test_footnotes_and_notes_are_no_links(self):
+        notes = "[^1]: Measured on a phone.\n[^2]: See [seats](specification/seats.md).\n[Note]: Measured twice, by hand.\n[1]: plan.png \"The plan\"\n[2]: <plan.png>"
+        self.begin()
+        self.doc.write_text(self.files["docs/specification.md"].replace("- Look at it again when: e.\n", f"- Look at it again when: e.[^1]\n\n{notes}\n"), encoding="utf-8")
+        self.assertNotIn("error", self.spec(chosen="files"))
+        made = (self.root / decisions.LOG / "D-4.md").read_text(encoding="utf-8")
+        self.assertIn(notes.replace("(specification/", "(../").replace("plan.png", "../../plan.png"), made)
+        self.assertNotEqual(decisions._words("[^1]: Measured on a phone."), decisions._words("[^1]: ../Measured on a phone."))
+        self.assertNotEqual(decisions._words("[^1]: Measured on a phone."), decisions._words("[^1]: Measured."))
 
 
 class Branches(only(test_merging.Worktrees)):
@@ -396,6 +468,58 @@ class Branches(only(test_merging.Worktrees)):
         self.merge("M2")
         self.assertEqual(self.read(f"{decisions.LOG}/D-1.md"), "# D-1 Files\n\nChoice: plain files.\nReplaced by D-5.\nNote: seen.\n")
 
+    OLD = "\n## 3. Requirements\n\n- **FR-1**: Books a seat.\n  - Check: a free one is taken.\n\n### Not in this release\n\nNone.\n\n## 11. Decisions\n\n### D-1 Files\n\nChoice: plain files. See [D-2](#d-2-a-cache).\n\n### D-2 A cache\n\n" + body(ask="yes") + "\n## 12. More\n"
+
+    def older(self):
+        """dev has its decisions in section 11 still."""
+        self.git(self.dev, "rm", "-q", f"{decisions.LOG}/D-1.md")
+        self.write(self.dev, "docs/specification.md", f"# Seats: Specification\n\nLevel: standard\n\n{spec.MADE}\n{self.OLD}")
+        self.commit(self.dev, "Older")
+
+    def test_both_moved_them_and_one_was_approved(self):
+        for first, second in (("M1", "M2"), ("M2", "M1")):  # the approval is on the side that comes earlier, or later
+            with self.subTest(first=first):
+                self.setUp()
+                self.older()
+                for module in ("M1", "M2"):
+                    root = self.branch(module)
+                    decisions.to_files(root)
+                    for file, text in decisions.agree(root) if module == "M1" else ():
+                        file.write_text(text, encoding="utf-8")
+                    self.commit(root, "Moved")
+                self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", f"{first.lower()}-{test_merging.PARTS[first]}")
+                root = self.places[second]
+                result = self.ok("merge", root)
+                self.assertFalse({"conflicts", "new_ids"} & result.keys(), result)
+                text = self.read(f"{decisions.LOG}/D-2.md", root)
+                self.assertEqual((text.count("# D-2 A cache"), text.count("- Choice:"), text.count("Agreed by the user on")), (1, 1, 1), text)
+                self.assertEqual([(d.id, d.waits) for d in decisions.read(root)], [("D-1", False), ("D-2", False)])
+
+    def test_one_moved_them_and_the_other_changed_an_entry(self):
+        self.older()
+        decisions.to_files(self.branch("M1"))
+        root = self.branch("M2")
+        self.write(root, "docs/specification.md", self.read("docs/specification.md", root).replace("one file for all", "one file for each"))
+        for place in self.places.values():
+            self.commit(place, "Changed")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m1-one")
+        result = self.do("merge", root)
+        self.assertIn("docs/specification.md", result["conflicts"])  # nothing is lost without a word
+        self.assertIn("one file for each", self.read("docs/specification.md", root))
+
+    def test_a_conflict_in_a_decision_stays_one_until_it_is_settled(self):
+        for module in ("M1", "M2"):
+            root = self.branch(module)
+            self.write(root, f"{decisions.LOG}/D-1.md", f"# D-1 Files\n\nChoice: files of {module}.\n")
+            self.commit(root, "Changed")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m1-one")
+        for _ in range(2):
+            self.assertIn(f"{decisions.LOG}/D-1.md", self.do("merge", root)["conflicts"])
+            self.git(root, "add", "-A")
+        self.write(root, f"{decisions.LOG}/D-1.md", "# D-1 Files\n\nChoice: files of both.\n")
+        self.git(root, "add", "-A")
+        self.assertNotIn("conflicts", self.ok("merge", root))
+
     def test_with_overlord_out_of_git(self):
         self.git(self.dev, "rm", "-rq", "--cached", "overlord")
         self.write(self.dev, ".gitignore", "/overlord/\n")
@@ -424,12 +548,26 @@ class Answers(Documents):
         self.assertEqual(list(spec.parts(self.root)), ["page", "seats", "tool", "cli"])
         self.assertEqual(self.open(), "")
         for old, new, says in (("| page | none | a mistake is seen at once |\n", "", "each part of section 7: page."), ("a mistake is seen at once", "", ": page. “none” needs its reason"),
-                               (f"`{TLC}`", "", ": seats."), ("| Tool, CLI |", "| Tool |", ": cli.")):
+                               (f"`{TLC}`", "", "seats has the proof “TLA+” without its one command"), ("| Tool, CLI |", "| Tool |", ": cli.")):
             with self.subTest(new=new, says=says):
                 self.fill({7: PARTS, 14: ANSWERS.replace(old, new)})
                 self.assertIn(says, self.open())
         self.fill({7: test_v10.CALL, 14: ANSWERS})
         self.assertIn("needs the table that begins with “Part”", self.open())
+
+    def test_a_proof_has_one_command(self):
+        for proof, said in (("TLA+", "`docs/specification/models/seats.tla`"), ("TLA+", f"`{TLC}`, reads `seats.tla`"), ("TLA+", "normal tests are enough"), ("TLA+", TLC),
+                            ("No proof", "`normal tests are enough`"), ("No proof", "normal tests are enough"), ("not needed", "`make test`"), ("-", "`make test`")):
+            with self.subTest(proof=proof, said=said):
+                self.fill({7: PARTS, 14: ANSWERS.replace(f"| seats | TLA+ | `{TLC}` |", f"| seats | {proof} | {said} |")}, **({} if self.doc.exists() else {"level": "technical"}))
+                self.assertIn(f"14. Verification: seats has the proof “{proof}” without its one command in backticks", self.open())
+                self.assertIn("“none” with the reason", self.open())
+        for said in (TLC, "./prove", "tools/prove.sh", "cargo kani --harness seats", "java -jar \"/opt/tla tools/tla2tools.jar\" seats.tla"):
+            with self.subTest(said=said):
+                self.fill({7: PARTS, 14: ANSWERS.replace(f"`{TLC}`", f"`{said}` (two minutes)")})
+                self.assertEqual((self.open(), spec.proofs(self.root)["seats"]), ("", [("TLA+", said)]))
+        self.fill({7: PARTS, 14: ANSWERS + "\n| seats | Kani | `cargo kani` |"})  # the protocol by its model, and a function
+        self.assertEqual((self.open(), spec.proofs(self.root)["seats"]), ("", [("TLA+", TLC), ("Kani", "cargo kani")]))
 
     def test_the_other_levels_and_older_documents_are_never_asked(self):
         for level, form in (("prototype", spec.FORM), ("standard", spec.FORM), ("technical", "<!-- overlord:form 2 -->"), ("technical", "")):
@@ -490,7 +628,7 @@ class Proofs(only(test_v12.SpecifiedModule)):
         self.assertTrue(self.step().startswith("Write least code"))
         self.heading("Seats, page")
         says = ("The proof of seats (TLA+) has not run. Run work.py check --id M1 --kind behavior --command=python3 --command=-m --command=tlc "
-                "--command=docs/specification/models/seats.tla, with --file for the model")
+                "--command=docs/specification/models/seats.tla --file=docs/specification/models/seats.tla")
         self.assertIn(says, self.step())
         self.assertIn(says, work.work("gate", path=self.info, item="M1.1.1")["error"])
         words = TLC.split()
@@ -506,8 +644,8 @@ class Proofs(only(test_v12.SpecifiedModule)):
         self.assertIn("is older than docs/specification/models/seats.tla", self.step())
 
     def test_the_gate_of_the_module_waits_for_each_proof_of_its_parts(self):
-        self.fill({7: PARTS, 14: ANSWERS.replace("| TLA+ |", "| Kani |")})  # one that comes after the code
-        self.heading("seats")
+        (self.root / "prove.py").write_text("import sys\nsys.exit('two' in open(sys.argv[1]).read())\n", encoding="utf-8")
+        words = self.proof("Hypothesis", "python3 -m prove main.py")  # one that comes after the code
         self.red()
         self.assertTrue(self.step().startswith("Write least code"), self.step())
         (self.root / "main.py").write_text("# @spec FR-1\nprint(1)\n", encoding="utf-8")
@@ -517,18 +655,100 @@ class Proofs(only(test_v12.SpecifiedModule)):
             self.assertNotIn("error", work.work("gate", path=self.info, item=item))
         for action in ("hunt", "document"):
             work.work(action, path=self.info, item="M1", outcome="passed" if action == "hunt" else "skipped", markdown="Nothing.")
-        self.assertIn("The proof of seats (Kani) has not run.", self.step())
+        self.assertIn("The proof of seats (Hypothesis) has not run.", self.step())
         tests = lambda: self.check(["python3", "check_x.py"], "check_x.py", "main.py")  # noqa: E731
         gate = lambda: work.work("gate", path=self.info, item="M1").get("error", "")  # noqa: E731
         tests()
-        self.assertIn("The proof of seats (Kani) has not run.", gate())
-        self.assertTrue(self.check(TLC.split(), "docs/specification/models", "main.py")["passed"])
+        self.assertIn("The proof of seats (Hypothesis) has not run.", gate())
+        self.assertTrue(self.check(words, "main.py")["passed"])
         self.assertNotIn("proof", self.step())
         (self.root / "main.py").write_text("# @spec FR-1\nprint(2)\n", encoding="utf-8")
         tests()
         self.assertIn("is older than main.py", gate())
-        self.check(TLC.split(), "docs/specification/models", "main.py")
+        self.check(words, "main.py")
         self.assertEqual(gate(), "")
+
+    def proof(self, name, command):
+        self.fill({7: PARTS, 14: ANSWERS.replace(f"| TLA+ | `{TLC}` |", f"| {name} | `{command}` |")})
+        self.heading("seats")
+        return work._proof_words(command)
+
+    def test_a_tool_outside_of_the_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            jar = Path(folder).resolve() / "tla tools.py"
+            jar.write_text((self.root / "tlc.py").read_text(encoding="utf-8").replace("argv[1]", "argv[-1]"), encoding="utf-8")
+            (self.model.with_suffix(".cfg")).write_text("INIT Init\n", encoding="utf-8")
+            words = self.proof("TLA+", f'python3 "{jar.as_posix()}" -config docs/specification/models/seats.cfg docs/specification/models/seats.tla')
+            self.assertEqual(words[1], jar.as_posix())
+            self.red()
+            self.assertIn("The proof reads docs/specification/models/seats.cfg", self.check(words, "docs/specification/models/seats.tla")["error"])
+            result = self.check(words, "docs/specification/models")
+            self.assertTrue(result.get("passed"), result)
+            self.assertTrue(self.step().startswith("Write least code"), self.step())
+
+    def test_a_model_is_held_by_its_own_files(self):
+        folder = self.model.parent
+        self.model.write_text("---- MODULE seats ----\nEXTENDS Naturals, rows\n", encoding="utf-8")
+        for name, text in (("rows.tla", "one\n"), ("seats.cfg", "INIT Init\n"), ("other.tla", "one\n")):
+            (folder / name).write_text(text, encoding="utf-8")
+        place = "docs/specification/models/"
+        self.red()
+        for command, needed in ((TLC, ("seats.tla", "seats.cfg", "rows.tla")), ("python3 -m tlc docs/specification/models/seats", ("seats.tla", "seats.cfg", "rows.tla")),
+                                ("./prove.sh", ("other.tla", "rows.tla", "seats.tla", "seats.cfg"))):
+            with self.subTest(command=command):
+                self.proof("TLA+", command)
+                self.assertEqual(sorted(re.findall(r"--file=(\S+?)[.,;]?(?= |$)", self.step())), sorted(place + name for name in needed))
+                self.assertNotIn("code", self.step().partition("Run work.py check")[2])
+        words = self.proof("TLA+", TLC)
+        self.assertIn(f"{place}rows.tla", self.check(words, f"{place}seats.tla")["error"])
+        self.assertTrue(self.check(words, "docs/specification/models", "main.py")["passed"])  # more than it needs
+        for name in ("main.py", f"{place}other.tla"):
+            (self.root / name).write_text("print(3)\n", encoding="utf-8")
+            self.assertTrue(self.step().startswith("Write least code"), self.step())
+        (folder / "rows.tla").write_text("one more\n", encoding="utf-8")
+        self.assertIn(f"is older than {place}rows.tla", self.step())
+
+    def test_a_proof_of_code_holds_for_the_code_of_its_module(self):
+        (self.root / "kani.py").write_text("print('VERIFICATION:- SUCCESSFUL')\n", encoding="utf-8")
+        (self.root / "notes.txt").write_text("notes\n", encoding="utf-8")
+        (self.root / "src").mkdir(exist_ok=True)
+        for name in ("a.rs", "b.rs", "page.ts"):
+            (self.root / "src" / name).write_text("fn one() {}\n", encoding="utf-8")
+        words = self.proof("Kani", "python3 -m kani")
+        self.red()
+        self.assertIn("include the .rs files that it proves", self.check(words, "notes.txt").get("error", ""))  # before any code is known
+        (self.root / "check_x.py").write_text("# @spec FR-1, NFR-1\n", encoding="utf-8")
+        self.assertTrue(self.check(["python3", "check_x.py"], "check_x.py", "src/a.rs", "src/page.ts", item="M1.1.1")["passed"])
+        self.assertIn("The proof reads src/a.rs", self.check(words, "notes.txt").get("error", ""))
+        waits = lambda: work._unproven(self.info, work._roadmap(self.info)[1], "M1")  # noqa: E731
+        self.assertIn("--file=src/a.rs", waits())
+        self.assertNotIn("page.ts", waits())
+        self.assertTrue(self.check(words, "src/a.rs")["passed"])
+        self.assertEqual(waits(), "")
+        self.check(["python3", "check_x.py"], "check_x.py", "src/a.rs", "src/b.rs", "src/page.ts", item="M1.1")
+        self.assertIn("The proof of seats (Kani) leaves out src/b.rs", waits())
+        self.check(words, "src")
+        self.assertEqual(waits(), "")
+        (self.root / "src/b.rs").write_text("fn two() {}\n", encoding="utf-8")
+        self.assertIn("is older than src/b.rs", waits())
+        (self.root / "src/proofs.rs").write_text("#[kani::proof]\nfn holds() {}\n", encoding="utf-8")
+        self.check(words, "src/a.rs", "src/b.rs")
+        self.assertIn("The proof reads src/proofs.rs", self.check(words, "src/a.rs", "src/b.rs")["error"])
+        (self.root / "seats.lean").write_text("theorem one : 1 = 1 := rfl\n", encoding="utf-8")
+        self.assertIn("src/page.ts, seats.lean: include them", self.check(self.proof("Lean 4", "python3 -m lake build"), "src/a.rs", "src/b.rs")["error"])
+        self.proof("Hypothesis", "python3 check_x.py")  # a command that is a test too: its evidence holds for the module's code
+        self.assertTrue(self.check(["python3", "check_x.py"], "check_x.py", item="M1.1.1")["passed"])
+        self.assertIn("leaves out src/a.rs, src/b.rs, src/page.ts", waits())
+
+    def test_which_proofs_are_made_before_the_code(self):
+        for proof, command, early in (("TLA+", "./prove", True), ("PlusCal", "./prove", True), ("model checked", "java -jar tla2tools.jar x.tla", True), ("Kani", "cargo kani", False),
+                                      ("Hypothesis", "pytest tests/test_atlas.py", False), ("Lean 4", "lake build --wfail", False)):
+            self.assertEqual(work._prover(proof, command.split())[0], early, proof)
+
+    def test_a_command_from_windows(self):
+        self.assertEqual(work._proof_words(r'py tools\tlc.py "C:\my tools\a.jar" docs\seats.tla'), ["py", r"tools\tlc.py", r"C:\my tools\a.jar", r"docs\seats.tla"])
+        self.assertEqual(work._proof_words("a 'b c' #d"), ["a", "b c", "#d"])
+        self.assertEqual(work._proof_words("don't"), ["don't"])
 
     def test_a_module_under_way_goes_on_as_it_began(self):
         self.red()
@@ -570,6 +790,10 @@ class Readme(only(test_v12.SpecifiedModule)):
                 self.assertNotIn("error", result)
                 self.assertEqual("README.md has 410 words, and about 300 are enough" in " ".join(result.get("hints", [])), named)
                 self.assertNotIn("hints", work.work("document", path=self.info, item="M1", outcome="skipped", markdown="Nothing new."))
+
+
+    def test_overlords_own_is_short(self):
+        self.assertEqual(work._long_readme(REPO), {})
 
 
 class Stack(unittest.TestCase):
@@ -630,6 +854,21 @@ class Team(only(test_v15.Folder)):
                 self.assertEqual("overlord/agent.md" in self.git("ls-files"), chosen == "team")
                 said = self.do("resume")
                 self.assertEqual((said["team"], said["overlord_in_git"], "ask_team" in said), (chosen == "team", chosen == "team", False))
+
+    def test_an_info_without_its_heading_goes_on_as_before(self):
+        self.repository()
+        self.install()
+        self.advance(**self.NEW)
+        good = self.read("overlord/tooling/info.md")
+        for bad in (good.replace("### Project Info", "### About the project"), good + "\n### Project Info\n\n- Name: again\n"):
+            self.write("overlord/tooling/info.md", bad)
+            for said in (self.do("resume"), self.do("status"), intake.resume(self.info)):
+                self.assertFalse({"team", "ask_team"} & said.keys(), said)
+                self.assertIn(said.get("error"), (None, "The status page could not be written."))  # as in v0.16.0
+                self.assertTrue(said["step"])
+            before = self.git("status", "--porcelain", "--ignored")
+            self.assertIn("Project Info", self.do("in_git", chosen="team")["error"])
+            self.assertEqual((self.read("overlord/tooling/info.md"), self.git("status", "--porcelain", "--ignored")), (bad, before))  # nothing half done
 
     def test_an_older_project_is_not_asked_and_can_say_it(self):
         self.repository()

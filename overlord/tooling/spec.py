@@ -48,6 +48,7 @@ VAGUE = re.compile(r"\b(?:fast|quick(?:ly)?|slow|easy|easily|simple|intuitive|us
 LINK = re.compile(r"\]\((?:<([^>#]*)(?:#([^>]*))?>|([^)#\s]*)(?:#([^)\s]*))?)[^)]*\)")
 FAR = re.compile(r"[a-z][a-z+.-]*:", re.I)  # a link that leaves the project
 CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
+NAMED_LINK = r" {0,3}\[(?!\^)[^\]]+\]:[ \t]+<?(?=[^\s./#]*[./#]\S*[ \t]*(?:[\"'(].*)?$)"  # “[name]: path "title"”, and no footnote or note
 HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 NOTES = re.compile(r"(?:used?|for|where|notes?|why)\b", re.I)  # columns that are no theme
 
@@ -334,23 +335,28 @@ def finished(root):
     return {r.id: r for r in _requirements_in(read(doc))} if doc.is_file() else {}
 
 
+def count(text):
+    """The words of a text, without its comments and the lines of its tables."""
+    return sum(bool(re.search(r"\w", word)) for word in _uncommented(text).split())
+
+
 def too_long(root):
     """What to say when the main document of level technical is more than one sitting, or ""."""
     text = read(file(root))
-    long = len(_uncommented(text).split())
+    long = count(text)
     if level(text) != "technical" or long <= LONGEST:
         return ""
     sections = _split(text)[1]
-    most = sorted(((len(_uncommented(s.body).split()), n) for n, s in sections.items()), reverse=True)[:3]
-    return (f"docs/specification.md has {long:,} words, and at technical at most {LONGEST:,}. The longest sections are {', '.join(f'{n} ({count:,})' for count, n in most)}. "
+    most = sorted(((count(s.body), n) for n, s in sections.items()), reverse=True)[:3]
+    return (f"docs/specification.md has {long:,} words, and at technical at most {LONGEST:,}. The longest sections are {', '.join(f'{n} ({size:,})' for size, n in most)}. "
             "Move the detail of a part into its chapter, docs/specification/<subject>.md"
             + (", and the decisions into files of their own: work.py spec --decisions-to-files." if 11 in sections and re.search(r"^### D-\d+\b", sections[11].body, re.M) else "."))
 
 
 def words(root, kind=SPEC):
     """How many words the document has, and those that it was made from."""
-    count = lambda docs: sum(len(_uncommented(read(doc)).split()) for doc in docs)  # noqa: E731
-    return count([file(root, kind), *chapters(root, kind)]), count(path for name, path in originals(root, kind)[0].items() if name != BRIEF)
+    every = lambda docs: sum(count(read(doc)) for doc in docs)  # noqa: E731
+    return every([file(root, kind), *chapters(root, kind)]), every(path for name, path in originals(root, kind)[0].items() if name != BRIEF)
 
 
 def in_scope(text):
@@ -448,18 +454,34 @@ def parts(root):
     return {name: row for rows in _tables(section.body if section else "") if rows[0][0].lower() == "part" for row in rows[1:] for name in part_names(row[0])}
 
 
-def proofs(root):
-    """{part: (its proof, its commands)} for each answer in the table of section 14. “none” with a reason has no commands."""
-    section, found = _split(read(file(root)))[1].get(14), {}
-    for rows in _tables(_with_chapters(root, SPEC, section.body) if section else ""):
+def _command(said):
+    """The one command in backticks in a cell, or "". A file that no system runs is none."""
+    found = [m[0].strip("`").strip() for m in CODE.finditer(said)]
+    runs = len(found) == 1 and not re.fullmatch(r"\S+\.(?!(?:sh|bash|py|ps1|bat|cmd|exe|js|mjs|ts|rb|pl)$)\w+", found[0])
+    return found[0] if runs else ""
+
+
+def _answers(root):
+    """({part: [(its proof, its command)]}, {part: the proof that has no command}) from the table of section 14. “none” with a reason has the command ""."""
+    section, found, bare = _split(read(file(root)))[1].get(14), {}, {}
+    for rows in _tables(_with_chapters(root, SPEC, section.body) if section else "", str.strip):
         if [cell.lower() for cell in rows[0][:2]] != ["part", "proof"]:
             continue
         for names, proof, *more in rows[1:]:
-            said = more[0] if more else ""
+            said, proof = more[0] if more else "", proof.strip("`* ")
             none = re.match(r"none\b", proof, re.I)
-            if re.search(r"\w", proof) and re.search(r"\w", said + (proof[4:] if none else "")):
-                found.update({name: (proof, [] if none else re.findall(r"`([^`]+)`", said) or [said]) for name in part_names(names)})
-    return found
+            command = "" if none or re.match(r"(?:no|not|without|normal|n/a)\b|\W*$", proof, re.I) else _command(said)
+            for name in part_names(names):
+                if command or none and re.search(r"\w", said + proof[4:]):
+                    found.setdefault(name, []).append((proof, command))
+                elif proof and not none:
+                    bare[name] = proof
+    return found, bare
+
+
+def proofs(root):
+    """{part: [(its proof, its command)]} for each answer in the table of section 14. “none” has the command ""."""
+    return _answers(root)[0]
 
 
 def unanswered(root):
@@ -469,7 +491,11 @@ def unanswered(root):
         return ""
     if not known:
         return "7. Parts and interfaces needs the table that begins with “Part”, a row for each part."
-    if open_ones := [name for name in known if name not in proofs(root)]:
+    found, bare = _answers(root)
+    if wrong := next((name for name in known if name in bare), None):
+        return (f"14. Verification: {wrong} has the proof “{bare[wrong]}” without its one command in backticks, such as `cargo kani`. Put no other backticks into that cell. "
+                "Where no proof is needed, write “none” with the reason.")
+    if open_ones := [name for name in known if name not in found]:
         return (f"14. Verification needs the table “{PROOFS}” with an answer for each part of section 7: {', '.join(open_ones)}. “none” needs its reason "
                 "(guides/specification.md, 1).")
     return ""
@@ -487,8 +513,8 @@ def _cell(text):
     return re.sub(r"^`([^`]*)`$", r"\1", text.strip().replace("|", "/"))
 
 
-def _rows(text):
-    return [[_cell(c) for c in line.strip().strip("|").split("|")] for line in text.splitlines()
+def _rows(text, change=_cell):
+    return [[change(c) for c in line.strip().strip("|").split("|")] for line in text.splitlines()
             if line.lstrip().startswith("|") and not re.fullmatch(r"[|\-: ]+", line.strip())]
 
 
@@ -612,9 +638,9 @@ def _whole(root):
     return _joined(head, sections, rest)
 
 
-def _tables(body):
+def _tables(body, change=None):
     """The rows of every table in a text, each with its head."""
-    blocks = [_rows("\n".join(lines)) for is_table, lines in groupby(_hidden(body).split("\n"), lambda line: line.lstrip().startswith("|")) if is_table]
+    blocks = [_rows("\n".join(lines), change or _cell) for is_table, lines in groupby(_hidden(body).split("\n"), lambda line: line.lstrip().startswith("|")) if is_table]
     return [[[cell.strip("*") for cell in row] + [""] * (len(rows[0]) - len(row)) for row in rows] for rows in blocks if rows]
 
 
@@ -940,7 +966,7 @@ def relinked(text, moved):
             continue
         at, new = 0, ""
         for code in [*CODE.finditer(line), None]:  # between the pieces of code in the line
-            new += re.sub(r"""(\]\(<?|\b(?:src|href)=["']|^ {0,3}\[[^\]]+\]:[ \t]+<?)([^)>#\s"']*)(#[^)>\s"']*)?""", change, line[at:code.start() if code else None]) + (code[0] if code else "")
+            new += re.sub(rf"""(\]\(<?|\b(?:src|href)=["']|^{NAMED_LINK})([^)>#\s"']*)(#[^)>\s"']*)?""", change, line[at:code.start() if code else None]) + (code[0] if code else "")
             at = code.end() if code else at
         out.append(new)
     return "\n".join(out)

@@ -12,23 +12,23 @@ Part 1 of it says what is built and why: sections 1 to 5, 15, 17 and 18. Part 2 
 | `standard` | Software that people use | Also flows, diagrams, interfaces, data, security, operation, milestones, words |
 | `technical` | Others build on it, or mistakes are expensive: an engine, a language, a protocol, money, safety | Also exact contracts, performance, required test results |
 
-Recommend one and say why in a sentence. When in doubt recommend `standard`. The level can be raised at any time: `work.py spec --level technical` adds the new sections and says in the written ones what is missing. Nothing written is lost. What a newer Overlord asks for holds in an older specification once its level is raised or the next release begins, not before: the tables of sections 2 and 5 and the records of 7 and 12 (v0.14), and at `technical` the 8,000 words and the proofs (v0.17).
+Recommend one and say why in a sentence. When in doubt recommend `standard`. The level can be raised at any time: `work.py spec --level technical` adds the new sections and says in the written ones what is missing. Nothing written is lost. What a newer Overlord asks for holds in an older specification once its level is raised or the next release begins, not before.
 
 **One model writes the whole document.** Everything later depends on the first part, so it does not go to a weaker model than the rest. A prototype needs a fast model (such as Claude Sonnet), `standard` a strong one (Claude Opus), `technical` the strongest (Claude Fable or its equal). After raising the level, the new model first reads the old text critically and corrects it, before it adds to it.
 
 **Short enough to be read.** Each statement has one home. A requirement names the rule that it checks and links to it; it does not say it again. Rules of a subject stand in section 5, or in a chapter when they are long (`docs/specification/<subject>.md`), and what others must meet exactly in section 12. The main document stays readable in one sitting, at most about 8,000 words.
 
-At `technical` the limit is checked, and the main document stays high-level: goals, requirements, how the parts connect, and what concerns the whole system. Each part or subject has a chapter, by subject and never by module: a module ends, the part lives on. It is short at first and gets its detail when the first module that touches it is planned. Each module updates the chapters of the parts that it changes. `work.py spec` names as `said_twice` what stands in two places: keep it at its home and link to it.
+At `technical` the limit is checked, and the main document stays high-level: goals, requirements, how the parts connect, and what concerns the whole system. Each part or subject has a chapter, a module never: it ends, and the part lives on. A chapter stays short until the first module that touches it is planned, and each module updates the chapters of its parts. What `work.py spec` names as `said_twice` keeps one home, and the other place links to it.
 
-**Proofs, at `technical`.** Section 14 answers for each part of section 7 which proof it gets: “Part | Proof | Command, or why none”, the command in backticks. You choose, unless the user says otherwise. Ask what the worst is that happens when this part is wrong:
+**Proofs, at `technical`.** Section 14 gives each part of section 7 its proof with one command in backticks, or `none` with the reason. Unless the user says otherwise you choose, by the worst that happens when the part is wrong:
 
-- Several things happen at once (jobs, locks, protocols): TLA+ or PlusCal with TLC, the model in `docs/specification/models/`. It has to pass before the part is built.
+- Several things at once (jobs, locks, protocols): TLA+ or PlusCal with TLC, in `docs/specification/models/`, before the part is built.
 - A critical pure function in Rust: Kani.
-- A critical calculation in another language: property-based tests (Hypothesis, fast-check).
+- Another critical calculation: property-based tests (Hypothesis, fast-check).
 - Rules that must be right in themselves, such as a type system: Lean 4 (`lake build --wfail`), rarely, mostly on request. Dafny hardly ever: the code would have to be written in it.
-- Everything else: normal tests, so `none` with the reason.
+- Everything else: `none`, and normal tests.
 
-The heading of a module names the parts that it builds (`| parts: jobs, api`). Its gate waits until their proofs passed through `work.py check` on the files as they are.
+A module names its parts in its heading (`| parts: jobs, api`), and its gate waits for their proofs.
 
 Settle here what is expensive to change later: goals, requirements, interfaces, data, formats, security. How a module works inside is decided with that module. What nobody can know yet is an open question with a date, not a guess.
 
@@ -84,7 +84,7 @@ Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
 - Look at it again when: ...
 ```
 
-A prototype has its decisions in section 11 as `### D-21 <title>`, and so does an older document until the user wants them moved (`work.py spec --decisions-to-files`, with `--dry-run` first). Without a specification they stand under `## Decisions` in the design record.
+A prototype has them in section 11 as `### D-21 <title>`, and so does an older document until the user wants them moved (`work.py spec --decisions-to-files`). Without a specification they stand under `## Decisions` in the design record.
 
 The old entry stays and gets the line `Replaced by D-21.` Then correct the sections that it changes, and add a row that names D-21 to section 18.
 

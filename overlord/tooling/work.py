@@ -735,11 +735,53 @@ def _parts(module):
 
 
 def _proof_words(command):
-    """The words of a command in section 14."""
+    """The words of a command in section 14. Quotes hold words together, and a backslash is part of a path, as on Windows."""
+    words = shlex.shlex(command, posix=True, punctuation_chars=False)
+    words.whitespace_split, words.escape, words.commenters = True, "", ""
     try:
-        return shlex.split(command)
+        return list(words)
     except ValueError:
         return [command]
+
+
+# {what names the tool: (whether it is made before the code, the files that it reads)}
+PROVERS = {r"\bTLA\b|\btla2tools|\bPlusCal\b|\bTLC\b": (True, (".tla", ".cfg")), r"\bKani\b": (False, (".rs",)), r"\bLean\b|\blake\b": (False, (".lean",))}
+
+
+def _prover(proof, words):
+    return next((of for name, of in PROVERS.items() if re.search(name, f"{proof} {' '.join(words)}", re.I)), (False, ()))
+
+
+def _model(root, directory, words):
+    """The files of a model: those that the command names, else all of docs/specification/models/, each with its .cfg and the modules beside it that it names."""
+    named = [file for word in words[1:] for file in (directory / word, directory / f"{word}.tla") if file.suffix in (".tla", ".cfg") and file.is_file()]
+    todo, found = named or sorted((root / "docs/specification/models").rglob("*.tla")), []
+    while todo:
+        if (file := todo.pop(0).resolve()) in found or not file.is_file() or not file.is_relative_to(root):
+            continue
+        found.append(file)
+        if file.suffix == ".tla":
+            names = re.findall(r"\w+", " ".join(re.findall(r"\bEXTENDS\b[\w\s,]+|\bINSTANCE\s+\w+", file.read_text(encoding="utf-8", errors="replace"))))
+            todo += [file.with_suffix(".cfg"), *(file.with_name(f"{name}.tla") for name in names)]
+    return [file.relative_to(root).as_posix() for file in found]
+
+
+def _proven(path, rm, module, proof, words, directory):
+    """The files that the evidence of a proof has to hold: those that its command names, and of a model its own, of any other proof the code that the checks
+    of the module name, for Kani only what is written in Rust. Harnesses and Lean's own files belong to it too."""
+    root = _root(path)
+    named = [file.relative_to(root).as_posix() for word in words[1:] if (file := (directory / word).resolve()).is_file() and file.is_relative_to(root)]
+    early, kinds = _prover(proof, words)
+    if early:
+        needed = _model(root, directory, words)
+    else:
+        last = {c["item"]: c for c in _checks(path) if module and c.get("item") and _in_module(c["item"], module) and c.get("passed") and not c.get("partial")
+                and not private.same(c.get("command"), words)}
+        needed = sorted({n for c in last.values() for n in c["files"] if PurePosixPath(n).suffix.lower() in SOURCE and not _is_test(rm, n) and (root / n).is_file()})
+        needed = [n for n in needed if n.endswith(".rs")] if ".rs" in kinds else needed
+        needed += [n for n in _project_files(root) if kinds and n.endswith(kinds) and (root / n).is_relative_to(directory)
+                   and (".rs" not in kinds or b"kani::proof" in (root / n).read_bytes())]
+    return [n for n in dict.fromkeys(named + needed) if n.partition("/")[0] not in WORKFLOW_ROOTS]
 
 
 def _unproven(path, rm, module, models=False):
@@ -749,18 +791,27 @@ def _unproven(path, rm, module, models=False):
     if not (mine := _parts(rm.items[module])) or spec.parts(root) is None:
         return ""
     chosen, checks = spec.proofs(root), None
-    for part in mine:
-        proof, commands = chosen.get(part, ("", []))
-        if models and not re.search(r"TLA|PlusCal|TLC", proof):
+    for part, proof, command in ((part, *one) for part in mine for one in chosen.get(part, ())):
+        words = _proof_words(command)
+        early, kinds = _prover(proof, words)
+        if not command or models and not early:
             continue
-        for words in map(_proof_words, commands):
-            checks = checks or _checks(path)
-            last = next((c for c in reversed(checks) if private.same(c.get("command"), words) and not c.get("partial")), None)
-            if last and last.get("passed") and not (changed := _changed(path, last)):
+        checks = checks or _checks(path)
+        last = next((c for c in reversed(checks) if private.same(c.get("command"), words) and not c.get("partial")), None)
+        needed = _proven(path, rm, module, proof, words, root / (last or {}).get("cwd", "."))
+        if last and last.get("passed"):
+            changed = _changed(path, last)
+            if early and needed:  # its evidence may name code too, which it does not read
+                changed = [n for n in changed if n in needed or n.endswith(kinds) and not (root / n).is_file()]
+            left = [n for n in needed if n not in last["files"]]
+            if not changed and not left:
                 continue
-            why = "has not run" if not last else "failed" if not last.get("passed") else f"is older than {_few(changed)}"
-            return (f"The proof of {part} ({proof}) {why}. Run work.py check --id {module} --kind behavior {' '.join(f'--command={shlex.quote(word)}' for word in words)}, "
-                    "with --file for the model or harness and the code that it proves.")
+            why = f"is older than {_few(changed)}" if changed else f"leaves out {_few(left)}"
+        else:
+            why = "failed" if last else "has not run"
+        some = " ".join(f"--file={shlex.quote(n)}" for n in needed[:12])
+        rest = f", and with --file the other {len(needed) - 12} of the module's code files" if len(needed) > 12 else "" if needed else " with --file for the files that it reads"
+        return f"The proof of {part} ({proof}) {why}. Run work.py check --id {module} --kind behavior {' '.join(f'--command={shlex.quote(word)}' for word in words)} {some}".rstrip() + f"{rest}."
     return ""
 
 
@@ -768,6 +819,8 @@ def _deviation(path, rm, module):
     """Why no code of a module may be written yet: it does not say whether it leaves the design, the entry of a deviation is missing, or
     the user has not agreed. "" when the work can go on."""
     mod, root = rm.items[module], _root(path)
+    if odd := decisions.misnamed(root):
+        return odd
     said = mod.fields.get("deviates", "")
     if not said:
         if not roadmap.ASK_DEVIATIONS or not _begun_since(path, module, (0, 12, 25)):
@@ -799,6 +852,8 @@ def _deviate(path, rm, module, outcome, markdown):
     known = re.findall(r"D-\d+", before)
     if outcome not in (None, "passed", "skipped"):
         raise ValueError("deviate takes no outcome for something new, passed when its entry is written or there is nothing, and skipped when it is no deviation.")
+    if odd := decisions.misnamed(root):
+        raise ValueError(odd)
     if outcome != "passed" and not markdown.strip():
         raise ValueError("Say with --markdown what the design does not cover or what contradicts it." if not outcome else "Say with --markdown why it is no deviation.")
     if outcome is None:
@@ -834,7 +889,7 @@ def _touching(path, rm, module):
 def _unlinked(path, rm):
     """Faults in the references between decisions, of modules that began on v0.12.25 or later."""
     made = {d.module for d in decisions.read(_root(path))} & rm.items.keys()
-    return decisions.faults(_root(path), {module for module in made if _begun_since(path, module, (0, 12, 25))}) if made else []
+    return [*filter(None, [decisions.misnamed(_root(path))]), *(decisions.faults(_root(path), {module for module in made if _begun_since(path, module, (0, 12, 25))}) if made else [])]
 
 
 def _uncited(path, rm, module):
@@ -948,6 +1003,8 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
         spec.add_source(root, kind, name)
     part = "what" if early else "how"
     missing, hints = spec.problems(root, kind, ("what",) if early else ("what", "how", "all"))
+    if kind == spec.SPEC and (odd := decisions.misnamed(root)):
+        missing = [odd, *missing]
     if outcome:
         if kind != spec.SPEC:
             raise ValueError("Only the specification has a second reader. The user looks at the style guide.")
@@ -993,6 +1050,7 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and not early:
         if (left := [d.id for d in decisions.read(root) if not d.file]) and decisions.in_files(root):
             hints.append(f"{', '.join(left)} stand{'s' * (len(left) == 1)} in section 11, and the other decisions in files. {decisions.MOVE} moves them.")
+        hints += [f"The line of {name} in section 11 does not say its title, “{title}”. Correct it, unless somebody wrote it on purpose." for name, title in decisions.stale(root)]
         if again := spec.twice(root):
             shown["said_twice"] = again
     if hints:
@@ -1405,13 +1463,16 @@ def _ends(output, size, change=lambda part: part):
     return f"{head[:2200]}\n... output omitted ...\n{tail[-1300:]}".strip()
 
 
-def _is_proof(command, root, directory, files):
-    """Whether section 14 of the specification names this command as a proof. Its evidence holds for the files that it reads."""
-    if not spec.parts(root) or not any(private.same(command, _proof_words(one)) for _, commands in spec.proofs(root).values() for one in commands):
+def _is_proof(path, module, command, directory, files):
+    """Whether section 14 of the specification names this command as a proof. Its evidence has to hold the files that it stands for."""
+    root = _root(path)
+    proof = next((proof for of in spec.proofs(root).values() for proof, one in of if one and private.same(command, _proof_words(one))), None) if spec.parts(root) else None
+    if proof is None:
         return False
-    tracked = {(root / file).resolve() for file in files}
-    if left := [word for word in command[1:] if (directory / word).is_file() and (directory / word).resolve() not in tracked]:
-        raise ValueError(f"The proof reads {_few(left)}: include it in files.")
+    if left := [n for n in _proven(path, _roadmap(path)[1], module, proof, command, directory) if n not in files]:
+        raise ValueError(f"The proof reads {_few(left)}: include {'it' if len(left) == 1 else 'them'} in files.")
+    if (kinds := _prover(proof, command)[1]) and not any(n.endswith(kinds) for n in files):
+        raise ValueError(f"The evidence of this proof names no file that {proof} reads: include the {kinds[0]} files that it proves.")
     return True
 
 
@@ -1452,7 +1513,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         try:
             _check_target(command, root, directory, files)
         except ValueError:
-            if not _is_proof(command, root, directory, files):
+            if not _is_proof(path, module, command, directory, files):
                 raise
     before = _hash_files(root, files)
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
@@ -2283,7 +2344,7 @@ README = 300  # words
 def _long_readme(root):
     """{"hints": [...]} when the README is clearly longer than what a new user needs. Code does not count."""
     file = next((file for file in root.glob("*.md") if file.name.lower() == "readme.md"), None)
-    long = sum(bool(re.search(r"\w", word)) for word in spec._hidden(spec.read(file)).split()) if file else 0
+    long = spec.count(spec._hidden(spec.read(file))) if file else 0
     return {"hints": [f"{file.name} has {long} words, and about {README} are enough (3.6, document, item 1). Cut what somebody who wants to use the project would not miss, or "
                       "move it to docs/. One that was long before this module changes only when the user wants it."]} if long > README * 4 / 3 else {}
 
@@ -3124,11 +3185,11 @@ def _work(
                     "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
         if action == "in_git":
             try:
+                begin, end = _section(text, "### Project Info") if chosen in TEAM else (0, 0)  # before anything changes
                 changed = update.in_git(root, {"team": "on", "alone": ""}.get(chosen, chosen), dry=dry)
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if chosen in TEAM:
-                begin, end = _section(text, "### Project Info")
                 if f"\n- {WORKED_ON}:" not in text[begin:end]:  # a project from before v0.17, whose user says it unasked
                     text = f"{text[:begin]}{text[begin:end].rstrip()}\n- {WORKED_ON}:\n\n{text[end:]}"
                 text = _edit_section(text, "### Project Info", _field_changes({WORKED_ON: TEAM[chosen]}))
@@ -3357,7 +3418,7 @@ def _work(
                 return refused("Pass the full design Markdown as markdown.")
             root = _root(path)
             if spec.exists(root):
-                missing = spec.problems(root, design=True)[0] or list(filter(None, [spec.unread(root, "how")]))
+                missing = list(filter(None, [decisions.misnamed(root)])) or spec.problems(root, design=True)[0] or list(filter(None, [spec.unread(root, "how")]))
                 if missing:
                     return refused("The specification is not ready for review: " + " ".join(missing[:8]))
             if conflict := _launch_conflict(body):
@@ -3461,7 +3522,7 @@ def _work(
                 known = {d.id for d in decisions.read(root)}
                 if unknown := [k[len("breaks: "):] for _, _, _, kinds in rm._headings() for k in kinds if k.startswith("breaks: ") and k[len("breaks: "):] not in known]:
                     raise RoadmapError(f"A milestone breaks with {unknown[0]}, which is not in {decisions.place(root)}. Write the decision there: what changes for the users, and how they move on.")
-                if spec.exists(root) and (missing := spec.unread(root, "how") or spec.unanswered(root)):
+                if spec.exists(root) and (missing := decisions.misnamed(root) or spec.unread(root, "how") or spec.unanswered(root)):
                     raise ValueError(missing)
                 if _session(text) == NEXT_RELEASE:
                     if all("signoff" in m.fields for m in rm.modules()):

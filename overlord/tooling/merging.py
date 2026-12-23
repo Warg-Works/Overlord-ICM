@@ -236,6 +236,7 @@ def settle(root, head, other, *, head_first=False):
                                                                  for name in listed if (found := decisions.FILE.fullmatch(name))]
     names = again(*map(made, (base, first, second))) if all(changed) else {}
     faults, settled = {}, []
+    before = decisions.filed(text(base, SPECIFICATION)) if standard else {}  # what the entries of section 11 are in files, where both sides moved them
 
     def put(name, new):
         file = root / name
@@ -252,7 +253,7 @@ def settle(root, head, other, *, head_first=False):
             else:
                 subprocess.run(["git", "rm", "--quiet", "--force", "--ignore-unmatch", "--", name], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     for name in sorted(ones & twos - moved.keys() | ({BOARD} if BOARD in ones | twos else set())):
-        sides = [text(side, name) for side in (base, first, second)]
+        sides = [text(base, name) or before.get(name, ""), text(first, name), text(second, name)]
         if not is_record(name) or name == SPECIFICATION and not standard:
             continue
         if PAGES.fullmatch(name):
@@ -298,7 +299,7 @@ def conflicts(root):
     """{file: why} for what still has to be put together by hand."""
     open_ones = (git(root, "diff", "--name-only", "--diff-filter=U", "--relative", "-z") or "").split("\0")
     found = {name: "git could not merge it" for name in open_ones if name}
-    for name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION):
+    for name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION, *(f"{decisions.LOG}/{file.name}" for file in sorted((root / decisions.LOG).glob("D-*.md")))):
         if (root / name).is_file() and MARKS.search(spec.read(root / name)):
             found[name] = "both sides changed the same words"
     return found
