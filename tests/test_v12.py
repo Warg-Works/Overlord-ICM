@@ -757,7 +757,7 @@ class ReviewersAndFixers(SpecifiedModule):
 class SecurityAndRisk(unittest.TestCase):
     """A module that names something risky gets a security pass before its gate, and the user approves only risky modules where they chose `risky`."""
     BOARD = ("# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] M1 {title} | depends: none | hunted: 2026-12-19 | docs: 2026-12-19{more}\n"
-             "- [x] M1.1 F Sign in | gate: g1\n  - [x] M1.1.1 T Checks it | test: t.py | red: r1 | green: g1\n## Backlog\n")
+             "- [x] M1.1 F Shows the list | gate: g1\n  - [x] M1.1.1 T Checks it | test: t.py | red: r1 | green: g1\n## Backlog\n")
 
     def position(self, title, more="", unsecured=True, approval="user"):
         board = self.BOARD.format(title=title, more=more)
