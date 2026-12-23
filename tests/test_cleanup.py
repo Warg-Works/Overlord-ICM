@@ -1,0 +1,626 @@
+"""What finished modules leave behind is removed, and everything that could be missed stays."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import apart  # noqa: E402
+import cleanup  # noqa: E402
+import test_merging  # noqa: E402
+import work  # noqa: E402
+import workspace  # noqa: E402
+
+WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight")
+BOARD = "# Roadmap\n\nVersion: 0.1.0-8\nReleased: 0.0.0\n\n## Milestone A Parts\n\n" + "".join(
+    f"### [x] M{n} Part {word} | depends: none | signoff: 2026-12-01 | version: 0.1.0-{n}\n- [x] M{n}.1 F Does {word}\n  - [x] M{n}.1.1 T Does it | test: tests/{word}.py\n\n"
+    for n, word in enumerate(WORDS, 1)) + "### [ ] M9 Part nine | depends: none\n- [ ] M9.1 F Does nine\n  - [ ] M9.1.1 T Does it | test: tests/nine.py\n\n## Backlog\n"
+
+
+class Finished(test_merging.Worktrees):
+    """A project on dev with eight finished modules, a ninth to build, and a server."""
+    board = BOARD
+
+    def prepare(self):
+        self.write(self.dev, ".gitignore", "__pycache__/\nnode_modules/\ntarget/\ndist/\n.env\n*.log\n")
+        self.write(self.dev, "package.json", "{}\n")
+        self.write(self.dev, "overlord/_config/branches.json", '{"merge_into_dev": "auto"}')
+
+    def setUp(self):
+        super().setUp()
+        self.server = self.base / "server.git"
+        self.git(self.base, "init", "-q", "--bare", str(self.server))
+        self.git(self.dev, "remote", "add", "origin", str(self.server))
+        self.git(self.dev, "push", "-q", "origin", "main", "dev")
+        clock = mock.patch.object(cleanup, "time", SimpleNamespace(time=lambda: time.time() + 30 * cleanup.DAY, time_ns=time.time_ns))  # nothing sets back when a file last changed
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def settings(self, **values):
+        self.write(self.dev, cleanup.FILE, json.dumps(values))
+
+    def built(self, name, *, merged=True, pushed=True):
+        """A branch with a commit of its own. Returns its last commit."""
+        self.git(self.dev, "switch", "-q", "-c", name, "dev")
+        self.write(self.dev, f"src/{name}.txt", name)
+        self.commit(self.dev, name)
+        self.git(self.dev, "switch", "-q", "dev")
+        if merged:
+            self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", name)
+        if pushed:
+            self.git(self.dev, "push", "-q", "origin", "dev", name)
+        return self.git(self.dev, "rev-parse", name).strip()
+
+    def worktree(self, name):
+        place = self.base / f"project-{name}"
+        self.git(self.dev, "worktree", "add", "-q", str(place), name)
+        return place
+
+    def scratch(self, module):
+        return Path(cleanup.scratch(self.dev, module))
+
+    def old(self, name, days=30):
+        """A build that somebody read last so long ago."""
+        file = self.dev / name / "out.bin"
+        self.write(self.dev, f"{name}/out.bin", "")
+        os.truncate(file, cleanup.SMALL)
+        os.utime(file, (time.time() + (30 - days) * cleanup.DAY - 60, file.stat().st_mtime))
+
+    def clean(self, **more):
+        return self.do("cleanup", self.dev, **more)
+
+    def why(self, **more):
+        """{name: why it stays}, after a cleaning, for everything that is left."""
+        self.clean(**more)
+        return {one["name"]: one["why"] for key in ("goes", "asks", "stays") for one in self.clean(dry=True)[key]}
+
+    def here(self):
+        return set(self.git(self.dev, "for-each-ref", "--format=%(refname:short)", "refs/heads").split())
+
+    def there(self):
+        return set(self.git(self.server, "for-each-ref", "--format=%(refname:short)", "refs/heads").split())
+
+    def names(self, result, key="removed"):
+        return {one["name"] for one in result.get(key, [])}
+
+    @contextmanager
+    def program(self, place, code="import sys; print(1, flush=True); sys.stdin.read()", at=None):
+        running = subprocess.Popen([sys.executable, "-c", code, *([] if at is None else [str(place)])], cwd=at or place, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            running.stdout.readline()
+            yield
+        finally:
+            running.communicate()
+
+
+class Branches(Finished):
+    def test_a_merged_branch_goes_here_and_on_the_server_and_can_be_made_again(self):
+        tip = self.built("m1-part-one")
+        self.built("m2-fix", pushed=False)
+        self.git(self.dev, "push", "-q", "origin", "dev")
+        found = self.clean()
+        self.assertEqual(found["cleaned"], "Removed 2 branches. The list is in overlord/docs/cleaned.md.")
+        self.assertEqual((self.here(), self.there()), ({"main", "dev"}, {"main", "dev"}))
+        log = self.read("overlord/docs/cleaned.md")
+        self.assertIn(f"· branch m1-part-one · {tip} · merged into dev, also on the server\n", log)
+        self.assertRegex(log, r"· branch m2-fix · \w{40,64} · merged into dev\n")
+        self.git(self.dev, "branch", "m1-part-one", tip)
+        self.assertEqual(self.git(self.dev, "status", "--short"), "")
+
+    def read(self, name):
+        return (self.dev / name).read_text(encoding="utf-8")
+
+    def test_what_is_not_provably_merged_or_not_overlords_stays(self):
+        self.built("m1-experiment")  # named after the module by somebody else
+        self.built("feature")
+        self.built("m3-part-three", merged=False)
+        self.built("m4-part-four")  # the server has more of it than this computer
+        self.git(self.dev, "switch", "-q", "m4-part-four")
+        self.commit(self.dev, "More")
+        self.git(self.dev, "push", "-q", "origin", "m4-part-four")
+        self.git(self.dev, "reset", "-q", "--hard", "HEAD~1")
+        self.git(self.dev, "switch", "-q", "dev")
+        self.built("m5-part-five")
+        elsewhere = self.base / "elsewhere"
+        self.git(self.dev, "worktree", "add", "-q", str(elsewhere), "m5-part-five")
+        self.git(self.dev, "branch", "m9-part-nine", "dev")  # begun, without a commit yet
+        self.built("m6-part-six", pushed=False)  # merged on this computer only
+        self.git(self.dev, "push", "-q", "origin", "m6-part-six")
+        self.git(self.dev, "branch", "m7-part-seven", "dev~1")
+        before = self.here(), self.there()
+        why = self.why()
+        self.assertEqual((self.here(), self.there()), (before[0] - {"m7-part-seven"}, before[1]))
+        self.assertTrue((elsewhere / "package.json").is_file())
+        for name, words in {"m1-experiment": "nothing shows that Overlord made it", "feature": "nothing shows that Overlord made it", "m3-part-three": "nothing proves that they were squashed",
+                            "m4-part-four": "not in dev on the server", "m5-part-five": "it is open in ../elsewhere", "../elsewhere": "Overlord did not make this folder",
+                            "m6-part-six": "not in dev on the server", "m9-part-nine": "M9 is not finished"}.items():
+            self.assertIn(words, why.pop(name), name)
+        self.assertEqual(why, {})  # main and dev are not even looked at
+
+    def test_the_branch_in_use_stays_also_on_the_server(self):
+        self.built("m1-part-one")
+        self.git(self.dev, "switch", "-q", "m1-part-one")
+        self.assertEqual(self.why(), {"m1-part-one": "it is the branch in use"})
+        self.assertIn("m1-part-one", self.there())
+
+    def test_a_milestone_that_is_still_tidied_up_keeps_its_last_branch(self):
+        self.built("m8-part-eight")
+        self.write(self.dev, "overlord/docs/roadmap.md", BOARD.replace("version: 0.1.0-8\n- ", "version: 0.1.0-8 | tidy: due\n- "))
+        self.assertIn("tidying up after M8 is still due", self.why()["m8-part-eight"])
+
+    def test_a_branch_is_overlords_when_the_module_was_signed_off_on_it(self):
+        self.built("m1-only-access")
+        self.git(self.dev, "switch", "-q", "m1-only-access")
+        with mock.patch.object(work, "_work", return_value={}):
+            self.do("gate", self.dev, item="M2", signoff=True)
+            self.assertEqual(self.git(self.dev, "for-each-ref", "--format=%(refname:short)", "refs/heads/m1-only-access").strip(), "m1-only-access")
+            self.git(self.dev, "config", "branch.m1-only-access.overlord", fails=True)  # another module's
+            self.do("gate", self.dev, item="M1", signoff=True)
+        self.git(self.dev, "switch", "-q", "dev")
+        self.assertEqual(self.names(self.clean()), {"m1-only-access"})
+
+    def test_new_commits_since_the_look_keep_it(self):
+        old = self.built("m1-part-one")
+        tip = self.git(self.dev, "commit-tree", f"{old}^{{tree}}", "-p", old, "-m", "newer").strip()
+        thing = cleanup.Thing("branch", "m1-part-one", "", "auto", commit=old, server=old)
+        self.git(self.dev, "push", "-q", "origin", f"{tip}:refs/heads/m1-part-one")
+        self.assertEqual(cleanup._take(self.dev, thing, None), "the server did not take it")
+        self.git(self.dev, "update-ref", "refs/heads/m1-part-one", tip)
+        self.assertEqual(cleanup._take(self.dev, thing, None), "it got new commits")
+        self.assertEqual(self.git(self.server, "rev-parse", "m1-part-one").strip(), tip)
+
+    def test_without_an_answer_of_the_server_nothing_goes(self):
+        self.built("m1-part-one")
+        self.server.rename(self.base / "away")
+        self.assertEqual(self.why(), {"m1-part-one": "the server does not answer"})
+
+    def test_the_server_is_only_touched_where_overlord_may_merge_by_itself(self):
+        self.write(self.dev, "overlord/_config/branches.json", '{"merge_into_dev": "user"}')
+        self.built("m1-part-one")
+        self.git(self.dev, "branch", "m2-part-two", "dev~1")
+        found = self.clean()
+        self.assertEqual((self.names(found), self.names(found, "asks")), ({"m2-part-two"}, {"m1-part-one"}))
+        self.assertIn("cleanup --approved --file m1-part-one.", found["next_action"])
+        self.assertNotIn("asks", self.clean())  # once is enough
+        self.clean(approved=True)
+        self.assertIn("m1-part-one", self.there())  # the user names what may go
+        self.clean(approved=True, files=["m1-part-one"])
+        self.assertEqual((self.here(), self.there()), ({"main", "dev"}, {"main", "dev"}))
+
+    def test_a_branch_that_only_the_server_has_is_asked_about(self):
+        self.built("m1-part-one")
+        self.built("m2-experiment")
+        self.git(self.dev, "branch", "-q", "-D", "m1-part-one", "m2-experiment")
+        found = self.clean()
+        self.assertEqual((found["cleaned"], found["asks"]), ("Nothing to remove.", [{"kind": "branch", "name": "origin/m1-part-one", "why": "merged into dev, only on the server"}]))
+        self.clean(approved=True, files=["origin/m1-part-one"])
+        self.assertEqual(self.there(), {"main", "dev", "m2-experiment"})
+
+
+class OnGitHub(Finished):
+    def setUp(self):
+        super().setUp()
+        self.write(self.base, "ssh", f"cd '{self.base.as_posix()}' && eval \"$2\"\n")
+        for name, value in (("core.sshCommand", f"sh '{(self.base / 'ssh').as_posix()}'"), ("ssh.variant", "simple"), ("remote.origin.url", "git@github.com:server.git")):
+            self.git(self.dev, "config", name, value)
+        self.pulls = {"open": [], "merged": []}
+
+    def gh(self, root, *args):
+        return json.dumps(self.pulls[args[args.index("--state") + 1]])
+
+    def pull(self, state, name, commit="", into="dev"):
+        self.pulls[state].append({"number": 7, "headRefName": name, "baseRefName": into, "headRefOid": commit})
+
+    def clean(self, **more):
+        with mock.patch.object(work, "_gh", self.gh):
+            return super().clean(**more)
+
+    def test_a_branch_with_an_open_pull_request_stays(self):
+        self.built("m1-part-one")
+        self.built("m2-part-two")
+        self.built("m3-part-three")
+        self.pull("open", "m1-part-one")
+        self.pull("open", "somebody", into="m2-part-two")
+        self.assertEqual(self.why(), {"m1-part-one": "pull request 7 is open", "m2-part-two": "pull request 7 is open"})
+        self.assertEqual(self.there(), {"main", "dev", "m1-part-one", "m2-part-two"})
+
+    def test_when_github_cannot_be_asked_what_the_server_has_stays(self):
+        self.built("m1-part-one")
+        self.git(self.dev, "branch", "m2-part-two", "dev~1")
+        def silent(root, *args):
+            raise ConnectionError("no answer")
+        for gh, words in ((lambda root, *args: None, "gh is missing or not logged in"), (silent, "no answer")):
+            with mock.patch.object(self, "gh", gh):
+                why = self.why()
+            self.assertEqual(list(why), ["m1-part-one"])
+            self.assertIn(words, why["m1-part-one"])
+        self.pulls["open"] = [{"number": 7, "headRefName": "x", "baseRefName": "dev", "headRefOid": ""}] * cleanup.MOST
+        self.assertIn("more pull requests than", self.why()["m1-part-one"])
+
+    def test_a_squashed_branch_goes_only_when_github_knows_its_last_commit(self):
+        tip = self.built("m1-part-one", merged=False)
+        self.pull("merged", "m1-part-one", self.git(self.dev, "rev-parse", "main").strip())
+        self.assertIn("nothing proves", self.why()["m1-part-one"])
+        self.pull("merged", "m1-part-one", tip)
+        self.assertEqual(self.names(self.clean()), {"m1-part-one"})
+        self.assertIn(f"{tip} · merged into dev by pull request 7, as other commits", (self.dev / cleanup.LOG).read_text(encoding="utf-8"))
+        self.assertNotIn("m1-part-one", self.there())
+
+
+class Folders(Finished):
+    def test_the_worktree_of_a_merged_module_goes_with_its_branch(self):
+        self.built("m1-part-one")
+        place = self.worktree("m1-part-one")
+        self.write(self.dev, ".env", "KEY=1\n")
+        for name, text in ((".env", "KEY=1\n"), ("node_modules/x/index.js", "1"), ("src/__pycache__/a.pyc", "1"), ("overlord/docs/time.md", "1")):
+            self.write(place, name, text)
+        found = self.clean()
+        self.assertEqual(self.names(found), {"../project-m1-part-one", "m1-part-one"}, found)
+        self.assertFalse(place.exists())
+        self.assertNotIn("m1-part-one", self.git(self.dev, "worktree", "list") + self.git(self.dev, "branch"))
+        self.assertFalse((self.dev / ".git/overlord-gone").exists())
+        self.assertTrue((self.dev / ".env").is_file())
+
+    def test_a_worktree_with_anything_unsaved_stays_and_so_does_its_branch(self):
+        words = {}
+        for n, (word, name, text, why) in enumerate((
+                ("one", "note.md", "new", "not committed: note.md"), ("two", "package.json", "{ }", "not committed: package.json"), ("three", ".env", "KEY=2\n", "files of its own that git ignores: .env"),
+                ("four", "data.log", "1", "that git ignores: data.log"), ("five", "node_modules/mine/.git/HEAD", "ref", "it holds a repository of its own"), ("six", "", "", "it is locked"),
+                ("seven", "dist/index.html", "1", "that git ignores: dist/")), 1):
+            self.built(f"m{n}-part-{word}")
+            place = self.worktree(f"m{n}-part-{word}")
+            if name:
+                self.write(place, name, text)
+            words[f"../{place.name}"] = why
+        self.write(self.dev, ".env", "KEY=1\n")
+        self.git(self.dev, "worktree", "lock", str(self.base / "project-m6-part-six"))
+        (self.base / "project-m7-part-seven/package.json").unlink()  # nothing says how dist is made
+        self.git(self.base / "project-m7-part-seven", "update-index", "--assume-unchanged", "package.json")
+        self.built("m8-part-eight")
+        self.git(self.worktree("m8-part-eight"), "switch", "-q", "--detach")
+        before = self.here()
+        why = self.why()
+        self.assertEqual(self.here(), before - {"m8-part-eight"})
+        for name, said in words.items():
+            self.assertIn(said, why[name])
+            self.assertIn("it is open in", why[name.removeprefix("../project-")])
+            self.assertTrue((self.base / name[3:] / "src").is_dir())
+        self.assertTrue((self.base / "project-m8-part-eight/src").is_dir())  # it is on no branch: nobody knows whose it is
+
+    def test_submodules_and_what_git_cannot_read_stay(self):
+        self.built("m1-part-one")
+        place = self.worktree("m1-part-one")
+        with mock.patch.object(cleanup, "git", lambda root, *args: None if root == place else work._git(root, *args)):
+            self.assertEqual(self.why()["../project-m1-part-one"], "git cannot read it")
+        self.write(place, ".gitmodules", "")
+        self.git(place, "update-index", "--add", ".gitmodules")
+        self.assertIn("submodules", self.why()["../project-m1-part-one"])
+
+    def test_what_changed_since_the_look_stays(self):
+        self.built("m1-part-one")
+        place = self.worktree("m1-part-one")
+        used = cleanup._used
+        def meanwhile(places):
+            self.write(place, "late.md", "new")
+            return used(places)
+        with mock.patch.object(cleanup, "_used", meanwhile):
+            self.assertIn("not committed: late.md", self.clean()["stays"][0]["why"])
+        self.assertTrue((place / "late.md").is_file())
+
+    def test_what_a_program_uses_stays(self):
+        self.built("m1-part-one")
+        place, tried = self.worktree("m1-part-one"), self.scratch("M2")
+        self.write(tried, "copy/a.py", "1")
+        with self.program(place / "src"), self.program(tried / "copy", at=self.base):
+            why = self.why()
+        self.assertTrue((place / "src").is_dir() and (tried / "copy/a.py").is_file())
+        self.assertEqual(self.names(self.clean()), {"../project-m1-part-one", "m1-part-one", str(tried)}, why)
+
+    def test_where_nobody_can_say_what_is_in_use_it_stays(self):
+        self.scratch("M1")
+        with mock.patch.object(cleanup, "_used", lambda places: None):
+            self.assertIn("nobody can say", self.clean()["stays"][0]["why"])
+        self.assertTrue(cleanup._scratches(self.dev))
+
+    def test_a_folder_that_cannot_be_moved_stays_and_the_rest_goes(self):
+        """As on Windows while a program has a file open."""
+        self.built("m1-part-one")
+        self.built("m2-part-two")
+        place = self.worktree("m1-part-one")
+        with mock.patch.object(cleanup.os, "rename", side_effect=PermissionError(13, "in use")):
+            found = self.clean()
+        self.assertEqual(self.names(found), {"m2-part-two"})
+        self.assertIn("a program uses it", found["stays"][0]["why"])
+        self.assertTrue((place / "src").is_dir())
+        self.assertIn("m1-part-one", self.here() & self.there())
+
+
+class Scratch(Finished):
+    def test_copies_go_and_words_that_are_nowhere_else_stay(self):
+        place, outside = self.scratch("M1"), self.base / "outside"
+        self.write(outside, "mine.txt", "mine")
+        os.chmod(outside / "mine.txt", 0o400)
+        self.git(self.dev, "clone", "-q", ".", str(place / "copy"))
+        self.write(place, "copy/src/shared.py", "planted = 1\n")
+        self.write(place, "copy/node_modules/x/README.md", "Of a package.\n")
+        self.write(place, "found/report.md", "# Report\n\nIt loses   the last line.\n")
+        self.write(place, "recorded.md", "- It loses the first line.\n")
+        self.write(place, "log.txt", "\n")
+        self.write(self.dev, "overlord/docs/reviews/M1.md", "# M1\n\n- It loses the first line.\n")
+        (place / "link").symlink_to(outside, target_is_directory=True)
+        (place / "copy/link").symlink_to(outside / "mine.txt")
+        found = self.clean()
+        self.assertEqual(self.names(found), {str(place)})
+        self.assertIn("What is written nowhere else stays: report.md", found["removed"][0]["why"])
+        self.assertEqual([one for one in place.rglob("*") if one.is_file()], [place / "found/report.md"])
+        self.assertEqual((outside / "mine.txt").read_text(encoding="utf-8"), "mine")
+        self.assertEqual((outside / "mine.txt").stat().st_mode & 0o777, 0o400 if os.name != "nt" else 0o444)
+        self.assertIn("nowhere else are left: report.md", self.clean()["stays"][0]["why"])
+        self.write(self.dev, "overlord/docs/reviews/M2.md", "# Report\n\nIt loses the last line.\n")
+        self.assertEqual(self.names(self.clean()), {str(place)})
+        self.assertFalse(place.exists())
+
+    def test_that_of_an_unfinished_or_unmerged_module_stays(self):
+        self.built("m3-part-three", merged=False)
+        nine, three = self.scratch("M9"), self.scratch("M3")
+        self.assertEqual({k: v for k, v in self.why().items() if "scratch" in k}, {str(nine): "M9 is not finished", str(three): "M3 is not merged yet"})
+        self.assertTrue(nine.is_dir() and three.is_dir())
+
+    @unittest.skipIf(os.name == "nt", "Windows has other rights")
+    def test_a_link_or_a_folder_that_others_can_read_is_not_overlords(self):
+        place, outside = self.scratch("M1"), self.base / "outside"
+        self.write(outside, "mine.txt", "mine")
+        (place.parent / "m2").symlink_to(outside, target_is_directory=True)
+        (place.parent / "m3").mkdir()
+        (place.parent / "m3").chmod(0o755)
+        self.assertEqual(self.names(self.clean()), {str(place)})
+        self.assertTrue((outside / "mine.txt").is_file() and (place.parent / "m3").is_dir())
+
+    def test_a_worktree_in_it_goes_unless_it_has_commits_of_its_own(self):
+        copies = [self.scratch(module) / "copy" for module in ("M1", "M2")]
+        for copy in copies:
+            self.git(self.dev, "worktree", "add", "-q", "--detach", str(copy), "dev")
+        self.commit(copies[1], "Only here")
+        self.assertIn("commits that no branch has", self.why()[str(copies[1].parent)])
+        self.assertTrue(copies[1].is_dir() and not copies[0].exists())
+        self.assertEqual(self.git(self.dev, "worktree", "list").count("detached"), 1)
+
+    def test_a_mounted_folder_stays(self):
+        place = self.scratch("M1")
+        with mock.patch.object(apart, "mounts", lambda: [("/", "ext4"), (f"{os.path.realpath(place)}/data", "ext4")]):
+            self.assertIn("something is mounted in it", self.why()[str(place)])
+        self.assertTrue(place.is_dir())
+
+    def test_without_git_only_these_folders_are_cleaned(self):
+        root = self.base / "plain"
+        info = workspace.make_workspace(root)
+        workspace.set_cursor(info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        self.write(root, "overlord/docs/roadmap.md", BOARD.partition("- [ ] M9.1 F")[0] + "\n## Backlog\n")
+        place = Path(cleanup.scratch(root, "M1"))
+        found = self.ok("cleanup", root)
+        self.assertEqual(self.names(found), {str(place)}, found)
+        self.assertIn(place.name, (root / cleanup.LOG).read_text(encoding="utf-8"))
+
+    def test_each_step_and_each_hunter_and_reviewer_gets_the_folder_of_the_module(self):
+        place = str(self.scratch("M9"))
+        self.assertEqual(self.ok("resume", self.dev)["scratch"], place)
+        self.assertEqual(cleanup._name(self.worktree_of("m9-part-nine")), cleanup._name(self.dev))
+        for action in ("hunt", "review"):
+            self.assertEqual(cleanup.scratch(self.dev, "M1"), self.do(action, self.dev, item="M1").get("reviewer", {}).get("scratch"), action)
+
+    def worktree_of(self, name):
+        self.git(self.dev, "branch", name, "dev")
+        return self.worktree(name)
+
+
+class Builds(Finished):
+    def test_an_unused_build_goes_when_the_user_says_so(self):
+        self.old("target")
+        self.old("node_modules")
+        self.write(self.dev, "Cargo.toml", "")
+        found = self.clean()
+        self.assertEqual((found["cleaned"], self.names(found, "asks")), ("Nothing to remove.", {"target", "node_modules"}))
+        self.assertIn("last used 30 days ago", found["asks"][0]["why"])
+        self.assertEqual(self.ok("status", self.dev)["cleanup"]["things"], [{"kind": "build", "name": name, "size": "10 MB"} for name in ("node_modules", "target")])
+        found = self.clean(approved=True, files=["target"])
+        self.assertEqual(found["cleaned"], "Removed 1 build: 10 MB. The list is in overlord/docs/cleaned.md.")
+        self.assertFalse((self.dev / "target").exists())
+        self.assertTrue((self.dev / "node_modules").exists())
+        self.settings(builds="auto")
+        self.assertEqual(self.names(self.clean()), {"node_modules"})
+
+    def test_a_build_that_somebody_could_miss_stays(self):
+        self.settings(builds="auto")
+        self.old("dist", days=3)
+        self.old("target")  # nothing says how it is made
+        self.old("build")  # git does not ignore it
+        self.old("web/node_modules")
+        self.write(self.dev, "web/package.json", "{}")
+        self.write(self.dev, "web/node_modules/mine/.git/HEAD", "ref")
+        self.old("app/dist")
+        self.write(self.dev, "app/package.json", "{}")
+        self.old("kept")
+        (self.dev / "node_modules").symlink_to(self.dev / "kept", target_is_directory=True)
+        why = self.why()
+        self.assertEqual(set(why), {"dist", "web/node_modules"})
+        self.assertEqual(why["dist"], "used 3 days ago")
+        self.assertIn("a repository of its own", why["web/node_modules"])
+        self.assertEqual([(self.dev / name).exists() for name in ("dist", "target", "build", "kept", "web/node_modules", "app/dist")], [True] * 5 + [False])
+
+    def test_what_was_only_read_counts_as_used(self):
+        self.settings(builds="auto")
+        self.old("node_modules", days=5)
+        self.assertEqual(self.why(), {"node_modules": "used 5 days ago"})
+        self.old("node_modules")
+        with mock.patch.object(cleanup, "_reads_noted", lambda folder: False):  # then nobody knows, and the user is asked
+            found = self.clean()
+        self.assertEqual(self.names(found, "asks"), {"node_modules"})
+        self.assertIn("this disk does not note", found["asks"][0]["why"])
+
+    def test_a_running_check_or_program_keeps_the_builds(self):
+        self.settings(builds="auto")
+        self.old("node_modules")
+        with work._lock(self.dev / "overlord/tooling/info.md"):
+            self.clean()
+        self.assertTrue((self.dev / "node_modules").is_dir())
+        with self.program(self.dev / "node_modules"):
+            self.assertEqual(self.clean()["stays"][0]["why"], "a program uses it")
+        self.assertTrue((self.dev / "node_modules").is_dir())
+        self.assertEqual(self.names(self.clean()), {"node_modules"})
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in is a shell script")
+class Containers(Finished):
+    def setUp(self):
+        super().setUp()
+        self.calls = self.base / "calls"
+        self.write(self.base, "bin/podman", f"""#!/bin/sh
+echo "$*" >> '{self.calls}'
+case "$*" in
+  "images --no-trunc --filter label=shop.tests=1"*) printf 'sha256:old\\t1.11 GB\\nsha256:new\\t5 MB\\nsha256:used\\t5 MB\\n';;
+  images*) printf 'sha256:old\\t1.11 GB\\nsha256:new\\t5 MB\\nsha256:used\\t5 MB\\nsha256:other\\t9 GB\\n';;
+  "volume ls --filter label=shop.tests=1"*) ;;
+  "volume ls"*) printf 'data\\t\\n';;
+  *inspect*new) date -u '+%Y-%m-%d %H:%M:%S +0000 UTC';;
+  *inspect*) echo '2026-01-02 03:04:05.6 +0000 UTC';;
+  "image rm sha256:used") exit 2;;
+esac
+""")
+        (self.base / "bin/podman").chmod(0o755)
+        for name in ("git", "sh", "date"):
+            (self.base / "bin" / name).symlink_to(cleanup.shutil.which(name))
+        patched = mock.patch.dict(os.environ, PATH=str(self.base / "bin"))
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.write(self.dev, "Dockerfile", "FROM scratch\n")
+
+    def test_only_what_has_the_label_of_the_projects_tests_is_offered(self):
+        self.settings(builds="auto")
+        self.assertIn("5, and container_label in", self.why()["other images and volumes"])
+        self.settings(builds="auto", container_label="shop.tests=1")
+        found = self.clean()
+        self.assertEqual((found["cleaned"][:36], self.names(found)), ("Removed 1 container image: 1.1 GB. T", {"sha256:old"}))
+        self.assertEqual(self.names(found, "stays"), {"sha256:used"})
+        self.assertIn("2 without the label", self.why()["other images and volumes"])
+        self.assertEqual({line for line in self.calls.read_text(encoding="utf-8").splitlines() if " rm" in line}, {"image rm sha256:old", "image rm sha256:used"})
+
+
+class Runs(Finished):
+    def test_the_settings(self):
+        self.built("m1-part-one")
+        self.old("node_modules")
+        with self.subTest("a wrong file cleans nothing"):
+            for text, said in (("{", "no valid JSON"), ('{"build": "auto"}', "holds one object"), ('{"builds": "yes"}', '"auto", "ask" or "off"'), ('{"unused_days": 0}', "from 1"), ('{"container_label": "a b"}', "is a label")):
+                self.write(self.dev, cleanup.FILE, text)
+                with self.assertRaisesRegex(ValueError, re.escape(said)):
+                    self.clean()
+                self.assertIn(said, self.ok("status", self.dev)["cleanup"]["error"])
+        self.settings(finished_modules="off", builds="off")
+        self.assertEqual(self.clean(approved=True), {"cleaned": "Nothing to remove.", "off": ["finished_modules", "builds"]})
+        self.settings(finished_modules="ask")
+        self.assertEqual(self.names(self.clean(), "asks"), {"m1-part-one", "node_modules"})
+        self.assertIn("m1-part-one", self.here() & self.there())
+        (self.dev / cleanup.FILE).unlink()
+        self.assertEqual(self.names(self.clean()), {"m1-part-one"})
+        self.assertTrue((self.dev / "node_modules").is_dir())
+
+    def test_a_dry_run_changes_nothing(self):
+        self.built("m1-part-one")
+        self.worktree("m1-part-one")
+        self.scratch("M1")
+        state = lambda: sorted((str(one), one.lstat().st_mtime_ns) for one in self.base.rglob("*") if ".git" not in one.parts and one.name != "server.git")  # noqa: E731
+        before = state(), self.here(), self.there()
+        found = self.clean(dry=True)
+        self.assertEqual({one["kind"] for one in found["goes"]}, {"branch", "worktree", "scratch"})
+        self.assertEqual((state(), self.here(), self.there()), before)
+
+    def test_it_waits_while_a_module_is_built_here_unless_the_user_asks(self):
+        self.built("m1-part-one")
+        self.git(self.dev, "switch", "-q", "-c", "m9-part-nine")
+        workspace.set_cursor(self.dev / "overlord/tooling/info.md", "3.4", "overlord/3_development_loop/4_build_task/skills.md", "Build.")
+        with mock.patch.object(work, "_pending", lambda text, path, **more: {"step": "3.4", "item": "M9.1.1"}):
+            self.assertIn("M9 is being built here", self.clean()["next_action"])
+            self.assertIn("m1-part-one", self.here())
+            self.assertEqual(self.names(self.clean(approved=True)), {"m1-part-one"})
+
+    def test_in_the_worktree_of_a_module_it_names_the_projects_own_folder(self):
+        self.built("m1-part-one")
+        self.git(self.dev, "branch", "m9-part-nine", "dev")
+        place = self.worktree("m9-part-nine")
+        self.assertIn(f"own folder: {self.dev}", self.ok("cleanup", place)["next_action"])
+        self.assertIn("m1-part-one", self.here())
+
+    def test_only_one_session_cleans_at_a_time(self):
+        self.built("m1-part-one")
+        with cleanup._alone(self.dev), self.assertRaisesRegex(BlockingIOError, "Another session is cleaning"):
+            self.clean()
+        self.assertIn("m1-part-one", self.here())
+        self.assertEqual(self.names(self.clean()), {"m1-part-one"})
+
+    def test_a_run_that_was_cut_off_is_finished_by_the_next(self):
+        tip = self.built("m1-part-one")
+        place = self.worktree("m1-part-one")
+        run = cleanup._run
+        def cut(root, *command, **more):
+            if command[:3] == ("git", "worktree", "remove"):
+                raise KeyboardInterrupt
+            return run(root, *command, **more)
+        with mock.patch.object(cleanup, "_run", cut), self.assertRaises(KeyboardInterrupt):
+            self.clean()
+        self.assertFalse(place.exists())
+        self.assertTrue(list((self.dev / ".git/overlord-gone").iterdir()))
+        with mock.patch.object(cleanup, "_take", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            with mock.patch.object(cleanup, "_branches", lambda *args: ([cleanup.Thing("branch", "m1-part-one", "merged", "auto", commit=tip)], set())):
+                self.clean()
+        self.assertIn(f"m1-part-one · {tip}", (self.dev / cleanup.LOG).read_text(encoding="utf-8"))  # written before it goes
+        self.clean()
+        self.assertEqual(self.here(), {"main", "dev"})
+        self.assertNotIn("m1-part-one", self.git(self.dev, "worktree", "list"))
+        self.assertFalse((self.dev / ".git/overlord-gone").exists())
+
+    def test_status_says_what_could_go_without_a_look_into_any_folder(self):
+        self.built("m1-part-one")
+        self.worktree("m1-part-one")
+        self.built("m2-experiment")
+        place = self.scratch("M3")
+        with mock.patch.object(cleanup, "_measure", side_effect=AssertionError), mock.patch.object(cleanup, "_run", side_effect=AssertionError):
+            found = self.ok("status", self.dev)["cleanup"]
+        self.assertEqual(found, {"finished_modules": "auto", "builds": "ask", "things": [
+            {"kind": "worktree", "name": "../project-m1-part-one"}, {"kind": "branch", "name": "m1-part-one"}, {"kind": "scratch", "name": str(place)}]})
+        self.assertEqual(self.ok("resume", self.dev)["cleanup_due"], f"Finished modules left ../project-m1-part-one and 2 more. Run {cleanup.COMMAND}.")
+        self.write(self.base / "project-m1-part-one", "note.md", "new")
+        self.clean()
+        found = self.ok("status", self.dev)["cleanup"]
+        self.assertEqual(found["things"][0], {"kind": "worktree", "name": "../project-m1-part-one", "stays": "not committed: note.md"})
+        self.assertIn("Removed 1 scratch folder", found["last"]["said"])
+        self.assertNotIn("cleanup_due", self.ok("resume", self.dev))  # it has just been looked at
+
+
+@unittest.skipIf(os.name == "nt", "Windows has other rights")
+class Remove(unittest.TestCase):
+    def test_read_only_folders_go_and_nothing_outside_changes(self):
+        base = Path(work.tempfile.mkdtemp())
+        for folder in ("outside", "gone/locked"):
+            (base / folder).mkdir(parents=True)
+            (base / folder / "file").write_text("1", encoding="utf-8")
+        os.link(base / "outside/file", base / "gone/locked/same")
+        (base / "gone/locked/link").symlink_to(base / "outside", target_is_directory=True)
+        for name, mode in (("outside/file", 0o400), ("outside", 0o500), ("gone/locked", 0o500)):
+            (base / name).chmod(mode)
+        base.chmod(0o750)
+        apart.remove(base / "gone")
+        self.assertFalse((base / "gone").exists())
+        self.assertEqual([oct((base / name).stat().st_mode & 0o777) for name in ("", "outside", "outside/file")], ["0o750", "0o500", "0o400"])
+        (base / "outside").chmod(0o700)
+
+
+if __name__ == "__main__":
+    unittest.main()

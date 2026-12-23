@@ -18,7 +18,7 @@ Tests run in several processes at once ([how](../../agent.md#test-runs)), so eac
 
 A script, a container or a runner without named files runs as one command. `OVERLORD_JOBS` tells it how many workers it may start, and it has to pass that on: into a container with `-e OVERLORD_JOBS`, to the runner as `--workers`, `--maxWorkers` or `--test-threads`, or in the runner's settings, such as `workers: Number(process.env.OVERLORD_JOBS) || undefined` for Playwright. Otherwise it takes the whole computer. Cargo's builds and `pytest -n auto` hear it by themselves.
 
-A test that crashes a program on purpose leaves no crash report on the computer. A container that a service starts (Docker, Compose, Podman's socket) needs `--ulimit core=1:1` for that.
+A test that crashes a program on purpose leaves no crash report on the computer. A container that a service starts (Docker, Compose, Podman's socket) needs `--ulimit core=1:1` for that. Images and volumes that only tests use get a label, such as `--label <project>.tests=1`, which `container_label` in [cleanup.json](../../_config/cleanup.json) names: only those are ever cleaned up.
 
 When the specification asks for accessibility, set up its automatic test now ([how](../../guides/accessibility.md#3-test-it)), so that it runs with every check.
 

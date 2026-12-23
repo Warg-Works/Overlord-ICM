@@ -9,7 +9,7 @@ from project_files import git
 MADE = re.compile(r"overlord/docs/(?:map/index\.html|(?:affected|pictures)/.+|status\.html|time\.md|step-brief\.md|pipeline-state\.json)")
 PAGE = re.compile(r"overlord/docs/map/[^/]+\.md")
 IGNORED, GRAPH = "overlord/docs/.gitignore", "overlord/tooling/graph.md"
-LINES = ("/time.md", "/step-brief.md", "/pipeline-state.json")  # that .gitignore gets in an older project
+LINES = ("/time.md", "/step-brief.md", "/pipeline-state.json", "/cleaned.md")  # that .gitignore gets in an older project
 
 
 def last_commit(root, name):
