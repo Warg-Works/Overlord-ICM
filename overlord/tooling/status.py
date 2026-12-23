@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 
+import assignments
 import choices
 from intake import _atomic_write
 import limits
@@ -66,8 +67,9 @@ def _waiting(docs, saved, rm):
     if rm and step == "3.4" and item in rm.items and rm.items[item].evaluation and "Ask the user" in (saved.get("next_action") or ""):
         report = rm.items[item].fields["report"]
         waiting.append({"title": f"Decide: {_plain(rm.items[item].title)}", "say": f"approve decision {item}", "link": f"../../{report}"})
+    asks = assignments.approvals(docs.parent / "tooling/info.md")["3.7"] == "user"  # on auto nobody has to look at finished modules
     for module in rm.modules() if rm else ():
-        if module.review_pending:
+        if module.review_pending and asks:
             waiting.append({"title": f"Look at module {_plain(module.title)}", "say": f"approve module {module.id}",
                             "about": "It was finished while you were away.", "list": _try_it(docs, module), "pictures": _shown(docs, rm, module)})
     return waiting
