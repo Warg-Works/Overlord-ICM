@@ -1826,38 +1826,75 @@ def _branch_settings(root):
 
 
 def _gh(root, *args):
-    """What GitHub's command line prints, or None when it is missing, not logged in or fails."""
+    """What GitHub's command line prints, or None when it is missing or not logged in. ConnectionError when GitHub gives no answer."""
     try:
-        done = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
+        done = subprocess.run(["gh", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except OSError:
         return None
-    return done.stdout if done.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        raise ConnectionError("no answer within 60 seconds") from None
+    if done.returncode == 0:
+        return done.stdout
+    if done.returncode == 4 or "gh auth login" in done.stderr:
+        return None
+    raise ConnectionError("its limit of requests is used up" if "rate limit" in done.stderr.lower() else private.clean(done.stderr.strip()[-200:]) or "gh failed")
 
 
-def _unchecked(root):
-    """Why a merge on GitHub cannot be checked here, or ""."""
-    if "github.com" not in (_git(root, "remote", "get-url", "origin") or ""):
-        return "the project has no GitHub remote"
-    return "" if _gh(root, "auth", "status") is not None else "gh is missing or not logged in"
+ASKS = {"resume", "gate", "weigh", "deviate"}  # commands that want GitHub's answer of now; the others take one of the last minutes
+_asks = False  # whether the command that runs is one of them
+
+
+@functools.lru_cache(maxsize=None)
+def _on_github(root, branch, tip, dev):
+    """(whether a pull request brought this commit of the branch into dev, why nobody knows, whether it could be asked at all)."""
+    kept = _lock_path(root / "overlord/tooling/info.md").with_suffix(".github")  # the last answer, on this computer only
+    try:
+        last = json.loads(kept.read_text(encoding="utf-8"))
+        if last["of"] == [branch, tip, dev] and (last["answer"][0] or not _asks and 0 <= time.time() - last["at"] < 300):
+            return tuple(last["answer"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        found = _gh(root, "pr", "list", "--state", "merged", "--head", branch, "--base", dev, "--json", "headRefOid")
+    except ConnectionError as error:
+        answer = False, f"GitHub: {error}", True
+    else:
+        heads = [pr.get("headRefOid", "") for pr in json.loads(found or "[]")]
+        answer = (any(head == tip or _git(root, "merge-base", "--is-ancestor", tip, head) is not None for head in heads),
+                  "gh is missing or not logged in" if found is None else "", found is not None)
+    durable.write(kept, json.dumps({"of": [branch, tip, dev], "at": time.time(), "answer": answer}))
+    return answer
+
+
+def _tip(root, branch):
+    return (_git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") or "").strip() if branch else ""
+
+
+def _remote(root):
+    """Whether the project is on GitHub."""
+    return "github.com" in (_git(root, "remote", "get-url", "origin") or "")
 
 
 @functools.lru_cache(maxsize=None)
 def _unmerged(root, module):
-    """With merge_into_dev auto: what to do while the branch of a signed-off module is not merged into dev on GitHub by a pull request, or "".
-    When that cannot be checked here, nothing waits: the signoff said so once."""
-    if not _branch_settings(root)[0] or not (lines := _lines(root)) or _unchecked(root):
+    """With merge_into_dev auto: what to do while the branch of a signed-off module is not merged into dev on GitHub, or "". Git says it alone
+    when the branch is in the server's dev as last fetched. Without gh or a login nothing waits: the signoff said so once."""
+    if not _branch_settings(root)[0] or not (lines := _lines(root)) or not _remote(root):
         return ""
     dev, local = lines[2], lines[3]
     branch = next((n for n in sorted(local) if re.match(rf"{module}(?!\d)(?!-fix|-tidy)", n, re.I)), "")
-    tip = (_git(root, "rev-parse", "--verify", "--quiet", branch) or "").strip() if branch else ""
-    found = _gh(root, "pr", "list", "--state", "merged", "--head", branch, "--base", dev, "--json", "headRefOid") if tip else None
-    if found is None:
+    tip = _tip(root, branch)
+    if not tip or _git(root, "merge-base", "--is-ancestor", tip, f"refs/remotes/origin/{dev}") is not None:
         return ""
-    heads = [pr.get("headRefOid", "") for pr in json.loads(found or "[]")]
-    if any(head == tip or _git(root, "merge-base", "--is-ancestor", tip, head) is not None for head in heads):
+    merged, why, asked = _on_github(root, branch, tip, dev)
+    if merged or not asked:
         return ""
+    if why:
+        return (f"{module} is signed off, but whether {branch} is merged into {dev} could not be checked ({why}), so the next module waits. "
+                "`git fetch origin` shows a finished merge without gh; then resume.")
     return (f"{module} is signed off, but {branch} is not merged into {dev} on GitHub, and merging into dev is auto. Push {branch}, open a pull request "
-            f"into {dev}, merge it (overlord/guides/merging.md), then plan the next module. A merge on this computer alone does not count.")
+            f"into {dev}, merge it once the checks on this computer passed on its last commit (overlord/guides/merging.md), then plan the next module. "
+            "A merge on this computer alone does not count.")
 
 
 def _merges(root, rm, done="signoff", complete=False):
@@ -2809,6 +2846,10 @@ def _work(
     delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
     rerun=False, chosen="", cancel=False, tests_from="", seen=False,
 ):
+    global _asks
+    _asks = action in ASKS and not verify
+    _unmerged.cache_clear()
+    _on_github.cache_clear()
     path = Path(path)
     if path.is_symlink():
         raise ValueError("info.md must be a regular file.")

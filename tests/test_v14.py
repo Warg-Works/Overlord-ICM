@@ -91,5 +91,102 @@ class Texts(unittest.TestCase):
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 
 
+GH = """#!{python}
+import json, os, sys
+folder = os.path.dirname(os.path.abspath(__file__))
+open(os.path.join(folder, "calls"), "a").write(" ".join(sys.argv[1:]) + "\\n")
+said = open(os.path.join(folder, "says")).read()
+if said == "limit":
+    sys.exit("GraphQL: API rate limit exceeded for user ID 4711.")
+if said == "logged out":
+    sys.stderr.write("To get started with GitHub CLI, please run:  gh auth login\\n")
+    sys.exit(4)
+print(said)
+"""
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in for gh is a script")
+class AskGitHub(only(test_v09.Fixing)):
+    features = test_v09.Hunt.features
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.bin = Path(folder.name)
+        (self.bin / "gh").write_text(GH.replace("{python}", sys.executable), encoding="utf-8")
+        (self.bin / "gh").chmod(0o755)
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        os.environ["PATH"] = f"{self.bin}{os.pathsep}{os.environ['PATH']}"
+        self.says("[]")
+        self.repository()
+        self.git("branch", "-M", "main")
+        self.git("branch", "dev")
+        self.git("switch", "-q", "-c", "m1-core")
+        self.git("remote", "add", "origin", "https://github.com/someone/project.git")
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "auto"}')
+        self.add("### [ ] M2 Next | depends: M1\n")
+        self.gated()
+        self.review("passed")
+        self.signed = self.gate("M1", signoff=True, approved=True)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "M1 signed off")
+        self.calls()
+
+    def says(self, words):
+        (self.bin / "says").write_text(words, encoding="utf-8")
+
+    def calls(self):
+        """What gh was asked since the last look."""
+        log = self.bin / "calls"
+        asked = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+        log.unlink(missing_ok=True)
+        return asked
+
+    def ask(self, action="status"):
+        return work.work(action, path=self.info)["next_action"]
+
+    def test_after_the_merge_git_alone_knows(self):
+        self.git("update-ref", "refs/remotes/origin/dev", "m1-core")
+        for action in ["status"] * 10 + ["resume", "assign", "metrics"]:
+            self.assertIn("Plan module M2", self.ask(action))
+        self.assertEqual(self.calls(), [])
+
+    def test_before_the_merge_reading_asks_once_and_resume_each_time(self):
+        self.git("branch", "-f", "dev", "m1-core")  # merged on this computer only
+        for _ in range(10):
+            self.assertIn("m1-core is not merged into dev on GitHub", self.ask())
+        self.assertEqual(len(self.calls()), 1)
+        self.says(json.dumps([{"headRefOid": self.asked("rev-parse", "m1-core").strip()}]))  # squashed: git cannot see it
+        self.assertIn("not merged", self.ask())
+        self.assertIn("Plan module M2", self.ask("resume"))
+        asked = self.calls()
+        self.assertEqual((len(asked), asked[0][:7]), (1, "pr list"))
+        for action in ("status", "resume"):
+            self.assertIn("Plan module M2", self.ask(action))
+        self.assertEqual(self.calls(), [])  # what is merged stays merged
+
+    def test_a_github_that_refuses_is_said_and_the_next_module_waits(self):
+        self.says("limit")
+        for action in ["resume"] + ["status"] * 5:
+            said = self.ask(action)
+            self.assertIn("could not be checked", said)
+            self.assertIn("limit", said)
+            self.assertNotIn("4711", said)
+            self.assertNotIn("Plan module M2", said)
+        self.assertEqual(len(self.calls()), 1)
+        self.git("update-ref", "refs/remotes/origin/dev", "m1-core")
+        self.assertIn("Plan module M2", self.ask())
+
+    def test_without_a_login_or_a_github_remote_nothing_waits(self):
+        self.says("logged out")
+        self.assertIn("Plan module M2", self.ask("resume"))
+        self.says("limit")
+        self.git("remote", "set-url", "origin", "https://example.com/project.git")
+        self.calls()
+        self.assertIn("Plan module M2", self.ask("resume"))
+        self.assertEqual(self.calls(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
