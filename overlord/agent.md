@@ -2,13 +2,14 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.13.7, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.14.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
 - Lead with the result or the one blocking question. No preamble, recap, or tool narration.
 - Status line: `v<version> <item> — <passed|failed|running|blocked>: <one line>`. `blocked` is only for something the user must do or decide.
 - Wait for a check or another background job in the same turn when your harness lets you: `overlord_check` does, a shell with a long enough time limit too. If your reply ends while one runs, its last line is the `running` line: what runs, since when, how long it usually takes if you know it (`usual_seconds` in `running_check`), and how it goes on, such as `v1.2 M3.3 — running: feature check since 14:05, usually 2 min; I go on by myself when it ends`. Say that only when your harness wakes this session at the end of the job, as OpenCode and Claude Code do for a background shell that this session started. Otherwise: `say resume when it ends`.
+- Do not end your turn between tasks, features or steps. Go on until a handoff, a question, a real blocker or a step that waits for approval.
 - Reviews (requirements, design, roadmap, module check): ≤10 lines plus file links.
 - Outside of the interview (1.2 to 1.4), ask only questions that block progress, and related ones together.
 
@@ -100,6 +101,8 @@ In a git repository, `main` is always stable and `dev` collects finished work:
 - **Milestone**: when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, run the tests, `git add`, and run it again. When GitHub reports a conflict in files under `overlord/`, do the same.
+
+A pull request into `dev` is merged after the module's check ([3.6](3_development_loop/6_validate_module/skills.md#run-the-affected-tests)) passed on this computer on the code of its last commit, without waiting for a server. When `dev` was brought in or the code changed since, run the command of that check again, straight from a shell: after the signoff Overlord records no more checks of the module. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
 
 Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup. Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 

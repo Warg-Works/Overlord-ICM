@@ -37,6 +37,7 @@ PLACES = ("overlord", *ENTRIES)
 ATTRIBUTES = ".gitattributes"
 OUT = ("overlord", ".claude/agents/overlord.md", ".agents/skills/overlord", ".opencode/opencode.jsonc", ".opencode/plugins/overlord-*")
 OUTSIDE = b"# Overlord helps to build this project and is no part of it: it stays out of git archive and the source downloads of a release."
+OLD_WORKFLOW = ".github/workflows/overlord-pipeline.yml"  # that Overlord wrote before v0.14
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 # The roadmap explains its own lines in a comment. It is the project's record, so an update changes only that comment.
 BOARD, EXPLAINED = "overlord/docs/roadmap.md", re.compile(r"<!--\r?\nWork has names:.*?-->", re.S)
@@ -329,6 +330,9 @@ def update(source, project, *, dry=False, replace=False):
         touched = [*found["write"], *found["remove"], *([ATTRIBUTES] if _keep_out_of_releases(project) else [])]
         result = {"from": _name(old), "to": _name(new), **{k: found[k] for k in ("added", "remove", "own_files") if found[k]},
                   "replaced": sorted(set(found["write"]) - set(found["added"])), **({"also_changed": [ATTRIBUTES]} if _keep_out_of_releases(project) else {})}
+        if (project / OLD_WORKFLOW).is_file():
+            result["no_longer_used"] = (f"{OLD_WORKFLOW}: Overlord's checks run on this computer now and wait for no server. Tell the user, and delete it when the user "
+                                        "agrees. If GitHub requires its check “pipeline” before a merge, they have to end that rule first.")
         if found["changed_here"] and not replace:
             return {**result, "status": "Blocked", "changed_here": found["changed_here"],
                     "error": "These workflow files were changed in this project. Nothing was written. Show the user what differs. "
