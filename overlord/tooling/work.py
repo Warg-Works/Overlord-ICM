@@ -1514,6 +1514,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             if not _is_proof(path, module, command, directory, files):
                 raise
     before = _hash_files(root, files)
+    bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun else []
+    each = batch.each(directory, command, {(root / t.fields["test"]).resolve() for t in rm.descendants(item) if "test" in t.fields}) if bare else None
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
     earlier = _make_room(path, item) if shown else {}
     exit_code, batches = None, None
@@ -1526,8 +1528,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         started = time.time()
         try:
             starts = lambda words: _executable(words, directory)  # noqa: E731
-            if not rerun and (parts := batch.split(root, directory, command, listed, silent, starts)):
-                batches = batch.run(root, directory, starts(parts[0]), parts[1], output, limit, silent, say=lambda text: _progress(path, running, text))
+            if not rerun and (parts := each or batch.split(root, directory, command, listed, silent, starts)):
+                batches = batch.run(root, directory, starts(parts[0]), parts[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
                 exit_code = batches.code
             else:
                 with batch.room() as jobs:
@@ -1553,8 +1555,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     # A task's test fails until its code exists: such a failure is the point, and is not run again.
     expected = bool(item) and step[:1] == "3" and item in rm.items and rm.items[item].kind == "task" and not rm.items[item].done and not any(
         c.get("item") == item and c.get("passed") for c in earlier_checks)
-    flaky = _flaky(path, earlier_checks, command, directory, limit, failed, silent) if exit_code and not detail and not rerun and not expected and not (batches and batches.again) else []
+    flaky = _flaky(path, earlier_checks, command, directory, limit, failed, silent) if exit_code and not detail and not rerun and not expected and not each and not (batches and batches.again) else []
     passed = (exit_code == 0 or bool(flaky)) and not detail
+    red, left = _recorded(rm, bare, each[1], batches, directory, root) if each and not detail else ({}, {})
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in "\n".join(filter(None, (private.relative(detail, root), kept))) if char in "\n\t" or char.isprintable())
     if len(excerpt) > CHECK_EXCERPT_LENGTH:
@@ -1569,6 +1572,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         "commit": (_git(root, "rev-parse", "HEAD") or "").strip()[:12],
         **({"tools": {command[0]: version}} if (version := _tool_version(_executable(command, directory)[0])) else {}),
         **({"failed": failed} if failed else {}), **({"flaky": flaky} if flaky else {}), **({"partial": True} if rerun else {}),
+        **({"red": list(red)} if red else {}),
     }
     if shown and passed:
         evidence["pictures"] = _pictures(path, item, earlier)
@@ -1617,13 +1621,40 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             next_action = "Read the first failure and its enclosing block. Repair the complete block, then rerun this check."
         updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
     _atomic_write(path, updated)
-    if failed and not passed and _only(command, failed):
+    if bare and not each and not passed and not detail and any(t.fields["test"] in before for t in bare):
+        next_action += (" This check records no failing test for a task: its command does not end with test files of the tasks of "
+                        f"{item} alone, so it cannot say which of them failed. Name those files at its end, or run check with --id of each task.")
+    if failed and not passed and not each and _only(command, failed):
         next_action += " After the fix, `check --rerun` runs only the failed tests; the whole command runs once more before the gate."
     return {
         **saved, "check_id": evidence["id"], "passed": passed, "exit_code": exit_code,
         "cwd": evidence["cwd"], "command": command, "output": output_text,
         "next_action": next_action, **({"failed_tests": failed} if failed else {}), **({"flaky_tests": flaky} if flaky else {}),
+        **({"recorded": red} if red else {}), **({"not_recorded": left} if left else {}),
     }
+
+
+def _without_red(rm, checks, item, now):
+    """The open tasks below a feature or a module whose test, as it is `now`, was not seen to fail."""
+    return [t for t in rm.descendants(item) if not t.done and "test" in t.fields and not any(
+        roadmap.is_red(c, t.id, t.fields["test"]) and c["files"][t.fields["test"]] == now.get(t.fields["test"], c["files"][t.fields["test"]]) for c in checks)]
+
+
+def _recorded(rm, tasks, files, batches, directory, root):
+    """({task: why its test failed}, {task: why its failure is not recorded}) after a check that ran each of these test files by itself."""
+    red, left = {}, {}
+    came = {(directory / f).resolve(): batches.failed.get(f, "ran no test." if f in batches.none else "passes already.") for f in files}
+    failed = {(directory / f).resolve() for f in batches.failed}
+    for task in tasks:
+        test = task.fields["test"]
+        file = (root / test).resolve()
+        if others := [t.id for t in rm.items.values() if t is not task and t.fields.get("test") == test]:
+            left[task.id] = f"{test} also holds the test of {', '.join(others)}. Run check with --id {task.id}."
+        elif file in failed:
+            red[task.id] = came[file]
+        else:
+            left[task.id] = f"{test} {came.get(file, 'is not in the command.')}"
+    return red, left
 
 
 def _flaky(path, checks, command, directory, seconds, failed, silent=None):
@@ -3094,13 +3125,15 @@ def _brief(path, saved, notes=("", "", "")):
     lines += ["", f"## Claims to verify against {head or 'the working copy'}", "", "Overlord's records say so; check before you rely on it.",
               *[f"- {one.id}: {'done' if one.done else 'open'}" for one in chain[1:]]]
     ours = {one.id for one in chain[1:]} | {t.id for t in rm.descendants(item)} if it else set()
-    if (last := next((c for c in reversed(checks) if c.get("item") in ours), None)) and not tester:
+    if (last := next((c for c in reversed(checks) if c.get("item") in ours or item in c.get("red", ())), None)) and not tester:
         lines += ["", "## Last check", "", f"{'Passed' if last['passed'] else 'Failed'}: `{' '.join(last['command'])}` ({last.get('item')})"]
         if last.get("home"):
             lines.append("`~` in a command is the home folder: check takes it as it stands here.")
         if not last["passed"] and last.get("output_tail"):
             lines += ["", "```", *last["output_tail"].rstrip().splitlines()[-12:], "```"]
-    near = list(dict.fromkeys([*(f for f in ((it.fields.get("test"), it.fields.get("report")) if it else ()) if f)] + list((last or {}).get("inputs") or (last or {}).get("files") or [])))[:12]
+    own = [f for f in ((it.fields.get("test"), it.fields.get("report")) if it else ()) if f]
+    others = {t.fields.get("test") for t in rm.items.values()} if (last or {}).get("red") else set()  # one check of the tests of many tasks
+    near = list(dict.fromkeys(own + [f for f in (last or {}).get("inputs") or (last or {}).get("files") or [] if f not in others]))[:12]
     files = near[:1] if tester and it else near
     pages = sorted({page.relative_to(root).as_posix() for page in (docs / "map").glob("*.md") for name in near
                     if Path(name).name in page.read_text(encoding="utf-8")})[:6] if (docs / "map").is_dir() else []

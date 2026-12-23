@@ -339,6 +339,20 @@ def split(root, directory, command, listed=(), silent=None, starts=list):
     return (head, files) if len(files) > 1 else None
 
 
+def each(directory, command, tests):
+    """(the command without its test files, those files) when it ends with test files of which all are among `tests`, else None. Each of them can
+    run by itself then, with any runner, and the exit of its own process says whether it failed."""
+    n = len(command)
+    while n and (directory / command[n - 1]).is_file():
+        n -= 1
+    head, files = list(command[:n]), list(dict.fromkeys(command[n:]))
+    if not head or any((directory / word).exists() for word in head[1:] if word != "test"):  # a word of many runners, seldom the folder
+        return None
+    if head[-1].startswith("-") and head[-1] != "--" and not FREE.fullmatch(head[-1]):
+        return None
+    return (head, files) if files and all((directory / file).resolve() in tests for file in files) else None
+
+
 def _of_pytest(command, at, directory, silent, starts):
     """(the command without its files and folders, the test files that it runs), or no files when that is not clear."""
     head, given, value, unsure = command[:at + 1], [], False, False
@@ -392,6 +406,8 @@ class Outcome:
     again: bool = False  # what failed ran once more alone already
     only_beside: bool = False  # nothing failed but these
     at_once: int = 1
+    failed: dict = field(default_factory=dict)  # {file: why} of those that ran each by itself
+    none: list = field(default_factory=list)  # files in which no test ran
 
 
 class Batch:
@@ -429,13 +445,30 @@ def named(text, files):
     return files
 
 
+NO_TEST = re.compile(r"(?:Error: )?No tests? (?:suite |files? )?found|Your test suite must contain at least one test")
+# The line that says why a test failed: pytest's begins with E, the others name an error or what they expected.
+WHY = re.compile(rf"^(?:E[ \t]+(\S.*)|[^\w\n]*((?!ImportError(?:: Failed to import| while importing) test module)(?:[\w.]*(?:Error|Exception)\b|error: |expect\(|Cannot find module|{NO_TEST.pattern}).*))$", re.M)
+
+
+def why(text):
+    """The first line of a runner's output that says why a test failed, or its last line."""
+    found = WHY.search(text)
+    return (found[1] or found[2]).strip()[:200] if found else next((line.strip()[:200] for line in reversed(text.splitlines()) if line.strip()), "")
+
+
+def no_test(text):
+    """Whether a runner failed only since the file holds no test. Playwright says that of a file too that it could not load, after the reason."""
+    return bool(NO_TEST.match(why(text)))
+
+
 class Batches:
-    def __init__(self, root, directory, head, files, output, seconds, silent, say):
+    def __init__(self, root, directory, head, files, output, seconds, silent, say, each=False):
         self.root, self.directory, self.head, self.files, self.output = root, directory, head, files, output
         self.seconds, self.silent, self.say = seconds, silent, say
         self.kind = "pytest" if _pytest(head) is not None else affected.runner(head)
         own = [project_files.pattern(one) for one in settings(root) or ()]
-        self.alone = [f for f in files if any(p.match(self._name(f)) for p in own)]
+        self.each, self.whys = each, {}
+        self.alone = [f for f in files if each or any(p.match(self._name(f)) for p in own)]
         self.waiting = [f for f in files if f not in self.alone]
         self.running, self.failures, self.suspects, self.ran = [], [], [], set()
         self.passed, self.failed, self.beside, self.none, self.untold, self.unsure = [], [], [], [], [], []
@@ -485,7 +518,7 @@ class Batches:
         batch = Batch(files, again, bool(self.running))
         try:
             batch.output = tempfile.TemporaryFile(dir=apart.parent())
-            batch.process = project_files.start([*one_worker(self.head, batch.place.folder), *files], self.directory, batch.output, batch.place)
+            batch.process = project_files.start([*(self.head if self.each else one_worker(self.head, batch.place.folder)), *files], self.directory, batch.output, batch.place)
         except BaseException:
             if hasattr(batch, "process"):
                 project_files.stop(batch.process)
@@ -511,11 +544,16 @@ class Batches:
             (self.beside if batch.again else self.passed).extend(batch.files)
         elif batch.code == 5 and self.kind in ("pytest", "unittest") and not batch.again:
             self.none += batch.files  # beside other files, a file without a test is no failure for these either
+        elif self.each and (no_test(text) or batch.code == 4 and self.kind == "pytest"):  # pytest did not get as far as the tests
+            self.code = self.code or batch.code
+            self.none += batch.files
+            self.failures.append((batch, text))
         elif batch.again:
             self.failed += batch.files
         else:
             self.code = self.code or batch.code
             bad = named(text, batch.files)
+            self.whys.update(dict.fromkeys(batch.files, why(text)) if self.each else {})
             self.unsure += [f for f in batch.files if f not in bad]  # it may have stopped at the first failure
             self.failures.append((batch, text))
             if batch.beside:
@@ -538,7 +576,8 @@ class Batches:
         if self.running or self.waiting:
             return
         if self.alone:
-            self.why, files, self.alone = ", with nothing beside it", self.alone, []
+            size = 1 if self.each else len(self.alone)
+            self.why, files, self.alone = ", with nothing beside it", self.alone[:size], self.alone[size:]
             self.begin(files)
         elif self.suspects:
             self.again = True
@@ -617,7 +656,7 @@ class Batches:
             self.code = 5
         if self.whole is not None and self.count == 1:
             self._write(self.whole)
-            return Outcome(self.code)
+            return Outcome(self.code, failed=self.whys, none=self.none)
         kinds = (("passed", self.passed), ("failed", self.failed), ("passed only alone", self.beside), ("in a batch with a failure", self.unsure), ("without a test", self.none))
         ran, skipped = self.tests
         self._write(f"{len(self.files)} test files in {self.count} batches, up to {self.at_once} at once, in {project_files.span(seconds)}: "
@@ -637,12 +676,13 @@ class Batches:
             self._write(f"Failed beside other tests and passed alone: {', '.join(self.beside)}. That is a failure: they share something with the others, such as a "
                         "database, a port, a folder or a name. Give each run its own: OVERLORD_BATCH is a number that no other run on this computer has at that time, TMPDIR a folder "
                         f'of its own. What cannot run beside others goes into {project_files.CHECK_CONFIG}, with the reason: "batch": {{"alone": {{"{self.beside[0]}": "why"}}}}. When most of them cannot: "batch": false.')
-        return Outcome(self.code, self.beside, self.again, bool(self.beside) and not self.failed and not never, self.at_once)
+        return Outcome(self.code, self.beside, self.again, bool(self.beside) and not self.failed and not never, self.at_once, self.whys, self.none)
 
 
-def run(root, directory, head, files, output, seconds=None, silent=None, say=None):
-    """Run each of these files once behind the command `head`, and write what came of it into `output`. Raises like project_files.run."""
-    return Batches(Path(root), Path(directory), list(head), list(files), output, seconds, silent, say).go()
+def run(root, directory, head, files, output, seconds=None, silent=None, say=None, each=False):
+    """Run each of these files once behind the command `head`, and write what came of it into `output`. Raises like project_files.run.
+    `each`: one after the other, in a process of its own."""
+    return Batches(Path(root), Path(directory), list(head), list(files), output, seconds, silent, say, each).go()
 
 
 def printer():

@@ -1,4 +1,5 @@
 """Pure parse/render/position logic for overlord/docs/roadmap.md (no I/O)."""
+import itertools
 import re
 from dataclasses import dataclass
 
@@ -371,7 +372,8 @@ def letters(number):
 
 
 def is_red(check, item_id, test_path):
-    return (check.get("item") == item_id
+    """Whether this check saw the test of a task fail. One of a feature or a module names in `red` the tasks whose test files failed, each by itself."""
+    return ((check.get("item") == item_id or item_id in check.get("red", ()))
             and check.get("passed") is False
             and check.get("exit_code") not in (None, 0)
             and check.get("error") is None
@@ -388,7 +390,7 @@ def _tampered(rm, checks, item_id, test, green, retest=None):
     if not LOCK_TESTS:
         return ""
     owners = {t.id for t in rm.items.values() if t.kind == "task" and t.fields.get("test") == test}
-    seen = next((c["files"][test] for c in reversed(checks[:green]) if c.get("item") in owners and is_red(c, c["item"], test)), None)
+    seen = next((c["files"][test] for c in reversed(checks[:green]) if any(is_red(c, owner, test) for owner in owners)), None)
     now = (checks[green].get("files") or {}).get(test)
     if seen is not None and now not in (seen, retest):
         return (f"{test} changed since it last failed. Its code makes it pass, not a change to it. A wrong test is disputed: "
@@ -1052,8 +1054,10 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
 PLANNER_TESTS = "The planner writes the module's tests from its criteria before any code."
 
 
-def _write_test(task):
-    return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check."
+def _write_test(task, note="", *also):
+    """The step for the first of the tasks whose test was not seen to fail. `also`: (the item that holds them all, those that follow)."""
+    together = f" With the tests of the others written too, one check with --id {also[0]} that names all their files records them together." if also and also[1] else ""
+    return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check.{note and ' ' + note}{together}"
 
 
 def _build(rm, checks, features):
@@ -1065,11 +1069,9 @@ def _build(rm, checks, features):
         if not tasks:
             return "3.3", f.id, f"Add tasks with test paths for feature {f.id}."
         if rm.apart:  # all tests of the feature first, so that the work passes once for each feature and not twice for each task
-            for t in tasks:
-                if t.evaluation and not t.done:
-                    break  # its decision comes before the tests that depend on it
-                if not t.done and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks):
-                    return _write_test(t)
+            ready = itertools.takewhile(lambda t: t.done or not t.evaluation, tasks)  # a decision comes before the tests that depend on it
+            if bare := [t for t in ready if not t.done and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]:
+                return _write_test(bare[0], "", f.id, bare[1:])
         for t in tasks:
             if t.done:
                 continue
@@ -1102,7 +1104,7 @@ def _build(rm, checks, features):
 
 
 def _failures(task, checks):
-    return sum(c.get("item") == task.id and c.get("passed") is False and not c.get("partial") for c in checks)
+    return sum((c.get("item") == task.id or task.id in c.get("red", ())) and c.get("passed") is False and not c.get("partial") for c in checks)
 
 
 def fixes_stopped(rm, task, checks):
@@ -1182,9 +1184,9 @@ def position(rm, checks):
         if new:
             return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
         if rm.planner_tests and not any(t.done for t in rm.descendants(mid) if t.kind == "task"):
-            bare = next((t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)), None)
+            bare = [t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]
             if bare:
-                return "3.4", bare.id, _write_test(bare)[2] + " " + PLANNER_TESTS
+                return _write_test(bare[0], PLANNER_TESTS, mid, bare[1:])
             if drift := rm.drift(mid):
                 return "3.4", mid, f"Make module {mid} agree before any code: {drift}."
         found = _build(rm, checks, feats)
