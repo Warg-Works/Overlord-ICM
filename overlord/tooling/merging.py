@@ -12,7 +12,7 @@ import codemap
 import decisions
 import durable
 import intake
-from project_files import git
+from project_files import git, left_out
 import roadmap
 from roadmap import ITEM, Roadmap
 import spec
@@ -269,7 +269,10 @@ def settle(root, head, other, *, head_first=False):
     if staged := [name for name in settled if name not in faults]:
         subprocess.run(["git", "add", "--", *staged], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     named = re.compile(rf"\b(?:{'|'.join(names) or '(?!)'})\b")
-    also = [name for name in sorted(twos - set(settled)) if names and (root / name).is_file() and (root / name).stat().st_size < 1_000_000 and named.search(spec.read(root / name))]
+    rest = twos - set(settled)
+    if names and left_out(root):  # its records are in no commit, and can name a decision of either side
+        rest |= {file.relative_to(root).as_posix() for file in (root / "overlord/docs").rglob("*.md")}
+    also = [name for name in sorted(rest) if names and (root / name).is_file() and (root / name).stat().st_size < 1_000_000 and named.search(spec.read(root / name))]
     return {**({"new_ids": names} if names else {}), **({"still_named_in": also} if also else {}), **({"faults": faults} if faults else {})}
 
 

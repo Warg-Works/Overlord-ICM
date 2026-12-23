@@ -15,6 +15,9 @@ import time
 WORKFLOW_ROOTS = {"overlord", ".git", ".opencode", ".agents", ".claude"}
 BUILD_FOLDERS = {"target", "node_modules", "__pycache__", "dist", "build", "venv", "env"}
 CHECK_CONFIG, SILENT = "overlord/_config/checks.json", "stop_after_silent_minutes"
+# What keeps Overlord out of the project's commits is a line of .gitignore. The cursor stands for the whole folder: it is always there.
+IGNORE, CURSOR = ".gitignore", "overlord/tooling/info.md"
+FOLDER = r"^/overlord/[[:space:]]*$"
 MINUTE = 60
 
 
@@ -33,6 +36,27 @@ def git(root, *args):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+
+
+def ignored(root):
+    """Whether a rule of git ignores Overlord's folder, whoever wrote it."""
+    return git(root, "check-ignore", "--quiet", CURSOR) is not None
+
+
+def left_out(root):
+    """Whether git leaves Overlord out of the project's commits. Git itself is asked, so no setting can say something else."""
+    held = git(root, "ls-files", "--", CURSOR)
+    if held is None:  # no repository yet: what its first commit would do
+        rules = Path(root) / IGNORE
+        return rules.is_file() and "/overlord/" in (line.rstrip() for line in rules.read_text(encoding="utf-8", errors="replace").splitlines())
+    if held:
+        return False
+    if ignored(root):
+        return True
+    # A branch from before the line, when another branch has it. Where the line stood once, somebody took it out on purpose.
+    tips = {*(git(root, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes") or "").split()}
+    return bool(tips) and git(root, "grep", "--quiet", "-e", FOLDER, *tips, "--", IGNORE) is not None and not git(
+        root, "log", "-1", "--format=%h", "-S/overlord/", "HEAD", "--", IGNORE)
 
 
 def _is_code(name):
@@ -197,9 +221,9 @@ def run(command, cwd, seconds, output, silent=None):
 
 
 def is_overlord(root):
-    """Whether Overlord itself is the product here: its releases contain it, and a Python test takes the code from overlord/tooling."""
+    """Whether Overlord itself is the product here: its commits and releases contain it, and a Python test takes the code from overlord/tooling."""
     rules = root / ".gitattributes"
-    if rules.is_file() and re.search(r"(?m)^/overlord export-ignore\b", rules.read_text(encoding="utf-8", errors="replace")):
+    if rules.is_file() and re.search(r"(?m)^/overlord export-ignore\b", rules.read_text(encoding="utf-8", errors="replace")) or left_out(root):
         return False
     return any(re.search(r"""["']overlord["'] / ["']tooling["']|["']overlord/tooling["']""", (root / name).read_text(encoding="utf-8", errors="replace"))
                for name in project_files(root) if re.search(r"(?:^|/)test_[^/]+\.py$", name))
