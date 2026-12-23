@@ -243,11 +243,11 @@ class Reruns(test_v04.V04):
     def test_the_steps_run_the_whole_suite_once_for_the_module(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
         self.assertIn("tests that `python3 overlord/tooling/work.py affected` names", build)
-        self.assertIn("the whole suite runs only when a milestone ends", build)
+        self.assertIn("When the whole suite runs, [3.6]", build)
         self.assertIn("`check --rerun`", build)
         module = (STEP / "skills.md").read_text(encoding="utf-8")
         self.assertIn("work.py affected --since", module)
-        self.assertIn("The whole suite runs only when a milestone ends (3.8) and in Stage 4.", module)
+        self.assertIn("The whole suite runs when a milestone ends (3.8) and in Stage 4, and earlier only when", module)
 
 
 class LightPath(test_v09.Fixing):
@@ -775,7 +775,7 @@ class MetricsAndBudget(test_v04.V04):
 
 
 class Pipeline(test_v04.V04):
-    """The project's pipeline: its check steps in order, fast first, the same on this computer, at every module gate and on GitHub."""
+    """The project's pipeline: its check steps in order, fast first, the same on this computer, and at every module gate."""
 
     def steps(self, *steps):
         self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
@@ -792,15 +792,7 @@ class Pipeline(test_v04.V04):
         self.assertEqual([s["result"] for s in again["steps"]], ["unchanged", "failed"])  # a failed step always runs again
         self.write("src/a.py", "x = 2\n")
         self.assertEqual(pipeline.run(self.root)["steps"][0]["result"], "passed")
-        self.assertEqual([s["result"] for s in pipeline.run(self.root, ci=True)["steps"]], ["passed", "failed"])  # the server runs everything
-
-    def test_the_same_pipeline_runs_on_github(self):
-        self.steps(("unit", "pass", ["src"]))
-        made = pipeline.github(self.root)
-        flow = (self.root / made).read_text(encoding="utf-8")
-        self.assertEqual(made, ".github/workflows/overlord-pipeline.yml")
-        self.assertIn("python3 overlord/tooling/pipeline.py --ci", flow)
-        self.assertIn("pull_request", flow)
+        self.assertEqual([s["result"] for s in pipeline.run(self.root, ci=True)["steps"]], ["passed", "failed"])  # with ci everything runs
 
     def test_a_module_gate_runs_only_the_quick_module_steps_and_the_milestone_runs_them_all(self):
         self.write("ran.txt")

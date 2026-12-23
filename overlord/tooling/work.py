@@ -632,8 +632,11 @@ def _pipeline_problem(path, when=None):
     except (OSError, ValueError) as error:
         return f"The pipeline cannot run: {error}"
     failed = next((s for s in result["steps"] if s["result"] == "failed"), None)
-    return (f"The pipeline failed at {failed['name']}. Run python3 overlord/tooling/pipeline.py, repair what it shows, then gate again."
-            if failed else "")
+    if not failed:
+        return ""
+    why, shown = failed.get("error"), failed.get("output")
+    return (f"The pipeline failed at {failed['name']}{f' ({why})' if why else ''}. Repair it, try it with python3 overlord/tooling/pipeline.py, then gate again."
+            + (f" The end of its output:\n{shown}" if shown else ""))
 
 
 @functools.lru_cache(maxsize=None)
@@ -1762,7 +1765,7 @@ def _merge(path, trailers=()):
     _show_status(path, text)
     tags = _new_tags(root, rm, dev)
     return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
-            "next_action": "Commit nothing else." if now in (dev, main) else f"Push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
+            "next_action": "Commit nothing else." if now in (dev, main) else f"Run the check of the module again on what came in. Then push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
 
 
 def _new_tags(root, rm, dev):
@@ -1872,8 +1875,8 @@ def _merges(root, rm, done="signoff", complete=False):
     itself, copilot = _branch_settings(root)
     ask = "Then ask the user, and open a pull request for "
     if steps[0].endswith(f" into {dev}") and itself:
-        own = f"Then push, open a pull request for {steps.pop(0)} and merge it without asking, by overlord/guides/merging.md."
-        if done == "signoff" and (why := _unchecked(root)):
+        own = f"Then push, open a pull request for {steps.pop(0)} and merge it without asking once the checks on this computer passed on its last commit, by overlord/guides/merging.md."
+        if done == "signoff" and (why := _on_github(root, now, _tip(root, now), dev)[1] if _remote(root) else "the project has no GitHub remote"):
             own += f" Overlord cannot check that merge here ({why}): let the user confirm it before the next module."
     else:
         own = ""
