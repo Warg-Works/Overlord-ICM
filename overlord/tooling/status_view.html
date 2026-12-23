@@ -92,7 +92,7 @@ main.append(make("header", {}, make("h1", { textContent: data.project }), quiet(
   data.map ? make("a", { href: "map/index.html", textContent: "Map of the code" }) : "", make("span", { className: "quiet push", textContent: `As of ${data.updated}` })))
 main.append(make("h2", { textContent: "Waiting for you" }), ...data.waiting.length ? data.waiting.map(waiting) : [quiet("Nothing at the moment.")])
 main.append(make("h2", { textContent: "Now" }), make("section", { className: "card" }, make("h3", { textContent: data.doing }), ...data.where.map(text => make("p", { textContent: text })),
-  data.running.command ? quiet(`A test has been running since ${data.running.started}${data.running.last_run ? `, its last run ${data.running.last_run}` : ""}: ${data.running.command}`) : ""))
+  data.running.command ? quiet(`A test has been running since ${data.running.started}${data.running.last_run ? `, its last run ${data.running.last_run}` : ""}: ${data.running.command}${data.running.progress ? ` (${data.running.progress})` : ""}`) : ""))
 const finished = data.milestones.filter(one => one.modules.every(module => module.signed)), open = data.milestones.filter(one => !finished.includes(one))
 if (open.length) main.append(make("h2", { textContent: "Progress" }), ...open.map(milestone))
 if (data.auto_choices && data.auto_choices.length) main.append(make("h2", { textContent: "Chosen on auto" }), make("section", { className: "card" },

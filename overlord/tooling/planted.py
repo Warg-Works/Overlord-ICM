@@ -68,14 +68,14 @@ def _last_lines(output):
     return "\n".join(line[:200] for line in lines[-3:])
 
 
-def plant(root, source, command, cwd, seconds, note, allowed, silent=None):
-    """Run `command` without a bug, then once with each. It has to fail every time there is one. `seconds` and `silent` as in `run`, for the first one."""
+def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1):
+    """Run `command` without a bug, then once with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one."""
     bugs = _bugs(root, source, allowed)
     caught, survived = [], []
     started = time.monotonic()
     with tempfile.TemporaryFile() as output:
         try:
-            code = run(command, cwd, seconds, output, silent)
+            code = run(command, cwd, seconds, output, silent, jobs=jobs)
         except Silent as stop:
             raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
         except subprocess.TimeoutExpired:
@@ -90,7 +90,7 @@ def plant(root, source, command, cwd, seconds, note, allowed, silent=None):
             _write(path, planted)
             with tempfile.TemporaryFile() as output:
                 try:
-                    code = run(command, cwd, limit, output)
+                    code = run(command, cwd, limit, output, jobs=jobs)
                     end = _last_lines(output)
                 except subprocess.TimeoutExpired:
                     code, end = 1, f"stopped after {limit} seconds"

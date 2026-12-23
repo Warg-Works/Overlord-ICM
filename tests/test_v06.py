@@ -370,7 +370,7 @@ class Planted(Loop):
         # A process that ends at once in the middle of a run, as when somebody kills it.
         self.write("bugs.json", json.dumps([self.bug("n > 3", "n >= 3")]))
         code = ("import os, sys; sys.path.insert(0, 'overlord/tooling'); import planted, work\n"
-                "runs = iter([lambda: 0, lambda: os._exit(9)])\nplanted.run = lambda *a: next(runs)()\n"
+                "runs = iter([lambda: 0, lambda: os._exit(9)])\nplanted.run = lambda *a, **more: next(runs)()\n"
                 "work.work('plant', bugs='bugs.json', command=['python3', 'test_shop.py'])")
         self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root).returncode, 9)
         self.assertIn(b">= 3", (self.root / "shop.py").read_bytes())

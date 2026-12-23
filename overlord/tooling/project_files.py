@@ -1,4 +1,5 @@
 """Which files belong to the project. Checks and component maps both ask this."""
+import contextlib
 import hashlib
 import json
 import os
@@ -11,10 +12,13 @@ import sys
 import tempfile
 import time
 
+import apart
+
 # Never part of a check, deliverable or map, and what a walk skips where git cannot say what belongs to it.
 WORKFLOW_ROOTS = {"overlord", ".git", ".opencode", ".agents", ".claude"}
 BUILD_FOLDERS = {"target", "node_modules", "__pycache__", "dist", "build", "venv", "env"}
-CHECK_CONFIG, SILENT = "overlord/_config/checks.json", "stop_after_silent_minutes"
+CHECK_CONFIG, SILENT, REPORTS = "overlord/_config/checks.json", "stop_after_silent_minutes", "crash_reports"
+LOW = 5  # how far tests step back behind the programs of the person at the computer; more, and beside a long build they would hardly get on
 # What keeps Overlord out of the project's commits is a line of .gitignore. The cursor stands for the whole folder: it is always there.
 IGNORE, CURSOR = ".gitignore", "overlord/tooling/info.md"
 FOLDER = r"^/overlord/[[:space:]]*$"
@@ -163,8 +167,8 @@ class Silent(subprocess.TimeoutExpired):
         return f"wrote nothing for {span(self.timeout)}, after {span(self.after)} in all. The setting is {SILENT} in {CHECK_CONFIG}"
 
 
-def silence(root):
-    """The seconds without any output after which a run counts as hanging, or None for never. The limits from before v0.14.1 in the same file count no more."""
+def check_settings(root):
+    """What the project sets for its checks."""
     file = Path(root) / CHECK_CONFIG
     try:
         found = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
@@ -172,7 +176,12 @@ def silence(root):
         raise ValueError(f"{CHECK_CONFIG} is no valid JSON: {error}.") from None
     if not isinstance(found, dict):
         raise ValueError(f"{CHECK_CONFIG} must be a JSON object.")
-    minutes = found.get(SILENT, 30)
+    return found
+
+
+def silence(root):
+    """The seconds without any output after which a run counts as hanging, or None for never. The limits from before v0.14.1 in the same file count no more."""
+    minutes = check_settings(root).get(SILENT, 30)
     if minutes == "never":
         return None
     if type(minutes) is not int or minutes < 1:
@@ -187,37 +196,97 @@ def end_with_me():
             signal.signal(number, lambda which, _: sys.exit(128 + which))
 
 
-def run(command, cwd, seconds, output, silent=None):
-    """Exit code of a command that writes to the file `output`. After `seconds`, or when nothing new came for `silent` seconds, it is stopped with
-    everything that it started. None: no such limit."""
-    # Python keeps what it prints to a file to itself for a while, which would look like silence.
-    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                               start_new_session=os.name != "nt", env={"PYTHONUNBUFFERED": "1", **os.environ})
-    started, size, quiet, look = time.monotonic(), 0, 0, min(1, silent / 10) if silent else 1
+def _wants_reports(cwd):
+    """Whether the project of this folder wants the system's crash reports and memory dumps of its tests."""
+    root = next((folder for folder in (Path(cwd).resolve(), *Path(cwd).resolve().parents) if (folder / CHECK_CONFIG).is_file()), None)
+    wanted = check_settings(root).get(REPORTS, False) if root else False
+    if not isinstance(wanted, bool):
+        raise ValueError(f"{REPORTS} in {CHECK_CONFIG} is true or false.")
+    return wanted
+
+
+@contextlib.contextmanager
+def _without_reports(cwd):
+    """What starts in here crashes without a report of the system, and its children too: tests crash programs on purpose, and hundreds of
+    reports and dumps would fill the computer. How a test ended and what it wrote is known all the same. A test may raise the limit again."""
+    undo, off = lambda: None, not _wants_reports(cwd)
+    if off and sys.platform == "linux":
+        import resource
+        limits = resource.getrlimit(resource.RLIMIT_CORE)
+        try:
+            resource.setrlimit(resource.RLIMIT_CORE, (1, limits[1]))  # 1 byte: with 0 the system starts its reporter all the same
+            undo = lambda: resource.setrlimit(resource.RLIMIT_CORE, limits)  # noqa: E731
+        except (OSError, ValueError):
+            pass  # nothing above 0 is allowed here
+    elif off and sys.platform == "win32":
+        import ctypes
+        mode = ctypes.windll.kernel32.SetErrorMode
+        before = mode(3)  # SEM_FAILCRITICALERRORS and SEM_NOGPFAULTERRORBOX, which children inherit
+        mode(before | 3)
+        undo = lambda: mode(before)  # noqa: E731
     try:
-        while True:
-            left = look if seconds is None else max(0, min(look, started + seconds - time.monotonic()))
-            try:
-                return process.wait(left)
-            except subprocess.TimeoutExpired:
-                now, before, size = time.monotonic(), size, os.fstat(output.fileno()).st_size
-            if seconds is not None and now >= started + seconds:
-                raise subprocess.TimeoutExpired(command, seconds)
-            quiet = 0 if size != before else quiet + look  # counted and not measured: a computer that slept is no silence
-            if silent and quiet >= silent:
-                raise Silent(command, silent, now - started)
-    except BaseException:
-        # Build tools run tests in processes of their own, which would go on and hold their files.
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
-        else:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        process.kill()
-        process.wait()
-        raise
+        yield
+    finally:
+        undo()
+
+
+def start(command, cwd, output, place):
+    """Start a test command that writes to the file `output`, in its place (apart.Place), with a low priority: the desktop stays quick."""
+    # Python keeps what it prints to a file to itself for a while, which would look like silence: PYTHONUNBUFFERED in the place.
+    with _without_reports(cwd):
+        process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=place.env,
+                                   **({"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {"start_new_session": True}))
+    if os.name != "nt":
+        try:
+            os.setpriority(os.PRIO_PGRP, process.pid, max(LOW, os.getpriority(os.PRIO_PROCESS, 0)))
+        except OSError:
+            pass  # it ended already
+        except BaseException:
+            stop(process)
+            raise
+    return process
+
+
+def stop(process):
+    """End a command with everything that it started. Build tools run tests in processes of their own, which would go on and hold their files."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.kill()
+    process.wait()
+
+
+def run(command, cwd, seconds, output, silent=None, jobs=1):
+    """Exit code of a command that writes to the file `output`. After `seconds`, or when nothing new came for `silent` seconds, it is stopped with
+    everything that it started. None: no such limit. `jobs`: how many workers it may start, see batch.room."""
+    place, keep = apart.Place(jobs), False
+    try:
+        process = start(command, cwd, output, place)
+        started, size, quiet, look = time.monotonic(), 0, 0, min(1, silent / 10) if silent else 1
+        try:
+            while True:
+                left = look if seconds is None else max(0, min(look, started + seconds - time.monotonic()))
+                try:
+                    code = process.wait(left)
+                    keep = code != 0
+                    return code
+                except subprocess.TimeoutExpired:
+                    now, before, size = time.monotonic(), size, os.fstat(output.fileno()).st_size
+                if seconds is not None and now >= started + seconds:
+                    raise subprocess.TimeoutExpired(command, seconds)
+                quiet = 0 if size != before else quiet + look  # counted and not measured: a computer that slept is no silence
+                if silent and quiet >= silent:
+                    raise Silent(command, silent, now - started)
+        except BaseException as why:
+            stop(process)
+            keep = isinstance(why, subprocess.TimeoutExpired)
+            raise
+    finally:
+        place.leave(keep)
 
 
 def is_overlord(root):

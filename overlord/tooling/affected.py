@@ -1,6 +1,6 @@
 """What a change can break: the changed components, what builds on them, and the tests to run."""
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 
 import durable
@@ -39,7 +39,21 @@ def _tests(component, known):
     return found
 
 
-def _runners(root, own):
+def runner(command):
+    """node, unittest, pytest, or "" for a runner that cannot run single tests by name here."""
+    if not command:
+        return ""
+    name, args = Path(command[0]).name.lower(), list(command[1:])
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?|py(?:\.exe)?", name) and args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
+        return args[1]
+    if name in ("pytest", "pytest.exe"):
+        return "pytest"
+    if name in ("node", "node.exe") and "--test" in args:
+        return "node"
+    return ""
+
+
+def runners(root, own):
     """{file ending: command} that runs test files which are named behind it."""
     found = {".py": ["pytest"]}
     try:
@@ -113,8 +127,8 @@ def affected(root, project, files):
     if "go.mod" in known and (folders := sorted({PurePosixPath(t).parent.as_posix() for t in run if t.endswith("_test.go")})):
         commands.append(["go", "test", *(f"./{folder}" for folder in folders)])
         run = [t for t in run if not t.endswith(".go")]
-    runners, more = _runners(root, {**({".py": UNITTEST} if overlord else {}), **own}), []
-    for name, command, group in _by_runner(run, runners):
+    known_runners, more = runners(root, {**({".py": UNITTEST} if overlord else {}), **own}), []
+    for name, command, group in _by_runner(run, known_runners):
         lists[name] = (command, group)
         if command and len(group) <= TESTS:
             commands.append([*command, *group])
@@ -122,7 +136,7 @@ def affected(root, project, files):
             more = group
     shared, beside = sorted(through - set(run)), sorted(unlinked - set(run) - through)
     for kind, rest in (("shared", shared), ("component", beside)):
-        for name, command, group in _by_runner(rest, runners):
+        for name, command, group in _by_runner(rest, known_runners):
             lists[f"{kind}-{name}"] = (command, group)
     found = {"changed": changed, "uses_it": rounds[1] if len(rounds) > 1 else [],
              "uses_it_indirectly": [name for names in rounds[2:] for name in names], "commands": commands,

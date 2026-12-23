@@ -21,6 +21,8 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import apart  # noqa: E402
+import batch  # noqa: E402
 import durable  # noqa: E402
 import private  # noqa: E402
 import project_files  # noqa: E402
@@ -75,9 +77,9 @@ def _tail(output):
     return "\n".join(text.strip().split("\n")[-15:])[-1500:]
 
 
-def run(root, ci=False, when=None):
+def run(root, ci=False, when=None, say=None):
     """Run the steps in order, with `when="module"` only the module steps. Each result is passed, failed (with the end of its output)
-    or unchanged (it passed with these inputs before). Stops at the first failure."""
+    or unchanged (it passed with these inputs before). Stops at the first failure. `say` hears how far a step is that runs in batches."""
     root = Path(root)
     state_file = root / STATE
     state = {} if ci or not state_file.is_file() else json.loads(state_file.read_text(encoding="utf-8"))
@@ -91,10 +93,15 @@ def run(root, ci=False, when=None):
             done.append({"name": step["name"], "result": "unchanged"})
             continue
         started = time.time()
-        with tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryFile(dir=apart.parent()) as output:
             try:
-                own = step.get("timeout")
-                code, why = project_files.run(_argv(step["command"]), root, own, output, project_files.silence(root) if own is None else None), ""
+                own, why = step.get("timeout"), ""
+                silent = project_files.silence(root) if own is None else None
+                if parts := batch.split(root, root, step["command"], silent=silent, starts=_argv):
+                    code = batch.run(root, root, _argv(parts[0]), parts[1], output, own, silent, say=say and (lambda text, name=name: say(f"{name}: {text}"))).code
+                else:
+                    with batch.room() as jobs:
+                        code = project_files.run(_argv(step["command"]), root, own, output, silent, jobs=jobs)
             except project_files.Silent as error:
                 code, why = None, str(error)
             except subprocess.TimeoutExpired as error:
@@ -126,7 +133,7 @@ def main(argv):
     root = Path(__file__).resolve().parents[2]
     project_files.end_with_me()
     try:
-        result = run(root, ci="--ci" in argv)
+        result = run(root, ci="--ci" in argv, say=batch.printer())
     except (OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}))
         return 1

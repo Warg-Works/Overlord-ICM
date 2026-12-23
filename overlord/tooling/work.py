@@ -23,12 +23,14 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 from intake import (
     AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _root, _section, running_note,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
+import apart
 import durable
 import assignments
+import batch
 import choices
 import codemap
 import decisions
@@ -634,7 +636,10 @@ def _pipeline_problem(path, when=None):
     """Why the work may not pass: a step of the project's pipeline fails. "" when it passes or there is none. A module gate runs only the
     quick module steps; the tidying up and Stage 4 run all. Steps whose inputs did not change since they passed are not run again."""
     try:
-        result = pipeline.run(_root(path), when=when)
+        if not pipeline.steps(_root(path)):
+            return ""
+        with _announce(path, "python3 overlord/tooling/pipeline.py", None) as running:
+            result = pipeline.run(_root(path), when=when, say=lambda text: _progress(path, running, text))
     except (OSError, ValueError) as error:
         return f"The pipeline cannot run: {error}"
     failed = next((s for s in result["steps"] if s["result"] == "failed"), None)
@@ -1314,30 +1319,16 @@ NODE_FAILED = re.compile(r"^[ \t]*(?:✖|not ok \d+ -)[ \t]+(\S.*?)(?:[ \t]+\(\d
 
 def _failed_tests(output, command=()):
     """The tests that a runner names as failed, at most 50. For node --test their names, else what the runner names."""
-    if _runner(command) == "node":
+    if affected.runner(command) == "node":
         names = [m[1] for m in NODE_FAILED.finditer(output) if m[1].rstrip(":") != "failing tests"]
         return list(dict.fromkeys(names))[:50]
     return list(dict.fromkeys(next(g for g in m.groups() if g) for m in FAILED_TEST.finditer(output)))[:50]
 
 
-def _runner(command):
-    """node, unittest, pytest, or "" for a runner that cannot run single tests by name here."""
-    if not command:
-        return ""
-    name, args = Path(command[0]).name.lower(), list(command[1:])
-    if re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?|py(?:\.exe)?", name) and args[:2] in (["-m", "unittest"], ["-m", "pytest"]):
-        return args[1]
-    if name in ("pytest", "pytest.exe"):
-        return "pytest"
-    if name in ("node", "node.exe") and "--test" in args:
-        return "node"
-    return ""
-
-
 def _only(command, failed):
     """The command that runs only these failed tests, never more than `command` ran, or None.
     None when no failed test is known: a bare runner would find and run every test of the project."""
-    runner = _runner(command)
+    runner = affected.runner(command)
     if not failed or not runner:
         return None
     if runner == "node":  # the same files and options, narrowed to the failed names
@@ -1363,7 +1354,7 @@ def _ends(output, size, change=lambda part: part):
     return f"{head[:2200]}\n... output omitted ...\n{tail[-1300:]}".strip()
 
 
-def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False):
+def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=()):
     step = saved["step"]
     module = None
     earlier_checks = _checks(path)
@@ -1401,16 +1392,22 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     before = _hash_files(root, files)
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
     earlier = _make_room(path, item) if shown else {}
-    exit_code = None
+    exit_code, batches = None, None
     detail = error = ""
     # Those that came to their end: one that was stopped does not say how long it takes.
     runs = [c for c in earlier_checks if "seconds" in c and c.get("exit_code") is not None and private.same(c.get("command"), command)
             and c.get("cwd") == directory.relative_to(root).as_posix()]
-    with _announce(path, shlex.join(command), item, runs) as running, tempfile.TemporaryFile() as output:
+    with _announce(path, shlex.join(command), item, runs) as running, tempfile.TemporaryFile(dir=apart.parent()) as output:
         _show_status(path, text, running)
         started = time.time()
         try:
-            exit_code = _run(_executable(command, directory), directory, limit, output, silent)
+            starts = lambda words: _executable(words, directory)  # noqa: E731
+            if not rerun and (parts := batch.split(root, directory, command, listed, silent, starts)):
+                batches = batch.run(root, directory, starts(parts[0]), parts[1], output, limit, silent, say=lambda text: _progress(path, running, text))
+                exit_code = batches.code
+            else:
+                with batch.room() as jobs:
+                    exit_code = _run(starts(command), directory, limit, output, silent, jobs=jobs)
         except project_files.Silent as stop:
             detail, error = f"Check stopped: it {stop}.", "silent"
         except subprocess.TimeoutExpired:
@@ -1425,12 +1422,14 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         kept = _ends(output, size, lambda part: private.relative(part, root))
     if before != _hash_files(root, files):
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
+    if batches and batches.only_beside:
+        error = "beside"  # a failure, but no proof that a new test fails without its code
     if exit_code == 0 and not detail and (detail := _ran_no_test(command, directory, started, tail)):
         error = "no-tests"
     # A task's test fails until its code exists: such a failure is the point, and is not run again.
     expected = bool(item) and step[:1] == "3" and item in rm.items and rm.items[item].kind == "task" and not rm.items[item].done and not any(
         c.get("item") == item and c.get("passed") for c in earlier_checks)
-    flaky = _flaky(path, earlier_checks, command, directory, limit, failed, silent) if exit_code and not detail and not rerun and not expected else []
+    flaky = _flaky(path, earlier_checks, command, directory, limit, failed, silent) if exit_code and not detail and not rerun and not expected and not (batches and batches.again) else []
     passed = (exit_code == 0 or bool(flaky)) and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in "\n".join(filter(None, (private.relative(detail, root), kept))) if char in "\n\t" or char.isprintable())
@@ -1765,7 +1764,7 @@ def _merge(path, trailers=()):
     _show_status(path, text)
     tags = _new_tags(root, rm, dev)
     return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
-            "next_action": "Commit nothing else." if now in (dev, main) else f"Code came in: run the command of the module's check again, from a shell. Then push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
+            "next_action": "Commit nothing else." if now in (dev, main) else f"Code came in: run the command of the module's check again, from a shell behind python3 overlord/tooling/batch.py. Then push {now} and open its pull request into {dev}. When another branch goes into {dev} before it, run work.py merge again."}
 
 
 def _new_tags(root, rm, dev):
@@ -3096,9 +3095,9 @@ def _work(
                 limit, silent = _limits(path, timeout_seconds)
                 if not command or not bugs:
                     raise ValueError("Pass the test command with --command and the list of bugs with --bugs.")
-                with _announce(path, shlex.join(command), item):
+                with _announce(path, shlex.join(command), item), batch.room() as jobs:
                     return {**saved, "planted": planted.plant(root, bugs, _executable(list(command), directory), directory,
-                                                              limit, _planted_path(path), lambda names: _files(path, names), silent)}
+                                                              limit, _planted_path(path), lambda names: _files(path, names), silent, jobs)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "map":
@@ -3174,8 +3173,10 @@ def _work(
                         raise ValueError("The names in the list start at the project's root: leave --cwd out.")
                     listed = affected.named(_root(path), tests_from)
                     command, files = [*command, *listed], [*files, *listed]
+                else:
+                    listed = ()
                 _keep_out(root)
-                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun)
+                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun, listed)
             except (OSError, ValueError) as error:
                 return refused(str(error))
             updated = path.read_text(encoding="utf-8")

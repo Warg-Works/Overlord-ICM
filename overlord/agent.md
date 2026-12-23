@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.15.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.16.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -92,6 +92,12 @@ After a gate, commit with the returned `commit` message if the user wants commit
 
 When the user said to go on without them, sign a module off with `signoff:true, approved:true, delegated:true`. Never use `delegated` on your own judgment. `review_pending` lists those modules: when the user is back, show them first. Their “approve module <id>” clears one with an ordinary signoff.
 
+## Test runs
+
+A check or a step of the pipeline that names several test files, or runs pytest on a folder, runs them in batches: several processes, as many at once as the computer has room for beside the user and their other sessions. `running_check` says how far it is. From a shell `python3 overlord/tooling/batch.py COMMAND...` does the same. Any other command runs as one, and `OVERLORD_JOBS` tells it how many workers it may start ([setup](2_architecture_and_planning/7_set_up_project/skills.md)).
+
+A file that fails beside others runs once more alone. When it passes then, the check fails all the same: the test shares a database, a port, a folder or a name with others. Repair that. `OVERLORD_BATCH` is a number that no other run on this computer has at that time, and `TMPDIR` a folder of its own. Only what cannot run beside others, such as a test that measures time, goes into [checks.json](_config/checks.json) with its reason: `"batch": {"alone": {"tests/timing/*": "measures time"}}`. When most tests of a project are not ready for it, `"batch": false` turns it off: tell the user, and put the repair into the Backlog.
+
 ## Branches
 
 `overlord_in_git` in `resume` says whether the project's commits hold Overlord. By default they do not:
@@ -110,7 +116,7 @@ In a git repository, `main` is always stable and `dev` collects finished work:
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, run the tests, `git add`, and run it again. When GitHub reports a conflict in files under `overlord/`, do the same.
 
-A pull request into `dev` is merged after the module's check ([3.6](3_development_loop/6_validate_module/skills.md#run-the-affected-tests)) passed on this computer on the code of its last commit, without waiting for a server. When `dev` was brought in or the code changed since, run the command of that check again, straight from a shell: after the signoff Overlord records no more checks of the module. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
+A pull request into `dev` is merged after the module's check ([3.6](3_development_loop/6_validate_module/skills.md#run-the-affected-tests)) passed on this computer on the code of its last commit, without waiting for a server. When `dev` was brought in or the code changed since, run the command of that check again from a shell, behind `python3 overlord/tooling/batch.py`: after the signoff Overlord records no more checks of the module. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
 
 Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 

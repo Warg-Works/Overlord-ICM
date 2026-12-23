@@ -33,3 +33,5 @@ import roadmap  # noqa: E402
 roadmap.LOCK_TESTS = False
 roadmap.ASK_DEVIATIONS = False  # nor do they say of each module whether it leaves the design; test_deviation turns it on
 os.environ["OVERLORD_LESSONS"] = str(Path(__file__).resolve().parent / "no-lessons.md")  # never the user's own lessons
+os.environ["OVERLORD_RUNS"] = str(Path(_OWN) / "runs")  # nor what their runs share
+os.environ["OVERLORD_JOBS"] = "1"  # and none looks at the computer first; test_batch takes it away
