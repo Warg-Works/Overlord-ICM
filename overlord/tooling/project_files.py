@@ -1,16 +1,21 @@
 """Which files belong to the project. Checks and component maps both ask this."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+import time
 
 # Never part of a check, deliverable or map, and what a walk skips where git cannot say what belongs to it.
 WORKFLOW_ROOTS = {"overlord", ".git", ".opencode", ".agents", ".claude"}
 BUILD_FOLDERS = {"target", "node_modules", "__pycache__", "dist", "build", "venv", "env"}
+CHECK_CONFIG, SILENT = "overlord/_config/checks.json", "stop_after_silent_minutes"
+MINUTE = 60
 
 
 def pattern(value):
@@ -118,12 +123,65 @@ def source_tree(root):
         return done.stdout.decode().strip()
 
 
-def run(command, cwd, seconds, output):
-    """Exit code of a command that writes to the file `output`. At the time limit everything it started ends too."""
-    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                               start_new_session=os.name != "nt")
+def span(seconds):
+    """A time in words: 45 seconds, 31 minutes."""
+    number, unit = (round(seconds), "second") if seconds < 90 else (round(seconds / 60), "minute")
+    return f"{number} {unit}{'' if number == 1 else 's'}"
+
+
+class Silent(subprocess.TimeoutExpired):
+    """A run that was stopped because it wrote nothing for `timeout` seconds, `after` so many seconds in all."""
+    def __init__(self, command, timeout, after):
+        super().__init__(command, timeout)
+        self.after = after
+
+    def __str__(self):
+        return f"wrote nothing for {span(self.timeout)}, after {span(self.after)} in all. The setting is {SILENT} in {CHECK_CONFIG}"
+
+
+def silence(root):
+    """The seconds without any output after which a run counts as hanging, or None for never. The limits from before v0.14.1 in the same file count no more."""
+    file = Path(root) / CHECK_CONFIG
     try:
-        return process.wait(seconds)
+        found = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    except ValueError as error:
+        raise ValueError(f"{CHECK_CONFIG} is no valid JSON: {error}.") from None
+    if not isinstance(found, dict):
+        raise ValueError(f"{CHECK_CONFIG} must be a JSON object.")
+    minutes = found.get(SILENT, 30)
+    if minutes == "never":
+        return None
+    if type(minutes) is not int or minutes < 1:
+        raise ValueError(f'{SILENT} in {CHECK_CONFIG} is a whole number of minutes from 1, or "never".')
+    return minutes * MINUTE
+
+
+def end_with_me():
+    """Let a command that somebody ends from outside first end what it started. With nohup it goes on, as before."""
+    for number in filter(None, (getattr(signal, name, None) for name in ("SIGTERM", "SIGHUP"))):
+        if signal.getsignal(number) is signal.SIG_DFL:
+            signal.signal(number, lambda which, _: sys.exit(128 + which))
+
+
+def run(command, cwd, seconds, output, silent=None):
+    """Exit code of a command that writes to the file `output`. After `seconds`, or when nothing new came for `silent` seconds, it is stopped with
+    everything that it started. None: no such limit."""
+    # Python keeps what it prints to a file to itself for a while, which would look like silence.
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                               start_new_session=os.name != "nt", env={"PYTHONUNBUFFERED": "1", **os.environ})
+    started, size, quiet, look = time.monotonic(), 0, 0, min(1, silent / 10) if silent else 1
+    try:
+        while True:
+            left = look if seconds is None else max(0, min(look, started + seconds - time.monotonic()))
+            try:
+                return process.wait(left)
+            except subprocess.TimeoutExpired:
+                now, before, size = time.monotonic(), size, os.fstat(output.fileno()).st_size
+            if seconds is not None and now >= started + seconds:
+                raise subprocess.TimeoutExpired(command, seconds)
+            quiet = 0 if size != before else quiet + look  # counted and not measured: a computer that slept is no silence
+            if silent and quiet >= silent:
+                raise Silent(command, silent, now - started)
     except BaseException:
         # Build tools run tests in processes of their own, which would go on and hold their files.
         if os.name == "nt":

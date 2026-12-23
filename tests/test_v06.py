@@ -381,13 +381,18 @@ class Planted(Loop):
 
 
 class Processes(unittest.TestCase):
-    def test_time_limit_ends_what_the_command_started(self):
+    def test_a_stopped_run_ends_what_the_command_started(self):
+        for limits in ((2, None), (None, 2)):  # its time limit, or silence
+            with self.subTest(limits):
+                self.stopped(*limits)
+
+    def stopped(self, seconds, silent):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as output:
             mark = Path(folder) / "alive"
             child = f"import time,pathlib\nfor n in range(60): pathlib.Path({str(mark)!r}).write_text(str(n)); time.sleep(.1)"
             parent = f"import subprocess,sys; subprocess.run([sys.executable, '-c', {child!r}])"
             with self.assertRaises(subprocess.TimeoutExpired):
-                project_files.run([sys.executable, "-c", parent], folder, 2, output)
+                project_files.run([sys.executable, "-c", parent], folder, seconds, output, silent)
             time.sleep(.3)
             before = mark.read_text()
             time.sleep(.6)

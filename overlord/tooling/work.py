@@ -41,7 +41,7 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -58,10 +58,6 @@ DESIGN_REVIEW_STEP = "2.6"
 SETUP_STEP = "2.7"
 CHECK_GATE = "<!-- overlord:require-checks -->"
 CHECK_EVIDENCE = r"^<!-- overlord-check (.+) -->$"
-CHECK_TIMEOUT = 25
-CHECK_TIMEOUT_MAX = 300
-CHECK_TIMEOUT_CEILING = 86400
-CHECK_CONFIG = "overlord/_config/checks.json"
 BRANCH_CONFIG = "overlord/_config/branches.json"
 LOG_MARKS = r"^<!-- overlord-(?:check (.+)|release ([\d.]+)) -->$"
 CHECKED_SESSIONS = ("New Project", NEXT_RELEASE)
@@ -357,21 +353,13 @@ def _checks(path, *, recent=False):
     return checks
 
 
-def _check_limits(path):
-    """(default, maximum) check timeout in seconds, from overlord/_config/checks.json when present."""
-    config = path.parent.parent / "_config" / "checks.json"
-    default, maximum = CHECK_TIMEOUT, CHECK_TIMEOUT_MAX
-    if config.is_file():
-        try:
-            data = json.loads(config.read_text(encoding="utf-8"))
-            default = data.get("default_timeout_seconds", default)
-            maximum = data.get("max_timeout_seconds", maximum)
-        except (AttributeError, json.JSONDecodeError):
-            raise ValueError(f"{CHECK_CONFIG} must be a JSON object.") from None
-        if not (type(default) is int and type(maximum) is int and 1 <= default <= maximum <= CHECK_TIMEOUT_CEILING):
-            raise ValueError(f"In {CHECK_CONFIG} use whole seconds with 1 <= default_timeout_seconds "
-                             f"<= max_timeout_seconds <= {CHECK_TIMEOUT_CEILING}.")
-    return default, maximum
+def _limits(path, seconds):
+    """(time limit, silence that ends a run), in seconds or None. A limit that the caller gives is the only one."""
+    if seconds is None:
+        return None, project_files.silence(_root(path))
+    if type(seconds) is not int or seconds < 1:
+        raise ValueError("--timeout is a whole number of seconds from 1. Without it a run has no time limit.")
+    return seconds, None
 
 
 def _session(text):
@@ -565,7 +553,7 @@ def _pending(text, path, *, include_context=False):
                     "check_id": latest["id"], "command": latest["command"],
                     "cwd": latest["cwd"], "exit_code": latest["exit_code"],
                     "kind": latest["kind"], "passed": latest["passed"],
-                    "files": latest.get("inputs") or list(latest["files"]), "timeout_seconds": latest.get("timeout_seconds", CHECK_TIMEOUT),
+                    "files": latest.get("inputs") or list(latest["files"]), **_own_limit(latest),
                 }
                 if not latest["passed"]:
                     result["latest_check"]["output"] = latest.get("output_tail", "")
@@ -576,10 +564,15 @@ def _pending(text, path, *, include_context=False):
                 if prior and prior["passed"] and prior["kind"] == "behavior":
                     result["suggested_check"] = {
                         "command": prior["command"], "cwd": prior["cwd"], "kind": prior["kind"],
-                        "files": prior.get("inputs") or list(prior["files"]), "timeout_seconds": prior.get("timeout_seconds", CHECK_TIMEOUT),
+                        "files": prior.get("inputs") or list(prior["files"]), **_own_limit(prior),
                     }
     result.pop("question", None)
     return assignments.attach(result, path)
+
+
+def _own_limit(check):
+    """The limit that the caller gave a check, for its repetition. `timeout_seconds` in records from before v0.14.1 was mostly Overlord's own and counts no more."""
+    return {"timeout_seconds": check["timeout"]} if check.get("timeout") else {}
 
 
 def _covers(module):
@@ -1384,15 +1377,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             raise ValueError("Use kind behavior for development loop checks.")
         if roadmap.unplanned(rm, rm.items[module]):
             raise ValueError(f"The user has to approve the plan of module {module} first: approve plan {module}")
-    default, maximum = _check_limits(path)
-    if timeout_seconds is None:
-        timeout_seconds = default
-    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= maximum:
-        raise ValueError(f"Choose a check timeout between 1 and {maximum} seconds. For a longer check, "
-                         f"raise max_timeout_seconds in {CHECK_CONFIG}.")
-    # The same command took this long last time: twice that, so a long suite is not stopped half way.
-    took = next((c.get("seconds", 0) for c in reversed(earlier_checks) if private.same(c.get("command"), command)), 0)
-    timeout_seconds = min(maximum, max(timeout_seconds, 2 * took))
+    limit, silent = _limits(path, timeout_seconds)
     files = _files(path, inputs)
     if not files:
         raise ValueError("List the check script and checked source files.")
@@ -1405,16 +1390,18 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     earlier = _make_room(path, item) if shown else {}
     exit_code = None
     detail = error = ""
-    # A check that fails may end early: only one that passed says how long it takes.
-    usual = next((c.get("seconds", 0) for c in reversed(earlier_checks) if c.get("passed") and private.same(c.get("command"), command)
-                  and c.get("cwd") == directory.relative_to(root).as_posix()), 0)
-    with _announce(path, shlex.join(command), item, usual) as running, tempfile.TemporaryFile() as output:
+    # Those that came to their end: one that was stopped does not say how long it takes.
+    runs = [c for c in earlier_checks if "seconds" in c and c.get("exit_code") is not None and private.same(c.get("command"), command)
+            and c.get("cwd") == directory.relative_to(root).as_posix()]
+    with _announce(path, shlex.join(command), item, runs) as running, tempfile.TemporaryFile() as output:
         _show_status(path, text, running)
         started = time.time()
         try:
-            exit_code = _run(_executable(command, directory), directory, timeout_seconds, output)
+            exit_code = _run(_executable(command, directory), directory, limit, output, silent)
+        except project_files.Silent as stop:
+            detail, error = f"Check stopped: it {stop}.", "silent"
         except subprocess.TimeoutExpired:
-            detail, error = f"Check timed out after {timeout_seconds} seconds.", "timeout"
+            detail, error = f"Check timed out after {limit} seconds.", "timeout"
         except OSError as failure:
             detail, error = str(failure), "oserror"
         seconds = round(time.time() - started)
@@ -1430,7 +1417,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     # A task's test fails until its code exists: such a failure is the point, and is not run again.
     expected = bool(item) and step[:1] == "3" and item in rm.items and rm.items[item].kind == "task" and not rm.items[item].done and not any(
         c.get("item") == item and c.get("passed") for c in earlier_checks)
-    flaky = _flaky(path, earlier_checks, command, directory, timeout_seconds, failed) if exit_code and not detail and not rerun and not expected else []
+    flaky = _flaky(path, earlier_checks, command, directory, limit, failed, silent) if exit_code and not detail and not rerun and not expected else []
     passed = (exit_code == 0 or bool(flaky)) and not detail
     output_text = "\n".join(filter(None, (detail, tail)))
     excerpt = "".join(char for char in "\n".join(filter(None, (private.relative(detail, root), kept))) if char in "\n\t" or char.isprintable())
@@ -1440,7 +1427,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     evidence = {
         "id": uuid4().hex[:12], "step": step, "kind": kind, "exit_code": exit_code,
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
-        "files": before, "output_tail": excerpt, "timeout_seconds": timeout_seconds,
+        "files": before, "output_tail": excerpt, **({"timeout": limit} if limit else {}),
         "item": item, "error": error or None, "platform": _platform(), "hash": "lf", "seconds": seconds,
         "overlord": ".".join(map(str, _overlord_version(path))),
         "commit": (_git(root, "rev-parse", "HEAD") or "").strip()[:12],
@@ -1503,7 +1490,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     }
 
 
-def _flaky(path, checks, command, directory, seconds, failed):
+def _flaky(path, checks, command, directory, seconds, failed, silent=None):
     """Run the failed tests once more by themselves. Those that pass now are flaky: they are listed and go into the Backlog.
     A test that was flaky in the two checks of this command before counts as failing. Returns the flaky tests, or [] when the check fails."""
     alone = _only(command, failed)
@@ -1511,7 +1498,7 @@ def _flaky(path, checks, command, directory, seconds, failed):
         return []
     with tempfile.TemporaryFile() as output:
         try:
-            if _run(_executable(alone, directory), directory, seconds, output):
+            if _run(_executable(alone, directory), directory, seconds, output, silent):
                 return []
         except (subprocess.TimeoutExpired, OSError):
             return []
@@ -2972,14 +2959,12 @@ def _work(
             try:
                 root = path.parent.parent.parent
                 directory = _check_directory(root, cwd)
-                default, maximum = _check_limits(path)
+                limit, silent = _limits(path, timeout_seconds)
                 if not command or not bugs:
                     raise ValueError("Pass the test command with --command and the list of bugs with --bugs.")
-                if not 1 <= (timeout_seconds or default) <= maximum:
-                    raise ValueError(f"Choose a timeout between 1 and {maximum} seconds.")
                 with _announce(path, shlex.join(command), item):
                     return {**saved, "planted": planted.plant(root, bugs, _executable(list(command), directory), directory,
-                                                              timeout_seconds or default, _planted_path(path), lambda names: _files(path, names))}
+                                                              limit, _planted_path(path), lambda names: _files(path, names), silent)}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "map":
@@ -3513,8 +3498,8 @@ def main():
     parser.add_argument("--full", dest="chosen", action="store_const", const="full", help="With weigh: the full path.")
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
-    parser.add_argument("--timeout", type=int, help="Check runtime in seconds. Default and maximum come from "
-                        f"{CHECK_CONFIG} (25 and 300 when absent).")
+    parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
+                        f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}).")
     parser.add_argument("--check-id")
     parser.add_argument("--pin-evidence", action="store_true", help="Require current check evidence matching the checkpoint outcome.")
     parser.add_argument("--id", help="Roadmap item ID for check and gate.")
@@ -3547,6 +3532,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="With update, renumber and redact: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
+    project_files.end_with_me()
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
