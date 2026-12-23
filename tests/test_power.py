@@ -20,7 +20,7 @@ from test_v04 import V04  # noqa: E402
 TOOLING = Path(__file__).resolve().parents[1] / "overlord" / "tooling"
 # Locks are held, never written; what a test run tells the others counts only while it lives; the list of tests for a command lives in the
 # system's temporary folder; git reads a copy of its index.
-ALLOWED = {("intake.py", "open"), ("apart.py", "open"), ("batch.py", "open"), ("cleanup.py", "open"), ("issues.py", "open"), ("batch.py", "write_text"), ("work.py", "NamedTemporaryFile"), ("project_files.py", "copyfile")}
+ALLOWED = {("intake.py", "open"), ("apart.py", "open"), ("batch.py", "open"), ("cleanup.py", "open"), ("issues.py", "open"), ("update.py", "open"), ("batch.py", "write_text"), ("work.py", "NamedTemporaryFile"), ("project_files.py", "copyfile")}
 
 
 class OneWay(unittest.TestCase):

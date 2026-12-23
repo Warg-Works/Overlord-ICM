@@ -8,7 +8,6 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
-import tempfile
 import time
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
@@ -24,6 +23,7 @@ from requirements_draft import parse_draft, render_draft
 
 
 INFO_PATH = Path(__file__).with_name("info.md")
+LOCAL = "overlord/.local"  # what matters only on this computer and for a while
 BRIEF_STEP = "1.2"
 FIRST_REQUIREMENTS_STEP = "1.3"
 NEXT_REQUIREMENTS_STEP = "1.4"
@@ -270,10 +270,32 @@ def _single_line(answer):
     return re.sub(r"([\\\[\]<>`])", r"\\\1", line)
 
 
-def _lock_path(info_path):
-    # A separate lock stays valid when info.md is atomically replaced.
-    key = hashlib.sha256(os.fsencode(info_path)).hexdigest()
-    return Path(tempfile.gettempdir()) / f"overlord-intake-{key}.lock"
+def _lock_path(path):
+    """The lock of a file of the project, a file of its own: the other one is atomically replaced. It lies in the project, so that all who work in this
+    folder find the same one, whatever their environment says, and each worktree has its own. Git, installs and updates leave its folder out."""
+    path = Path(path).resolve()
+    root = next((above for above in path.parents if any((above / name).is_file() for name in ("overlord/agent.md", "overlord/tooling/info.md"))), path.parent)
+    folder = root / LOCAL
+    try:
+        folder.mkdir(exist_ok=True)
+        if not (folder / ".gitignore").exists():
+            durable.write(folder / ".gitignore", "*\n")
+    except OSError:
+        pass  # whoever needs to write there says so
+    key = hashlib.sha256(os.fsencode(path.relative_to(root).as_posix())).hexdigest()
+    return folder / f"{path.stem[:40]}-{key[:8]}.lock"
+
+
+def _open_lock(file, read):
+    """The open lock. Who may not write here can still take one that is there, and so see that somebody else has it. None: nobody ever took it."""
+    try:
+        return file.open("a+b")
+    except OSError as error:
+        if file.is_file():
+            return file.open("rb")
+        if read:
+            return None
+        raise OSError(f"Overlord cannot write in {file.parent.parent}, where it keeps its records: {error.strerror}.") from None
 
 
 def _running_path(info_path):
@@ -288,7 +310,11 @@ def _lock(info_path, *, wait=3, read=False):
     Yields None while holding it, otherwise what the holder is running ({} when that is unknown).
     Files are replaced atomically, so reading without the lock sees whole files.
     """
-    with _lock_path(info_path).open("a+b") as handle:
+    handle = _open_lock(_lock_path(info_path), read)
+    if handle is None:
+        yield None
+        return
+    with handle:
         deadline = time.monotonic() + (min(wait, 0.5) if read else wait)
         while not _try_lock(handle):
             if time.monotonic() < deadline:
@@ -303,7 +329,10 @@ def _lock(info_path, *, wait=3, read=False):
                                                                "Retry in a moment.")
             yield running
             return
-        _running_path(info_path).unlink(missing_ok=True)  # left behind by a check that was killed
+        try:
+            _running_path(info_path).unlink(missing_ok=True)  # left behind by a check that was killed
+        except OSError:
+            pass  # no right to: it says something only while the lock is taken
         yield None
 
 

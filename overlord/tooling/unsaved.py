@@ -5,8 +5,8 @@ import codemap
 import durable
 from project_files import git
 
-# Pages, lists and logs that git ignores, or that a command makes again. A page that somebody wrote into the map is not one of them.
-MADE = re.compile(r"overlord/docs/(?:map/index\.html|(?:affected|pictures)/.+|status\.html|time\.md|step-brief\.md|pipeline-state\.json)")
+# Locks, pages, lists and logs that git ignores, or that a command makes again. A page that somebody wrote into the map is not one of them.
+MADE = re.compile(r"overlord/docs/(?:map/index\.html|(?:affected|pictures)/.+|status\.html|time\.md|step-brief\.md|pipeline-state\.json)|overlord/\.local/.+")
 PAGE = re.compile(r"overlord/docs/map/[^/]+\.md")
 IGNORED, GRAPH = "overlord/docs/.gitignore", "overlord/tooling/graph.md"
 LINES = ("/time.md", "/step-brief.md", "/pipeline-state.json", "/cleaned.md", "/issues.json")  # that .gitignore gets in an older project

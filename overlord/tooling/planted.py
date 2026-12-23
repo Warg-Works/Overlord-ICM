@@ -44,13 +44,13 @@ def _write(path, data):
     durable.write(path, data)
 
 
-def restore(note):
-    """Put back what a killed run left behind. Returns the files that were restored."""
+def restore(note, root):
+    """Put back what a killed run left behind in this folder, which can be a copy of the one it ran in. Returns the files that were restored."""
     if not note.is_file():
         return []
     try:
         left = json.loads(note.read_text(encoding="utf-8"))
-        path, original, planted = Path(left["path"]), *(base64.b64decode(left[k]) for k in ("original", "planted"))
+        path, original, planted = root / left["path"], *(base64.b64decode(left[k]) for k in ("original", "planted"))
     except (ValueError, KeyError):
         note.unlink()  # killed while writing the note, so before the file was changed
         return []
@@ -58,7 +58,7 @@ def restore(note):
     if found:
         _write(path, original)
     note.unlink()
-    return [str(path)] if found else []
+    return [left["path"]] if found else []
 
 
 def _last_lines(output):
@@ -85,7 +85,7 @@ def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=
     limit = int((time.monotonic() - started) * 3) + 30  # a bug can make a program run forever, and write all the time
     limit = min(seconds, limit) if seconds else limit
     for name, path, original, planted in bugs:
-        durable.write(note, json.dumps({"path": str(path), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
+        durable.write(note, json.dumps({"path": path.relative_to(root).as_posix(), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
             _write(path, planted)
             with tempfile.TemporaryFile() as output:

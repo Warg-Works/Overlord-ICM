@@ -2056,7 +2056,10 @@ def _on_github(root, branch, tip, dev):
         heads = [pr.get("headRefOid", "") for pr in json.loads(found or "[]")]
         answer = (any(head == tip or _git(root, "merge-base", "--is-ancestor", tip, head) is not None for head in heads),
                   "gh is missing or not logged in" if found is None else "", found is not None)
-    durable.write(kept, json.dumps({"of": [branch, tip, dev], "at": time.time(), "answer": answer}))
+    try:
+        durable.write(kept, json.dumps({"of": [branch, tip, dev], "at": time.time(), "answer": answer}))
+    except OSError:
+        pass  # it only saves a question
     return answer
 
 
@@ -3303,7 +3306,7 @@ def _work(
         step = saved["step"]
         if running:
             saved.update(running_check=running, next_action=running_note(running))
-        elif running is None and (restored := planted.restore(_planted_path(path))):
+        elif running is None and (restored := planted.restore(_planted_path(path), root)):
             saved["restored"] = restored  # a run with planted bugs was killed
         if action not in UNTIMED and not verify and not dry:
             try:
