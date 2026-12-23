@@ -343,7 +343,7 @@ def running_note(running):
     last = f", its last run {running['last_run']}" if running.get("last_run") else ""
     far = f" So far {running['progress']}." if running.get("progress") else ""
     return (f"A check is running{item} since {running.get('started', 'a moment ago')}{last}: `{running['command']}`.{far} Nothing is blocked. "
-            "Wait for it to finish, then retry. If your reply has to end before that, end it with the `running` status line of agent.md.")
+            "Wait for it with `work.py wait`, then retry. If your reply has to end before that, end it with the `running` status line of agent.md.")
 
 
 def _took(runs):

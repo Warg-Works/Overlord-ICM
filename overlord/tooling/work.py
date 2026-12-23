@@ -2782,7 +2782,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup", "limits", "issues")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup", "limits", "issues", "wait")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -2798,7 +2798,7 @@ def work(action, **options):
     path = Path(options.get("path", INFO_PATH)).resolve()
     if action == "stop":
         return _stop(path, options.get("cancel", False))
-    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues}.get(action)
+    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues, "wait": _await_check}.get(action)
     result = own(path, options) if own else _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
@@ -2817,6 +2817,33 @@ def work(action, **options):
         else:
             result["stop"] = STOPPED if flag.read_text(encoding="utf-8") == "stopped" else STOPPING
     return result
+
+
+def _await_check(path, options):
+    """Wait until the check that runs in this project ends, and return its result. It looks at the lock, which is free as soon as the process
+    of the check is gone, however it ended. `timeout_seconds` ends only the waiting. Without a running check: the last one, named as such."""
+    begun, limit, first = time.monotonic(), options.get("timeout_seconds"), None
+    known = {c["id"] for c in _checks(path)}
+    which = lambda run: (run.get("command"), run.get("item"), run.get("started"))  # noqa: E731
+    while True:
+        with _lock(path, wait=0, read=True) as running:
+            saved = _pending(path.read_text(encoding="utf-8"), path)
+        first = first or (running if running and running.get("command") else None)
+        now = time.monotonic() - begun
+        if first and (running is None or running and which(running) != which(first)) or running is None and now >= 3:  # one that was just started may not hold the lock yet
+            break
+        if running is not None and limit and now >= limit:
+            return {**saved, "running_check": running, "next_action": running_note(running) or "Another Overlord command is still running. Run work.py wait again."}
+        time.sleep(0.5)
+    said = lambda c: {"check_id": c["id"], "checked": c.get("item"), "passed": c["passed"], "exit_code": c["exit_code"], "cwd": c["cwd"], "command": c["command"],  # noqa: E731
+                      "output": c.get("output_tail", ""), **{name: c[key] for name, key in (("failed_tests", "failed"), ("flaky_tests", "flaky"), ("recorded", "red")) if c.get(key)}}
+    new = [c for c in _checks(path) if c["id"] not in known and (not first or shlex.join(c["command"]) == first["command"])]
+    if new:
+        return {**saved, **said(new[0])}
+    if first:
+        return {**saved, "error": f"`{first['command']}` ended without a result: it was stopped, or it was no check of an item. Run it again if you need one."}
+    logs = [text for log in sorted([_project_doc(path, "test-results.md"), *_module_logs(path)], key=lambda f: f.stat().st_mtime) if (text := _log_checks(log.read_text(encoding="utf-8")))]
+    return {**saved, **({"last_check": said(logs[-1][-1])} if logs else {})}
 
 
 def _building(path, saved, lines):
@@ -4018,7 +4045,8 @@ def main():
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
-                        f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}).")
+                        f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}). "
+                        "With wait: wait no longer than that; the check goes on.")
     parser.add_argument("--check-id")
     parser.add_argument("--pin-evidence", action="store_true", help="Require current check evidence matching the checkpoint outcome.")
     parser.add_argument("--id", help="Roadmap item ID for check and gate. With issues: the number of the one to read.")
@@ -4061,7 +4089,7 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits", "issues") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits", "issues", "wait") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(

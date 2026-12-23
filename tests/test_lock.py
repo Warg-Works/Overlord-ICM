@@ -1,4 +1,4 @@
-"""One lock for each project folder: whoever works in it finds the same one, whatever their environment says."""
+"""One lock for each project folder: whoever works in it finds the same one, whatever their environment says, and can wait for the check that has it."""
 import hashlib
 import json
 import os
@@ -88,6 +88,53 @@ class Same(Project):
         with intake._lock(self.info), intake._lock(other / "overlord/tooling/info.md"), intake._lock(self.root / "main.py"), intake._lock(self.root / "src/main.py"):
             self.assertRaises(BlockingIOError, intake._lock(self.root / "main.py", wait=0).__enter__)
         self.assertFalse((self.root / "src").exists())
+
+
+class Waiting(Project):
+    def waits(self, *words, env=None):
+        command, how = self.command("wait", *words, env=env)
+        waiter = subprocess.Popen(command, stdout=subprocess.PIPE, **how)
+        self.addCleanup(lambda: (waiter.kill(), waiter.wait(), waiter.stdout.close()))
+        return waiter
+
+    def test_it_returns_the_result_when_the_check_ends(self):
+        check = self.begin(code=WAITS + "raise SystemExit('the sum is wrong')\n")
+        waiter = self.waits(env=self.elsewhere("two"))
+        time.sleep(1.5)
+        self.assertIsNone(waiter.poll())
+        done = self.end(check)
+        said = json.loads(waiter.communicate()[0])
+        self.assertEqual({k: said[k] for k in ("check_id", "passed", "exit_code", "command", "next_action")}, {k: done[k] for k in ("check_id", "passed", "exit_code", "command", "next_action")})
+        self.assertEqual((said["checked"], "the sum is wrong" in said["output"], "running_check" in said), ("M1.1.1", True, False))
+
+    def test_it_ends_after_the_time_that_the_shell_gives_and_the_check_goes_on(self):
+        check = self.begin()
+        begun = time.monotonic()
+        said = self.ask("wait", "--timeout=1")
+        self.assertLess(time.monotonic() - begun, 20)
+        self.assertEqual((said["running_check"]["item"], "passed" in said, "work.py wait" in said["next_action"]), ("M1.1.1", False, True))
+        self.assertIsNone(check.poll())
+        self.assertTrue(self.end(check)["passed"])
+
+    def test_with_nothing_to_wait_for_it_names_the_last_check(self):
+        self.assertNotIn("last_check", work.work("wait", path=self.info))
+        done = self.run_check("M1.1.1", ["check_x.py"])
+        said = work.work("wait", path=self.info)
+        self.assertEqual((said["last_check"]["check_id"], said["last_check"]["passed"], "passed" in said), (done["check_id"], False, False))
+
+    def test_a_check_that_was_killed_has_no_result(self):
+        check = self.begin()
+        waiter = self.waits()
+        time.sleep(1.5)
+        check.kill()
+        said = json.loads(waiter.communicate()[0])
+        self.assertIn("ended without a result", said["error"])
+        self.assertNotIn("passed", said)
+
+    def test_it_counts_as_nobody_who_works_here(self):
+        self.ask("resume")
+        self.ask("wait")
+        self.assertEqual(self.ask("status")["last_command"]["action"], "resume")
 
 
 class Hidden(Project):
