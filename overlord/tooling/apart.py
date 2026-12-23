@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import sys
 import tempfile
 import time
 
@@ -29,13 +28,21 @@ def try_lock(handle):
     return True
 
 
-def _private(folder):
+def mine(folder):
+    """Whether this is a folder, and no link, that nobody but the user can read."""
+    try:
+        found = folder.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(found.st_mode) and (os.name == "nt" or found.st_uid == os.getuid() and not found.st_mode & 0o077)
+
+
+def make(folder):
     """Make a folder that only the user can read. False when it cannot be made, or is somebody else's."""
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        found = folder.lstat()
         with tempfile.TemporaryFile(dir=folder):
-            return stat.S_ISDIR(found.st_mode) and (os.name == "nt" or found.st_uid == os.getuid() and not found.st_mode & 0o077)
+            return mine(folder)
     except OSError:
         return False
 
@@ -43,7 +50,7 @@ def _private(folder):
 def home():
     """The folder that all runs of the user on this computer share, of every project. A sandbox may only let them write to the temporary folder."""
     places = (Path(os.environ.get("OVERLORD_RUNS") or Path.home() / ".overlord" / "runs"), Path(tempfile.gettempdir()) / f"overlord-runs-{Path(DISK).name[9:]}")
-    return next((place for place in places if _private(place)), None) or Path(tempfile.mkdtemp(prefix="overlord-runs-"))
+    return next((place for place in places if make(place)), None) or Path(tempfile.mkdtemp(prefix="overlord-runs-"))
 
 
 def number(folder, name):
@@ -55,17 +62,21 @@ def number(folder, name):
         handle.close()
 
 
+def mounts():
+    """[(folder, kind of disk)] for all that is mounted. Only Linux says so."""
+    try:
+        lines = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [(before.split()[4].replace("\\040", " "), after.split()[0]) for before, _, after in (line.partition(" - ") for line in lines)]
+
+
 def _in_memory(folder):
     """Whether what is written to this folder stays in memory. Only Linux says so."""
-    try:
-        mounts = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
     place, found = os.path.realpath(folder), ("", "")
-    for before, _, after in (line.partition(" - ") for line in mounts):
-        point = before.split()[4].replace("\\040", " ")
+    for point, kind in mounts():
         if f"{place}/".startswith(f"{point.rstrip('/')}/") and len(point) >= len(found[0]):
-            found = point, after.split()[0]
+            found = point, kind
     return found[1] in ("tmpfs", "ramfs")
 
 
@@ -74,19 +85,31 @@ def parent():
     usual = Path(tempfile.gettempdir())
     if not DISK or any(os.environ.get(name) for name in NAMES) or not _in_memory(usual):
         return usual
-    return Path(DISK) if _private(Path(DISK)) and not _in_memory(Path(DISK)) else usual
+    return Path(DISK) if make(Path(DISK)) and not _in_memory(Path(DISK)) else usual
 
 
-def _remove(folder):
-    """Remove a folder with what a test left in it, as far as it can be: files of a container may belong to somebody else."""
-    def writable(function, name, _):
+def link(place):
+    """Whether this is a link, or a junction of Windows, and not the folder itself."""
+    return os.path.islink(place) or bool(getattr(os.lstat(place), "st_reparse_tag", 0))
+
+
+def remove(folder):
+    """Remove a folder with what is in it, as far as it can be: files of a container may belong to somebody else. Links go, and what they lead to stays."""
+    shutil.rmtree(folder, ignore_errors=True)
+    if not os.path.lexists(folder) or link(folder):
+        return
+
+    def open_up(place):
         try:
-            for one in (os.path.dirname(name), name):
-                os.chmod(one, stat.S_IRWXU)  # such as the objects of git
-            function(name)
+            os.chmod(place, stat.S_IRWXU)
         except OSError:
             pass
-    shutil.rmtree(folder, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
+    open_up(folder)
+    for at, folders, files in os.walk(folder):  # some tools make read-only folders, and Windows deletes no read-only file, such as the objects of git
+        folders[:] = [name for name in folders if not link(os.path.join(at, name))]
+        for name in folders + (files if os.name == "nt" else []):
+            open_up(os.path.join(at, name))
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 class Place:
@@ -101,7 +124,7 @@ class Place:
             for old in above.glob(f"{begin}[0-9]*-*"):
                 try:
                     if old.lstat().st_mtime < time.time() - KEPT and old.is_dir() and not old.is_symlink():
-                        _remove(old)
+                        remove(old)
                 except OSError:
                     pass
             self.folder = Path(tempfile.mkdtemp(prefix=f"{begin}{self.number}-", dir=above))
@@ -114,5 +137,5 @@ class Place:
     def leave(self, keep=False):
         """Give the number back. With `keep` the folder stays for a day, to look into after a failure."""
         if not keep:
-            _remove(self.folder)
+            remove(self.folder)
         self.lock.close()

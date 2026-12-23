@@ -32,6 +32,7 @@ import durable
 import assignments
 import batch
 import choices
+import cleanup
 import codemap
 import decisions
 import lean
@@ -1903,11 +1904,6 @@ def _new_tags(root, rm, dev):
     return {"tag_after_merge": tags} if tags else {}
 
 
-def _branch_name(module):
-    """The branch of a module: its ID and the first words of its title, such as m3-save-the-file."""
-    return "-".join([module.id.lower(), *re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", module.title).lower())[:4]])
-
-
 def _made_for(start, local, known):
     """The branch that a module has already, such as m3-save-the-file for m3, or "". Its title may have changed since."""
     return next((n for n in (*sorted(local), *sorted(known - local)) if re.match(rf"{start}(?!\d)", n, re.I)), "")
@@ -1924,7 +1920,7 @@ def _start(root, module):
     A branch whose commits are all in dev begins again from there: it may be older than the plan."""
     _, main, dev, local, known = _lines(root) or ("", "main", "dev", set(), set())
     made = _made_for(module.id.lower(), local, known)
-    name = made or _branch_name(module)
+    name = made or roadmap.branch_name(module)
     own = made and any(_git(root, "merge-base", "--is-ancestor", copy, dev) is None for copy in _copies(root, made, local))
     line = f"git worktree add ../{root.name}-{name} " + (name if own else f"-{'B' if made else 'b'} {name} {dev}")
     return {"branch": name, "base": dev, "start": line}
@@ -1969,8 +1965,7 @@ def _branch(root, rm, item, step=""):
     start = module.lower() + ("-tidy" if tidy else "-fix" if fix else "")
     made = _made_for(start, local, known)
     source = dev if dev in local or dev not in known else f"origin/{dev}"
-    words = [] if fix else re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", rm.items[module].title).lower())[:4]
-    name = "-".join([start, *words])
+    name = start if fix else roadmap.branch_name(rm.items[module])
     if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
         fresh = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 100))) if n not in known)
         return f"You are on no branch, and no branch holds the last commits. Keep them first: `git switch -c {fresh}`. See Branches in overlord/agent.md."
@@ -2491,6 +2486,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         return text, None, {"reviewer": {
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
+            **({"scratch": place} if (place := cleanup.scratch(root, item)) else {}),
             **({"changes": changes + ((" -- ." if " -- ." not in changes else "") + others if others else "")} if changes else {}),
             # Blind: the diff, what it must meet and the evidence; no transcript and no names of models.
             **({"requirements": covered} if (covered := _covered(path, rm, item)) else {}),
@@ -2738,7 +2734,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -2751,7 +2747,7 @@ def work(action, **options):
     path = Path(options.get("path", INFO_PATH)).resolve()
     if action == "stop":
         return _stop(path, options.get("cancel", False))
-    result = _work(action, **options)
+    result = _cleanup(path, options) if action == "cleanup" else _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
         gated = _work("gate", **{k: v for k, v in options.items() if k in {"path", "item", "commit", "trailers", "approved"}})
@@ -2766,6 +2762,25 @@ def work(action, **options):
         else:
             result["stop"] = STOPPED if flag.read_text(encoding="utf-8") == "stopped" else STOPPING
     return result
+
+
+def _building(path, saved, lines):
+    """The module that is being built in this folder, or "". On dev and main nothing is: its branch may be open in another folder."""
+    built = "3.4" <= (saved["step"] or "") <= "3.8" and not (lines and lines[0] in lines[1:3])
+    return (saved.get("item") or "A module").split(".")[0] if built else ""
+
+
+def _cleanup(path, options):
+    """Remove what finished modules left behind, as far as cleanup.json and the user allow it."""
+    root = _root(path)
+    with _lock(path, read=True) as running:
+        text, lines = path.read_text(encoding="utf-8"), _lines(root)
+        rm, saved = _roadmap(path)[1], _pending(text, path)
+    if not options.get("dry"):
+        _not_in_git(path.parent.parent / "docs")
+    merged = lambda name, commit: _remote(root) and _on_github(root, name, commit, lines[2])[0]  # noqa: E731
+    return cleanup.run(root, rm, lines, _gh, merged, busy="" if running is None else "a check is running", building=_building(path, saved, lines),
+                       dry=options.get("dry", False), approved=options.get("approved", False), only=options.get("files", ()))
 
 
 def _stop_path(path):
@@ -2997,8 +3012,12 @@ def _clock(path, step, item, next_action):
             lines.append(f"- {now} {now} {what}")
         _made(log)
         _atomic_write(log, "\n".join(lines) + "\n")
-    # It changes with every command: in git it would only cause conflicts between branches.
-    ignored = log.parent / ".gitignore"
+    _not_in_git(log.parent)
+
+
+def _not_in_git(docs):
+    """Git leaves out what belongs to this computer, or changes with every command: it would only cause conflicts between branches."""
+    ignored = docs / ".gitignore"
     if ignored.is_file() and (missing := [n for n in unsaved.LINES if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
         _atomic_write(ignored, kept.rstrip("\n") + "\n" + "".join(f"{n}\n" for n in missing))
 
@@ -3152,6 +3171,14 @@ def _work(
                                                 + (saved["next_action"] or ""))
             except (OSError, ValueError):
                 pass  # no roadmap yet, or a broken one that the step itself reports
+            try:
+                rm, lines = _roadmap(path)[1], _lines(root)
+                if (saved["step"] or "").startswith("3.") and (own := rm.module_of(saved.get("item"))) and (place := cleanup.scratch(root, own)):
+                    saved["scratch"] = place
+                if not _building(path, saved, lines) and (left := cleanup.due(root, rm, lines)):
+                    saved["cleanup_due"] = left
+            except (KeyError, OSError, ValueError):
+                pass  # no roadmap yet, or a wrong setting that cleanup itself reports
             if brief := _step_brief(path, saved):
                 return {"step_brief": brief, **saved}
             return saved
@@ -3208,7 +3235,7 @@ def _work(
             try:
                 rm, root = _roadmap(path)[1], path.parent.parent.parent
                 due = {"merge": _open_merge(root, rm, saved["status"] == "Complete"), "branch": _branch(root, rm, saved.get("item"), saved["step"]) if (saved["step"] or "").startswith("3.") else ""}
-                saved.update({key: value for key, value in due.items() if value})
+                saved.update({key: value for key, value in due.items() if value}, cleanup=cleanup.brief(root, rm, _lines(root)))
             except (OSError, ValueError):
                 pass  # no roadmap yet
             if (listed := path.parent.parent / "docs" / "flaky.md").is_file():
@@ -3824,14 +3851,14 @@ def main():
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--decisions-to-files", dest="chosen", action="store_const", const="files", help="With spec, only when the user asks: move the decisions of section 11 into docs/specification/decisions/, "
                         "one file each. Every word, mark and date stays.")
-    parser.add_argument("--dry-run", action="store_true", help="With update, renumber, redact, in_git and spec --decisions-to-files: only say what would change.")
+    parser.add_argument("--dry-run", action="store_true", help="With update, renumber, redact, in_git, cleanup and spec --decisions-to-files: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     project_files.end_with_me()
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "metrics", "stop", "in_git") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(

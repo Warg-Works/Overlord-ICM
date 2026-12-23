@@ -9,6 +9,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | `status --open` | Opens the status page |
 | `update` | Updates Overlord (`--source PATH`, `--dry-run`) |
 | `merge` | Before a branch goes into `dev`: brings `dev` in, so that Overlord's files don't conflict on GitHub |
+| `cleanup` | Removes what finished modules left behind. `--dry-run` lists what goes, what it asks about and what stays, with sizes and reasons. `--approved --file NAME` removes what it asked about |
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
@@ -28,6 +29,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | [`notifications.json`](../overlord/_config/notifications.json) | Desktop notifications |
 | [`branches.json`](../overlord/_config/branches.json) | `merge_into_dev`: `user` or `auto`. `copilot_review`: `true` asks Copilot to review pull requests (needs `gh`). Merges into `main` always wait for you. `parallel_modules`: `true` lets several modules be built at the same time, each on a branch of its own; needs Overlord in Git |
 | [`pipeline.json`](../overlord/_config/pipeline.json) | `steps`: your project's checks in order, such as lint, tests and build, `{"name": "lint", "command": ["npm", "run", "lint"], "inputs": ["src"], "when": "module"}`. `"module"`: before each module is finished; `"milestone"`: when a milestone is |
+| [`cleanup.json`](../overlord/_config/cleanup.json) | `finished_modules`: `auto` removes merged branches, their worktrees and temporary folders on this computer, `ask` asks you first, `off` keeps them. `server_branches`: the same for those branches on the server; `ask` asks you once. `builds`: `ask` offers folders such as `node_modules` and `target` that nobody used for `unused_days`; `off` doesn't |
 
 ## Files
 
@@ -37,6 +39,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | `docs/specification/` | Chapters, and the decisions, one file each |
 | `overlord/docs/roadmap.md` | Plan and Backlog |
 | `overlord/docs/status.html` | Status page |
+| `overlord/docs/cleaned.md` | What `cleanup` removed, and how a branch comes back |
 | `overlord/docs/map/index.html` | Component map (Rust, Python, JavaScript, TypeScript, Go, C, C++, Java, SQL) |
 
 ## Installing and removing

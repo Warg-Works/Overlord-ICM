@@ -19,7 +19,7 @@ With `"merge_into_dev": "auto"`, the user has agreed to this merge for every mod
 
 1. Run `work.py merge` ([Branches](../agent.md#branches)), push the branch, open its pull request into `dev`, and have it reviewed if that is on.
 2. Merge it with a merge commit as soon as the checks that [Branches](../agent.md#branches) asks for passed. Where the project has server checks of its own, wait for them after each push, and go through what they found.
-3. Update your `dev` with `git pull`, which also shows Overlord the merge, and tell the user in one line.
+3. Update your `dev` with `git pull`, which also shows Overlord the merge, run `work.py cleanup`, and tell the user in one line.
 
 When another branch goes into `dev` before yours, begin again at 1.
 

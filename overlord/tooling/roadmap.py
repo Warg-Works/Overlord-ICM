@@ -806,6 +806,11 @@ def _open_module(rm, item_id):
     return it
 
 
+def branch_name(mod):
+    """The branch of a module: its ID and the first words of its title, such as m3-save-the-file."""
+    return "-".join([mod.id.lower(), *re.findall(r"[a-z0-9]+", re.sub(r"^M\d+ ", "", mod.title).lower())[:4]])
+
+
 def tidying(mod):
     """Whether the code is to be tidied up after this signed module: at the end of a milestone, or before work on an existing project."""
     return "signoff" in mod.fields and mod.fields.get("tidy", "").startswith("due")

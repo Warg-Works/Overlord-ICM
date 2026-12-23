@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.17.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.18.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -122,6 +122,8 @@ Use merge commits. Squashing would lose the commits by which Overlord finds the 
 
 A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way.
 
+After each merge into `dev`, run `work.py cleanup` there. It removes what finished modules left behind (branches, worktrees, `scratch`) and finds old builds, as [cleanup.json](_config/cleanup.json) allows. Tell the user its line `cleaned`, and ask what stands in `asks` and `ask_once`. Copies of the code (without `.git`), small scripts and logs that you make only to try something go into `scratch`, the folder that `resume`, `hunt` and `review` return. It is deleted later: only what a commit has is safe there.
+
 In [branches.json](_config/branches.json) the user can leave merges into `dev` to you and have Copilot review every pull request. When one of them is on, or `merge` says so, follow [merging.md](guides/merging.md). Merging into `main` always needs the user's yes to exactly that merge, whatever is set to `auto`.
 
 When the user works differently, write that into the session notes and follow it.
@@ -142,7 +144,7 @@ Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, ta
 
 After handoff the cursor is Complete. Only when the user asks for the next release or milestone, call `overlord_work next_release` ([Start the Next Release](1_intake/established/next_release/skills.md)), then run intake for the new scope.
 
-Read the current `skills.md` and its listed inputs. Resolve links from that file. Load specialist guidance as needed. Skills are Markdown guidance. Use only actual file and terminal tools.
+Read the current `skills.md` and its listed inputs. Resolve links from that file. Load specialist guidance as needed. Use only actual file and terminal tools.
 
 Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roadmap.md`. Keep the data flow, layers and planned parts in `overlord/tooling/graph.md` current by hand; never edit between its `overlord:map` markers. On an explicit switch, archive the unfinished cursor in `overlord/docs/established-session-notes.md` and start a fresh checklist.
 
@@ -162,7 +164,8 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
 - `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
+- `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.
 - `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.
 - `roadmap`: the roadmap slice. `map`: rebuilds the component pages, also after a merge conflict in them. `compact`: shortens old check logs without losing a record. `redact [--dry-run]`, only when the user asks: puts `~` for their home folder in the records written before v0.12.23; tell them what it says about Git's history. `next_release`: starts the next release.
 
- Add `--delegated` to `--signoff --approved` only as described above. A check has no time limit unless you pass `--timeout`; one that writes nothing for 30 minutes (`stop_after_silent_minutes` in [checks.json](_config/checks.json)) is stopped and counts as neither red nor green. How often a task may fail before the fixer, and the fixer or a bug hunt before the user, takes over, and how many hunts a module gets, is in [limits.json](_config/limits.json); `status` shows it. For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.
+A check has no time limit unless you pass `--timeout`; one that writes nothing for 30 minutes (`stop_after_silent_minutes` in [checks.json](_config/checks.json)) is stopped and counts as neither red nor green. How often a task may fail before the fixer, and the fixer or a bug hunt before the user, takes over, and how many hunts a module gets, is in [limits.json](_config/limits.json); `status` shows it. For review, link to the saved file and ask for approval or edits. Use approval flags only after user approval.
