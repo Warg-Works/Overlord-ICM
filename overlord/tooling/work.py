@@ -3504,7 +3504,8 @@ def _work(
                 if tests_from:
                     if cwd != ".":
                         raise ValueError("The names in the list start at the project's root: leave --cwd out.")
-                    listed = affected.named(_root(path), tests_from)
+                    lists = [tests_from] if isinstance(tests_from, str) else tests_from
+                    listed = list(dict.fromkeys(name for one in lists for name in affected.named(_root(path), one)))
                     command, files = [*command, *listed], [*files, *listed]
                 else:
                     listed = ()
@@ -3969,7 +3970,7 @@ def main():
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
-    parser.add_argument("--tests-from", default="", help="With check: a list that affected wrote. Its tests are added to the command and the files.")
+    parser.add_argument("--tests-from", action="append", help="With check: a list that affected wrote. Its tests are added to the command and the files. Can be repeated.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
     parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path. Against the plan with --markdown WHY for a module that only shows things, or with --approved.")
