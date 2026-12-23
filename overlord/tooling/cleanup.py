@@ -1,20 +1,18 @@
-"""Removes what finished modules leave behind: merged branches, their worktrees and scratch folders, and builds that nobody used for a while.
+"""Removes what finished modules leave behind, where it is sure that nothing is lost: merged branches, their worktrees and old scratch folders.
+Builds that nobody used for a while go when the user says so.
 
-When it is not sure, it keeps the thing and says why. A folder is first moved aside in one step and then deleted, so a run that is cut off
-leaves no half folder: the next run deletes the rest. What goes is written into cleaned.md, a branch with its last commit before it goes.
+Git removes branches and worktrees itself, without force, so that it refuses what this file overlooks. Each thing is looked at right before
+it goes, and one that cannot be judged stays. What goes is written into cleaned.md first, a branch with its last commit.
 """
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-import errno
-import filecmp
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,40 +26,38 @@ import roadmap
 import unsaved
 
 FILE, LOG = "overlord/_config/cleanup.json", "overlord/docs/cleaned.md"
-DEFAULTS = {"finished_modules": "auto", "builds": "ask", "unused_days": 14, "container_label": ""}
-COMMAND = "python3 overlord/tooling/work.py cleanup"
-HEAD = ("# Cleaned up\n\nWhat Overlord removed, newest last. `git branch <name> <commit>` brings a branch back. When git no longer has the commit of a pull request, "
-        "`git fetch origin pull/<number>/head` gets it first.\n")
-# Folders that a project can make again, and the files beside them of which one says how. Tools fill the last ones by themselves.
-PYTHON = ("pyproject.toml", "setup.py", "requirements*.txt", "Pipfile")
-OUTPUT = ("package.json", "Cargo.toml", *PYTHON, "CMakeLists.txt", "Makefile", "go.mod", "build.gradle*", "pom.xml")
-BUILDS = {"target": ("Cargo.toml", "pom.xml"), "dist": OUTPUT, "build": OUTPUT, ".next": ("package.json",), "node_modules": ("package.json",), ".venv": PYTHON, "venv": PYTHON,
-          **dict.fromkeys(("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox", ".gradle", ".turbo", "test-results"), ())}
+DEFAULTS = {"finished_modules": "auto", "server_branches": "ask", "builds": "ask", "unused_days": 14}
+ALLOWED = {"finished_modules": ("auto", "ask", "off"), "server_branches": ("auto", "ask", "off"), "builds": ("ask", "off")}
+SERVER, COMMAND = "server_branches", "python3 overlord/tooling/work.py cleanup"
+HEAD = ("# Cleaned up\n\nWhat Overlord removed, newest last. `git branch <name> <commit>` brings a branch back. When its pull request was squashed and git no longer has the commit, "
+        "`git fetch origin pull/<number>/head` gets it first.\n\n")
+# Folders that a project makes again, and the files beside them of which one says how. Tools make the last ones by themselves.
+PYTHON = ("pyproject.toml", "setup.py", "requirements*.txt")
+BUILDS = {"target": ("Cargo.toml", "pom.xml"), "dist": ("package.json", *PYTHON), "build": ("package.json", "CMakeLists.txt", "build.gradle*", *PYTHON), ".next": ("package.json",),
+          "node_modules": ("package.json",), ".venv": PYTHON, "venv": PYTHON, "__pycache__": (), ".pytest_cache": (), ".mypy_cache": (), ".ruff_cache": ()}
 AGAIN = re.compile(r"(?:.*/)?(?:[^/]+\.(?:pyc|tsbuildinfo)|\.coverage|\.DS_Store)")
-SMALL = 10_000_000  # bytes: a smaller build is not worth a question
-DAY, MOST = 86400, 1000  # seconds; pull requests to ask for
-WORDS = {"branch": ("branch", "branches"), "worktree": ("worktree", "worktrees"), "scratch": ("scratch folder", "scratch folders"), "build": ("build", "builds"),
-         "image": ("container image", "container images"), "volume": ("container volume", "container volumes")}
+PERSONAL = re.compile(r"\.env(?!\.(?:example|sample|template)$)(?:\..+)?|(?!cache\.db$).+\.(?:db3?|sqlite3?|duckdb|mdb)", re.I)  # the cache.db is mypy's
+NOTES = (".md", ".txt", ".rst", ".org", ".adoc")
+SMALL, DAY = 10_000_000, 86400  # bytes: a smaller build is not worth a question; seconds
+
+MAY = {"branch": "it is merged into dev, and its module is finished", "worktree": "its branch is merged, and nothing in it is only there", "server branch": "it is merged, and went here already",
+       "scratch folder": "its module is finished, and it holds no notes, repository or link", "build": "the project makes it again, and nobody used it lately"}
 
 
 @dataclass
 class Thing:
-    kind: str  # one of WORDS
+    kind: str  # one of MAY
     name: str
-    why: str  # it may go, or it stays
-    mode: str = ""  # auto or ask, "" for what stays
+    why: str  # it stays, or ""
     size: int = 0
     place: Path | None = None
-    commit: str = ""  # of a branch, and what the server has
-    server: str = ""
-    needs: str = ""  # of a branch the worktree that has to go first, of a worktree its branch
-    stuck: bool = False  # it stays although its module is finished
-    notes: list = field(default_factory=list)  # what stays of a scratch folder
-    inner: list = field(default_factory=list)  # worktrees in it
-    tool: str = ""
+    mode: str = "ask"  # or auto
+    early: bool = False  # nobody expects it to go yet: only a dry run lists it
+    commit: str = ""
+    squashed: bool = False
 
     def shown(self):
-        return {"kind": self.kind, "name": self.name, "why": self.why, **({"size": amount(self.size)} if self.size else {})}
+        return {"kind": self.kind, "name": self.name, "why": self.why or MAY[self.kind], **({"size": amount(self.size)} if self.size else {})}
 
 
 def amount(size):
@@ -73,28 +69,39 @@ def read(root):
     """The settings of a project. What the file does not say has its default."""
     file = Path(root) / FILE
     try:
-        found = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
-    except ValueError as error:
-        raise ValueError(f"{FILE} is no valid JSON: {error}.") from None
-    if not isinstance(found, dict) or set(found) - set(DEFAULTS):
-        raise ValueError(f"{FILE} holds one object with {', '.join(DEFAULTS)}, such as {json.dumps(DEFAULTS)}.")
-    found = {**DEFAULTS, **found}
-    if any(found[name] not in ("auto", "ask", "off") for name in ("finished_modules", "builds")):
-        raise ValueError(f'finished_modules and builds in {FILE} are "auto", "ask" or "off".')
-    if type(found["unused_days"]) is not int or found["unused_days"] < 1:
-        raise ValueError(f"unused_days in {FILE} is a whole number from 1.")
-    if not isinstance(found["container_label"], str) or not re.fullmatch(r"(?:[\w./-]+(?:=[\w./:-]+)?)?", found["container_label"]):
-        raise ValueError(f'container_label in {FILE} is a label such as "my-project.tests=1", or "".')
+        found = {**DEFAULTS, **(json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {})}
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{FILE} is no valid JSON object, such as {json.dumps(DEFAULTS)}: {error}.") from None
+    for name, value in found.items():
+        if value not in ALLOWED.get(name, ()) and not (name == "unused_days" and type(value) is int and value > 0):
+            raise ValueError(f"{name} in {FILE} is {json.dumps(value)}, not {' or '.join({**ALLOWED, 'unused_days': ['a number from 1']}.get(name, ['one of its settings']))}.")
     return found
 
 
 def _run(root, *command, said=b"", seconds=60):
-    """What a command prints, or None when it fails, takes too long or is missing. It never asks for a password."""
+    """(what a command prints, or None when it fails, and why). It never asks for a password."""
     try:
-        done = subprocess.run(command, cwd=root, input=said, capture_output=True, timeout=seconds, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+        done = subprocess.run(command, cwd=root, input=said, capture_output=True, timeout=seconds, env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, "it takes too long" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+    words = done.stderr.decode("utf-8", errors="replace").strip()
+    return None if done.returncode else done.stdout.decode("utf-8", errors="replace"), private.clean((re.search(r"^(?:fatal|error): (.+)", words, re.M) or [words, words])[1])
+
+
+def _ask(root, *args, **more):
+    """What git answers. OSError when it does not."""
+    found, why = _run(root, "git", *args, **more)
+    if found is None:
+        raise OSError(f"git says: {why}")
+    return found
+
+
+def _judge(look, *args):
+    """What a look says. What cannot be judged stays, and does not keep the rest."""
+    try:
+        return look(*args)
+    except Exception as error:  # noqa: BLE001: whatever goes wrong, nothing may go because of it
+        return f"it cannot be judged: {private.clean(str(error))}", 0
 
 
 # Where things are.
@@ -106,43 +113,38 @@ def _shared(root):
 
 
 def _name(root):
-    """A name for the project that no other one on this computer has. Its worktrees have the same."""
-    place = _shared(root) or Path(root).resolve()
-    words = re.sub(r"[^a-z0-9]+", "-", (place.parent if place.name == ".git" else place).name.lower())[:16].strip("-") or "project"
-    return f"{words}-{hashlib.sha256(os.fsencode(place)).hexdigest()[:8]}"
-
-
-def _notebook(root):
-    """The path of this tool's lock and notes, without an ending. They belong to this computer."""
-    shared = _shared(root)
-    return shared / "overlord-cleanup" if shared else apart.home() / f"cleanup-{_name(root)}"
+    """A name that no other project on this computer has, also not one in the same repository. Its worktrees have the same."""
+    place = (_shared(root) or Path(root).resolve()) / (git(root, "rev-parse", "--show-prefix") or "").strip()
+    words = re.sub(r"[^a-z0-9]+", "-", (place.parent if place.name == ".git" else place).name.lower())[:16].strip("-")
+    return f"{words or 'project'}-{hashlib.sha256(os.fsencode(place)).hexdigest()[:8]}"
 
 
 def _noted(root):
+    """What the last run left in git's folder: it belongs to this computer."""
     try:
-        found = json.loads(_notebook(root).with_suffix(".json").read_text(encoding="utf-8"))
-        return found if isinstance(found, dict) else {}
-    except (OSError, ValueError):
+        return dict(json.loads((_shared(root) / "overlord-cleanup.json").read_text(encoding="utf-8")))
+    except (OSError, TypeError, ValueError):
         return {}
 
 
 def _home(root):
     """The project's own folder, when this one is the worktree of a module, or ""."""
     places = (git(root, "rev-parse", "--git-dir", "--git-common-dir") or "").splitlines()
-    return str(next(iter(_worktrees(root)))) if len({(root / place).resolve() for place in places}) > 1 else ""
+    listed = git(root, "worktree", "list", "--porcelain") if len({(root / place).resolve() for place in places}) > 1 else ""
+    return listed.splitlines()[0][9:] if listed else ""
 
 
 @contextmanager
 def _alone(root):
     """Only one session cleans a project at a time."""
-    with _notebook(root).with_suffix(".lock").open("a+b") as handle:
+    with (_shared(root) / "overlord-cleanup.lock").open("a+b") as handle:
         if not apart.try_lock(handle):
             raise BlockingIOError("Another session is cleaning up this project. Go on; nothing is left for you to do.")
         yield
 
 
 def scratch(root, module):
-    """The folder for what is made to try something while a module is built. It goes after the merge. "" where none can be made."""
+    """The folder for what is made to try something while a module is built. It goes later. "" where none can be made."""
     usual = Path(tempfile.gettempdir()) / "opencode"  # the only one outside of the project that OpenCode opens to its agents without a question
     above = usual if os.environ.get("OPENCODE") and usual.is_dir() else apart.parent()
     folder = above / f"overlord-scratch-{_name(root)}" / module.lower()
@@ -156,110 +158,99 @@ def _scratches(root):
     return sorted(one for place in above if apart.mine(place) for one in place.iterdir() if re.fullmatch(r"m\d+", one.name) and apart.mine(one))
 
 
-# What a folder holds.
+def _local(root, *which):
+    """[(name, last commit, the folder where it is open)] of the branches on this computer."""
+    return [line.split("\0") for line in (git(root, "for-each-ref", "--format=%(refname:short)%00%(objectname)%00%(worktreepath)", *which, "refs/heads") or "").splitlines()]
+
 
 def _short(root, place):
-    """The name of a worktree, as git's commands take it."""
     return f"../{Path(place).name}" if Path(place).parent == root.parent else str(place)
 
 
-def _measure(folder, *, ours=True):
-    """(its bytes, when something in it was last used, why it has to stay or ""). `ours`: nothing in it may be a repository, or belong to another user."""
-    size, used, todo, top = 0, folder.lstat().st_mtime, [folder], os.path.realpath(folder)
-    if mounted := next((point for point, _ in apart.mounts() if point.startswith(f"{top}/")), ""):
-        return size, used, f"something is mounted in it: {mounted}"
+# What a folder holds.
+
+def _inside(place, home):
+    return Path(os.path.realpath(place)).is_relative_to(os.path.realpath(home))
+
+
+def _look(folder, home=None):
+    """(why a folder stays or "", its bytes, when something in it last changed, when it was last used, its notes). No link may lead out of `home`;
+    without `home` it may hold none at all. OSError when something in it cannot be read."""
+    if mounted := next((point for point, _ in apart.mounts() if point.startswith(f"{os.path.realpath(folder)}/")), ""):
+        raise OSError(f"{mounted} is mounted in it")
+    why, size, changed, used, notes, todo = "", 0, 0, 0, [], [folder]
     while todo:
-        try:
-            with os.scandir(todo.pop()) as entries:
-                for one in entries:
-                    found = one.stat(follow_symlinks=False)
-                    if one.is_dir(follow_symlinks=False) and not getattr(found, "st_reparse_tag", 0):  # a junction of Windows is a link
-                        todo.append(one.path)
-                    else:
-                        size += found.st_size // max(1, found.st_nlink)  # what has other names too gives no space
-                        used = max(used, found.st_atime)
-                    used = max(used, found.st_mtime, found.st_ctime)
-                    if ours and one.name == ".git" and Path(one.path).parent != folder:
-                        return size, used, f"it holds a repository of its own: {one.path}"
-                    if ours and os.name != "nt" and found.st_uid != os.getuid():
-                        return size, used, f"it holds files of another user: {one.path}"
-        except OSError as error:
-            return size, used, f"it cannot be read: {error.strerror}"
-    return size, used, ""
-
-
-def _reads_noted(folder):
-    """Whether this disk notes when a file was last read. Where it does not, a folder in daily use looks forgotten."""
-    then = time.time() - 2 * DAY
-    with tempfile.TemporaryFile(dir=folder, buffering=0) as probe:
-        probe.write(b"x")
-        os.utime(probe.fileno() if os.utime in os.supports_fd else probe.name, (then, then))
-        probe.seek(0)
-        probe.read()
-        return abs(os.fstat(probe.fileno()).st_atime - then) > 1
+        with os.scandir(todo.pop()) as entries:
+            for one in entries:
+                place, found, leads = Path(one.path), one.stat(follow_symlinks=False), apart.link(one.path)
+                if one.is_dir(follow_symlinks=False) and not leads:
+                    todo.append(place)
+                else:
+                    size += found.st_size // max(1, found.st_nlink)  # what has other names too gives no space
+                    used = max(used, found.st_atime)
+                changed = max(changed, found.st_mtime, found.st_ctime)
+                python = re.fullmatch(r"python[\d.]*", one.name) and (place.parents[1] / "pyvenv.cfg").is_file()  # the only link out of a virtual environment
+                if one.name.lower() == ".git" or one.name == "objects" and (place.parent / "HEAD").exists():
+                    why = why or f"it holds a git repository: {place.relative_to(folder)}"
+                elif leads and not (home and (python or _inside(place, home))):
+                    why = why or f"it holds a link: {place.relative_to(folder)}"
+                elif PERSONAL.fullmatch(one.name):
+                    why = why or f"it holds {place.relative_to(folder)}"
+                elif os.name != "nt" and found.st_uid != os.getuid():
+                    why = why or f"it holds files of another user: {place.relative_to(folder)}"
+                if one.name.lower().endswith(NOTES):
+                    notes.append(place)
+    return why, size, changed, max(used, changed), notes
 
 
 def _made_again(folder, name):
-    """Whether this folder is one that the project can make again."""
-    beside = BUILDS.get(Path(name).name)
+    """Whether git's name for an ignored folder is one that the project makes again."""
+    beside = BUILDS.get(Path(name).name) if name.endswith("/") else None
     return beside is not None and (not beside or any(True for one in beside for _ in (folder / name).parent.glob(one)))
 
 
-def _unrecorded(root, folder):
-    """The reports and notes in a scratch folder whose words are nowhere else: neither in git nor in the records."""
-    found = []
-    for at, folders, files in os.walk(folder):
-        if "CACHEDIR.TAG" in files:  # a tool filled it
-            folders.clear()
-            continue
-        folders[:] = [one for one in folders if one not in (".git", "node_modules", ".venv", "venv")]
-        found += [file for one in files if one.lower().endswith((".md", ".txt") if Path(at) == folder else ".md")
-                  and not (file := Path(at, one)).is_symlink() and "\n" not in str(file) and not unsaved.MADE.search(file.as_posix())]
-    ids = found and _run(root, "git", "hash-object", "--stdin-paths", said=os.fsencode("\n".join(map(str, found))))
-    held = (_run(root, "git", "cat-file", "--batch-check", said=ids.encode()) or "").splitlines() if ids else []
-    if len(held) == len(found):
-        found = [file for file, line in zip(found, held) if line.endswith(" missing")]
-    lines = lambda text: [" ".join(line.split()) for line in private.clean(text).splitlines() if line.strip()]  # noqa: E731
-    known = "\n".join(line for file in (root / "overlord/docs").rglob("*.md") for line in lines(file.read_text(encoding="utf-8", errors="replace"))) if found else ""
-    return [file for file in found if any(line not in known for line in lines(file.read_text(encoding="utf-8", errors="replace")))]
+def _leads_into(root, place):
+    """A link in the project that leads into this folder, or ""."""
+    for at, folders, files in os.walk(root):
+        for name in folders + files:
+            if apart.link(os.path.join(at, name)) and _inside(os.path.join(at, name), place):
+                return os.path.relpath(os.path.join(at, name), root)
+        folders[:] = [name for name in folders if name != ".git" and name not in BUILDS]
+    return ""
 
 
-def _bytes_of(file):
+def _quiet(read, *args):
+    """What this reads, or "" when it is gone or not this user's."""
     try:
-        return file.read_bytes()
+        return read(*args)
     except OSError:
-        return b""
+        return ""
 
 
-def _used(places):
-    """Which of these folders running programs name: where they work, what they have open or loaded, their words and variables. None where
-    nobody can say. Windows needs no look: it does not move a folder that is in use."""
-    if not places or os.name == "nt":
-        return set()
-    said = []
-    if sys.platform == "linux":
-        for one in Path("/proc").glob("[0-9]*"):
-            try:
-                at, words = os.readlink(one / "cwd"), (one / "cmdline").read_bytes()
-                said += [at, os.readlink(one / "exe"), *(os.readlink(link) for link in (one / "fd").iterdir())]
-            except OSError:  # it ended, or is not this user's
-                continue
-            if b"cleanup" not in words:  # the command that runs this names what it cleans
-                said += [os.path.normpath(os.path.join(at, os.fsdecode(word))) for word in words.split(b"\0") if word] + [os.fsdecode(words)]
-                said += [os.fsdecode(word) for word in _bytes_of(one / "environ").split(b"\0") if not word.startswith(b"OLDPWD=")]
-            said.append(os.fsdecode(_bytes_of(one / "maps")))
-    else:
-        if (listed := _run("/", "lsof", "-nPw", "-Fn")) is None:
-            return None
-        said = [listed]
-    text = "\n".join(said).replace("\0", "\n")
-    return {place for place in places for name in {str(place), os.path.realpath(place)} if name in text and re.search(rf"{re.escape(name)}(?![\w.+-])", text)}
+def _used(root, folder):
+    """Why a running program may need this folder, or "": it works in it, has something of it open or loaded, or names it, or a container has
+    it. Windows itself refuses to remove what is in use."""
+    if os.name == "nt":
+        return ""
+    if sys.platform != "linux" and (listed := _run("/", "lsof", "-nPw", "-Fn")[0]) is None:
+        return "nobody can say here whether a program uses it"
+    text = [] if sys.platform == "linux" else [listed]
+    tail = lambda place: f"/{place.parent.name}/{place.name}/"  # noqa: E731: the rest of the path can have another name in there
+    words = lambda file: _quiet(lambda: file.read_text(encoding="utf-8", errors="replace"))  # noqa: E731
+    sources = lambda one: {line.split()[3].replace("\\040", " ") + "/" for line in words(one / "mountinfo").splitlines()}  # noqa: E731
+    for one in Path("/proc").glob("[0-9]*"):
+        if any(tail(folder) in source or folder.is_relative_to(root) and source.endswith(tail(root)) for source in sources(one) - sources(Path("/proc/self"))):
+            return "a container uses it"
+        at, said = _quiet(os.readlink, one / "cwd"), words(one / "cmdline").split("\0")
+        text += [at, _quiet(os.readlink, one / "exe"), words(one / "maps"), *(_quiet(os.readlink, one / "fd" / name) for name in _quiet(os.listdir, one / "fd"))]
+        if at and "work.py cleanup" not in " ".join(said):  # that names what it cleans
+            text += [*said, *(os.path.normpath(os.path.join(at, word)) for word in said if word)]
+    return "a program uses it" if any(re.search(rf"{re.escape(name)}(?![\w.+-])", "\n".join(text)) for name in {str(folder), os.path.realpath(folder)}) else ""
 
 
-# What may go, and what stays.
+# Whether it may go: (why it stays or "", something more about it).
 
 def _unfinished(rm, module):
-    """Why nothing of a module goes yet, or ""."""
     if module is None:
         return "the roadmap has no such module"
     if "signoff" not in module.fields or any(not one.done for one in rm.descendants(module.id)):
@@ -267,359 +258,237 @@ def _unfinished(rm, module):
     return f"the tidying up after {module.id} is still due" if roadmap.tidying(module) else ""
 
 
-def mark(root, module):
-    """Remember that Overlord built this module on the branch in use, whatever its name. Git forgets it with the branch."""
-    now = (git(root, "branch", "--show-current") or "").strip()
-    if module and re.match(rf"{module}(?!\d)", now, re.I):
-        git(root, "config", f"branch.{now}.overlord", module)
-
-
 def _whose(rm, name):
-    """(the module that a branch is named after or None, whether Overlord gives such a name)."""
-    number = re.match(r"m(\d+)(?!\d)", name, re.I)
+    """The module of a branch, when Overlord gives such a name, or None."""
+    number = re.match(r"m(\d+)-", name)
     module = rm.items.get(f"M{number[1]}") if number else None
-    return module, bool(module and re.fullmatch(rf"(?:{re.escape(roadmap.branch_name(module))}|{module.id.lower()}-(?:fix|tidy))(?:-\d+)?", name))
+    return module if module and re.fullmatch(rf"(?:{re.escape(roadmap.branch_name(module))}|m{number[1]}-(?:fix|tidy))(?:-\d+)?", name) else None
 
 
-def _own_branches(root, rm):
-    """[(name, last commit, the folder where it is checked out, its module or None, whether Overlord made it)] of the branches on this computer."""
-    marks = dict(re.findall(r"^branch\.(.+)\.overlord (M\d+)$", git(root, "config", "--get-regexp", r"^branch\..*\.overlord$") or "", re.M))
-    found = []
-    for line in (git(root, "for-each-ref", "--format=%(refname:short)%00%(objectname)%00%(worktreepath)", "refs/heads") or "").splitlines():
-        name, commit, place = line.split("\0")
-        module, made = _whose(rm, name)
-        found.append((name, commit, place, module, made or bool(module) and marks.get(name) == module.id))
-    return found
+def _contains(root, ref, commit):
+    return git(root, "merge-base", "--is-ancestor", commit, ref) is not None
 
 
-def _server(root, dev):
-    """({branch: its last commit} on the server, why nobody knows). Fetches its dev. Without a server there is nothing to know."""
-    if git(root, "remote", "get-url", "origin") is None:
-        return {}, ""
-    listed = _run(root, "git", "ls-remote", "--heads", "origin")
-    heads = {name: commit for commit, name in re.findall(r"^(\w+)\trefs/heads/(.+)$", listed or "", re.M)}
-    if listed is None or dev in heads and _run(root, "git", "fetch", "--quiet", "origin", dev) is None:
-        return {}, "the server does not answer"
-    return heads, ""
+def _begun(root, dev, commit):
+    """Whether a branch that ends in this commit has none of its own: dev itself went through it."""
+    line = git(root, "rev-list", "--first-parent", "--ignore-missing", f"refs/heads/{dev}", f"refs/remotes/origin/{dev}")
+    return not line or commit in line.split()
 
 
-def _pulls(root, gh, *which):
-    """(pull requests on GitHub, why nobody knows). A server that is a folder has none."""
-    url = (git(root, "remote", "get-url", "origin") or "").strip()
-    if not url or url.startswith("file://") or (Path(root) / url).exists():
-        return [], ""
+def _pull(root, gh, name):
+    """Why an open pull request may need this branch, or ""."""
+    url = _ask(root, "remote", "get-url", "origin").strip()
+    if url.startswith("file://") or (root / url).exists():
+        return ""
     if "github.com" not in url:
-        return [], "only GitHub can be asked whether a pull request is open"
-    try:
-        found = gh(root, "pr", "list", "--limit", str(MOST), "--json", "number,headRefName,baseRefName,headRefOid", *which)
-    except ConnectionError as error:
-        return [], f"nobody knows whether a pull request is open: {error}"
-    if found is None:
-        return [], "nobody knows whether a pull request is open: gh is missing or not logged in"
-    return json.loads(found), "" if found.count('"number"') < MOST else "GitHub has more pull requests than can be looked through"
+        return "only GitHub can be asked whether a pull request is open"
+    found = [gh(root, "pr", "list", "--state", "open", side, name, "--json", "number") for side in ("--head", "--base")]
+    if None in found:
+        return "nobody knows whether a pull request is open: gh is missing or not logged in"
+    return next((f"pull request {pull['number']} is open" for some in found for pull in json.loads(some)), "")
 
 
-def _branches(root, rm, lines, gh, mode, itself):
-    """(the branches and worktrees, the modules that have work which is not in dev)."""
-    now, main, dev, local, _ = lines
-    every, things, waiting = [one for one in _own_branches(root, rm) if one[0] not in (main, dev)], [], set()
-    heads, unknown = _server(root, dev) if any(not _unfinished(rm, module) for module in rm.modules()) else ({}, "")
-    every += [(f"origin/{name}", heads[name], "", *_whose(rm, name)) for name in sorted(heads.keys() - local - {main, dev}) if _whose(rm, name)[0]]
-    into = heads.get(dev) or next((f"refs/heads/{one}" for one in (dev, main) if one in local), "")
-    merged = opened = None
-    for name, commit, place, module, made in every:
-        there, by = heads.get(name.removeprefix("origin/"), ""), ""
-        why = unknown or f"{dev} is not on the server" * bool(there and dev not in heads)
-        if missing := [one for one in {commit, there or commit} if git(root, "merge-base", "--is-ancestor", one, into) is None]:
-            if made and merged is None:  # squashed or rebased: GitHub knows the last commit of each branch that it merged
-                merged = {pull["headRefOid"]: pull["number"] for pull in _pulls(root, gh, "--state", "merged", "--base", dev)[0]}
-            by = f" by pull request {merged[missing[0]]}, as other commits" if all(one in (merged or {}) for one in missing) else ""
-            where = " on the server" if dev in heads else ""
-            why = why or ("" if by else f"its commits are not in {dev}{where}, and nothing proves that they were squashed or rebased")
-        if why and module:
-            waiting.add(module.id)
-        early = _unfinished(rm, module) if made else "nothing shows that Overlord made it"
-        why = early or why
-        if not why:
-            opened = opened or _pulls(root, gh, "--state", "open")
-            number = next((pull["number"] for pull in opened[0] if name.removeprefix("origin/") in (pull["headRefName"], pull["baseRefName"])), "")
-            why = f"pull request {number} is open" if number else opened[1] if there else ""  # a pull request needs the branch on the server
-        if not why and name == now:
-            why = "it is the branch in use"
-        elif not why and place:
-            size, reason = _worktree(root, name, Path(place))
-            things.append(Thing("worktree", _short(root, place), reason or f"{module.id} is merged into {dev}, and nothing in it is unsaved",
-                                "" if reason else mode, size, Path(place), needs=name, stuck=bool(reason)))
-            why = f"it is open in {_short(root, place)}" if reason else ""
-        # What others see goes by itself only where the user lets Overlord merge by itself, and a branch that is not on this computer never does.
-        allowed = "ask" if there and not (itself and name in local) else mode
-        where = "" if not there else ", also on the server" if name in local else ", only on the server"
-        things.append(Thing("branch", name, why or f"merged into {dev}{by}{where}", "" if why else allowed, commit=commit, server=there, needs=place, stuck=bool(why and not early)))
-    return things, waiting
+def _copy(root, name):
+    return git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}") is not None
 
 
-def _worktrees(root):
-    """{folder: what git says of it} for the worktrees of the project."""
-    return {Path(block.splitlines()[0][9:]): block for block in (git(root, "worktree", "list", "--porcelain") or "").strip().split("\n\n") if block}
+def _branch(root, name, commit, lines, gh, merged):
+    """The second value: whether GitHub squashed it."""
+    now, _, dev, *_ = lines
+    squashed = not _contains(root, f"refs/heads/{dev}", commit)
+    if name == now:
+        return "it is the branch in use", False
+    if squashed and not merged(name, commit):
+        return f"its commits are not in {dev}, and no pull request is known that squashed them", False
+    if _begun(root, dev, commit):
+        return "it has no commit of its own, or was merged without a merge commit", False
+    return _pull(root, gh, name) if _copy(root, name) else "", squashed
+
+
+def _served(root, name, commit, dev, gh, merged):
+    if not _contains(root, f"refs/remotes/origin/{dev}", commit) and not merged(name, commit):
+        return f"its commits are not in {dev} on the server", 0
+    return _pull(root, gh, name), 0
 
 
 def _worktree(root, name, place):
-    """(bytes, why the folder of a finished module stays or "")."""
-    if place != root.parent / f"{root.name}-{name}" or place.is_symlink():
-        return 0, "Overlord did not make this folder"
-    if re.search(r"^locked", _worktrees(root).get(place, "locked"), re.M):
-        return 0, "it is locked"
-    if not place.exists():
-        return 0, ""  # a run was cut off after it moved the folder
-    if (place / ".gitmodules").exists():
-        return 0, "it has submodules, whose commits may be nowhere else"
-    listed = git(place, "status", "--porcelain", "-z", "--no-renames", "--ignored", "--untracked-files=normal")
-    if listed is None:
-        return 0, "git cannot read it"
-    rest = [entry for entry in listed.split("\0") if entry and not unsaved.by_itself(place, entry[3:] + "all" * entry.endswith("/"))]
-    if changed := [entry[3:] for entry in rest if not entry.startswith("!!")]:
-        return 0, f"not committed: {', '.join(changed[:3])}"
-    if own := [one for one in (entry[3:] for entry in rest) if not (AGAIN.fullmatch(one) or one.endswith("/") and _made_again(place, one) or _same(place / one, root / one))]:
-        return 0, f"files of its own that git ignores: {', '.join(own[:3])}"
-    size, _, why = _measure(place)
-    return size, why
-
-
-def _same(one, other):
-    """Whether two files hold the same, such as a copied .env."""
-    try:
-        return one.is_file() and other.is_file() and not one.is_symlink() and filecmp.cmp(one, other, shallow=False)
-    except OSError:
-        return False
-
-
-def _scratch_things(root, rm, mode, waiting):
-    things, places = [], _worktrees(root)
-    for folder in _scratches(root):
-        module = rm.items.get(folder.name.upper())
-        inner = [place for place in places if place.is_relative_to(folder.resolve())]
-        early = _unfinished(rm, module) or (f"{module.id} is not merged yet" if module.id in waiting else "")
-        why = early
-        if not why and any("\ndetached" in places[one] and not git(root, "for-each-ref", "--count=1", "--contains", re.search(r"^HEAD (\w+)", places[one], re.M)[1]) for one in inner):
-            why = "a worktree in it has commits that no branch has"
-        size, _, wrong = (0, 0, "") if why else _measure(folder, ours=False)
-        notes = [] if why or wrong else _unrecorded(root, folder)
-        if notes and size == sum(note.lstat().st_size for note in notes):
-            why = f"only words that are nowhere else are left: {', '.join(note.name for note in notes[:3])}"
-        why = why or wrong
-        words = f"made while {folder.name.upper()} was built" + (f". What is written nowhere else stays: {', '.join(note.name for note in notes[:3])}" if notes else "")
-        things.append(Thing("scratch", str(folder), why or words, "" if why else mode, size, folder, notes=notes, inner=inner, stuck=bool(why and not early)))
-    return things
-
-
-def _builds(root, mode, days, busy):
-    """Folders that git ignores and the project can make again."""
-    things, reads = [], None
-    for name in (_run(root, "git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z") or "").split("\0"):
-        folder = root / name
-        if not name.endswith("/") or name.split("/")[0] in WORKFLOW_ROOTS or not _made_again(root, name) or folder.is_symlink():
+    """The second value: the bytes of the builds in it."""
+    if place != root.parent / f"{root.name}-{name}":
+        return "Overlord did not make this folder", 0
+    if not place.is_dir() or place.is_symlink() or _shared(place) != _shared(root):
+        return "git's worktree is not there any more", 0
+    if (Path(_ask(place, "rev-parse", "--absolute-git-dir").strip()) / "locked").exists():
+        return "it is locked", 0
+    if hidden := [line[2:] for line in _ask(place, "ls-files", "-v").splitlines() if line[0] != "H"]:
+        return f"git does not say whether {hidden[0]} changed (update-index)", 0
+    if inner := next((at for at, folders, files in os.walk(place) if ".git" in folders + files and Path(at) != place), ""):  # git does not list one without other files
+        return f"it holds a git repository: {os.path.relpath(inner, place)}", 0
+    size = 0
+    for entry in _ask(place, "status", "--porcelain", "-z", "--no-renames", "--ignored", "--untracked-files=normal", "--ignore-submodules=none").split("\0"):
+        file = entry[3:]
+        if entry and not entry.startswith("!!"):
+            return f"not committed: {file}", 0
+        if not entry or AGAIN.fullmatch(file) or unsaved.MADE.fullmatch(file + "all" * file.endswith("/")):
             continue
-        size, used, why = _measure(folder)
-        if size < SMALL:
+        if not _made_again(place, file):
+            return f"git ignores {file}, which may be nowhere else", 0
+        why, more, *_ = _look(place / file, place)
+        if why:
+            return f"{file} stays: {why}", 0
+        size += more
+    if link := _leads_into(root, place):
+        return f"{link} leads into it", 0
+    return _used(root, place), size
+
+
+def _scratch(root, rm, dev, folder, left):
+    """The second value: its bytes."""
+    if still := next((name for name in left if re.match(rf"{folder.name}(?!\d)", name, re.I)), ""):
+        return f"the branch {still} is still there", 0
+    why, size, changed, _, notes = _look(folder)
+    if why or changed > time.time() - DAY:
+        return why or "something in it changed in the last day", size
+    if notes:
+        ids = _ask(root, "hash-object", "--stdin-paths", said=os.fsencode("\n".join(map(str, notes)))).split()
+        known = {line.split(" ")[0] for line in _ask(root, "rev-list", "--objects", f"refs/heads/{dev}").splitlines()}
+        notes = [note for note, one in zip(notes, ids, strict=True) if one not in known]
+    return f"no commit has {', '.join(note.name for note in notes[:3])}" if notes else _used(root, folder), size
+
+
+def _build(root, folder, days, busy):
+    """The second value: its bytes."""
+    why, size, _, used, _ = _look(folder, folder)
+    return why or busy or (f"used less than {days} days ago" if time.time() - used < days * DAY else "") or _used(root, folder), size
+
+
+def look(root, rm, lines, config, server, gh, merged, busy):
+    """Each thing that could be cleaned, looked at when it is handed out. Whoever takes it writes into `why` when it stays after all.
+    `server`: the last commits of the branches that went here, while the server still had them."""
+    dev, mode, left = lines[2], config["finished_modules"], []
+    for name, commit, place in _local(root) if mode != "off" else ():
+        if name in lines[1:3]:
             continue
-        if reads is None:
-            reads = _reads_noted(_shared(root))
-        since = max(0, int((time.time() - used) / DAY))
-        why = why or busy or ("" if since >= days else "used today" if not since else f"used {since} day{'s' * (since > 1)} ago")
-        words = f"last used {since} days ago" if reads else f"last changed {since} days ago; this disk does not note when it was last read"
-        things.append(Thing("build", name.rstrip("/"), why or f"the project can make it again, {words}", "" if why else mode if reads else "ask", size, folder))
-    return things
-
-
-def _bytes(text):
-    """1.11 GB, as Docker and Podman say it, as a number."""
-    found = re.match(r"([\d.]+) ?([kKMGT]?)i?B", text)
-    return int(float(found[1]) * 1000 ** " KMGT".index(found[2].upper() or " ")) if found else 0
-
-
-def _containers(root, mode, days, label):
-    """Container images and volumes with the label of this project's own tests. All others are only counted."""
-    if not label and not any(True for one in ("Dockerfile*", "Containerfile*", "*compose*.y*ml") for _ in root.glob(one)):
-        return []
-    things, seen, others = [], set(), set()
-    for tool in filter(shutil.which, ("docker", "podman")):
-        for kind, asked, shape in (("image", ("images", "--no-trunc"), "{{.ID}}\t{{.Size}}"), ("volume", ("volume", "ls"), "{{.Name}}\t")):
-            every = (_run(root, tool, *asked, "--format", shape, seconds=20) or "").splitlines()
-            ours = (_run(root, tool, *asked, "--filter", f"label={label}", "--format", shape, seconds=20) or "").splitlines() if label else []
-            others |= set(every) - set(ours)
-            for name, size in (line.split("\t") for line in dict.fromkeys(ours)):
-                if name in seen:  # `docker` may be another name of podman
-                    continue
-                seen.add(name)
-                said = _run(root, tool, kind, "inspect", "--format", "{{.Created}}" if kind == "image" else "{{.CreatedAt}}", name, seconds=20) or ""
-                made = re.match(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)", said)
-                age = (datetime.now(timezone.utc) - datetime.fromisoformat(f"{made[1]}T{made[2]}+00:00")).days if made else 0
-                old = age > days  # one day more: the time zone is not always said
-                things.append(Thing(kind, name, f"made by this project's tests {age} days ago" if old else f"made {age} days ago" if made else "nobody knows how old it is",
-                                    mode if old else "", _bytes(size), tool=tool))
-    if others:
-        why = f"{len(others)} without the label of this project's tests" if label else f"{len(others)}, and container_label in {FILE} names no label of this project's tests"
-        things.append(Thing("image", "other images and volumes", why))
-    return things
-
-
-def look(root, rm, lines, gh, *, itself=False, busy=""):
-    """Everything that could be cleaned, with why it may go or why it stays."""
-    config, things = read(root), []
-    modules, builds = config["finished_modules"], config["builds"]
-    if modules != "off":
-        things, waiting = _branches(root, rm, lines, gh, modules, itself) if lines else ([], set())
-        things += _scratch_things(root, rm, modules, waiting)
-    if builds != "off":
-        things += _builds(root, builds, config["unused_days"], busy) if lines else []
-        things += _containers(root, builds, config["unused_days"], config["container_label"])
-    return things
+        module = _whose(rm, name)
+        early = _unfinished(rm, module) if module else "nothing shows that Overlord made it"
+        why, squashed = (early, False) if early else _judge(_branch, root, name, commit, lines, gh, merged)
+        if not why and place:
+            folder = Thing("worktree", _short(root, place), *_judge(_worktree, root, name, Path(place)), Path(place), mode)
+            yield folder
+            why = f"it is open in {folder.name}" if folder.why else ""
+        branch = Thing("branch", name, why, 0, None, mode, bool(early), commit, bool(squashed))
+        yield branch
+        left += [name] * bool(branch.why)
+    for folder in _scratches(root) if mode != "off" else ():
+        early = _unfinished(rm, rm.items.get(folder.name.upper()))
+        yield Thing("scratch folder", str(folder), *((early, 0) if early else _judge(_scratch, root, rm, dev, folder, left)), folder, mode, bool(early))
+    if server and config["server_branches"] != "off":
+        listed, here = _run(root, "git", "ls-remote", "--heads", "origin")[0], {name for name, *_ in _local(root)}
+        heads = {name: commit for commit, name in re.findall(r"^(\w+)\trefs/heads/(.+)$", listed or "", re.M)}
+        for name, commit in list(server.items()):
+            if listed is not None and (heads.get(name) != commit or name in here):
+                del server[name]  # it went, or somebody goes on with it
+                continue
+            why = "the server does not answer" if listed is None else _judge(_served, root, name, commit, dev, gh, merged)[0]
+            yield Thing("server branch", f"origin/{name}", why, 0, None, config["server_branches"], commit=commit)
+    for name in (git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z") or "").split("\0") if config["builds"] != "off" else ():
+        if _made_again(root, name) and name.split("/")[0] not in WORKFLOW_ROOTS and not apart.link(root / name):
+            why, size = _judge(_build, root, root / name, config["unused_days"], busy)
+            if size >= SMALL:
+                yield Thing("build", name.rstrip("/"), why, size, root / name, early=True)
 
 
 # Remove it.
 
-def _aside(place, shared):
-    """Move a folder out of the way in one step. Returns why that is not possible, or ""."""
-    try:
-        (shared / "overlord-gone").mkdir(exist_ok=True)
-        os.rename(place, shared / "overlord-gone" / f"{place.name}-{time.time_ns()}")
-    except OSError as error:
-        return "it is on another disk than the project's .git" if error.errno == errno.EXDEV else f"a program uses it, or it cannot be moved ({error.strerror})"
-    return ""
+def _take(root, one):
+    """Remove one thing. The first value: why it stays after all, or ""."""
+    ref = f"refs/heads/{one.name.removeprefix('origin/')}"
+    if one.place and one.kind != "worktree":
+        apart.remove(one.place)
+        return "files that are in use or belong to somebody else are left" if one.place.exists() else "", 0
+    if one.kind == "branch" and _ask(root, "rev-parse", ref).strip() != one.commit:
+        return "it got new commits", 0
+    found, why = _run(root, "git", *{
+        "worktree": ("-c", "status.showUntrackedFiles=normal", "worktree", "remove", str(one.place)), "branch": ("update-ref", "-d", ref, one.commit) if one.squashed else ("branch", "-d", one.name),
+        "server branch": ("push", "--quiet", f"--force-with-lease={ref}:{one.commit}", "origin", f":{ref}")}[one.kind], seconds=900)
+    return "" if found is not None else f"git refuses: {why}", 0
 
 
-def _empty(shared):
-    """Delete what was moved aside, also by a run that was cut off."""
-    gone = shared / "overlord-gone" if shared else None
-    if gone and gone.is_dir() and not gone.is_symlink():
-        apart.remove(gone)
-
-
-def _clear(folder, kept):
-    """Delete a folder except for these files. Links are removed, never followed."""
-    for one in list(folder.iterdir()) if kept else ():
-        if one in kept:
-            continue
-        if one.is_symlink() or not one.is_dir():
-            try:
-                one.unlink()
-            except OSError:
-                pass
-        else:
-            _clear(one, [file for file in kept if file.is_relative_to(one)])
-    if not kept:
-        apart.remove(folder)
-
-
-def _take(root, thing, shared):
-    """Remove one thing. Returns why it stays after all, or ""."""
-    if thing.kind == "worktree":
-        if thing.place.exists() and (why := _worktree(root, thing.needs, thing.place)[1] or _aside(thing.place, shared)):  # it may have changed since the look
-            return why
-        return "" if _run(root, "git", "worktree", "remove", str(thing.place)) is not None else "git refuses"
-    if thing.kind == "branch":
-        ref, here = f"refs/heads/{thing.name.removeprefix('origin/')}", not thing.name.startswith("origin/")
-        if thing.needs and Path(thing.needs) in _worktrees(root):
-            return f"it is open in {_short(root, thing.needs)}"
-        if here and (git(root, "rev-parse", "--verify", "--quiet", ref) or "").strip() != thing.commit:
-            return "it got new commits"
-        if thing.server and _run(root, "git", "push", "--quiet", f"--force-with-lease={ref}:{thing.server}", "origin", f":{ref}") is None:
-            return "the server did not take it"
-        return "" if not here or _run(root, "git", "branch", "--quiet", "-D", thing.name) is not None else "git refuses"
-    if thing.kind == "scratch":
-        _clear(thing.place, thing.notes)
-        for place in thing.inner:
-            if not place.exists():
-                git(root, "worktree", "remove", str(place))
-        return "" if thing.notes or not thing.place.exists() else "files in use or of another user are left"
-    if thing.kind == "build":
-        return _aside(thing.place, shared)
-    return "" if _run(root, thing.tool, thing.kind, "rm", thing.name) is not None else "a container uses it"
-
-
-def _log(root, thing, stays=""):
+def _log(root, one, stays=""):
     """Write down what goes, so that a branch can be made again."""
-    file = root / LOG
-    what = f"{thing.name} · {thing.commit} · {thing.why}" if thing.commit else f"{thing.name}{f' · {amount(thing.size)}' if thing.size else ''}"
-    durable.append(file, ("" if file.is_file() else f"{HEAD}\n") + private.clean(f"- {datetime.now():%Y-%m-%d %H:%M} · {WORDS[thing.kind][0]} {what}{f' · stays: {stays}' if stays else ''}\n"))
+    what = " · ".join(filter(None, (f"{datetime.now():%Y-%m-%d %H:%M}", f"{one.kind} {one.name}", one.commit, one.size and amount(one.size), stays)))
+    durable.append(root / LOG, ("" if (root / LOG).is_file() else HEAD) + private.clean(f"- {what}\n"))
 
 
 def _said(gone):
     """One line for the user: what went, and how much space that gave."""
-    counts = [(sum(one.kind == kind for one in gone), words) for kind, words in WORDS.items()]
-    parts = [f"{count} {words[count > 1]}" for count, words in counts if count]
-    size = sum(one.size for one in gone)
+    counts, size = {kind: sum(one.kind == kind for one in gone) for kind in (one.kind for one in gone)}, sum(one.size for one in gone)
+    parts = [f"{count} {kind}{'' if count == 1 else 'es' if kind.endswith('branch') else 's'}" for kind, count in counts.items()]
     return f"Removed {' and '.join(filter(None, [', '.join(parts[:-1]), parts[-1]]))}{f': {amount(size)}' if size else ''}. The list is in {LOG}." if parts else "Nothing to remove."
 
 
-def run(root, rm, lines, gh, *, itself=False, busy="", building="", dry=False, approved=False, only=()):
-    """Clean up as far as the settings and the user allow it. `itself`: the user lets Overlord merge into dev by itself. `busy`: why builds stay.
-    `building`: the module that is being built in this folder. `only`: the names that the user agreed to."""
-    shared, config = _shared(root), read(root)
+def run(root, rm, lines, gh, merged, *, busy="", building="", dry=False, approved=False, only=()):
+    """Clean up as far as the settings and the user allow it. `merged`: whether GitHub merged a branch with this last commit into dev. `busy`: why
+    builds stay. `building`: the module that is being built in this folder. `only`: the names that the user agreed to."""
+    config = read(root)
+    if not lines:
+        return {"next_action": "Without git and a dev branch nobody can say what is safe. Nothing is cleaned up."}
     if home := _home(root):
         return {"next_action": f"This is the worktree of one module. Run it in the project's own folder: {home}"}
-    off = {"off": names} if (names := [name for name in ("finished_modules", "builds") if config[name] == "off"]) else {}
-    if dry:
-        things = look(root, rm, lines, gh, itself=itself, busy=busy)
-        return {"status": "Preview", **{key: [one.shown() for one in things if one.mode == mode] for key, mode in (("goes", "auto"), ("asks", "ask"), ("stays", ""))}, **off}
-    if building and not approved:
+    if building and not (dry or approved):
         return {"next_action": f"{building} is being built here. Clean up after its merge, or now with --approved when the user asks for it."}
-    with _alone(root):
-        _empty(shared)
-        things = look(root, rm, lines, gh, itself=itself, busy=busy)
-        if unknown := sorted(set(only) - {one.name for one in things}):
-            raise ValueError(f"There is no {unknown[0]} to clean up. {COMMAND} --dry-run lists the names.")
-        chosen = [one for one in things if one.mode == "auto" and (not only or one.name in only) or one.mode == "ask" and approved and one.name in only]
-        used, gone = _used([one.place for one in chosen if one.place]), []
-        for one in sorted(chosen, key=lambda one: one.kind != "worktree"):  # a branch is free when its folder is gone
-            if one.place and (used is None or one.place in used):
-                stays = "a program uses it" if used else "nobody can say here whether a program uses it"
-            else:
-                if one.commit:
-                    _log(root, one)
-                if (stays := _take(root, one, shared)) and one.commit:
-                    _log(root, one, stays)
-            if stays:
-                one.mode, one.why, one.stuck = "", stays, True
-            else:
-                gone.append(one)
-                if not one.commit:
-                    _log(root, one)
-        _empty(shared)
-        before, now = _noted(root), datetime.now().replace(microsecond=0)
-        asked = {name: at for name, at in (before.get("asked") or {}).items() if now - datetime.fromisoformat(at) < timedelta(days=config["unused_days"])}
-        rest = [one for one in things if one not in gone]
-        asks, said = [one for one in rest if one.mode == "ask" and (approved or one.name not in asked)], _said(gone)
-        durable.write(_notebook(root).with_suffix(".json"), json.dumps({
-            "at": now.isoformat(), "said": said if gone else before.get("said") or "", "kept": {one.name: one.why for one in rest if one.stuck},
-            "asked": {**asked, **{one.name: now.isoformat() for one in asks}}, "builds": [one.shown() for one in rest if one.mode and one.kind in ("build", "image", "volume")]}))
-    names = " ".join(f"--file {shlex.quote(one.name)}" for one in asks)
-    return {"cleaned": said, **({"removed": [one.shown() for one in gone]} if gone else {}), **({"stays": stuck} if (stuck := [one.shown() for one in rest if one.stuck]) else {}), **off,
-            **({"asks": [one.shown() for one in asks], "next_action": f"Ask the user which of `asks` may go, whatever is on auto, and run it with those names: {COMMAND} --approved {names}. "
-                "Without an answer they stay, and you go on."} if asks else {})}
+    gone, asks, stays, now = [], [], [], datetime.now().replace(microsecond=0)
+    with nullcontext() if dry else _alone(root):
+        noted = _noted(root)
+        server = dict(noted.get("server") or {})
+        for one in look(root, rm, lines, config, server, gh, merged, busy):
+            agreed = one.name in only if one.mode == "ask" else not only or one.name in only
+            goes = not one.why and agreed and (one.mode == "auto" or approved)
+            if goes and not dry:
+                copy = one.kind == "branch" and _copy(root, one.name)
+                _log(root, one)
+                one.why = _judge(_take, root, one)[0]
+                if one.why:
+                    _log(root, one, f"stays: {one.why}")
+                elif copy:
+                    server[one.name] = one.commit
+                elif one.kind == "server branch":
+                    del server[one.name.removeprefix("origin/")]
+            (stays if one.why else gone if goes else asks).append(one)
+        if dry:
+            return {"status": "Preview", **{key: [one.shown() for one in some] for key, some in (("goes", gone), ("asks", asks), ("stays", stays))}}
+        asked = {name: at for name, at in (noted.get("asked") or {}).items() if now - datetime.fromisoformat(at) < timedelta(days=config["unused_days"])}
+        new = [one for one in asks if approved or (SERVER if one.kind == "server branch" else one.name) not in asked]
+        once, new = [one for one in new if one.kind == "server branch"], [one for one in new if one.kind != "server branch"]
+        durable.write(_shared(root) / "overlord-cleanup.json", json.dumps({
+            "at": now.isoformat(), "said": _said(gone) if gone else noted.get("said") or "", "kept": {one.name: one.why for one in stays if not one.early}, "server": server,
+            "builds": [{"kind": "build", "name": one.name, "size": amount(one.size)} for one in asks if one.kind == "build"],
+            "asked": {**asked, **{name: now.isoformat() for name in [one.name for one in new] + [SERVER] * bool(once)}}}))
+    unknown = sorted(set(only) - {one.name for one in gone + stays + asks})
+    names, stuck = " ".join(f"--file {shlex.quote(one.name)}" for one in new), [one.shown() for one in stays if not one.early or one.name in only]
+    return {key: value for key, value in {
+        "cleaned": _said(gone), "removed": [one.shown() for one in gone], "stays": stuck, "asks": [one.shown() for one in new],
+        "error": unknown and f"There is no {unknown[0]} to clean up. {COMMAND} --dry-run lists the names.",
+        "ask_once": once and f"May Overlord from now on also delete merged branches on the server, such as {once[0].name}? Ask the user, whatever is on auto, and write the answer into "
+                             f"{SERVER} in {FILE}: \"auto\" for yes, \"off\" for no.",
+        "next_action": new and f"Ask the user which of `asks` may go, whatever is on auto, and run it with those names: {COMMAND} --approved {names}. Without an answer they stay, and you go on.",
+    }.items() if value}
 
 
 def brief(root, rm, lines):
-    """What could be cleaned, without a look into any folder: [{kind, name}], with `size` and why it stayed from the last run."""
+    """What could be cleaned, without the server and without a look into any folder: [{kind, name}], with why it stayed at the last run."""
     try:
         config = read(root)
     except ValueError as error:
         return {"error": str(error), "things": []}
     noted, things = _noted(root), []
-    if config["finished_modules"] != "off":
-        if lines:
-            now, main, dev, *_ = lines
-            into = next((ref for one in (dev, main) for ref in (f"refs/remotes/origin/{one}", f"refs/heads/{one}") if git(root, "rev-parse", "--verify", "--quiet", ref) is not None), "HEAD")
-            merged = set((git(root, "for-each-ref", "--format=%(refname:short)", f"--merged={into}", "refs/heads") or "").split()) - {now, main, dev}
-            for name, _, place, module, made in _own_branches(root, rm):
-                if name in merged and made and not _unfinished(rm, module):
-                    things += [{"kind": "worktree", "name": _short(root, place)}] * bool(place) + [{"kind": "branch", "name": name}]
-        things += [{"kind": "scratch", "name": str(one)} for one in _scratches(root) if not _unfinished(rm, rm.items.get(one.name.upper()))]
+    if lines and config["finished_modules"] != "off":
+        for name, commit, place in _local(root, f"--merged=refs/heads/{lines[2]}"):
+            if name not in lines[:3] and (module := _whose(rm, name)) and not _unfinished(rm, module) and not _begun(root, lines[2], commit):
+                things += [{"kind": "worktree", "name": _short(root, place)}] * bool(place) + [{"kind": "branch", "name": name}]
+        things += [{"kind": "scratch folder", "name": str(one)} for one in _scratches(root) if not _unfinished(rm, rm.items.get(one.name.upper()))]
     kept = noted.get("kept") or {}
-    things = [{**one, **({"stays": kept[one["name"]]} if one["name"] in kept else {})} for one in things]
-    if config["builds"] != "off":
-        things += [{key: one[key] for key in ("kind", "name", "size") if key in one} for one in noted.get("builds") or []]
-    return {"finished_modules": config["finished_modules"], "builds": config["builds"], "things": things, **({"last": {"at": noted["at"], "said": noted.get("said", "")}} if "at" in noted else {})}
+    things = [{**one, **({"stays": kept[one["name"]]} if one["name"] in kept else {})} for one in things] + (noted.get("builds") or []) * (config["builds"] != "off")
+    return {**{name: config[name] for name in ALLOWED}, "things": things, **({"last": {"at": noted["at"], "said": noted.get("said", "")}} if "at" in noted else {})}
 
 
 def due(root, rm, lines):
@@ -629,5 +498,5 @@ def due(root, rm, lines):
     found, noted = brief(root, rm, lines)["things"], _noted(root)
     if "at" in noted and datetime.now() - datetime.fromisoformat(noted["at"]) < timedelta(days=1):
         found = [one for one in found if "stays" not in one and one["name"] not in noted.get("asked", {})]
-    names = [one["name"] for one in found if one["kind"] in ("branch", "worktree", "scratch")]
+    names = [one["name"] for one in found if one["kind"] != "build"]
     return f"Finished modules left {names[0]}{f' and {len(names) - 1} more' if names[1:] else ''}. Run {COMMAND}." if names else ""

@@ -2752,8 +2752,6 @@ def work(action, **options):
         checked = result[1]
         gated = _work("gate", **{k: v for k, v in options.items() if k in {"path", "item", "commit", "trailers", "approved"}})
         result = {**gated, **{k: checked[k] for k in ("check_id", "passed", "exit_code")}, **({} if "error" in gated else {"gated": options["item"]})}
-    if (action == "gate" and options.get("signoff") or action == "tidy" and options.get("outcome")) and "error" not in result:
-        cleanup.mark(_root(path), (options.get("item") or "").split(".")[0])
     flag = _stop_path(path)
     if action != "status" and flag.is_file():
         if action == "resume" and flag.read_text(encoding="utf-8") == "stopped":
@@ -2780,7 +2778,8 @@ def _cleanup(path, options):
         rm, saved = _roadmap(path)[1], _pending(text, path)
     if not options.get("dry"):
         _not_in_git(path.parent.parent / "docs")
-    return cleanup.run(root, rm, lines, _gh, itself=_branch_settings(root)[0], busy="" if running is None else "a check is running", building=_building(path, saved, lines),
+    merged = lambda name, commit: _remote(root) and _on_github(root, name, commit, lines[2])[0]  # noqa: E731
+    return cleanup.run(root, rm, lines, _gh, merged, busy="" if running is None else "a check is running", building=_building(path, saved, lines),
                        dry=options.get("dry", False), approved=options.get("approved", False), only=options.get("files", ()))
 
 

@@ -29,7 +29,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | [`notifications.json`](../overlord/_config/notifications.json) | Desktop notifications |
 | [`branches.json`](../overlord/_config/branches.json) | `merge_into_dev`: `user` or `auto`. `copilot_review`: `true` asks Copilot to review pull requests (needs `gh`). Merges into `main` always wait for you. `parallel_modules`: `true` lets several modules be built at the same time, each on a branch of its own; needs Overlord in Git |
 | [`pipeline.json`](../overlord/_config/pipeline.json) | `steps`: your project's checks in order, such as lint, tests and build, `{"name": "lint", "command": ["npm", "run", "lint"], "inputs": ["src"], "when": "module"}`. `"module"`: before each module is finished; `"milestone"`: when a milestone is |
-| [`cleanup.json`](../overlord/_config/cleanup.json) | `auto` removes by itself, `ask` asks you first, `off` keeps. `finished_modules`: merged branches, their worktrees and temporary folders. `builds`: folders such as `node_modules` and `target` that nobody used for `unused_days`, and test containers with the label `container_label` |
+| [`cleanup.json`](../overlord/_config/cleanup.json) | `finished_modules`: `auto` removes merged branches, their worktrees and temporary folders on this computer, `ask` asks you first, `off` keeps them. `server_branches`: the same for those branches on the server; `ask` asks you once. `builds`: `ask` offers folders such as `node_modules` and `target` that nobody used for `unused_days`; `off` doesn't |
 
 ## Files
 

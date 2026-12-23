@@ -122,7 +122,7 @@ Use merge commits. Squashing would lose the commits by which Overlord finds the 
 
 A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way.
 
-After each merge into `dev`, run `work.py cleanup` there. It removes what the finished module left behind (its branch, worktree and `scratch`) and finds old builds, as [cleanup.json](_config/cleanup.json) allows. Tell the user its line `cleaned`, and ask about what stands in `asks`. Copies of the code, small scripts and logs that you make only to try something go into `scratch`, the folder that `resume`, `hunt` and `review` return.
+After each merge into `dev`, run `work.py cleanup` there. It removes what finished modules left behind (branches, worktrees, `scratch`) and finds old builds, as [cleanup.json](_config/cleanup.json) allows. Tell the user its line `cleaned`, and ask what stands in `asks` and `ask_once`. Copies of the code (without `.git`), small scripts and logs that you make only to try something go into `scratch`, the folder that `resume`, `hunt` and `review` return. It is deleted later: only what a commit has is safe there.
 
 In [branches.json](_config/branches.json) the user can leave merges into `dev` to you and have Copilot review every pull request. When one of them is on, or `merge` says so, follow [merging.md](guides/merging.md). Merging into `main` always needs the user's yes to exactly that merge, whatever is set to `auto`.
 
