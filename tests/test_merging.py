@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooli
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merging  # noqa: E402
 import roadmap  # noqa: E402
+import spec  # noqa: E402
 import work  # noqa: E402
 import workspace  # noqa: E402
 
@@ -555,6 +556,42 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         self.again()
         self.assertEqual(self.state(), ("passed", ""))
 
+    def test_a_test_that_is_in_dev_may_move_and_not_go(self):
+        self.finish("M2")
+        self.merge("M2")
+        self.fix()
+        self.git(self.root, "mv", "tests/two/test_it.py", "tests/two/test_first.py")
+        self.commit(self.root, "Another name")
+        self.again()
+        self.assertEqual(self.state(), ("passed", ""))
+        self.git(self.root, "rm", "-q", "tests/two/test_first.py")
+        self.commit(self.root, "Away with it")
+        self.again()
+        self.assertEqual(self.state(), ("missing", "tests/two/test_it.py, a test of the module, is not in it."))
+        self.git(self.dev, "rm", "-q", "tests/two/test_it.py")
+        self.commit(self.dev, "Nobody needs it")
+        self.ok("merge", self.root)
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_records_alone_make_nobody_wait(self):
+        self.finish("M2")
+        before = self.found()
+        for name in ("dev", "origin/dev"):  # a handoff on dev, here and on the server
+            with self.subTest(name=name):
+                self.dev_gets("overlord/docs/handoff-log.md", self.read("overlord/docs/handoff-log.md") + "| Done. |\n")
+                if name != "dev":
+                    self.git(self.dev, "update-ref", "refs/remotes/origin/dev", "dev")
+                    self.git(self.dev, "reset", "-q", "--hard", "HEAD~2")
+                self.assertEqual(self.found(), {**before, "into_head": self.git(self.dev, "rev-parse", name).strip()})
+                said = self.do("check", self.root, item="M2")["error"]
+                self.assertIn("passed on exactly this code. m2-two may go into dev", said)
+                self.assertIn("When GitHub reports a conflict, run `work.py merge`", said)
+        self.assertEqual(self.ok("merge", self.root)["merged"], "origin/dev")  # also without a conflict, for who wants it
+        self.assertEqual(self.found(), {**before, "into_head": self.git(self.dev, "rev-parse", "origin/dev").strip(), "head": self.head()})
+        self.git(self.dev, "update-ref", "-d", "refs/remotes/origin/dev")
+        self.dev_gets("src/new.py", "D = 4\n")
+        self.assertEqual(self.state()[0], "behind")
+
     def test_it_says_against_which_commit_of_dev(self):
         tip = lambda name="dev": self.git(self.dev, "rev-parse", name).strip()  # noqa: E731
         self.finish("M2")
@@ -628,6 +665,51 @@ class HandedOver(Worktrees):
         self.git(self.dev, "switch", "-q", "main")  # nobody works there, and Overlord commits nothing of its own
         self.hand(self.dev)
         self.assertEqual(self.open(self.dev), ["overlord/docs/handoff-log.md"])
+
+    def test_what_lies_outside_of_overlord_stays_open_and_is_named(self):
+        self.write(self.dev, "docs/specification.md", f"# Specification\n{spec.MADE}\n")
+        self.commit(self.dev, "Specification")
+        self.write(self.dev, "docs/specification.md", f"# Specification\n{spec.MADE}\nHalf a sent\n")
+        said, rows = self.hand(self.dev)
+        self.assertEqual((rows, self.open(self.dev), said["not_committed"]), (1, ["docs/specification.md"], ["docs/specification.md"]))
+        self.assertTrue(said["user_reply"].endswith(" Not committed: docs/specification.md."), said["user_reply"])
+
+    def test_a_hook_that_refuses_leaves_the_row_out_of_the_index(self):
+        self.write(self.dev, "overlord/docs/new.md", "New.\n")
+        hook = self.dev / ".git/hooks/pre-commit"
+        self.write(self.dev, ".git/hooks/pre-commit", "#!/bin/sh\necho 'not today' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        said, rows = self.hand(self.dev)
+        self.assertEqual((rows, said["commit_error"]), (1, "not today"))
+        self.assertEqual(self.git(self.dev, "diff", "--cached", "--name-only"), "")
+        self.assertEqual(self.open(self.dev), ["overlord/docs/handoff-log.md", "overlord/docs/new.md"])
+
+    def test_in_the_middle_of_a_merge_it_hides_no_conflict(self):
+        self.branch("M2")
+        self.build("M2")
+        self.finish("M2")
+        log = "overlord/docs/handoff-log.md"
+        self.write(self.places["M2"], log, self.read(log, self.places["M2"]) + "| there |\n")
+        self.commit(self.places["M2"], "A row there")
+        self.write(self.dev, log, self.read(log) + "| here |\n")
+        self.commit(self.dev, "A row here")
+        for command in ("merge", "cherry-pick"):
+            with self.subTest(command=command):
+                self.git(self.dev, command, "m2-two", fails=True)
+                before = self.git(self.dev, "rev-parse", "HEAD"), self.git(self.dev, "ls-files", "-u")
+                said, rows = self.hand(self.dev)
+                self.assertIn("work.py merge", said["commit_error"])
+                self.assertEqual((self.git(self.dev, "rev-parse", "HEAD"), self.git(self.dev, "ls-files", "-u")), before)
+                self.assertIn(log, before[1])
+                self.git(self.dev, "add", log)
+                self.assertIn("commit_error", self.hand(self.dev)[0])  # settled, and still open
+                self.git(self.dev, "reset", "-q", "--hard")
+        self.git(self.dev, "merge", "m2-two", fails=True)
+        self.hand(self.dev)
+        self.assertIn("committed", self.ok("merge", self.dev))
+        for row in ("| here |", "| there |"):
+            self.assertIn(row, self.read(log))
+        self.assertNotIn("<<<<", self.read(log))
 
     def test_the_last_module_of_a_milestone_is_merged_too(self):
         for module in PARTS:

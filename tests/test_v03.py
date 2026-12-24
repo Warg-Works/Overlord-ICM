@@ -296,7 +296,7 @@ class Platforms(Base):
         self.check("M1")
         self.assertNotIn("error", self.gate("M1"))
         (self.root / "main.py").write_text("print(3)\n", encoding="utf-8")
-        self.assertIn("Run check --id=M1 ", self.gate("M1", signoff=True, approved=True)["error"])
+        self.assertIn("Run check --id=M1, ", self.gate("M1", signoff=True, approved=True)["error"])
 
 
 class CheckLogs(Base):

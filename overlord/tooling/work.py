@@ -1582,8 +1582,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         output.seek(0)
         tail = _ends(output, size)
         kept = _ends(output, size, lambda part: private.relative(part, root))
-    if before != _hash_files(root, files):
-        detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
+    if before != (now := _hash_files(root, files)):
+        detail, error = f"Checked files changed during execution: {_few(sorted(n for n in {*before, *now} if before.get(n) != now.get(n)))}. Rerun with stable source and test files, and let git ignore what a test writes.", "changed"
     if (moved := code() != was) and merging:
         detail, error = "The code changed while the check ran. Commit it, then run the check again.", "changed"
     if untaken and not detail and not any(eachs) and {*broken} <= {*untaken}:
@@ -1889,10 +1889,12 @@ def _own_module(root):
     return f"M{named[1]}" if named else ""
 
 
-def _ahead(root, dev, head="HEAD"):
-    """The copy of dev, local or of the server, that has commits which this branch lacks, or ""."""
+def _ahead(root, dev, head="HEAD", code=False):
+    """The copy of dev, local or of the server, that has commits which this branch lacks, or "". `code`: commits that change only Overlord's records do not count."""
+    records = (_git(root, "rev-parse", "--show-prefix") or "").strip() + "overlord/"
+    alone = lambda name: (new := _git(root, "diff", "--name-only", "--no-renames", "-z", f"{head}...{name}")) is not None and all(n.startswith(records) for n in new.split("\0") if n)  # noqa: E731
     return next((name for name in (f"origin/{dev}", dev) if _git(root, "rev-parse", "--verify", "--quiet", name)
-                 and _git(root, "merge-base", "--is-ancestor", name, head) is None), "")
+                 and _git(root, "merge-base", "--is-ancestor", name, head) is None and not (code and alone(name))), "")
 
 
 def _seen(root, rm, fields, name, place):
@@ -2382,6 +2384,7 @@ def _own_list(path, text, rm, item, step, due, given):
         chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if project_files._is_code(n))]
         if suite and pipeline.whole(root):
             return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if project_files._is_code(n)], {"pipeline": len(pipeline.steps(root))}
+        files += [n for n in _project_files(root) if project_files._is_code(n)] if suite and not begun else []  # stage 4 speaks for the code as it is now
         last = None if due else _last_list(rm, it, checks, step if suite else "", begun)
         failed = there(last.get("failed_files", [])) if last else []
         if last and not last.get("passed") and not failed:
@@ -2413,8 +2416,11 @@ def _own_list(path, text, rm, item, step, due, given):
                          f"{item} has no test file yet: write {', '.join(t.fields.get('test', 'a test: path') for t in mine if t.kind == 'task') or 'its tasks'} first.")
     built, chosen, parts_of = [], tests, lambda c: [(one["cwd"], one["command"]) for one in c.get("parts") or [c]]
     ran = [[c for c in reversed(checks) if c.get("passed") is good and not c.get("partial") and c.get("exit_code") is not None] for good in (True, False)]
-    whole = {named[test]: test for test in tests if test in named}
-    whole = {whole[c["item"]]: parts_of(c)[0] for c in reversed(ran[0] + ran[1]) if c.get("item") in whole}
+    whole, taught = {}, {}
+    for c in ran[0] + ran[1]:
+        task = rm.items.get(c.get("item"))
+        for test in [task.fields["test"]] if task and "test" in task.fields else [] if c.get("list") else c.get("files") or {}:
+            (whole if task and "test" in task.fields else taught).setdefault(test, parts_of(c)[0])
     if suite:  # these build and test everything below their file at once, also tests inside the code. After a failure that file stands for them
         for manifest, ending, words in (("Cargo.toml", ".rs", ["cargo", "test", "--workspace"]), ("go.mod", ".go", ["go", "test", "./..."])):
             places = sorted({posixpath.dirname(n) for n in _project_files(root) if posixpath.basename(n) == manifest}, key=len)
@@ -2422,7 +2428,7 @@ def _own_list(path, text, rm, item, step, due, given):
             built += [(one or ".", words, [], False, [posixpath.join(one, manifest)]) for one in top]
             tests = [t for t in tests if posixpath.basename(t) != manifest and not (t.endswith(ending) and any(not one or t.startswith(one + "/") for one in top))]
     passed, others = ([one for c in some for one in parts_of(c)] for some in ran)
-    return built + batch.ways(root, tests, every, passed, whole, others), list(dict.fromkeys([*chosen, *files])), says
+    return built + batch.ways(root, tests, every, passed, whole, others, taught), list(dict.fromkeys([*chosen, *files])), says
 
 
 DIRECT = 20  # test files that use the changed code themselves; more than that say that it is base code, whose users wait for the end of the milestone
@@ -2448,7 +2454,7 @@ def _merge_check(path, rm, running=None):
         return {}
     (branch, module), dev, why, repair, never = due, _lines(root)[2], "", None, "The module's check has not passed on it yet."
     head, copies = _tip(root, branch), _copies_of_dev(root)
-    ahead = _ahead(root, dev, head)
+    ahead = _ahead(root, dev, head, code=True)
 
     def said(state, why="", check=None):
         return {"merge_check": {"module": module.id, "branch": branch, "into": dev, "into_head": (_git(root, "rev-parse", "--verify", "--quiet", ahead or copies[0]) or "").strip() if copies else "",
@@ -2461,8 +2467,9 @@ def _merge_check(path, rm, running=None):
     own, fixes = {*roadmap._task_tests(rm, module.id)}, {f.id: {*roadmap._task_tests(rm, f.id)} for f in rm.children(module.id) if roadmap.FIX.match(f.title)}
     code = (*links.SUFFIXES, *{posixpath.splitext(t)[1] for t in own} - {""})
     changed = {n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", fork, head) if n in there and n.endswith(code) and links.NAMED.search(n)} if fork else set()
-    # What dev has deleted meanwhile is no test of the module any more.
-    if gone := sorted(t for t in own - there if not (copies and (_git(root, "log", "-1", "--format=%H", *copies, "--", t) or "").strip())):
+    # What dev has deleted meanwhile is no test of the module any more, and what has only moved is not gone.
+    deleted = {*_names(root, "diff", "--name-only", "-M", "--diff-filter=D", "--relative", fork, head)} if fork else set()
+    if gone := sorted(t for t in own - there if t in deleted or not (copies and (_git(root, "log", "-1", "--format=%H", *copies, "--", t) or "").strip())):
         return said("missing", f"{_few(gone)}, {'a test' if len(gone) == 1 else 'tests'} of the module, {'is' if len(gone) == 1 else 'are'} not in it.")
     if not (tests := sorted(own & there | changed)):
         return said("passed")
@@ -2496,7 +2503,8 @@ def _to_merge(root, due):
     one = due["merge_check"]
     branch, dev, again = one["branch"], one["into"], f"run `work.py check --id {one['module']}`"
     if one["may_merge"]:
-        return f"{branch} may go into {dev} at {one['head'][:7]}: push it, and see Branches in overlord/agent.md."
+        return f"{branch} may go into {dev} at {one['head'][:7]}: push it, and see Branches in overlord/agent.md." + (
+            " When GitHub reports a conflict, run `work.py merge` and push again." if _ahead(root, dev, one["head"]) else "")
     todo = {"behind": "Run `work.py merge`.", "running": "Wait for it with `work.py wait`.", "missing": f"Bring it back, commit, and {again}." if one.get("why", "").endswith(" not in it.") else f"R{again[1:]}.",
             "failed": f"Repair it on {branch}, commit, and {again} again. The signoff stays."}[one["state"]]
     here = one["state"] == "running" or (_git(root, "branch", "--show-current") or "").strip() == branch
@@ -2523,7 +2531,7 @@ def _before_merge(path, due, rerun, more):
         return f"Switch to {branch} first: this check is for its last commit."
     if rerun:
         return ""
-    if ahead := _ahead(root, dev):
+    if ahead := _ahead(root, dev, code=True):
         return f"{ahead} has commits that {branch} lacks. Run work.py merge first, then this check."
     head = _tip(root, branch)
     if (left := _new_code(root, rm, {"commit": head, "uncommitted": _not_committed(root), "files": {}}, head)) != []:
@@ -2636,7 +2644,9 @@ def _checked(names, inputs):
 
 
 def _for_commit(root, names, inputs):
-    """Those of these files that a commit after a check takes: what was checked, the standard documents, and Overlord's records where git holds them."""
+    """Those of these files that a commit after a check takes: what was checked, the standard documents, and Overlord's records where git holds them. Without `inputs` only the records."""
+    if inputs is None:
+        return [n for n in names if n.startswith("overlord/")]
     taken = {*_checked(names, inputs), *update.switched(root, names)}
     return [n for n in names if n in taken or n.startswith("overlord/") or spec.belongs(root, n)]
 
@@ -2654,6 +2664,9 @@ def _commit(path, message, inputs, trailers=()):
     dirty = _open(root)
     if dirty is None:
         return {"commit_error": "This is no git repository."}
+    under_way = (_git(root, "rev-parse", *(word for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply") for word in ("--git-path", name))) or "").splitlines()
+    if any((root / place).exists() for place in under_way) or _git(root, "ls-files", "--unmerged", ":/"):
+        return {"commit_error": "Nothing was committed: git is in the middle of a merge, a rebase, a cherry-pick or a revert. Finish that first, a merge with `work.py merge`."}
     ours = _for_commit(root, dirty, inputs)
     left = sorted(set(dirty) - set(ours))
     if not ours:
@@ -2669,6 +2682,7 @@ def _commit(path, message, inputs, trailers=()):
         for args in (["add", *options], ["commit", "--quiet", "-m", private.clean(message), *(f"--trailer={t}" for t in trailers), "--only", *options]):
             done = subprocess.run(["git", "--literal-pathspecs", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
             if done.returncode:
+                subprocess.run(["git", "--literal-pathspecs", "reset", "--quiet", *options], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
                 return {"commit_error": (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-600:]}
     finally:
         os.unlink(handle.name)
@@ -3146,8 +3160,9 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
     if reply:  # last, since whoever waits for this row goes on right away
         _atomic_write(log, rows)
         # Nobody else commits it: on dev, or behind the signoff. While code is open, the row goes into the commit of that code.
-        if late and not _out_of_git(root) and (lines := _lines(root)) and (lines[0] == lines[2] or _own_module(root) and set(_open(root)) == set(_for_commit(root, _open(root), []))):
-            reply.update(_commit(path, f"Overlord: handoff at {saved['step']}", [], trailers))
+        if late and not _out_of_git(root) and (lines := _lines(root)) and (lines[0] == lines[2] or _own_module(root) and set(_open(root)) == set(_for_commit(root, _open(root), None))):
+            reply.update(_commit(path, f"Overlord: handoff at {saved['step']}", None, trailers))
+            reply["user_reply"] += f" Not committed: {_few(reply['not_committed'])}." if "not_committed" in reply else ""
     owned = assignments.parse(changed)
     shown = {k: {**assignments.lookup(owned, k), "name": name, "can_wait": bool(default)} for k, (name, _, default) in assignments.SECTIONS.items()}
     return assignments.attach({**saved, "assignments": shown, **reply}, path)

@@ -222,6 +222,23 @@ class PipelineAtTheEnd(Pipeline):
         self.assertEqual(self.ran(), 0)
 
 
+class SuiteAtTheEnd(Built):
+    board = PipelineAtTheEnd.board
+
+    @mock.patch.object(work, "_requires_checks", return_value=True)
+    def test_code_that_changed_after_the_suite_does_not_pass_stage_4(self, _):
+        self.signed()
+        Table.end(self)
+        self.ok("tidy", self.dev, item="M3", outcome="skipped", approved=True)
+        said = self.ok("check", self.dev)
+        self.assertEqual((said["passed"], said["list"]), (True, {"all": 7}))
+        done = lambda check: self.do("checkpoint", self.dev, phase="testing", outcome="passed", markdown="All of it.", check_id=check["check_id"])  # noqa: E731
+        self.write(self.dev, "src/shared.py", "A = 100\n")
+        self.assertIn("src/shared.py", done(said).get("error", ""))
+        self.assertIn("Name the test of the repair", self.do("check", self.dev)["error"])
+        self.assertEqual(done(self.ok("check", self.dev, files=["tests/uses/test_0.py"]))["step"], "4.3")
+
+
 class Unnamed(Built):
     """Two tests that a script runs by a name of its own: no output says which file failed."""
     board = BOARD.replace("  - [ ] M1.1.1 T Says it | test: tests/one/test_it.py\n", "  - [ ] M1.1.1 T Aa | test: tests/one/aa.rb\n  - [ ] M1.1.2 T Bb | test: tests/one/bb.rb\n")
@@ -264,6 +281,37 @@ class Unnamed(Built):
         self.assertNotIn("failed_files", text)
         log.write_text(text, encoding="utf-8")
         self.assertEqual(self.says("bb", files=["tests/one/aa.rb"]), (False, ["aa", "bb"]))
+
+
+class NoNames(Built):
+    """A build tool that runs every test and is told none, as `mvn test`, `ctest` and `make test` are."""
+    board = BOARD.replace("test: tests/one/test_it.py", "test: tests/one/FooTest.java")
+
+    def test_a_test_that_the_hunt_adds_runs_with_it_too(self):
+        self.root = self.branch("M1")
+        self.write(self.root, "build.py", "import pathlib\nfound = sorted(pathlib.Path('tests/one').iterdir())\nprint('ran', *(one.name for one in found))\n"
+                                          "raise SystemExit(any('red' in one.read_text() for one in found))\n")
+        self.write(self.root, "src/one/It.java", "class It {}\n")
+        build = {"command": ["python3", "build.py"], "kind": "behavior"}
+        for text, items in (("// red\n", ["M1.1.1"]), ("// fine now\n", ["M1.1.1", "M1.1"])):
+            self.write(self.root, "tests/one/FooTest.java", text)
+            for item in items:
+                self.assertEqual(self.ok("check", self.root, item=item, files=["build.py", "src/one", "tests/one/FooTest.java"], **build)["passed"], "red" not in text)
+                if "red" not in text:
+                    self.ok("gate", self.root, item=item)
+        self.write(self.root, "tests/one/BarTest.java", "// what the hunt found\n")
+        self.commit(self.root, "M1.1: built")
+        for action in ("hunt", "document"):
+            self.ok(action, self.root, item="M1", outcome="passed" if action == "hunt" else "skipped", markdown="Nothing.")
+        said = self.ok("check", self.root, item="M1")
+        self.assertEqual((said["passed"], said["list"], said["command"]), (True, {"own": 2, "direct": 0}, build["command"]))
+        self.assertIn("ran BarTest.java FooTest.java", said["output"])
+        self.ok("gate", self.root, item="M1")
+        self.write(self.root, "tests/one/more_test.c", "// in a language that is new here\n")
+        self.assertIn("Nothing shows how to run tests/one/more_test.c. Run it once with --command and --file", self.do("check", self.root, item="M1", files=["tests/one/more_test.c"])["error"])
+        self.assertTrue(self.ok("check", self.root, item="M1", files=["build.py", "tests/one/more_test.c"], **build)["passed"])
+        self.assertTrue(self.ok("check", self.root, item="M1", files=["tests/one/more_test.c"])["passed"])
+        self.ok("gate", self.root, item="M1")
 
 
 class Crates(Built):
@@ -404,6 +452,13 @@ class Lists(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Nothing shows how to run spec/a_spec.rb. Run it once with --command and --file"):
             self.ways(["spec/a_spec.rb"])
         self.assertEqual(self.ways(["spec/a_spec.rb"], whole={"spec/a_spec.rb": (".", ["rake", "a"])}), [(".", "rake a")])
+
+    def test_a_command_that_names_no_file_runs_the_new_ones_of_its_kind(self):
+        old, new = "src/FooTest.java", "src/BarTest.java"
+        self.assertEqual(self.ways([old, new], whole={old: (".", ["mvn", "test"])}), [(".", "mvn test")])
+        for command in (["mvn", "test", "-Dtest=FooTest"], ["java", old], ["build", "--grep", "one"]):  # these run that one alone
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, f"Nothing shows how to run {new}."):
+                self.ways([new], whole={old: (".", command)}, every=[old])
 
 
 if __name__ == "__main__":

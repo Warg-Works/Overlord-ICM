@@ -413,9 +413,10 @@ def _playwright(root, test):
     return "." if known else ""
 
 
-def ways(root, tests, every, runs, whole, failed=()):
+def ways(root, tests, every, runs, whole, failed=(), taught=None):
     """[(folder, command, its test files, whether these can run in batches, the tests that it stands for, from the root)] that together run these tests: each as it was run before,
-    else as its ending says. `runs`: (folder, command) of earlier checks that passed, `failed` of the others. `whole`: {test: (folder, command)} for commands that name no file."""
+    else as its ending says. `runs`: (folder, command) of earlier checks that passed, `failed` of the others. `whole`: {test: (folder, command)} for commands that name no file,
+    `taught` the same for the files of other typed checks."""
     own = links.settings(root)[0]
     usual = affected.runners(root, {**({".py": affected.UNITTEST} if project_files.is_overlord(root) else {}), **own})
     browser = functools.lru_cache(maxsize=None)(lambda file: _playwright(root, file) if (root / file).is_file() else "")
@@ -443,6 +444,13 @@ def ways(root, tests, every, runs, whole, failed=()):
         command = ["npx", "playwright", "test"] if browser(test) else usual.get(ending(test), [])
         fits = command and (command not in (["pytest"], affected.UNITTEST) or re.search(r"(?:^|/)test_[^/]+\.py$|_test\.py$", test))
         return seen[0].get(test) or seen[1].get(test) or next(filter(None, near), None) or ([] if test in whole or not fits else [(browser(test) or ".", tuple(command))])
+
+    def alike(test):
+        """How somebody ran this test, or else a test of its kind with a command that names none, also not by a part of its name, and so runs the new ones too."""
+        name = lambda one: re.sub(r"[_.-]?tests?[_.-]?|[_.-]?spec[_.-]?", "", PurePosixPath(one).stem, flags=re.I) or PurePosixPath(one).stem  # noqa: E731
+        near = [way for one, way in whole.items() if ending(one) == ending(test) and (way[0] == "." or test.startswith(way[0] + "/"))
+                and not _picks(way[1]) and name(one).lower() not in " ".join(way[1]).lower()]
+        return next((way for way in [*([taught[test]] if test in (taught or {}) else []), *near] if not any(file_of(way[0], word, way[1]) for word in way[1])), (".", []))
     left, found = {test: known(test) for test in tests}, []
     while ways_left := [way for some in left.values() for way in some]:
         cwd, head = best = max(dict.fromkeys(ways_left), key=lambda way: sum(way in some for some in left.values()))  # as few runs as possible
@@ -454,7 +462,7 @@ def ways(root, tests, every, runs, whole, failed=()):
     for test in left:
         crate = next((folder for folder in PurePosixPath(test).parents if (root / folder / "Cargo.toml").is_file()), None) if test.endswith(".rs") else None
         cwd, command = whole[test] if test in whole else (".", ["go", "test", f"./{posixpath.dirname(test)}"]) if test.endswith(".go") else (
-            ".", ["cargo", "test", "--manifest-path", (crate / "Cargo.toml").as_posix(), *(["--test", PurePosixPath(test).stem] if PurePosixPath(test).parent == crate / "tests" else [])]) if crate else (".", [])
+            ".", ["cargo", "test", "--manifest-path", (crate / "Cargo.toml").as_posix(), *(["--test", PurePosixPath(test).stem] if PurePosixPath(test).parent == crate / "tests" else [])]) if crate else alike(test)
         unknown += [] if command else [test]
         unnamed.setdefault((cwd, tuple(command)), []).append(test)
     if unknown:
