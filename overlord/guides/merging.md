@@ -27,6 +27,6 @@ With `"merge_into_dev": "auto"`, the user has agreed to this merge for every mod
 
 When another branch goes into `dev` before yours, begin again at 1.
 
-When a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module, ask, let the module wait (`work.py wait --id M<n>`, with `--for outside` for the review), and go on with what does not build on it.
+When a check stays red, the two sides of a conflict contradict each other, the server wants a review by a person, or the branch holds work that belongs to no signed module, ask, let the module wait (`work.py wait --id M<n>`, with `--for outside` for the review), and go on with what does not build on it.
 
 A merge on your computer alone does not count. On GitHub a module is in `dev` when its pull request is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge, which `work.py wait --id M<n> --outcome merged` records, and go on meanwhile.

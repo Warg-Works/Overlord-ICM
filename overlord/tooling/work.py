@@ -2185,7 +2185,7 @@ def _merge(path, trailers=()):
     made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main), kept=kept))
     result.update({key: value for key, value in made.items() if key != "faults"})
     if left := merging.conflicts(root, made.get("faults", ())):
-        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, `git add` them and run work.py merge again. It then says which tests are due."}
+        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, and ask only where these contradict each other. Then `git add` them and run work.py merge again. It then says which tests are due."}
 
     text, (doc, rm) = path.read_text(encoding="utf-8"), _roadmap(path)
     own = rm.items.get(rm.focus)
