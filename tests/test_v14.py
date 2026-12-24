@@ -10,6 +10,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import affected  # noqa: E402
+import batch  # noqa: E402
 import pipeline  # noqa: E402
 import spec  # noqa: E402
 import update  # noqa: E402
@@ -105,6 +107,19 @@ class Python(only(test_v04.V04)):
                     work._check_target([name, *args], self.root, self.root, ["check_y.py"])
         with self.assertRaises(ValueError):
             work._check_target(["pythonx.exe", "check_y.py"], self.root, self.root, ["check_y.py"])
+
+    def test_options_of_python_itself_change_nothing(self):
+        self.write("check_y.py", "pass\n")
+        for args in (["-B", "-m", "unittest", "check_y.py"], ["-B", "-Es", "-m", "unittest", "check_y.py"], ["-B", "check_y.py"]):
+            with self.subTest(args):
+                work._check_target(["python3", *args], self.root, self.root, ["check_y.py"])
+        for option in ("-O", "-c"):  # without the asserts, or no file at all
+            with self.subTest(option), self.assertRaises(ValueError):
+                work._check_target(["python3", option, "check_y.py"], self.root, self.root, ["check_y.py"])
+        typed = ["python3", "-B", "-m", "unittest", "tests.test_a", "tests/test_b.py"]
+        self.assertEqual((affected.runner(typed), batch._single(typed[:4])), ("unittest", "unittest"))
+        self.assertTrue(batch.names_all(typed, ".", ["tests/test_a.py", "tests/test_b.py"]))
+        self.assertEqual(work._only(typed, ["tests.test_a.A.test_b"]), [*typed[:4], "tests.test_a.A.test_b"])
 
 
 GOALS = "| Goal | Today | Target | Measured |\n|---|---|---|---|\n| No phone calls | unknown | 0 a week | Count the calls in the first month |"

@@ -1315,7 +1315,7 @@ def _ran_no_test(command, directory, started, output):
 
 
 def _check_target(command, root, directory, files):
-    executable, *args = command
+    executable, *args = affected.plain(command)
     runner = Path(executable).name
     tracked = {(root / file).resolve() for file in files}
     tool = re.sub(r"\.(?:cmd|bat|exe)$", "", runner, flags=re.I)
@@ -1447,7 +1447,7 @@ def _only(command, failed):
         kept = [a for a in command[1:] if not a.startswith("--test-name-pattern")]
         return [command[0], *kept[:kept.index("--test") + 1], f"--test-name-pattern=^(?:{names})$", *kept[kept.index("--test") + 1:]]
     # unittest and pytest take the failed tests' own IDs; the original paths and options go, which can only make the run smaller.
-    start = 1 if Path(command[0]).name.lower() in ("pytest", "pytest.exe") else 3
+    start = 1 if Path(command[0]).name.lower() in ("pytest", "pytest.exe") else command.index("-m") + 2
     return [*command[:start], *failed]
 
 
