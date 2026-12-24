@@ -546,6 +546,8 @@ def _pending(text, path, *, include_context=False):
         step, item, action = roadmap.position(rm, _checks(path))
         result.update(step=step, step_file=f"overlord/{STEPS[step][0]}/skills.md",
                       next_action=action if rm.named else roadmap.OLD_NUMBERS, item=item, version=rm.version)
+        if rm.named and (place := _elsewhere(_root(path), rm.items[rm.module_of(item)])):
+            result.update(_built_elsewhere(_root(path), rm, rm.module_of(item), place))
         if include_context:
             # The current module in full and one line per other module: enough to work from.
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
@@ -585,7 +587,7 @@ def _pending(text, path, *, include_context=False):
                         "files": prior.get("inputs") or list(prior["files"]), **_own_limit(prior),
                     }
     result.pop("question", None)
-    return assignments.attach(result, path)
+    return result if "built_in" in result else assignments.attach(result, path)
 
 
 def _own_limit(check):
@@ -1946,10 +1948,39 @@ def _made_for(start, local, known):
     return next((n for n in (*sorted(local), *sorted(known - local)) if re.match(rf"{start}(?!\d)", n, re.I)), "")
 
 
+def _begins(mod):
+    """How the name of the branch begins on which this module is built, tidied up or repaired now."""
+    return mod.id.lower() + ("-tidy" if roadmap.tidying(mod) else "-fix" if "signoff" in mod.fields else "")
+
+
+def _lost(root, name):
+    """Whether git keeps this branch for a worktree whose folder somebody deleted: it opens it nowhere else until then."""
+    place = (_git(root, "for-each-ref", "--format=%(worktreepath)", f"refs/heads/{name}") or "").strip()
+    return bool(place) and not (Path(place) / ".git").exists()
+
+
 def _copies(root, made, local):
     """Both copies of a branch count: the server may have newer commits than this computer."""
     there = f"refs/remotes/origin/{made}"
     return [f"refs/heads/{made}"] * (made in local) + [there] * (_git(root, "rev-parse", "--verify", "--quiet", there) is not None)
+
+
+def _elsewhere(root, mod):
+    """The other folder in which the branch of this module is open, or "". Git allows a branch in one folder only."""
+    found = [line.split("\0") for line in (_git(root, "for-each-ref", "--format=%(HEAD)%00%(refname:short)%00%(worktreepath)", "refs/heads") or "").splitlines()]
+    own = [(here, place) for here, name, place in found if re.match(rf"{_begins(mod)}(?!\d)", name, re.I)]
+    return "" if any(here == "*" for here, _ in own) else next((place for _, place in own if place and (Path(place) / ".git").exists()), "")
+
+
+def _built_elsewhere(root, rm, module, place):
+    """What to do in this folder while a module is being built in another one."""
+    dev, names = (_lines(root) or ("", "", "dev"))[2], lambda mods: " and ".join(filter(None, (", ".join(m.id for m in mods[:-1]), mods[-1].id)))  # noqa: E731
+    ready, could = ([m for m in mods if not _elsewhere(root, m)] for mods in roadmap.beside(rm, module))
+    begin = f" {names(ready)} can begin beside it: `work.py parallel` gives the `start`." if ready else ""
+    plan = (f" Plan {names(could)} here, {'each ' * (len(could) > 1)}with files of its own under `owns:`, and commit that on {dev}: then it can be built beside {module}." if could else "")
+    return {"item": module, "built_in": place, **({"step_file": f"overlord/{STEPS['3.1'][0]}/skills.md"} if could else {}),
+            "next_action": f"{module} is being built in {cleanup._short(root, Path(place))}: go on with it there, not here."
+                           + (begin + plan or f" Nothing is left to do here until it is merged into {dev}.")}
 
 
 def _start(root, module):
@@ -1968,7 +1999,7 @@ def _plan_on_dev(root, rm, module, step, lines):
     dev, so the plan has to be there. Git allows a branch in one worktree only, so this folder stays on dev."""
     now, main, dev, _, known = lines
     places = (_git(root, "rev-parse", "--git-dir", "--git-common-dir") or "").splitlines()
-    planning, together = step in ("3.1", "3.2", "3.3"), rm.items[module] in roadmap.parallel(rm)
+    planning, together = step in ("3.1", "3.2", "3.3") or bool(_elsewhere(root, rm.items[module])), rm.items[module] in roadmap.parallel(rm)
     if len({(root / place).resolve() for place in places}) != 1 or not (planning or together):
         return None  # a worktree is the place of its module, and a module beside which nothing is built gets its branch here
     why = f"With parallel modules their plan is made and committed on {dev}, and this folder stays there"
@@ -1997,16 +2028,18 @@ def _branch(root, rm, item, step=""):
     other = re.match(r"m(\d+)(?!\d)", now, re.I)
     if now and rm.parallel_on and not fix and (said := _plan_on_dev(root, rm, module, step, lines)) is not None:
         return said
+    if _elsewhere(root, rm.items[module]):
+        return ""  # git would refuse, and the next action says where the module is built
     if now and now not in (main, dev) and (fix or not other or f"M{other[1]}" == module):
         return ""
-    start = module.lower() + ("-tidy" if tidy else "-fix" if fix else "")
+    start = _begins(rm.items[module])
     made = _made_for(start, local, known)
     source = dev if dev in local or dev not in known else f"origin/{dev}"
     name = start if fix else roadmap.branch_name(rm.items[module])
     if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
         fresh = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 100))) if n not in known)
         return f"You are on no branch, and no branch holds the last commits. Keep them first: `git switch -c {fresh}`. See Branches in overlord/agent.md."
-    copies = _copies(root, made, local)
+    copies, prune = _copies(root, made, local), "git worktree prune` and then `" if made and _lost(root, made) else ""
     if made and dev in known and all(_git(root, "merge-base", "--is-ancestor", copy, source) is not None for copy in copies):
         go = f"git switch --no-track -C {made} {source}"  # its work is in dev already: begin again from there
     elif made:
@@ -2016,7 +2049,7 @@ def _branch(root, rm, item, step=""):
         if dev not in known:
             go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
     behind = f"{behind} is finished and not in {dev} here: merge it first, or bring {dev} up to date. Then: " if (behind := _behind(root, rm, module)) else ""
-    return f"{behind}{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
+    return f"{behind}{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{prune}{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
 
 
 def _inside(root, one, other):
@@ -3409,7 +3442,7 @@ def _work(
                 pass  # no roadmap yet, or a wrong setting that cleanup itself reports
             if left := _issues_due(path, saved):
                 saved["issues_due"] = left
-            if brief := _step_brief(path, saved):
+            if "built_in" not in saved and (brief := _step_brief(path, saved)):
                 return {"step_brief": brief, **saved}
             return saved
 

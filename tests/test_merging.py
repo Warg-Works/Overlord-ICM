@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -691,6 +692,76 @@ class PlanOnDev(Worktrees):
         self.assertIn("`git switch --no-track -c m1-one dev`", self.advice())
         self.git(self.dev, "switch", "-q", "-c", "m1-one")
         self.assertEqual(self.advice(), "")
+
+
+class BuiltElsewhere(PlanOnDev):
+    """Git opens a branch in one folder only: the project's own folder does not begin a module again that has its worktree."""
+
+    def alone(self, *plan):
+        """M1 can be built beside nothing at the moment, and is built in its worktree."""
+        text = re.sub(r"(### \[ \] M[23] .*depends: )none", r"\1M1", self.board)
+        for module in plan:
+            text = re.sub(rf"(### \[ \] {module} .*depends: )M1 \| owns: .*", r"\1none", text)
+        self.write(self.dev, "overlord/docs/roadmap.md", text)
+        self.commit(self.dev, "Plan")
+        self.place = self.branch("M1")
+
+    def here(self):
+        """What resume says in the project's own folder. status says the same."""
+        r, seen = self.ok("resume", self.dev), self.ok("status", self.dev)
+        self.assertEqual([(one["next_action"], one.get("branch", ""), one.get("built_in")) for one in (r, seen)], [(r["next_action"], r.get("branch", ""), r.get("built_in"))] * 2)
+        return r
+
+    def test_the_folder_of_the_project_says_where_it_is_built(self):
+        self.alone()
+        r = self.here()
+        self.assertEqual((r["item"], Path(r["built_in"]), r.get("branch"), r.get("step_brief"), r.get("assigned")), ("M1", self.place, None, None, None))
+        self.assertEqual(r["next_action"], "M1 is being built in ../M1: go on with it there, not here. Nothing is left to do here until it is merged into dev.")
+        self.git(self.dev, "switch", "-q", "main")
+        self.assertIn("`git switch dev`", self.here()["branch"])
+        r = self.ok("resume", self.place)
+        self.assertEqual((r["item"], r.get("built_in"), r.get("branch")), ("M1.1.1", None, None))
+
+    def test_what_could_be_built_beside_it_is_planned_here(self):
+        self.alone("M2", "M3")
+        r = self.here()
+        self.assertIn("Plan M2 and M3 here, each with files of its own under `owns:`", r["next_action"])
+        self.assertEqual(r["step_file"], "overlord/3_development_loop/1_finalize_module_plan/skills.md")
+        self.write(self.dev, "overlord/docs/roadmap.md", self.board)
+        self.commit(self.dev, "Planned")
+        self.assertIn("M2 and M3 can begin beside it: `work.py parallel`", self.here()["next_action"])
+        self.start("M2")
+        said = self.here()["next_action"]
+        self.assertIn(". M3 can begin beside it", said)
+        self.start("M3")
+        self.assertIn("Nothing is left to do here", self.here()["next_action"])
+
+    def test_without_its_worktree_the_usual_rule_holds(self):
+        for by_hand in (False, True):
+            with self.subTest(by_hand=by_hand):
+                self.doCleanups()
+                self.setUp()
+                self.alone()
+                self.write(self.place, "src/one/it.py", "x = 1\n")
+                self.commit(self.place, "Begun")
+                shutil.rmtree(self.place) if by_hand else self.git(self.dev, "worktree", "remove", str(self.place))
+                r = self.here()
+                self.assertEqual((r["item"], r.get("built_in")), ("M1.1.1", None))
+                self.assertIn("Write a failing test for M1.1.1", r["next_action"])
+                self.follow(r["branch"])
+                self.assertEqual(self.git(self.dev, "branch", "--show-current"), "m1-one\n")
+
+    def test_without_parallel_modules_git_refuses_the_branch_as_well(self):
+        self.write(self.dev, "overlord/_config/branches.json", "{}")
+        self.alone("M2")
+        self.assertIn("Nothing is left to do here until it is merged into dev.", self.here()["next_action"])
+        self.git(self.dev, "worktree", "remove", str(self.place))
+        self.follow(self.here()["branch"])
+        self.assertEqual(self.git(self.dev, "branch", "--show-current"), "m1-one\n")
+
+
+for _name in [n for n in vars(PlanOnDev) if n.startswith("test_")]:
+    setattr(BuiltElsewhere, _name, None)
 
 
 class OneAfterTheOther(Worktrees):

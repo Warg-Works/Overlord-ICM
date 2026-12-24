@@ -684,6 +684,14 @@ def parallel(rm):
     return chosen if len(chosen) > 1 else []
 
 
+def beside(rm, module):
+    """(the modules that can be built beside this one as they are planned, those that could be if they had files of their own)."""
+    if not rm.parallel_on or not owns(rm.items[module]):
+        return [], []
+    at_once, free = parallel(rm), [m for m in rm.modules() if m.id != module and "signoff" not in m.fields and all("signoff" in rm.items.get(d, m).fields for d in _needs(m))]
+    return [m for m in free if m in at_once and rm.items[module] in at_once], [m for m in free if not owns(m)]
+
+
 def owner(rm, name, current):
     """The other module built in parallel that owns this file, or None."""
     return next((m for m in parallel(rm) if m.id != current and _overlap([name], owns(m))), None)
