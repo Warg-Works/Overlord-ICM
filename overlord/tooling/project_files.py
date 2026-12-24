@@ -1,6 +1,7 @@
 """Which files belong to the project. Checks and component maps both ask this."""
 import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 
 import apart
 
@@ -23,6 +25,12 @@ LOW = 5  # how far tests step back behind the programs of the person at the comp
 IGNORE, CURSOR = ".gitignore", "overlord/tooling/info.md"
 FOLDER = r"^/overlord/[[:space:]]*$"
 MINUTE = 60
+CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
+# Comments that a tool may read, languages with "// ", and folders whose files may be the text that a test compares with.
+FOR_TOOLS = re.compile(r"(?i)^\W|\w:\S|^[\w-]+:|[\\@]|/\*|\*/|ignore|disable|enable|pragma|expect|format|output|region|coding|global|cover|\bno(?:qa|lint|sec|inspection)|\b(?:type|fmt|lint)\b")
+SLASHES, MARKUP = (".ts", ".mts", ".cts", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift"), (".js", ".mjs", ".cjs", ".jsx", ".tsx")
+AS_TEXT = re.compile(r"(?i)fixture|testdata|snapshot|golden|sample|example|resource|(?:^|/)data/")
+LITERAL = re.compile(r"""(["'`])(?:(?!\1)[^\\]|\\.)*\1""")
 
 
 def pattern(value):
@@ -85,6 +93,44 @@ def content_hash(path):
     if b"\0" not in data[:8192]:
         data = data.replace(b"\r\n", b"\n")
     return hashlib.sha256(data).hexdigest()
+
+
+def same_code(name, old, new):
+    """Whether two texts of a file differ in comments and blank lines alone. Where that is not sure, they differ in more."""
+    if name.endswith(".py") and not AS_TEXT.search(name):
+        try:
+            return _python(old) == _python(new)
+        except (SyntaxError, tokenize.TokenError):
+            return False
+    return name.endswith((*SLASHES, *MARKUP)) and not AS_TEXT.search(name) and _lines_of_code(name, old) == _lines_of_code(name, new)
+
+
+def _for_people(comment):
+    """Whether a comment is plain words or `@spec FR-1`, which no tool reads."""
+    said = CITE.sub("", comment).strip(" .,;:-")
+    return not said or not FOR_TOOLS.search(said)
+
+
+def _python(text):
+    """A file as Python reads it, with the comments that another tool may read."""
+    return [(t.type, t.string) for t in tokenize.generate_tokens(io.StringIO(text).readline)
+            if t.type != tokenize.NL and not (t.type == tokenize.COMMENT and _for_people(t.string[1:]))]
+
+
+def _lines_of_code(name, text):
+    """The lines of a file without the blank ones and those that are only a comment, down to the first that may begin a string of several lines."""
+    lines, code = text.splitlines(), []
+    if name.endswith(".go") and re.search(r'(?i)import "C"|output:', text):  # comments that are run, or that a test compares with
+        return lines
+    for n, line in enumerate(lines):
+        if not line.strip() or line.strip().startswith("// ") and _for_people(line.strip()[3:]):
+            continue
+        whole, left = [m[0][1:-1] for m in LITERAL.finditer(line)], LITERAL.sub("", line)
+        if (line.rstrip().endswith("\\") or re.search(r'''"""|[#@R$]"''', line) or any(q in one for one in (left, *whole) for q in '"`')
+                or name.endswith(MARKUP) and re.search(r"<[A-Za-z/>]", line)):
+            return code + lines[n:]
+        code.append(line)
+    return code
 
 
 def _content(root, name):

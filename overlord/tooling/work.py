@@ -46,7 +46,7 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import CHECK_CONFIG, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -741,7 +741,6 @@ def _covered(path, rm, module):
             for i in _covers(rm.items[module]) if i in known]
 
 
-CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
 NOT_CODE = ("overlord/", "docs/", ".opencode/", ".claude/", ".agents/", "node_modules/", ".git/")
 SOURCE = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".rs", ".go", ".java", ".kt", ".kts", ".swift", ".c", ".h",
           ".cc", ".cpp", ".hpp", ".cxx", ".cs", ".fs", ".rb", ".php", ".lua", ".dart", ".scala", ".zig", ".ex", ".exs", ".erl", ".hs", ".ml",
@@ -1302,8 +1301,19 @@ def _hash_files(root, files):
     return {relative: _content_hash(root / relative) for relative in files}
 
 
+def _same_code(root, check, name):
+    """Whether a file differs from what the check recorded in comments and blank lines alone, as far as git still has its text of then."""
+    if not check["files"].get(name) or not (root / name).is_file():
+        return False
+    for commit in dict.fromkeys((check.get("commit"), "HEAD")):
+        old = (_git(root, "show", f"{commit}:./{name}") or "").replace("\r\n", "\n") if commit else ""
+        if hashlib.sha256(old.encode("utf-8")).hexdigest() == check["files"][name]:
+            return project_files.same_code(name, old.lstrip("\ufeff"), spec.read(root / name))
+    return False
+
+
 def _changed(path, check):
-    """Files that differ from what the check recorded, including ones added to its folders since."""
+    """Files that differ from what the check recorded in more than comments, including ones added to its folders since."""
     hashes = (check or {}).get("files") or {}
     if not hashes:
         return []
@@ -1315,7 +1325,7 @@ def _changed(path, check):
         except ValueError:
             pass  # a whole folder is gone: its files are missing below
     now = _hash_files(root, _files(path, names))
-    return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n))
+    return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n) and not _same_code(root, check, n))
 
 
 def _few(names):
@@ -2514,7 +2524,8 @@ def _new_code(root, rm, check, commit):
     there = {name: entry.split()[2] for entry in _names(root, "ls-tree", "-r", commit) for entry, _, name in [entry.partition("\t")]} if beside else {}
     names = {n for n in since.split("\0") if n and n not in beside} | {n for n, blob in beside.items() if there.get(n, "") != blob}
     old = lambda n: (_git(root, "show", f"{one}:./{n}") or "" for one in (check["commit"], commit))  # noqa: E731
-    code = [n for n in names if (n in check["files"] or project_files._is_code(n)) and not (n in update.MARKS and update.own_lines(root, n, *old(n)))]
+    code = [n for n in names if (n in check["files"] or project_files._is_code(n)) and not (n in update.MARKS and update.own_lines(root, n, *old(n)))
+            and (n in beside or not all(old(n)) or not project_files.same_code(n, *old(n)))]
     return sorted(code) or _read_by_tests(root, rm, commit, sorted(n for n in names if n.endswith(".md") and n.split("/")[0] not in WORKFLOW_ROOTS))
 
 
@@ -2936,11 +2947,13 @@ def _is_test(rm, name):
 
 
 def _code_since(root, rm, tree):
-    """The code, without tests, that differs from this git tree. None when git cannot say."""
+    """The code, without tests, that differs from this git tree in more than comments. None when git cannot say."""
     if not tree or _git(root, "cat-file", "-e", tree) is None or not (now := _source_tree(root)):
         return None
-    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n)
-            and not (n in update.MARKS and update.own_lines(root, n, _git(root, "show", f"{tree}:./{n}") or ""))]
+    def same(name):
+        old = (_git(root, "show", f"{tree}:./{name}") or "").replace("\r\n", "\n")
+        return name in update.MARKS and update.own_lines(root, name, old) or old and (root / name).is_file() and project_files.same_code(name, old, spec.read(root / name))
+    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n) and not same(n)]
 
 
 def _unhunted(root, rm, module):
