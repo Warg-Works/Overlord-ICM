@@ -263,6 +263,7 @@ class Split(unittest.TestCase):
     def test_a_list_of_affected_is_known_to_hold_tests(self):
         two = ["tests/test_a.py", "tests/test_b.py"]
         self.assertEqual(self.split("python3", "run.py", *two, listed=two), (["python3", "run.py"], two))
+        self.assertEqual(self.split("pytest", "-m", "model or not model", *two, listed=two), (["pytest", "-m", "model or not model"], two))  # so it says how far it is
 
     def test_the_settings(self):
         two = ["tests/test_a.py", "tests/test_b.py"]
@@ -322,6 +323,28 @@ class Named(unittest.TestCase):
         self.assertEqual(batch.named(" ✓ test/a.test.js (2 tests)\n FAIL  test/errors.test.js > breaks", files), ["test/errors.test.js"])
 
 
+class Unproven(unittest.TestCase):
+    """What runs again after a failure: the others of its run came to their turn only when the runner sums up and was not told to stop."""
+
+    def test_each_runner(self):
+        files = ["tests/test_a.py", "tests/test_b.py"]
+        failed = "FAILED tests/test_b.py::test_it - assert 0\n"
+        for command, text, again in (
+                (["pytest"], failed + "=== 1 failed, 1 passed in 0.02s ===\n", ["tests/test_b.py"]),
+                (["bash", "run.sh"], failed + "1 failed, 1 passed in 0.02s\n", ["tests/test_b.py"]),
+                (["pytest"], failed + "!!!! stopping after 1 failures !!!!\n=== 1 failed in 0.02s ===\n", files),
+                (["pytest", "-x"], failed + "=== 1 failed in 0.02s ===\n", files),
+                (["pytest"], failed + "Fatal Python error: Segmentation fault\n", files),
+                (["python3", "-m", "unittest"], "FAIL: test_it (tests.test_b.B.test_it)\nRan 2 tests in 0.1s\n\nFAILED (failures=1)\n", ["tests/test_b.py"]),
+                (["python3", "-m", "unittest", "-f"], "FAIL: test_it (tests.test_b.B.test_it)\nRan 2 tests in 0.1s\n\nFAILED (failures=1)\n", files),
+                (["bash", "run.sh"], "FAIL: test_it (tests.test_b.B.test_it)\nRan 2 tests in 0.1s\n\nFAILED (failures=1)\n", files)):
+            self.assertEqual(batch.unproven(command, text, files), again, (command, text))
+        specs = ["tests/a.spec.ts", "tests/b.spec.ts"]
+        text = "  1) [chromium] › tests/b.spec.ts:3:1 › opens\n\n    Error: no\n\n  1 failed\n    [chromium] › tests/b.spec.ts:3:1 › opens\n  4 passed (3.1s)\n"
+        self.assertEqual(batch.unproven(["npx", "playwright", "test"], text, specs), specs[1:])
+        self.assertEqual(batch.unproven(["npx", "playwright", "test"], text + "Testing stopped early after 1 maximum allowed failures.\n", specs), specs)
+
+
 class Project(unittest.TestCase):
     """A small project with real test files. The computer always has room, and is looked at often."""
 
@@ -361,6 +384,37 @@ class Project(unittest.TestCase):
 
     def log(self):
         return [json.loads(line) for line in (self.root / "log").read_text().splitlines()]
+
+
+class PassedOver(Project):
+    """vitest and jest run only the files that their settings include, and say nothing about the others."""
+    def setUp(self):
+        super().setUp()
+        for name in ("a.test.ts", "b.test.ts", "e2e/x.spec.ts"):
+            self.write(name, "")
+        self.write("runner.py", "import sys\nran = [f for f in sys.argv[1:] if not f.startswith(('-', 'e2e'))]\nif not ran:\n    sys.exit('No test files found, exiting with code 1\\n\\nfilter: ' + ' '.join(sys.argv[1:]))\n"
+                                "for f in ran:\n    print(f' \u2713 {f} (1 test) 2ms')\nprint(f'\\n Test Files  {len(ran)} passed ({len(ran)})\\n      Tests  {len(ran)} passed ({len(ran)})')\n")
+
+    def test_a_file_that_the_runner_does_not_take_did_not_pass(self):
+        head = [sys.executable, "-X", "utf8", "runner.py"]
+        done = self.run_batches(["a.test.ts", "b.test.ts"], head)
+        self.assertEqual((done.code, done.failed, done.none), (0, [], []))
+        done = self.run_batches(["a.test.ts", "b.test.ts", "e2e/x.spec.ts"], head)
+        self.assertNotEqual(done.code, 0)
+        self.assertEqual((done.failed, done.none), (["e2e/x.spec.ts"], ["e2e/x.spec.ts"]))
+        self.assertIn("No test ran in: e2e/x.spec.ts", self.output)
+        self.assertNotIn("Failed: ", self.output)
+
+    def test_what_they_sum_up(self):
+        files = ["a.test.ts", "e2e/x.spec.ts"]
+        for text, past in ((" \u2713 a.test.ts (1 test)\n\x1b[2m Test Files \x1b[22m \x1b[32m1 passed\x1b[39m\x1b[90m (1)\x1b[39m\n", files[1:]), ("PASS a.test.ts\n\nTest Suites: 1 passed, 1 total\nTests:       3 passed, 3 total\n", files[1:]),
+                           ("..\n Test Files  1 passed (1)\n", files), (" Test Files  1 passed | 1 skipped (2)\n", []), ("2 passed in 0.02s\n", [])):
+            self.assertEqual(batch.passed_over(text, files), past, text)
+
+    def test_a_file_without_tests_is_not_what_failed(self):
+        files = [self.case("test_a", "self.fail()"), self.case("test_b")]
+        self.write("tests/test_help.py", "")
+        self.assertEqual(self.run_batches([*files, "tests/test_help.py"]).failed, ["tests/test_a.py"])
 
 
 class Runs(Project):
@@ -550,6 +604,38 @@ class Runs(Project):
         self.gone([pid for *_, pid in self.log()])
         for _, _, _, folder, _ in self.log():
             self.assertFalse(Path(folder).exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a program without telling it")
+    def test_tests_of_a_run_that_is_ended_take_down_what_they_started(self):
+        body = "try: time.sleep(60)\n            finally: time.sleep(1); note('down')"
+        files = [self.case(f"test_{n}", body) for n in range(3)]
+        command = [sys.executable, "-B", str(REPO / "overlord/tooling/batch.py"), *UNITTEST, *files]
+        for number, words in ((signal.SIGINT, command), (signal.SIGTERM, command), (signal.SIGTERM, ["sh", "-c", 'trap "" INT; exec "$@"', "sh", *command])):  # a shell's & does that
+            (self.root / "log").unlink(missing_ok=True)
+            run = subprocess.Popen(words, cwd=self.root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 30
+            while not (self.root / "log").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.05)
+            run.send_signal(number)
+            self.assertNotEqual(run.wait(40), 0)
+            said = [what for what, *_ in self.log()]
+            self.assertEqual(said.count("begin"), said.count("down"), said)
+            self.gone([pid for *_, pid in self.log()])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a program without telling it")
+    def test_a_test_that_does_not_listen_is_ended_after_a_while(self):
+        self.write("deaf.py", "import signal, sys, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nprint(1, flush=True)\ntime.sleep(60)\n")
+        with (self.root / "out").open("w+b") as output, mock.patch.object(project_files, "PATIENCE", 1):
+            place = apart.Place()
+            self.addCleanup(place.leave)
+            deaf = project_files.start([sys.executable, "deaf.py"], self.root, output, place)
+            while not (self.root / "out").stat().st_size:
+                time.sleep(.02)
+            began = time.monotonic()
+            project_files.stop(deaf, gently=True)
+        self.assertTrue(1 <= time.monotonic() - began < 10)
+        self.gone([deaf.pid])
 
 
 class Together(Project):

@@ -346,6 +346,7 @@ class Branches(Fixing):
                                                      "dev goes into main after the tidying up (3.8)."))
         self.assertIn("-c m1-tidy dev`", self.on("dev"))
         work.work("tidy", path=self.info, item="M1")
+        self.assertTrue(work.work("check", path=self.info, item="M1")["passed"])
         r = work.work("tidy", path=self.info, item="M1", outcome="passed", markdown="Nothing was worth it.")
         self.assertEqual((r.get("error"), r["merge"]), (None, "Commit the tidying up first. Then ask the user, and open a pull request for dev into main, as the milestone is complete."))
         self.assertIn("-c m2-more dev`", self.advice())
@@ -461,8 +462,10 @@ class Tidy(Fixing):
     def tidy(self, outcome=None, text="Less.", **more):
         return work.work("tidy", path=self.info, item="M1", outcome=outcome, markdown=text if outcome else "", **more)
 
-    def complete(self):
-        self.write("overlord/docs/roadmap.md", self.roadmap().replace("### [ ] M1", "## Milestone A Start\n\n### [ ] M1"))
+    def complete(self, last=True):
+        """The end of a milestone. After the last one Stage 4 runs the whole suite, otherwise the tidying up."""
+        board = self.roadmap().replace("### [ ] M1", "## Milestone A Start\n\n### [ ] M1")
+        self.write("overlord/docs/roadmap.md", board if last else board.replace("## Backlog", "## Milestone B More\n\n### [ ] M2 More | depends: M1\n\n## Backlog"))
         self.gated()
         self.review("passed")
         return self.gate("M1", signoff=True, approved=True)
@@ -480,13 +483,11 @@ class Tidy(Fixing):
             roadmap.tidy(work._roadmap(self.info)[1], "M1", "passed", today="2026-12-16")
         self.assertIn("Nothing is worth it.", self.log("reviews/M1.md"))
 
-    def test_a_change_needs_the_suite_and_a_hunt(self):
+    def test_a_change_needs_a_hunt_and_the_end_of_a_milestone_the_suite(self):
         self.repository()
-        self.complete()
+        self.complete(last=False)
         self.tidy()
         self.write("main.py", "print(2)\n")
-        self.assertIn("whole suite", self.tidy("passed")["error"])
-        self.assertNotIn("error", self.check("M1"))
         self.assertIn("hunted", self.tidy("passed")["error"])
         given = self.hunt()["reviewer"]
         self.assertIn("behave as before", given["only"])
@@ -494,11 +495,13 @@ class Tidy(Fixing):
         self.assertIn("main.py", shown)
         self.assertNotIn("check_ok.py", shown)
         self.assertEqual(self.hunt("passed")["step"], "3.8")
+        self.assertIn("no module ran the whole suite. Run it once", self.tidy("passed")["error"])
+        self.assertNotIn("error", self.check("M1"))
         r = self.tidy("passed")
-        self.assertEqual((r.get("error"), r["step"]), (None, "4.1"))
+        self.assertEqual((r.get("error"), r["step"]), (None, "3.1"))
 
-    def test_without_git_a_change_needs_the_suite(self):
-        self.complete()
+    def test_without_git_it_needs_the_suite_too(self):
+        self.complete(last=False)
         self.tidy()
         self.write("main.py", "print(2)\n")
         self.assertIn("whole suite", self.tidy("passed")["error"])
@@ -513,12 +516,12 @@ class Tidy(Fixing):
     def test_an_older_check_or_one_without_the_changed_file_proves_nothing(self):
         self.write("far.py", "print(1)\n")
         self.repository()
-        self.complete()
+        self.complete(last=False)
         self.tidy()
         self.write("far.py", "raise SystemExit('broken')\n")  # the check of M1 never had it
+        self.hunt("passed")
         self.assertIn("whole suite", self.tidy("passed")["error"])
         self.check("M1")
-        self.hunt("passed")
         self.assertIn("far.py", self.tidy("passed")["error"])
 
     def test_after_a_failed_hunt_the_change_is_undone(self):

@@ -125,8 +125,9 @@ def _count(rm, groups, handed, full=0):
 def _rewrite(name, text, names, kinds, versions, releases):
     """The text of one document with the names. Plain numbers that only look like a module stay as they are."""
     new = lambda m: m[1] + names[m[2]]  # noqa: E731
-    if name.startswith("docs/checks/") or name == "docs/test-results.md":  # evidence: only its item and the heading, never the output of a test
+    if name.startswith("docs/checks/") or name == "docs/test-results.md":  # evidence: only its items and the heading, never the output of a test
         text = re.sub(rf'("item":\s*")({_known(names)})(?=")', new, text)
+        text = re.sub(r'"red":\s*\[[^\]]*\]', lambda m: re.sub(rf'(")({_known(names)})(?=")', new, m[0]), text)
         return re.sub(rf"^(# Checks for module )({_known(kinds['module'])})(?=\s*$)", new, text, count=1, flags=re.M)
     edge, end = r"(?<![\w.])", r"(?!\w|\.\d)"
     items = [*kinds["task"], *(kinds["feature"] if RECORDS.fullmatch(name) else ())]

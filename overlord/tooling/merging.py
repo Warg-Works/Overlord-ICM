@@ -22,7 +22,9 @@ DESIGN, SPECIFICATION = decisions.RECORD, spec.file("").as_posix()
 PAGES = re.compile(r"overlord/docs/map/[^/]+")  # made again afterwards
 # Both sides add to these, and neither changes what stands there.
 LOGS = re.compile(r"overlord/docs/(?:(?:checks|reviews|security)/[^/]+\.md|(?:session-notes|established-session-notes|handoff-log|feedback|flaky|issues|model-notes|auto-choices|"
-                  r"test-results|validation-results)\.md|\.gitignore)")
+                  r"test-results|validation-results|specification-reviews|cleaned)\.md|\.gitignore)")
+# Git is meant to leave these out. The first ones are made again, and the time log is not.
+ANEW, TIME = [f"overlord/docs/{name}" for name in ("status.html", "map/index.html", "step-brief.md", "pipeline-state.json")], "overlord/docs/time.md"
 CURSOR, GROWING = "## Resume Cursor", re.compile(r"## (?:11\.|18\.|Decisions\b|Backlog\b|Log\b)")
 
 
@@ -216,7 +218,44 @@ def _changed(root, base, side):
     return set((git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", base, side) or "").split("\0")) - {""}
 
 
-def settle(root, head, other, *, head_first=False):
+def of_this_computer(root):
+    """{file: bytes} of what git is meant to leave out."""
+    return {name: (root / name).read_bytes() for name in (*ANEW, TIME) if (root / name).is_file()}
+
+
+def times(*logs):
+    """The time log with the lines of all, each piece of work once and up to its latest end."""
+    seen = {}
+    for start, end, what in re.findall(r"^- (\S+) (\S+) (.+)$", "\n".join(logs), re.M):
+        seen[start, what] = max(end, seen.get((start, what), ""))
+    return re.split(r"^- ", next(filter(None, logs), ""), maxsplit=1, flags=re.M)[0] + "".join(f"- {start} {end} {what}\n" for (start, what), end in sorted(seen.items()))
+
+
+def _leave_out(root, base, head, other, kept):
+    """An older project can have in git what is meant to stay out, and it would conflict in every merge. What is made again goes out of git and stays in
+    this folder as it was before the merge (`kept`, else as it is now). The time log stays in git with the lines of all, unless one side took it out."""
+    was, mine, theirs = (set((git(root, "ls-tree", "--name-only", side, "--", *ANEW, TIME) or "").splitlines()) for side in (base, head, other))
+    here = of_this_computer(root) if kept is None else kept
+    words = lambda data: data.decode("utf-8", errors="replace").replace("\r\n", "\n")  # noqa: E731
+    show = lambda side, name: git(root, "show", f"{side}:./{name}") or ""  # noqa: E731
+    out = [name for name in ANEW if name in mine | theirs]
+    if TIME in mine | theirs:
+        durable.write(root / TIME, times(*(text.replace("\r\n", "\n") for text in (show(head, TIME), show(other, TIME), words(here.get(TIME, b""))))))
+        if TIME in was - (mine & theirs):
+            out.append(TIME)
+        else:
+            subprocess.run(["git", "add", "--force", "--", TIME], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    if out:
+        subprocess.run(["git", "rm", "--cached", "--quiet", "--force", "--ignore-unmatch", "--", *out], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    for name in set(out) - {TIME}:
+        own = here.get(name, b"")
+        if own := show(head, name).encode("utf-8") if not own or MARKS.search(words(own)) else own:
+            durable.write(root / name, own)
+        else:
+            (root / name).unlink(missing_ok=True)
+
+
+def settle(root, head, other, *, head_first=False, kept=None):
     """Put the records of a merge in progress together and stage them. `head` and `other` are the commits that come together; the one that is
     not `first` gives way where both counted or numbered the same. Returns what was done."""
     base = (git(root, "merge-base", head, other) or "").split()
@@ -291,6 +330,7 @@ def settle(root, head, other, *, head_first=False):
         put(SPECIFICATION, decisions.listed(spec.read(root / SPECIFICATION), own, merged=True))
     if staged := [name for name in settled if name not in faults]:
         subprocess.run(["git", "add", "--", *staged], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    _leave_out(root, base, head, other, kept)
     named = re.compile(rf"\b(?:{'|'.join(names) or '(?!)'})\b")
     rest = twos - set(settled)
     if names and left_out(root):  # its records are in no commit, and can name a decision of either side

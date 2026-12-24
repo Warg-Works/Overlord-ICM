@@ -1,7 +1,9 @@
 """Pure parse/render/position logic for overlord/docs/roadmap.md (no I/O)."""
+import itertools
 import re
 from dataclasses import dataclass
 
+import batch
 import limits
 import versions
 
@@ -296,10 +298,11 @@ class Roadmap:
                 out.append(raw)
         return "\n".join(out)
 
-    def add_module(self, title, after, fields):
-        """A new module at the end of the milestone of `after`, with the next free ID."""
+    def add_module(self, title, after, fields, before=None):
+        """A new module with the next free ID at the end of the milestone of `after`, or in front of the module `before` when that comes earlier."""
         number = max((int(m.id[1:]) for m in self.modules()), default=0) + 1
         line = next((n for n in range(self.items[after].line + 1, len(self._lines)) if self._lines[n].startswith("## ")), len(self._lines))
+        line = min(line, before.line) if before else line
         while line > 0 and not self._lines[line - 1].strip():
             line -= 1
         for one in self.items.values():
@@ -371,7 +374,8 @@ def letters(number):
 
 
 def is_red(check, item_id, test_path):
-    return (check.get("item") == item_id
+    """Whether this check saw the test of a task fail. One of a feature or a module names in `red` the tasks whose test files failed, each by itself."""
+    return ((check.get("item") == item_id or item_id in check.get("red", ()))
             and check.get("passed") is False
             and check.get("exit_code") not in (None, 0)
             and check.get("error") is None
@@ -388,7 +392,7 @@ def _tampered(rm, checks, item_id, test, green, retest=None):
     if not LOCK_TESTS:
         return ""
     owners = {t.id for t in rm.items.values() if t.kind == "task" and t.fields.get("test") == test}
-    seen = next((c["files"][test] for c in reversed(checks[:green]) if c.get("item") in owners and is_red(c, c["item"], test)), None)
+    seen = next((c["files"][test] for c in reversed(checks[:green]) if any(is_red(c, owner, test) for owner in owners)), None)
     now = (checks[green].get("files") or {}).get(test)
     if seen is not None and now not in (seen, retest):
         return (f"{test} changed since it last failed. Its code makes it pass, not a change to it. A wrong test is disputed: "
@@ -420,9 +424,15 @@ def _shrunk(rm, log, it, gate):
     return ""
 
 
+def ran(check, tests):
+    """Whether a check ran all these tests: Overlord chose them, or its command names them. Before v0.20 the files that it lists were enough."""
+    return all(t in (check.get("files") or {}) for t in tests) and bool(
+        check.get("list") or [*map(int, check.get("overlord", "0").split("."))] < [0, 20] or batch.names_all(check["command"], check["cwd"], tests))
+
+
 def _passed(check, item_id, tests=(), platform=None):
     return (check.get("item") == item_id and check.get("passed") is True and not check.get("partial")
-            and all(t in (check.get("files") or {}) for t in tests)
+            and (ran(check, tests) if re.fullmatch(r"M\d+", item_id) else all(t in (check.get("files") or {}) for t in tests))
             and (platform is None or check.get("platform") == platform))
 
 
@@ -584,12 +594,13 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     log = _log(checks)  # verify passed, so every child's evidence is in the log
     tests = _task_tests(rm, item_id)
     after = max(log[_evidence(k)][0] for k in kids)
-    ran = f"that ran all its task tests: {', '.join(tests)}" if tests else "(its tasks are all evaluations)"
+    own = f"that ran all its task tests: {', '.join(tests)}" if tests else "(its tasks are all evaluations)"
+    own += f". `work.py check --id {item_id}` runs them" if tests else ""
     if it.kind == "module" and it.platforms:
         missing = _missing_platforms(it, checks, after, tests)
         if missing:
             raise GateError(f"no passing check for {item_id} on {', '.join(missing)} after its children "
-                            f"were gated {ran}")
+                            f"were gated {own}")
         found = {p: _last_pass(checks, item_id, after, tests, p) for p in it.platforms}
         if problem := next(filter(None, (_shrunk(rm, _log(checks), it, checks[n]) for n in found.values())), ""):
             raise GateError(problem)
@@ -601,7 +612,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     if g is None and _shared(rm, it, checks[after], tests):
         g = after  # the check of its last task ran all its tests
     if g is None:
-        raise GateError(f"no passing check for {item_id} after its children were gated {ran}")
+        raise GateError(f"no passing check for {item_id} after its children were gated {own}")
     if problem := _shrunk(rm, _log(checks), it, checks[g]):
         raise GateError(problem)
     it.done = True
@@ -679,6 +690,14 @@ def parallel(rm):
         if not any(_overlap(owns(mod), owns(c)) for c in chosen):
             chosen.append(mod)
     return chosen if len(chosen) > 1 else []
+
+
+def beside(rm, module):
+    """(the modules that can be built beside this one as they are planned, those that could be if they had files of their own)."""
+    if not rm.parallel_on or not owns(rm.items[module]):
+        return [], []
+    at_once, free = parallel(rm), [m for m in rm.modules() if m.id != module and "signoff" not in m.fields and all("signoff" in rm.items.get(d, m).fields for d in _needs(m))]
+    return [m for m in free if m in at_once and rm.items[module] in at_once], [m for m in free if not owns(m)]
 
 
 def owner(rm, name, current):
@@ -776,10 +795,18 @@ def _no_fixes(rm, mod):
     return bool(before) and _tasks(rm) <= int(before[1])
 
 
-def _leftovers(rm, mod):
-    """The follow-up module for what the last hunt of a module found."""
+def _leftovers(rm, mod, urgent=False):
+    """The follow-up module for what the last hunt of a module found, at the end of the milestone. With an `urgent` finding it comes before the
+    modules that build on this one, also through others, and have not begun; they depend on it then."""
+    built, waiting = {mod.id}, []
+    for one in rm.modules() if urgent else ():
+        if built & set(_needs(one)):
+            built.add(one.id)
+            waiting += [one] * ("signoff" not in one.fields and not any(i.done for i in rm.descendants(one.id)))
     new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md",
-                                                             **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})})
+                                                             **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})}, waiting[0] if waiting else None)
+    for one in waiting:
+        one.fields["depends"] += f", {new.id}"
     mod.fields["leftovers"] = new.id
     return new
 
@@ -854,8 +881,9 @@ def document(rm, item_id, *, today, needed=True):
     _built_module(rm, item_id).fields["docs"] = today if needed else "none"
 
 
-def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
-    """Record a bug hunt in a module whose features are done, or that the user does without. `seen` is the code it saw."""
+def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False):
+    """Record a bug hunt in a module whose features are done, or that the user does without. `seen` is the code it saw, `urgent` whether a
+    finding loses, falsifies or exposes data, or lets somebody in."""
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
@@ -866,20 +894,22 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen=""):
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "passed" and approved and _at_last(rm, it) and _no_fixes(rm, it):  # the user chose the follow-up module
-        _leftovers(rm, it)
+        _leftovers(rm, it, urgent)
         it.fields["hunted"] = f"{today} {seen}".strip()
         return ""
     if outcome != "skipped" and not tidying(it):
         it.fields["hunts"] = str(_hunts(it) + 1)
     if outcome == "failed" and rm.named and _hunts(it) >= rm.limits["max_hunts"] and _approval(rm, "3.6-hunt") != "user":
         it.fields["failed hunts"] = str(_failed(it) + 1)
-        new = _leftovers(rm, it)
+        new = _leftovers(rm, it, urgent)
+        waiting = [m.id for m in rm.modules() if new.id in _needs(m)]
+        order = f" before {', '.join(waiting)}, which build on {item_id}" if waiting else ""
         if "signoff" not in it.fields:
             it.done = False  # its tests run once more at the gate
             for key in [k for k in it.fields if GATE_FIELD.match(k)]:
                 del it.fields[key]
         it.fields["hunted"] = f"{today} {seen}".strip()
-        return (f"{_hunts(it)} hunts, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}, "
+        return (f"{_hunts(it)} hunts, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}{order}, "
                 f"and {item_id} goes on, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}")
     if outcome == "failed":
         if "signoff" not in it.fields:
@@ -1052,8 +1082,10 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
 PLANNER_TESTS = "The planner writes the module's tests from its criteria before any code."
 
 
-def _write_test(task):
-    return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check."
+def _write_test(task, note="", *also):
+    """The step for the first of the tasks whose test was not seen to fail. `also`: (the item that holds them all, those that follow)."""
+    together = f" With the tests of the others written too, one check with --id {also[0]} that names all their files records them together." if also and also[1] else ""
+    return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check.{note and ' ' + note}{together}"
 
 
 def _build(rm, checks, features):
@@ -1065,11 +1097,9 @@ def _build(rm, checks, features):
         if not tasks:
             return "3.3", f.id, f"Add tasks with test paths for feature {f.id}."
         if rm.apart:  # all tests of the feature first, so that the work passes once for each feature and not twice for each task
-            for t in tasks:
-                if t.evaluation and not t.done:
-                    break  # its decision comes before the tests that depend on it
-                if not t.done and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks):
-                    return _write_test(t)
+            ready = itertools.takewhile(lambda t: t.done or not t.evaluation, tasks)  # a decision comes before the tests that depend on it
+            if bare := [t for t in ready if not t.done and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]:
+                return _write_test(bare[0], "", f.id, bare[1:])
         for t in tasks:
             if t.done:
                 continue
@@ -1096,13 +1126,13 @@ def _build(rm, checks, features):
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
         if light(rm.items[rm.module_of(f.id)]):
-            return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run them, then gate it."
-        return "3.5", f.id, f"Run feature {f.id} tests, then gate it."
+            return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run `work.py check --id {f.id}`, then gate it."
+        return "3.5", f.id, f"Run feature {f.id} tests with `work.py check --id {f.id}`, then gate it."
     return None
 
 
 def _failures(task, checks):
-    return sum(c.get("item") == task.id and c.get("passed") is False and not c.get("partial") for c in checks)
+    return sum((c.get("item") == task.id or task.id in c.get("red", ())) and c.get("passed") is False and not c.get("partial") for c in checks)
 
 
 def fixes_stopped(rm, task, checks):
@@ -1182,9 +1212,9 @@ def position(rm, checks):
         if new:
             return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
         if rm.planner_tests and not any(t.done for t in rm.descendants(mid) if t.kind == "task"):
-            bare = next((t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)), None)
+            bare = [t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]
             if bare:
-                return "3.4", bare.id, _write_test(bare)[2] + " " + PLANNER_TESTS
+                return _write_test(bare[0], PLANNER_TESTS, mid, bare[1:])
             if drift := rm.drift(mid):
                 return "3.4", mid, f"Make module {mid} agree before any code: {drift}."
         found = _build(rm, checks, feats)
@@ -1206,11 +1236,11 @@ def position(rm, checks):
             if mod.platforms and not missing:
                 return "3.6", mid, f"Gate module {mid}."
             if len(mod.platforms) == 1:
-                return "3.6", mid, f"Run the tests that its changes affect on {missing[0]}, then gate module {mid}."
+                return "3.6", mid, f"Run `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
             if mod.platforms:
                 carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
-                return "3.6", mid, f"Run the tests that its changes affect on {', '.join(missing)} ({carry}), then gate module {mid}."
-            return "3.6", mid, f"Run the module's tests and those that work.py affected names for its changes, then gate module {mid}."
+                return "3.6", mid, f"Run `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
+            return "3.6", mid, f"Run `work.py check --id {mid}`, then gate module {mid}."
         if "inspected" not in mod.fields and not light(mod):
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
         if _rehunt(rm, mod):

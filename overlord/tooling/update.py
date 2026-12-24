@@ -5,6 +5,7 @@ project, which fetches the new version and runs it. An update commits Overlord's
 all where git leaves Overlord out of the project's commits, as it does unless the user wants it in them.
 """
 import argparse
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -16,8 +17,10 @@ import tempfile
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import apart
 import durable
-from intake import _lock
+from intake import LOCAL, _lock
+import planted
 from project_files import CURSOR, IGNORE, git, ignored, left_out
 import spec
 from unsaved import MADE, by_itself, last_commit, unsaved
@@ -254,10 +257,11 @@ def switched(project, names):
     return [name for name in names if name == IGNORE or name.startswith(begins) or name == ATTRIBUTES and own_lines(project, name)]
 
 
-def own_lines(project, name, before=None):
-    """Whether .gitattributes or .gitignore differs from an earlier text, or the one of the last commit, only in Overlord's lines."""
+def own_lines(project, name, before=None, now=None):
+    """Whether .gitattributes or .gitignore differs from an earlier text, or the one of the last commit, only in Overlord's lines. `now`: instead of the file."""
     before, file = last_commit(project, name) if before is None else before, project / name
-    return _rest(name, _text(file.read_bytes() if file.is_file() else b"")) == _rest(name, _text((before or "").encode("utf-8")))
+    data = now.encode("utf-8") if now is not None else file.read_bytes() if file.is_file() else b""
+    return _rest(name, _text(data)) == _rest(name, _text((before or "").encode("utf-8")))
 
 
 def _blob(data):
@@ -306,17 +310,22 @@ def _delete(project, names):
 def uninstall(source, project, *, records=False, force=False, dry=False):
     """Take Overlord out of a project. What the project made with it stays: its code, its documents in docs/, and its records unless `records`.
     No other command of Overlord may write meanwhile, or a record could change between the check and the deletion."""
-    with _lock(project / "overlord/tooling/info.md"):
-        return _uninstall(source, project, records, force, dry)
-
-
-def _uninstall(source, project, records, force, dry):
     info = project / "overlord/tooling/info.md"
     if not info.is_file() and not (project / "overlord/agent.md").is_file():
         raise ValueError(f"There is no Overlord in {project}.")
     if source == project:
         raise ValueError("Run this from another copy of Overlord, not from the project itself.")
-    names = _listed(project, "overlord", *(e for e in ENTRIES if (project / e).exists()))
+    with _lock(info):
+        result = _uninstall(source, project, records, force, dry)
+    if result["status"] == "Removed":  # last, since Windows deletes no file that is open
+        apart.remove(project / LOCAL)
+        if (folder := project / "overlord").is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    return result
+
+
+def _uninstall(source, project, records, force, dry):
+    names = [name for name in _listed(project, "overlord", *(e for e in ENTRIES if (project / e).exists())) if not name.startswith(f"{LOCAL}/")]
     contents = {name: _text((project / name).read_bytes()) for name in names if "node_modules" not in name}
     ours = _originals(source, contents) | (set(BROWSER) & set(contents))
     of_project = {name for name in contents if PROJECT.fullmatch(name)} - ours
@@ -414,6 +423,34 @@ def _explained(source, project):
     return None if explained == old[0] else (text[:old.start()] + explained + text[old.end():]).encode("utf-8")
 
 
+@contextmanager
+def _older(info):
+    """Keep out the commands of an Overlord from before v0.20 too. It has its lock in the temporary folder of its session, so not every one can be found.
+    Yields where it noted the bugs that it planted."""
+    name, usual, held = f"overlord-intake-{hashlib.sha256(os.fsencode(info)).hexdigest()}.lock", Path(tempfile.gettempdir()), {}
+    disk = Path(apart.DISK or usual)
+    places = list(dict.fromkeys([usual / name, Path("/tmp") / name, disk / name, *disk.glob(f"*/{name}")]))
+    try:
+        for lock in places:
+            real = lock.resolve()  # an app can link the lock of its session to the one that all others use
+            if real in held or lock != places[0] and not real.is_file():
+                continue
+            held[real] = real.open("a+b" if lock == places[0] else "rb")
+            if not apart.try_lock(held[real]):
+                what = "works"
+                for file in (place.with_suffix(".running.json") for place in places if place.resolve() == real):
+                    try:
+                        what = f"runs `{json.loads(file.read_text(encoding='utf-8'))['command']}`"
+                    except (OSError, ValueError, KeyError):
+                        pass
+                raise BlockingIOError(f"Overlord from before this update still {what} in this project. Update when that has ended.")
+        notes = [place.with_suffix(".planted.json") for place in places]
+        yield [note for note in notes if note.is_file() and (os.name == "nt" or note.stat().st_uid == os.getuid())]
+    finally:
+        for handle in held.values():
+            handle.close()
+
+
 def update(source, project, *, dry=False, replace=False):
     info = project / "overlord/tooling/info.md"
     if not info.is_file() or not (project / "overlord/agent.md").is_file():
@@ -423,7 +460,7 @@ def update(source, project, *, dry=False, replace=False):
     new, old = version(source), version(project)
     if new < old:
         raise ValueError(f"The project has {_name(old)}, which is newer than {_name(new)}.")
-    with _lock(info):
+    with _lock(info), _older(info) if old < (0, 20, 0) else nullcontext([]) as notes:
         found, out, writes = plan(source, project), left_out(project), _marks(project, _wanted(project))
         if (board := _explained(source, project)) and not unsaved(project, BOARD, new=False):
             found["write"][BOARD] = board
@@ -443,6 +480,8 @@ def update(source, project, *, dry=False, replace=False):
                              + (" Git has no copy of them: keep one of what the user still wants." if out else "")}
         if dry:
             return {**result, "status": "Preview"}
+        if restored := [name for note in notes for name in planted.restore(note, project)]:
+            result["restored"] = restored  # a run with planted bugs was killed, and the new version looks elsewhere
         left = [name for name in unsaved(project, *PLACES, *MARKS) if _by_overlord(source, project, name)]
         if mine := [name for name in (unsaved(project, *touched, new=False) if touched and not out else []) if name not in left]:
             raise ValueError("Commit these changes first, so that the update can be undone:\n" + "\n".join(mine))

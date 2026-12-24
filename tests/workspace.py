@@ -15,7 +15,7 @@ os.environ["OVERLORD_NOTIFICATIONS"] = "off"  # tests finish many modules
 def make_workspace(tmp, specification=False):
     """Copy the repo's overlord/ into tmp/overlord; return tmp/overlord/tooling/info.md. Without `specification` like a project from before v0.10."""
     src = Path(__file__).resolve().parents[1] / "overlord"
-    shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(src, Path(tmp) / "overlord", ignore=shutil.ignore_patterns("__pycache__", ".local"))
     info = Path(tmp) / "overlord" / "tooling" / "info.md"
     if not specification:
         info.write_text(info.read_text(encoding="utf-8").replace(spec.REQUIRED, ""), encoding="utf-8")

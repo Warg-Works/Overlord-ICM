@@ -286,8 +286,8 @@ class OnGitHub(Finished):
         with mock.patch.object(cleanup, "_log", meanwhile):
             stays = {one["name"]: one["why"] for one in self.clean()["stays"]}
         self.assertEqual(set(stays), {"m1-part-one", "m2-part-two"})
-        for name, why in stays.items():
-            self.assertIn(f"git refuses: cannot delete branch '{name}'", why)
+        self.assertIn("../project-m1-part-one, the folder of M1, is still there", stays["m1-part-one"])
+        self.assertIn("git refuses: cannot delete branch 'm2-part-two'", stays["m2-part-two"])
         self.assertEqual((self.here(), self.there()), ({"main", "dev", "m1-part-one", "m2-part-two"},) * 2)
         self.write(place, "src/m1-part-one.txt", "both")
         self.git(place, "add", "-A")
@@ -304,6 +304,18 @@ class Folders(Finished):
         found = self.clean()
         self.assertEqual(self.names(found), {"../project-m1-part-one", "m1-part-one"}, found)
         self.assertFalse(place.exists())
+        self.assertNotIn("m1-part-one", self.git(self.dev, "worktree", "list") + self.git(self.dev, "branch"))
+
+    def test_the_branch_of_a_module_stays_as_long_as_its_folder(self):
+        for name in ("m1-part-one", "m1-fix"):
+            self.built(name)
+        place = self.worktree("m1-part-one")
+        self.git(place, "switch", "-q", "m1-fix")  # a repair in the module's folder
+        self.write(place, "note.md", "mine")
+        self.assertNotIn("m1-part-one", [one["name"] for one in cleanup.brief(self.dev, self.items(), work._lines(self.dev))["things"]])
+        self.assertIn("../project-m1-part-one, the folder of M1, is still there", self.why()["m1-part-one"])
+        (place / "note.md").unlink()
+        self.clean()
         self.assertNotIn("m1-part-one", self.git(self.dev, "worktree", "list") + self.git(self.dev, "branch"))
 
     def test_a_worktree_with_anything_that_could_be_missed_stays_and_so_does_its_branch(self):

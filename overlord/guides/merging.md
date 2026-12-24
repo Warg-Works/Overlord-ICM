@@ -18,8 +18,8 @@ Until the last review that you asked for is dealt with, the pull request is not 
 With `"merge_into_dev": "auto"`, the user has agreed to this merge for every module that is signed off, for its repairs and for the tidying up.
 
 1. Run `work.py merge` ([Branches](../agent.md#branches)), push the branch, open its pull request into `dev`, and have it reviewed if that is on.
-2. Merge it with a merge commit as soon as the checks that [Branches](../agent.md#branches) asks for passed. Where the project has server checks of its own, wait for them after each push, and go through what they found.
-3. Update your `dev` with `git pull`, which also shows Overlord the merge, run `work.py cleanup`, and tell the user in one line.
+2. Merge it with a merge commit as soon as `merge_check` in `resume` says `may_merge`, and exactly that commit: `gh pr merge <number> --merge --match-head-commit <head>`. Where the project has server checks of its own, wait for them after each push, and go through what they found.
+3. Update your `dev` with `git pull --no-rebase`, which also shows Overlord the merge (when it stops at a conflict, `work.py merge` settles the records), run `work.py cleanup`, and tell the user in one line.
 
 When another branch goes into `dev` before yours, begin again at 1.
 

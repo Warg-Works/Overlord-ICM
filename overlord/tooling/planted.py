@@ -4,6 +4,7 @@ The original files are kept beside the project lock. Should a run be killed, the
 """
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,6 +14,8 @@ import durable
 from project_files import Silent, run
 
 EXAMPLE = '[{"file": "src/price.py", "old": "total > limit", "new": "total >= limit", "name": "limit included"}]'
+
+LONG = 10  # seconds that the tests take before it pays to find out which of them are closest to a bug
 
 
 def _bugs(root, source, allowed):
@@ -44,13 +47,13 @@ def _write(path, data):
     durable.write(path, data)
 
 
-def restore(note):
-    """Put back what a killed run left behind. Returns the files that were restored."""
+def restore(note, root):
+    """Put back what a killed run left behind in this folder, which can be a copy of the one it ran in. Returns the files that were restored."""
     if not note.is_file():
         return []
     try:
         left = json.loads(note.read_text(encoding="utf-8"))
-        path, original, planted = Path(left["path"]), *(base64.b64decode(left[k]) for k in ("original", "planted"))
+        path, original, planted = root / left["path"], *(base64.b64decode(left[k]) for k in ("original", "planted"))
     except (ValueError, KeyError):
         note.unlink()  # killed while writing the note, so before the file was changed
         return []
@@ -58,7 +61,7 @@ def restore(note):
     if found:
         _write(path, original)
     note.unlink()
-    return [str(path)] if found else []
+    return [Path(os.path.relpath(path, root)).as_posix()] if found else []  # before v0.20 the note had the whole path
 
 
 def _last_lines(output):
@@ -68,32 +71,49 @@ def _last_lines(output):
     return "\n".join(line[:200] for line in lines[-3:])
 
 
-def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1):
-    """Run `command` without a bug, then once with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one."""
+def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1, parts=None, closest=None):
+    """Run `command` without a bug, then with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one.
+    `parts`: the command without its test files, and these. With `closest(files)`, {file: its closest tests}, those run first, and all only when they notice nothing."""
     bugs = _bugs(root, source, allowed)
-    caught, survived = [], []
-    started = time.monotonic()
-    with tempfile.TemporaryFile() as output:
-        try:
-            code = run(command, cwd, seconds, output, silent, jobs=jobs)
-        except Silent as stop:
-            raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
-        except subprocess.TimeoutExpired:
-            raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
-        if code:
-            raise ValueError(f"The tests must pass before bugs are planted:\n{_last_lines(output)}")
-    limit = int((time.monotonic() - started) * 3) + 30  # a bug can make a program run forever, and write all the time
+    caught, survived, alone = [], [], {}
+
+    def ends(words, most):
+        """(exit code, last lines) of a run that may take so many seconds."""
+        with tempfile.TemporaryFile() as output:
+            try:
+                return run(words, cwd, most, output, jobs=jobs), _last_lines(output)
+            except subprocess.TimeoutExpired:
+                return 1, f"stopped after {most} seconds"
+    for whole in [[*parts[0], *parts[1]], command] if parts else [command]:  # the first can fail where the project's own command passes
+        started = time.monotonic()
+        with tempfile.TemporaryFile() as output:
+            try:
+                code = run(whole, cwd, seconds, output, silent, jobs=jobs)
+            except Silent as stop:
+                raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
+            except subprocess.TimeoutExpired:
+                raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
+            end = _last_lines(output)
+        if not code:
+            break
+    if code:
+        raise ValueError(f"The tests must pass before bugs are planted:\n{end}")
+    took = time.monotonic() - started
+    near = closest([path.relative_to(root).as_posix() for _, path, *_ in bugs]) if parts and took >= LONG else {}
+    limit = int(took * 3) + 30  # a bug can make a program run forever, and write all the time
     limit = min(seconds, limit) if seconds else limit
     for name, path, original, planted in bugs:
-        durable.write(note, json.dumps({"path": str(path), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
+        first = {(root / test).resolve() for test in near.get(path.relative_to(root).as_posix(), ())}
+        files = tuple(f for f in parts[1] if (cwd / f).resolve() in first) if first else ()
+        if files and files not in alone:  # a file that runs no test, or needs the others, fails without a bug as well
+            alone[files] = len(files) < len(parts[1]) and not ends([*parts[0], *files], limit)[0]
+        durable.write(note, json.dumps({"path": path.relative_to(root).as_posix(), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
             _write(path, planted)
-            with tempfile.TemporaryFile() as output:
-                try:
-                    code = run(command, cwd, limit, output, jobs=jobs)
-                    end = _last_lines(output)
-                except subprocess.TimeoutExpired:
-                    code, end = 1, f"stopped after {limit} seconds"
+            for words in [*([[*parts[0], *files]] if alone.get(files) else []), whole]:
+                code, end = ends(words, limit)
+                if code:
+                    break
         finally:
             _write(path, original)
             note.unlink()

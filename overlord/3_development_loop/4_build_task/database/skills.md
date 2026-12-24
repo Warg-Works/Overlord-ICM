@@ -21,4 +21,6 @@ Read with [3.4 Build task](../skills.md), only when the task reads or writes a d
 
 Two callers at once, the program stopped between two writes, the same request twice. Use a real database, not a stand-in. Test files run beside each other: each process makes a database of its own, named after `OVERLORD_BATCH`, or its own container on a free port.
 
+Run all migrations once for each run and give every test a copy of that database: `CREATE DATABASE … TEMPLATE …` in PostgreSQL, a copy of the file in SQLite. Only tests of the migrations themselves begin with an empty one.
+
 The component page of the database lists places that are often wrong under “Worth a look”. Repair them, or mark the line with the comment `overlord: fine`.

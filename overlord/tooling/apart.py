@@ -1,4 +1,5 @@
 """What keeps the test runs on a computer apart: a number and a temporary folder for each, and the folder that all runs of the user share."""
+import hashlib
 import itertools
 import os
 from pathlib import Path
@@ -10,11 +11,11 @@ import time
 DISK = f"/var/tmp/overlord-{os.getuid()}" if hasattr(os, "getuid") else ""  # short: the address of a Unix socket has about 100 characters
 NAMES = ("TMPDIR", "TEMP", "TMP")
 JOBS = "OVERLORD_JOBS"  # the variable that says how many workers a run may start
+SHARED = [Path(f"{place}/overlord-runs-{os.getuid()}") for place in ("/var/tmp", "/tmp")] if hasattr(os, "getuid") else []  # the same for every session
 KEPT = 86400  # seconds that the folder of a run that failed stays
 
 
-def try_lock(handle):
-    """Lock an open file, or say that somebody else has it. The system frees it when the process ends, however it ends."""
+def _lock(handle):
     try:
         if os.name == "nt":
             import msvcrt
@@ -23,9 +24,27 @@ def try_lock(handle):
         else:
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except (BlockingIOError, PermissionError):  # Windows says the second one
         return False
     return True
+
+
+def try_lock(handle):
+    """Lock an open file, or say that somebody else has it. The system frees it when the process ends, however it ends. Some network drives cannot lock
+    files: `handle` then leads to a file in one place for all sessions of the user, which stands for this one."""
+    try:
+        return _lock(handle)
+    except OSError as error:
+        why = f"Overlord cannot lock files here, and without that two commands could write at once: {error.strerror}."
+    place = next(filter(make, (*SHARED, Path.home() / ".overlord" / "runs")), None)
+    if place is None:
+        raise OSError(why)
+    with (place / f"for-{hashlib.sha256(os.fsencode(os.path.realpath(handle.name))).hexdigest()[:16]}.lock").open("a+b") as other:
+        os.dup2(other.fileno(), handle.fileno(), inheritable=False)
+    try:
+        return _lock(handle)
+    except OSError:
+        raise OSError(why) from None
 
 
 def mine(folder):
@@ -48,8 +67,9 @@ def make(folder):
 
 
 def home():
-    """The folder that all runs of the user on this computer share, of every project. A sandbox may only let them write to the temporary folder."""
-    places = (Path(os.environ.get("OVERLORD_RUNS") or Path.home() / ".overlord" / "runs"), Path(tempfile.gettempdir()) / f"overlord-runs-{Path(DISK).name[9:]}")
+    """The folder that all runs of the user on this computer share, of every project. A sandbox may not let them write to the home folder, and the
+    temporary folder can be one of the session's own: it comes last."""
+    places = (Path(os.environ.get("OVERLORD_RUNS") or Path.home() / ".overlord" / "runs"), *SHARED, Path(tempfile.gettempdir()) / "overlord-runs")
     return next((place for place in places if make(place)), None) or Path(tempfile.mkdtemp(prefix="overlord-runs-"))
 
 

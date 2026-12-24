@@ -152,6 +152,33 @@ def affected(root, project, files):
     return {key: value for key, value in found.items() if value or key in {"changed", "untouched"}}
 
 
+def of_module(root, project, files, endings=()):
+    """(the test files among these changed files, those that import or name a source file among the others themselves, all test files of the project). A language
+    that no reader knows has only the first and the last, by their names and the `endings` of the roadmap's tests."""
+    read, overlord = {}, is_overlord(root)
+    whole = Project(root, project, overlord)
+    try:
+        components = scan(root, project, whole, read)
+    except ValueError:  # no code that a reader knows
+        components = []
+    graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [], overlord)
+    every = {*graph.tests, *(t for c in components for t in _tests(c, set(whole.files))), *(f for f in graph.known if f.endswith(tuple(endings)) and links.NAMED.search(f))}
+    others = set(files) - every - graph.side
+    sources = {f for f in others if f.endswith((*links.SUFFIXES, *links.PAGES))}  # many tests name a page of the docs or a data file, and few of them depend on it
+    named = links.chosen(links.settings(root)[1], others, sorted(every))[0]
+    direct = {t for t in graph.tests if graph.uses[t] & sources} | named
+    return sorted(every & set(files)), sorted(direct - set(files)), every
+
+
+def closest(root, project, files):
+    """{file: the tests closest to it}, for files of which each is changed by itself."""
+    read, overlord = {}, is_overlord(root)
+    whole = Project(root, project, overlord)
+    scan(root, project, whole, read)
+    graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [], overlord)
+    return {file: graph.closest([file]) for file in files}
+
+
 def save(root, found):
     """Write each list of tests into a file of its own, which git ignores, and say how to run exactly that list."""
     folder, made = root / FOLDER, []

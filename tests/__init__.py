@@ -1,6 +1,6 @@
 """Overlord's tests. Most make a stand-in test pass by rewriting it, which real work may not: they turn the lock off.
-TamperProof in test_v12 turns it on again. All that they put into the temporary folder, also the project locks and what the
-programs they start leave, goes into a folder of their own, which is removed at the end, also after failures."""
+TamperProof in test_v12 turns it on again. All that they put into the temporary folder, also what the programs they
+start leave, goes into a folder of their own, which is removed at the end, also after failures."""
 import atexit
 import os
 import shutil

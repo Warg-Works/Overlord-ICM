@@ -119,7 +119,7 @@ class Review(Loop):
                     self.write("tests/check_bad.py", "raise SystemExit(1)\n")
                     self.write("check_x.py", PASS + "# More.\n")
                     refused = self.signoff()["error"]
-                    self.assertRegex(refused, r"check_x\.py.*check --id=M1 .*gate --id=M1 --signoff")
+                    self.assertRegex(refused, r"check_x\.py.*check --id=M1, .*gate --id=M1 --signoff")
                     self.assertNotIn("review", refused)
                     self.assertFalse(self.check("M1", script="tests/check_bad.py", files=["check_x.py"])["passed"])
                     self.assertIn("check --id=M1", self.signoff()["error"])  # a failed one does not count
@@ -137,7 +137,7 @@ class Review(Loop):
             with self.subTest(git=git):
                 self.reviewed(git)
                 self.write("main.py", "print(3)\n")
-                self.assertRegex(self.signoff()["error"], r"main\.py.*check --id=M1 .*gate --id=M1, .*review")
+                self.assertRegex(self.signoff()["error"], r"main\.py.*check --id=M1, .*gate --id=M1, .*review")
                 self.assertTrue(self.check("M1")["passed"])
                 refused = self.signoff()["error"]
                 self.assertRegex(refused, r"review.* read changed: main\.py.*gate --id=M1")
@@ -362,6 +362,35 @@ class Planted(Loop):
         self.write("test_shop.py", FAIL)
         self.assertIn("must pass", self.plant(self.bug("n > 3", "n >= 3"))["error"])
         self.assertEqual((self.root / "shop.py").read_bytes(), self.source)
+
+    def ran(self, *bugs, long=0, near="def test_it(self):\n        self.assertEqual(shop.price(1), 5)"):
+        """What planting returns, and the test files of each run after the first, with what stands before them."""
+        case = "import unittest\n\n\nclass Case(unittest.TestCase):\n    def test_it(self):\n        {}\n"
+        self.write("tests/test_far.py", case.format(f"__import__('subprocess').run([{sys.executable!r}, '-c', 'import shop; assert shop.price(3) == 5'], check=True)"))
+        self.write("tests/test_near.py", f"import shop\nimport unittest\n\n\nclass Case(unittest.TestCase):\n    {near}\n")
+        self.write("tests/test_other.py", case.format("pass"))
+        self.write("bugs.json", json.dumps(bugs))
+        runs, run = [], planted.run
+        with mock.patch.object(planted, "LONG", long), mock.patch.object(planted, "run", lambda command, *a, **more: runs.append(command[1:]) or run(command, *a, **more)):
+            r = work.work("plant", path=self.info, bugs="bugs.json", command=["python3", "-m", "unittest", *(f"tests/test_{one}.py" for one in ("far", "near", "other"))])
+        return r["planted"], [(" ".join(words[:3]), [Path(w).stem[5:] for w in words[3:]]) for words in runs[1:]]
+
+    def test_the_closest_tests_run_first_and_the_others_only_when_they_notice_nothing(self):
+        done, runs = self.ran(self.bug("else 5", "else 6", "amount"), self.bug("n > 3", "n >= 3", "limit"), self.bug("return 0", "return 0.0", "kind"))
+        self.assertEqual(([c["bug"] for c in done["caught"]], done["survived"]), (["amount", "limit"], ["kind"]))
+        near, whole = ("-m unittest -f", ["near"]), ("-m unittest -f", ["far", "near", "other"])
+        self.assertEqual(runs, [near, near, near, whole, near, whole])  # the first one without a bug
+
+    def test_closest_tests_that_do_not_pass_by_themselves_say_nothing(self):
+        for near in ("pass  # for the tests of others", "def test_it(self):\n        self.assertIn('test_far', ' '.join(__import__('sys').argv))"):
+            with self.subTest(near=near):
+                done, runs = self.ran(self.bug("n > 3", "n >= 3", "limit"), self.bug("return 0", "return 0.0", "kind"), near=near)
+                self.assertEqual(([c["bug"] for c in done["caught"]], done["survived"]), (["limit"], ["kind"]))
+                self.assertEqual((self.root / "shop.py").read_bytes(), self.source)
+
+    def test_quick_tests_run_together(self):  # looking for the closest ones would take longer
+        done, runs = self.ran(self.bug("else 5", "else 6"), long=60)
+        self.assertEqual((len(done["caught"]), runs), (1, [("-m unittest -f", ["far", "near", "other"])]))
 
     def test_endless_program_is_stopped(self):
         with mock.patch.object(planted, "run", side_effect=[0, subprocess.TimeoutExpired("x", 1)]):

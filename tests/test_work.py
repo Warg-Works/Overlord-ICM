@@ -161,7 +161,7 @@ class WorkFlow(unittest.TestCase):
         self.gate_module()
         (self.root / "main.py").write_text("print(3)\n", encoding="utf-8")
         r = work.work("gate", path=self.info, item="M1", signoff=True, approved=True)
-        self.assertIn("Checked files changed: main.py. Run check --id=M1 ", r.get("error", ""), r)
+        self.assertIn("Checked files changed: main.py. Run check --id=M1, ", r.get("error", ""), r)
         self.assertNotIn("signoff", self.roadmap())
 
     def test_validation_and_handoff_phases(self):

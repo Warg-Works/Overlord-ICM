@@ -244,7 +244,8 @@ class Built(Folder):
         return said
 
     def check(self, item, *scripts, **more):
-        return self.ok("check", command=["python3", scripts[0]], files=[*scripts, "main.py"], kind="behavior", item=item, **more)
+        typed = {} if "." not in item else {"command": ["python3", scripts[0]], "files": [*scripts, "main.py"], "kind": "behavior"}  # Overlord knows what a module runs
+        return self.ok("check", item=item, **typed, **more)
 
     def task(self, item, script, **more):
         self.write(script, FAIL)
@@ -325,7 +326,7 @@ class WholeWay(Built):
         self.bring("m2-print", merged["tag_after_merge"])
         self.assertEqual(self.ok("resume")["step"], "3.8")  # the milestone is tidied up
         done = self.ok("tidy", item="M2", outcome="skipped", approved=True)
-        self.assertEqual(done["merge"], "Ask the user, and open a pull request for dev into main, as the milestone is complete.")
+        self.assertEqual(done["merge"], "Run the whole suite once, as no module did. Ask the user, and open a pull request for dev into main, as the milestone is complete.")
         self.go("main")
         self.git("merge", "-q", "--no-ff", "--no-edit", "dev")
         self.assertEqual(self.ok("gate", verify=True)["problems"], [])

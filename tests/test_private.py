@@ -128,6 +128,9 @@ class Commands(unittest.TestCase):
             self.assertEqual(private.record(private.restore(dict(made))), made)
             self.assertTrue(private.same(["a", "/c/Users/annexample/x"], ["a", "C:/Users/annexample/x"]))
             self.assertNotIn("home", private.record({"id": "2", "command": ["tool", "~/literal"]}))
+            made = private.record({"command": ["work.py", "check"], "parts": [{"cwd": ".", "command": command}]})
+            self.assertNotIn(command, [part["command"] for part in made["parts"]])
+            self.assertEqual(private.restore(made)["parts"][0]["command"], command)
 
     def test_a_linux_command_comes_back_too(self):
         with mock.patch.object(private, "_homes", return_value=[("", ("home", NAME))]):

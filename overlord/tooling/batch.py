@@ -9,10 +9,13 @@ the user on this computer share it, whatever project they belong to.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import functools
 import hashlib
+import itertools
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import random
 import re
 import statistics
@@ -281,6 +284,7 @@ WHOLE = re.compile(r"--(?:cov|coverage|experimental-test-coverage|junit-?xml|out
                    r"|workers|maxWorkers|runInBand|test-concurrency|(?:no-)?file-?[pP]arallelism)(?![a-z])"
                    r"|-n(?:\d+|auto|logical)?$")
 TAKES = {"-k", "-m", "-c", "-p", "-o", "-W", "-r", "--tb", "--maxfail", "--ignore", "--ignore-glob", "--deselect", "--rootdir", "--confcutdir", "--import-mode", "--durations", "--color"}
+VALUES = TAKES | {"--import", "--require", "--loader", "--project", "--config", "--grep", "--testNamePattern"}
 FLAGS = re.compile(r"-[lqsvx]+|-r\w+|--?[\w-]+=.*|--(?:no|disable|strict)-[\w-]+|--(?:showlocals|exitfirst|quiet|verbose|strict|runxfail)")
 
 
@@ -339,6 +343,133 @@ def split(root, directory, command, listed=(), silent=None, starts=list):
     return (head, files) if len(files) > 1 else None
 
 
+def _single(head):
+    """The runner of a command that runs the files behind it and no others, else "". A script of a package, make or tox can add some of its own, and
+    a word that is neither an option nor its value can name more."""
+    words = [re.sub(r"\.(?:exe|cmd)$", "", Path(word).name.lower()) for word in head[:1]] + list(head[1:])
+    if start := next((s for s in (["npx"], ["bunx"], ["pnpm", "exec"], ["uv", "run"], ["poetry", "run"]) if words[:len(s)] == s), None):
+        words = list(itertools.dropwhile(lambda word: word.startswith("-"), words[len(start):]))
+    name, *rest = words or [""]
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?|py", name):
+        while rest and re.fullmatch(r"-[A-Za-ln-z]", rest[0]):
+            rest.pop(0)
+        name, rest = (rest[1], rest[2:]) if rest[:1] == ["-m"] and rest[1:2] in (["pytest"], ["unittest"]) else ("", rest)
+    elif name in ("vitest", "playwright") and rest[:1] == [{"vitest": "run", "playwright": "test"}[name]]:
+        rest = rest[1:]
+    known = name in ("pytest", "unittest", "vitest", "jest", "playwright") or name == "node" and "--test" in rest
+    return name if known and all(word.startswith("-") or before in VALUES for before, word in zip(["", *rest], rest)) else ""
+
+
+def each(directory, command, tests):
+    """(the command without its test files, those files) when a known runner runs exactly these, and all are among `tests`, else None. Each of them
+    can run by itself then, and the exit of its own process says whether it failed."""
+    n = len(command)
+    while n and (directory / command[n - 1]).is_file():
+        n -= 1
+    head, files = list(command[:n]), list(dict.fromkeys(command[n:]))
+    if not files or not (runner := _single(head)) or head[-1].startswith("-") and head[-1] != "--" and not FREE.fullmatch(head[-1]):
+        return None
+    if not all((directory / file).resolve() in tests for file in files):
+        return None
+    if runner in ("vitest", "jest", "playwright"):  # for these the name of a file is a pattern
+        named = {Path(file).as_posix(): re.compile(re.escape(Path(file).as_posix()).replace(r"\.", "."), re.I) for file in files}
+        if any(sum(bool(name.search(other)) for name in named.values()) > (other in named) for other in project_files.project_files(directory)):
+            return None
+    return head, files
+
+
+# Options that choose among the tests of a file.
+PICKS = re.compile(r"-(?:[kgt]|run(?:=.*)?)|--(?:grep|deselect|test-?name-?pattern|lf|last-failed|only-changed|shard)(?:=.*)?", re.I)
+
+
+def _picks(command):
+    """Whether a command runs only some of the tests that it names."""
+    return any(PICKS.fullmatch(word) or word == "-m" and after not in ("pytest", "unittest") for word, after in zip(command, [*command[1:], ""]))
+
+
+def names_all(command, cwd, tests):
+    """Whether a typed command names each of these tests, or gives a runner that is known the folder in which it lies."""
+    go = list(command[:2]) == ["go", "test"]
+    known = 2 if go else next((n for n in range(len(command), 0, -1) if _single(command[:n])), 0)
+    words = [word.replace("\\", "/") for word in command[known:] if not word.startswith("-")]
+    place = lambda word: posixpath.normpath(posixpath.join(cwd, word))  # noqa: E731
+    files = {place(one) for word in words for one in (word, word.replace(".", "/") + ".py")}
+    folders = {place(word.removesuffix("...") or ".") for word in words if known and (not go or word.endswith("..."))}
+    packages = {place(word) for word in words if go}
+    return not _picks(command) and all(test in files or links.NAMED.search(test) and (
+        (posixpath.dirname(test) or ".") in packages or any(folder == "." or test.startswith(f"{folder}/") for folder in folders)) for test in tests)
+
+
+def _playwright(root, test):
+    """The folder from which Playwright runs this test, or "" when it is none of Playwright's."""
+    if not re.search(r"\.[cm]?[jt]sx?$", test):
+        return ""
+    says = lambda file, words: re.search(words, file.read_text(encoding="utf-8", errors="replace"))  # noqa: E731
+    known = says(root / test, r"[\"']@playwright/(?:test|experimental-ct-[\w-]+)[\"']")
+    for folder in PurePosixPath(test).parents:
+        if config := next((root / folder).glob("playwright.config.*"), None):
+            tests = says(config, r"\btestDir\s*:\s*[\"'`]([^\"'`]+)")
+            return folder.as_posix() if known or tests and PurePosixPath(test).is_relative_to(posixpath.normpath(folder / tests[1])) else ""
+    return "." if known else ""
+
+
+def ways(root, tests, every, runs, whole, failed=(), taught=None):
+    """[(folder, command, its test files, whether these can run in batches, the tests that it stands for, from the root)] that together run these tests: each as it was run before,
+    else as its ending says. `runs`: (folder, command) of earlier checks that passed, `failed` of the others. `whole`: {test: (folder, command)} for commands that name no file,
+    `taught` the same for the files of other typed checks."""
+    own = links.settings(root)[0]
+    usual = affected.runners(root, {**({".py": affected.UNITTEST} if project_files.is_overlord(root) else {}), **own})
+    browser = functools.lru_cache(maxsize=None)(lambda file: _playwright(root, file) if (root / file).is_file() else "")
+    ending = lambda file: posixpath.splitext(file)[1] + f" {browser(file)}".rstrip()  # noqa: E731
+    seen, endings, several = ({}, {}), ({}, {}), set()
+
+    def file_of(cwd, word, command):
+        words = [word, *([word.replace(".", "/") + ".py"] if "unittest" in command else [])]
+        return next((file for one in words if (file := posixpath.normpath(posixpath.join(cwd, one))) in every), "")
+    for worse, (cwd, command) in [*((0, one) for one in runs), *((1, one) for one in failed)]:
+        files = [file_of(cwd, word, command) for word in command]
+        head = tuple(command[:next((n for n, file in enumerate(files) if file), 0)])
+        if not any(files) or _picks(head):
+            continue  # it names no test, or runs a part of its files
+        if any("/" in w and not w.startswith("-") and posixpath.splitext(w)[1] and not (root / cwd / w).exists() for w in head):
+            continue  # its script is gone
+        way = (cwd, head)
+        endings[worse].setdefault(way, set()).update(ending(f) for f in files if f)
+        several.update([way] if len(head) > 1 and sum(map(bool, files)) > 1 else [])
+        for file in filter(None, files):
+            seen[worse].setdefault(file, []).append(way)
+
+    def known(test):
+        near = ([way for way, ends in some.items() if ending(test) in ends and (way[0] == "." or test.startswith(way[0] + "/"))] for some in endings)
+        command = ["npx", "playwright", "test"] if browser(test) else usual.get(ending(test), [])
+        fits = command and (command not in (["pytest"], affected.UNITTEST) or re.search(r"(?:^|/)test_[^/]+\.py$|_test\.py$", test))
+        return seen[0].get(test) or seen[1].get(test) or next(filter(None, near), None) or ([] if test in whole or not fits else [(browser(test) or ".", tuple(command))])
+
+    def alike(test):
+        """How somebody ran this test, or else a test of its kind with a command that names none, also not by a part of its name, and so runs the new ones too."""
+        name = lambda one: re.sub(r"[_.-]?tests?[_.-]?|[_.-]?spec[_.-]?", "", PurePosixPath(one).stem, flags=re.I) or PurePosixPath(one).stem  # noqa: E731
+        near = [way for one, way in whole.items() if ending(one) == ending(test) and (way[0] == "." or test.startswith(way[0] + "/"))
+                and not _picks(way[1]) and name(one).lower() not in " ".join(way[1]).lower()]
+        return next((way for way in [*([taught[test]] if test in (taught or {}) else []), *near] if not any(file_of(way[0], word, way[1]) for word in way[1])), (".", []))
+    left, found = {test: known(test) for test in tests}, []
+    while ways_left := [way for some in left.values() for way in some]:
+        cwd, head = best = max(dict.fromkeys(ways_left), key=lambda way: sum(way in some for some in left.values()))  # as few runs as possible
+        files = {posixpath.relpath(test, cwd): test for test, some in left.items() if best in some}
+        left = {test: some for test, some in left.items() if best not in some}
+        runner = bool(_single(list(head))) or any(list(head[:len(one)]) == one for one in own.values())
+        found += [(cwd, [*head, *files], [*files], runner, [*files.values()])] if runner or best in several else [(cwd, [*head, file], [file], False, [test]) for file, test in files.items()]
+    unknown, unnamed = [], {}
+    for test in left:
+        crate = next((folder for folder in PurePosixPath(test).parents if (root / folder / "Cargo.toml").is_file()), None) if test.endswith(".rs") else None
+        cwd, command = whole[test] if test in whole else (".", ["go", "test", f"./{posixpath.dirname(test)}"]) if test.endswith(".go") else (
+            ".", ["cargo", "test", "--manifest-path", (crate / "Cargo.toml").as_posix(), *(["--test", PurePosixPath(test).stem] if PurePosixPath(test).parent == crate / "tests" else [])]) if crate else alike(test)
+        unknown += [] if command else [test]
+        unnamed.setdefault((cwd, tuple(command)), []).append(test)
+    if unknown:
+        raise ValueError(f"Nothing shows how to run {', '.join(unknown[:5])}. Run it once with --command and --file, or name its runner in {links.CONFIG}: from then on Overlord knows it.")
+    return found + [(cwd, [*command], [], False, tests) for (cwd, command), tests in unnamed.items()]
+
+
 def _of_pytest(command, at, directory, silent, starts):
     """(the command without its files and folders, the test files that it runs), or no files when that is not clear."""
     head, given, value, unsure = command[:at + 1], [], False, False
@@ -392,6 +523,9 @@ class Outcome:
     again: bool = False  # what failed ran once more alone already
     only_beside: bool = False  # nothing failed but these
     at_once: int = 1
+    whys: dict = field(default_factory=dict)  # {file: why it failed} of those that ran each by itself
+    none: list = field(default_factory=list)  # files in which no test ran
+    failed: list = field(default_factory=list)  # files that failed, or of which nobody can say that they passed
 
 
 class Batch:
@@ -429,16 +563,56 @@ def named(text, files):
     return files
 
 
+# A run that sums up its failures came to its end, unless it says or was told that it stops before.
+SUMMED = re.compile(r"^(?:=+ )?(?:\d+ \w+, )*\d+ (?:failed|errors?)\b.* in [\d.]+s.*$|^\s+\d+ failed$|^\W*fail [1-9]\d*$", re.M)
+STOPS = re.compile(r"-[a-z]*[xf]|--(?:exitfirst|maxfail|failfast|bail|max-failures|test-force-exit)(?:=.*)?")
+EARLY = re.compile(r"^!+ (?:stopping after|Interrupted)|Testing stopped early", re.M)
+
+
+def unproven(command, text, files):
+    """Those of these files that have to run again after a failure: what failed, and all of them when nobody can say that the others came to their turn."""
+    whole = SUMMED.search(text) or "unittest" in command and re.search(r"^FAILED \(", text, re.M)
+    return named(text, files) if whole and not EARLY.search(text) and not any(STOPS.fullmatch(word) for word in command) else list(files)
+
+
+NO_TEST = re.compile(r"error: Failed to spawn|(?:Error: )?No tests? (?:suite |files? )?found|Your test suite must contain at least one test")
+# The line that says why a test failed: pytest's begins with E, the others name an error or what they expected.
+WHY = re.compile(rf"^(?:E[ \t]+(\S.*)|[^\w\n]*((?!ImportError(?:: Failed to import| while importing) test module)(?:[\w.]*(?:Error|Exception)\b|error: |expect\(|Cannot find module|{NO_TEST.pattern}).*))$", re.M)
+
+
+def why(text):
+    """What a runner's output says first about why a test failed, or its last line."""
+    if not (found := WHY.search(text)):
+        return next((line.strip()[:200] for line in reversed(text.splitlines()) if line.strip()), "")
+    if re.fullmatch(r"error: [|>][-+]?", said := (found[1] or found[2]).strip()):  # node writes YAML: the text stands below, further in
+        margin = re.match(r"\s*", found[0])[0]
+        said = " ".join(re.match(rf"(?:\n(?:{margin}[ \t]+\S.*|[ \t]*$))*", text[found.end():], re.M)[0].split())
+    return said[:200]
+
+
+def no_test(text):
+    """Whether a runner failed without a test that did: the file holds none, or the runner is missing. Playwright says that a file holds none also when it could not load it, after the reason."""
+    return bool(NO_TEST.match(why(text))) or not WHY.search(text) and not any(map(FAILED.match, text.splitlines()))
+
+
+def passed_over(text, files):
+    """Those of these files that vitest or jest left out though they passed: both sum up how many files ran, and say nothing about one that their settings exclude."""
+    text = re.sub(r"\x1b\[[\d;]*m", "", text)
+    ran = [int(one or other) for one, other in re.findall(r"^\s*(?:Test Files\s.*\((\d+)\)|Test Suites:.* (\d+) total)\s*$", text, re.M)]
+    return ([f for f in files if f not in text] or list(files)) if ran and sum(ran) < len(set(files)) else []
+
+
 class Batches:
-    def __init__(self, root, directory, head, files, output, seconds, silent, say):
+    def __init__(self, root, directory, head, files, output, seconds, silent, say, each=False):
         self.root, self.directory, self.head, self.files, self.output = root, directory, head, files, output
         self.seconds, self.silent, self.say = seconds, silent, say
         self.kind = "pytest" if _pytest(head) is not None else affected.runner(head)
         own = [project_files.pattern(one) for one in settings(root) or ()]
-        self.alone = [f for f in files if any(p.match(self._name(f)) for p in own)]
+        self.each, self.whys = each, {}
+        self.alone = [f for f in files if each or any(p.match(self._name(f)) for p in own)]
         self.waiting = [f for f in files if f not in self.alone]
         self.running, self.failures, self.suspects, self.ran = [], [], [], set()
-        self.passed, self.failed, self.beside, self.none, self.untold, self.unsure = [], [], [], [], [], []
+        self.passed, self.failed, self.beside, self.none, self.untold, self.unsure, self.proven = [], [], [], [], [], [], set()
         self.count, self.at_once, self.most, self.code, self.whole = 0, 0, 1, 0, None
         self.tests = [0, 0]
         self.why, self.told, self.told_at = "", "", 0
@@ -485,7 +659,7 @@ class Batches:
         batch = Batch(files, again, bool(self.running))
         try:
             batch.output = tempfile.TemporaryFile(dir=apart.parent())
-            batch.process = project_files.start([*one_worker(self.head, batch.place.folder), *files], self.directory, batch.output, batch.place)
+            batch.process = project_files.start([*(self.head if self.each else one_worker(self.head, batch.place.folder)), *files], self.directory, batch.output, batch.place)
         except BaseException:
             if hasattr(batch, "process"):
                 project_files.stop(batch.process)
@@ -508,15 +682,28 @@ class Batches:
             self.whole = text  # nothing was split: the output of the command itself
         if batch.code == 0:
             self._learn(batch)
-            (self.beside if batch.again else self.passed).extend(batch.files)
+            left = passed_over(text, batch.files)
+            (self.beside if batch.again else self.passed).extend(f for f in batch.files if f not in left)
+            if left:
+                self.code = self.code or 1
+                self.none += left
+                self.failures.append((batch, text))
         elif batch.code == 5 and self.kind in ("pytest", "unittest") and not batch.again:
             self.none += batch.files  # beside other files, a file without a test is no failure for these either
+            self.proven.update(batch.files)
+        elif self.each and (no_test(text) or batch.code == 4 and self.kind == "pytest") or NO_TEST.match(why(text)):  # pytest did not get as far as the tests
+            self.code = self.code or batch.code
+            self.none += batch.files
+            self.whys.update(dict.fromkeys(batch.files, why(text)))
+            self.failures.append((batch, text))
         elif batch.again:
             self.failed += batch.files
         else:
             self.code = self.code or batch.code
             bad = named(text, batch.files)
+            self.whys.update(dict.fromkeys(batch.files, why(text)) if self.each else {})
             self.unsure += [f for f in batch.files if f not in bad]  # it may have stopped at the first failure
+            self.proven |= {*batch.files} - {*unproven(self.head, text, batch.files)}
             self.failures.append((batch, text))
             if batch.beside:
                 self.suspects += bad
@@ -538,7 +725,8 @@ class Batches:
         if self.running or self.waiting:
             return
         if self.alone:
-            self.why, files, self.alone = ", with nothing beside it", self.alone, []
+            size = 1 if self.each else len(self.alone)
+            self.why, files, self.alone = ", with nothing beside it", self.alone[:size], self.alone[size:]
             self.begin(files)
         elif self.suspects:
             self.again = True
@@ -577,10 +765,9 @@ class Batches:
                     self._tell(now)
             self._save()
             return self._report(time.monotonic() - started)
-        except BaseException:
+        except BaseException as why:
+            project_files.stop(*(batch.process for batch in self.running if hasattr(batch, "process")), gently=project_files.ended(why))
             for batch in self.running:
-                if hasattr(batch, "process"):
-                    project_files.stop(batch.process)
                 batch.leave()
             raise
         finally:
@@ -615,16 +802,17 @@ class Batches:
         self.failed += self.untold
         if not self.code and not self.passed and not self.failed:
             self.code = 5
+        none = f"No test ran in: {', '.join(self.none)}" if self.none else ""
         if self.whole is not None and self.count == 1:
-            self._write(self.whole)
-            return Outcome(self.code)
+            self._write("\n".join(filter(None, (self.whole.rstrip("\n"), none))))
+            return Outcome(self.code, whys=self.whys, none=self.none, failed=[f for f in self.files if self.code and f not in {*self.passed, *self.proven}])
         kinds = (("passed", self.passed), ("failed", self.failed), ("passed only alone", self.beside), ("in a batch with a failure", self.unsure), ("without a test", self.none))
         ran, skipped = self.tests
         self._write(f"{len(self.files)} test files in {self.count} batches, up to {self.at_once} at once, in {project_files.span(seconds)}: "
                     + ", ".join(f"{len(files)} {kind}" for kind, files in kinds if files) + "."
                     + (f" {ran} tests ran{f', {skipped} were skipped' if skipped else ''}." if ran or skipped else ""))
-        if self.none:
-            self._write(f"No test ran in: {', '.join(self.none)}")
+        if none:
+            self._write(none)
         for batch, text in self.failures:
             self._write(f"\n--- {', '.join(batch.files)}: exit {batch.code} after {project_files.span(batch.seconds)}, files in {batch.place.folder}\n{text}")
         self._write("") if self.failures else None
@@ -637,12 +825,13 @@ class Batches:
             self._write(f"Failed beside other tests and passed alone: {', '.join(self.beside)}. That is a failure: they share something with the others, such as a "
                         "database, a port, a folder or a name. Give each run its own: OVERLORD_BATCH is a number that no other run on this computer has at that time, TMPDIR a folder "
                         f'of its own. What cannot run beside others goes into {project_files.CHECK_CONFIG}, with the reason: "batch": {{"alone": {{"{self.beside[0]}": "why"}}}}. When most of them cannot: "batch": false.')
-        return Outcome(self.code, self.beside, self.again, bool(self.beside) and not self.failed and not never, self.at_once)
+        return Outcome(self.code, self.beside, self.again, bool(self.beside) and not self.failed and not never, self.at_once, self.whys, self.none, [f for f in self.files if f not in {*self.passed, *self.proven}])
 
 
-def run(root, directory, head, files, output, seconds=None, silent=None, say=None):
-    """Run each of these files once behind the command `head`, and write what came of it into `output`. Raises like project_files.run."""
-    return Batches(Path(root), Path(directory), list(head), list(files), output, seconds, silent, say).go()
+def run(root, directory, head, files, output, seconds=None, silent=None, say=None, each=False):
+    """Run each of these files once behind the command `head`, and write what came of it into `output`. Raises like project_files.run.
+    `each`: one after the other, in a process of its own."""
+    return Batches(Path(root), Path(directory), list(head), list(files), output, seconds, silent, say, each).go()
 
 
 def printer():

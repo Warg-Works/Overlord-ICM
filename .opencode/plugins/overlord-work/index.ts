@@ -171,9 +171,9 @@ export default Plugin.define({
           command = [], cwd = ".", kind = "behavior", timeout_seconds, check_id, pin_evidence,
           id, signoff, reopen, verify, delegated, approved: gateApproved, rerun,
         } = input as WorkInput
-        if (action === "check" && !rerun && (!command.length || !files.length)) {
-          return fail("A new check requires command and files.",
-            "Write the behavior test first if it is missing. Pass the finite test command as an argument array and list the actual test and source paths in files. To rerun a saved check, use repeat:true alone.")
+        if (action === "check" && !rerun && !(command.length ? files.length : id)) {
+          return fail("A new check requires command and files, or the id of the item alone.",
+            "Write the behavior test first if it is missing. With id alone Overlord chooses the tests. Pass the finite test command as an argument array and list the actual test and source paths in files. To rerun a saved check, use repeat:true alone.")
         }
         let designApproved = false
         if (action === "approve_design" || action === "save_design") {
@@ -329,7 +329,8 @@ export default Plugin.define({
             await assertDoc(design)
             await assertDoc(scope)
           }
-          if (!rerun) await assert("shell", commandResource(command))  // a rerun runs part of the item's last command
+          // A rerun runs part of the item's last command.
+          if (!rerun) await assert("shell", commandResource(command.length ? command : ["python3", "overlord/tooling/work.py", "check", "--id=" + id]))
           args.push("--cwd=" + cwd, "--kind=" + kind)
           if (timeout_seconds !== undefined) args.push("--timeout=" + timeout_seconds)
           if (rerun) args.push("--rerun")
@@ -521,7 +522,7 @@ export default Plugin.define({
 
       tools.add({
         name: "overlord_check",
-        description: "Run a real check. After overlord_setup use kind:startup alone. For a new check give command and files. Use repeat:true to rerun saved settings.",
+        description: "Run a real check. After overlord_setup use kind:startup alone. Give id alone and Overlord chooses the tests of that task, feature, module or milestone; otherwise command and files. Use repeat:true to rerun saved settings.",
         options: { codemode: false },
         input: {
           type: "object",
@@ -543,7 +544,7 @@ export default Plugin.define({
             cwd: { type: "string", description: "Workspace-relative working directory. Defaults to the root." },
             timeout_seconds: { type: "integer", minimum: 1, description: "Only to stop the check after this many seconds. Leave it out otherwise: a check has no time limit, and one that writes nothing for 30 minutes is stopped by itself (overlord/_config/checks.json)." },
             kind: { type: "string", enum: ["startup", "behavior"], description: "Use startup for launch/import checks. Defaults to behavior." },
-            id: { type: "string", description: "Roadmap item ID. Required for checks in the development loop (Stage 3)." },
+            id: { type: "string", description: "Roadmap item ID. Required for checks in the development loop (Stage 3). Alone, or with files that name the test of a repair, it runs exactly the tests that belong to the item." },
           },
           additionalProperties: false,
         },

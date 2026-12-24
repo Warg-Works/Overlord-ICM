@@ -22,7 +22,7 @@ For an existing project that has few tests, first write a test that holds what t
 
 ## 3. Change one at a time
 
-- Run the tests of the place before you begin. They have to pass.
+- Run the tests of the place before you begin, as for a repair ([Test runs](../agent.md#test-runs)): only the test files of what you change. They have to pass.
 - Make one change. Run them again. Commit it alone, so that it can be undone alone.
 - **A test that has to change means the behavior changes.** Undo it and put it into the Backlog. Only names and imports may follow a move.
 - For speed and size measure before and after, the same way, at least three times. Not clearly better: undo it.
@@ -30,4 +30,4 @@ For an existing project that has few tests, first write a test that holds what t
 
 ## 4. Prove it
 
-The whole suite, the same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it. Then run the suite again and have the rest hunted.
+The same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it, and have the rest hunted. Then the whole suite, once.
