@@ -32,7 +32,7 @@ The notes in these marks say what belongs there. They disappear once the section
 
 ## 3. Typography
 <!-- level: prototype -->
-<!-- prototype: One row for each text style; four to eight are enough. Usual names: heading-l, heading-m, heading-s, body, body-small, code. The typeface is followed by what is used when it is missing. The line height is in px or a factor such as 1.4. A column “Letter spacing” may be added. Below the table: the licence of each typeface and where its files are. -->
+<!-- prototype: One row for each text style; four to eight are enough. Usual names: heading-l, heading-m, heading-s, body, body-small, code. The typeface is followed by what is used when it is missing. The line height is in px or a factor such as 1.4. A column “Letter spacing” may be added. The typeface of names and headings is chosen for the idea and is a file of the project, under a licence that allows it, such as the SIL Open Font License, so that it looks the same everywhere. System fonts are for running text, and for tools that should look like their system. Without a network, say here that it is missing and get it later, or draw the few large words as SVG. Below the table: the licence of each typeface and where its files are. -->
 
 | Token | Typeface | Weight | Size | Line height | Used for |
 |---|---|---|---|---|---|

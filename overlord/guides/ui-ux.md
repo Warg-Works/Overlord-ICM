@@ -6,6 +6,7 @@ For the [style guide](../2_architecture_and_planning/5_ui_and_ux/skills.md) and 
 
 - **One idea carries it.** It comes from the subject, the place, the name or the users, so that it would fit no other product. A stranger remembers it.
 - **It reaches the end.** Look at the whole page, not only the first screen. Each part gets the form that fits its content: names, prices, a way to somewhere and questions are different things. Where several parts in a row are a heading with rows of text, design them again.
+- **Names and headings have a typeface of their own**, chosen for the idea and kept as a file of the project: a system font is another one on every computer. Running text can take it, and a tool that should look like its system.
 - **Own pictures.** Without pictures from the user make them: SVG drawings, patterns, large type, or the picture tool of your harness when it has one. Never an empty frame.
 - **A site** has to make somebody want something. It may be large, colorful and surprising.
 - **A tool with many controls** has to help with the work for hours. Its character lies in type, color, density, icons, words and how fast it answers. The work gets the room; drawings fit where there is no work yet, such as an empty screen or the first start.
