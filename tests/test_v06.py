@@ -366,7 +366,7 @@ class Planted(Loop):
     def ran(self, *bugs, long=0, near="def test_it(self):\n        self.assertEqual(shop.price(1), 5)"):
         """What planting returns, and the test files of each run after the first, with what stands before them."""
         case = "import unittest\n\n\nclass Case(unittest.TestCase):\n    def test_it(self):\n        {}\n"
-        self.write("tests/test_far.py", case.format("__import__('subprocess').run(['python3', '-c', 'import shop; assert shop.price(3) == 5'], check=True)"))
+        self.write("tests/test_far.py", case.format(f"__import__('subprocess').run([{sys.executable!r}, '-c', 'import shop; assert shop.price(3) == 5'], check=True)"))
         self.write("tests/test_near.py", f"import shop\nimport unittest\n\n\nclass Case(unittest.TestCase):\n    {near}\n")
         self.write("tests/test_other.py", case.format("pass"))
         self.write("bugs.json", json.dumps(bugs))
