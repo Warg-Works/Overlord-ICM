@@ -7,7 +7,7 @@
 
 ## Process
 
-When `resume` returns `branch`, do what it says first ([Branches](../../agent.md#branches)).
+When `resume` returns `branch`, do what it says first ([Branches](../../agent.md#branches)), then what `issues_due` says ([Issues](../../guides/issues.md)).
 
 Parallel modules are off unless the user turns them on (`"parallel_modules": true` in [branches.json](../../_config/branches.json)), and need Overlord in git ([Branches](../../agent.md#branches)): a worktree holds only what is committed. Then a module that keeps to its own files declares them: `| owns: src/print, tests/print`. `work.py parallel` lists the modules that can be built at the same time: they wait for nothing unfinished and own different files, so no two edit one file.
 
@@ -15,7 +15,7 @@ Their plan is made on `dev`, in the project's own folder: the `owns:` lines of a
 
 When the user wants a limit, put `| budget: <minutes>` into the module's heading in the roadmap. Once its work reaches it, `resume` stops and asks them whether to go on. `work.py metrics` shows for each module the minutes of work and of tests, the checks and the hunts, failed or not.
 
-Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Read the module from the `roadmap_slice` (`python3 overlord/tooling/work.py roadmap`, tool: `overlord_work` with `action:"roadmap"`). With a specification, `requirements` in the result of `resume` are what this module has to meet. Read the sections of `docs/specification.md` that they touch, and decide open questions that are due with this module. At `technical` write the detail that it needs into the chapters of its parts now. Pull Backlog items targeting this module (or file them under a later one). `resume` names a wrong `depends:`; reorder the roadmap then. Renumber only unstarted modules; never change a started or signed-off ID.
+Run `python3 overlord/tooling/work.py gate --verify` (tool: `overlord_work` with `action:"gate"`, `verify:true`). Read the module from the `roadmap_slice` (`python3 overlord/tooling/work.py roadmap`, tool: `overlord_work` with `action:"roadmap"`). With a specification, `requirements` in the result of `resume` are what this module has to meet. Read the sections of `docs/specification.md` that they touch, and decide open questions that are due with this module. At `technical` write the detail that it needs into the chapters of its parts now. Pull Backlog items targeting this module (or file them under a later one); one with a number, `#12`, keeps it as `| issue: 12` on the feature or task that does it. `resume` names a wrong `depends:`; reorder the roadmap then. Renumber only unstarted modules; never change a started or signed-off ID.
 
 If order or scope changed, run `gate --verify` again (same command), show the roadmap diff, and wait for approval. Otherwise continue.
 

@@ -35,6 +35,7 @@ import choices
 import cleanup
 import codemap
 import decisions
+import issues
 import lean
 import limits
 import links
@@ -2010,14 +2011,20 @@ def _branch_settings(root):
         return False, False
 
 
-def _gh(root, *args):
-    """What GitHub's command line prints, or None when it is missing or not logged in. ConnectionError when GitHub gives no answer."""
+_until = None  # when a command stops waiting for what it only sends by the way
+
+
+def _gh(root, *args, said=""):
+    """What GitHub's command line prints, or None when it is missing or not logged in. `said` is its input. ConnectionError when GitHub gives no answer."""
+    seconds = min(60, round(_until - time.monotonic(), 1)) if _until else 60
+    if seconds <= 0:
+        raise issues.Later("there was no more time for it")
     try:
-        done = subprocess.run(["gh", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        done = subprocess.run(["gh", *args], cwd=root, input=said, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds)
     except OSError:
         return None
     except subprocess.TimeoutExpired:
-        raise ConnectionError("no answer within 60 seconds") from None
+        raise ConnectionError(f"no answer within {seconds} seconds") from None
     if done.returncode == 0:
         return done.stdout
     if done.returncode == 4 or "gh auth login" in done.stderr:
@@ -2041,6 +2048,8 @@ def _on_github(root, branch, tip, dev):
         pass
     try:
         found = _gh(root, "pr", "list", "--state", "merged", "--head", branch, "--base", dev, "--json", "headRefOid")
+    except issues.Later:
+        raise
     except ConnectionError as error:
         answer = False, f"GitHub: {error}", True
     else:
@@ -2536,6 +2545,11 @@ def _backlog(text, item, markdown):
     new = [line for line in dict.fromkeys(f"- ({item}) {m}" for m in re.findall(r"^- Backlog: *(.*\S)", markdown, re.M)) if line not in have]
     if not new:
         return text
+    return _wait(text, new)
+
+
+def _wait(text, new):
+    """The roadmap with these lines at the end of its Backlog."""
     head, mark, tail = text.partition("\n## Backlog\n")
     if not mark:
         head, mark = text.rstrip("\n"), "\n\n## Backlog\n"
@@ -2734,7 +2748,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup", "limits", "issues")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -2742,16 +2756,23 @@ STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the ta
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
 
 
+SENDS = {"approve_design", "approve_plan", "gate", "cleanup", "checkpoint", "next_release"}  # after them the plan on GitHub may be out of date
+
+
 def work(action, **options):
     """One command. A check with `gate` also ticks its item, as a second command would."""
     path = Path(options.get("path", INFO_PATH)).resolve()
     if action == "stop":
         return _stop(path, options.get("cancel", False))
-    result = _cleanup(path, options) if action == "cleanup" else _work(action, **options)
+    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues}.get(action)
+    result = own(path, options) if own else _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
         gated = _work("gate", **{k: v for k, v in options.items() if k in {"path", "item", "commit", "trailers", "approved"}})
         result = {**gated, **{k: checked[k] for k in ("check_id", "passed", "exit_code")}, **({} if "error" in gated else {"gated": options["item"]})}
+        action = "gate"
+    if action in SENDS and "error" not in result and not (options.get("verify") or options.get("dry")) and (sent := _sent(path)):
+        result["issues"] = sent
     flag = _stop_path(path)
     if action != "status" and flag.is_file():
         if action == "resume" and flag.read_text(encoding="utf-8") == "stopped":
@@ -2781,6 +2802,141 @@ def _cleanup(path, options):
     merged = lambda name, commit: _remote(root) and _on_github(root, name, commit, lines[2])[0]  # noqa: E731
     return cleanup.run(root, rm, lines, _gh, merged, busy="" if running is None else "a check is running", building=_building(path, saved, lines),
                        dry=options.get("dry", False), approved=options.get("approved", False), only=options.get("files", ()))
+
+
+def _here(path, rm, ask=True):
+    """What issues.py has to know about this folder. Without `ask` a branch that was squashed counts as open, since only GitHub knows better."""
+    root = _root(path)
+    lines, out, own = _lines(root), _out_of_git(root), _own_module(root)
+    now, main, dev, local, known = lines or ("", "main", "dev", set(), set())
+    whole = out or not lines or now == dev or now == main and dev not in known
+
+    @functools.lru_cache(maxsize=None)
+    def refs(*which):
+        """{branch: its last commit}, here and on the server. One question to git for all of them: a project can have many modules."""
+        return dict(line.split() for line in (_git(root, "for-each-ref", "--format=%(refname) %(objectname)", *which, "refs/heads", "refs/remotes/origin") or "").splitlines())
+
+    def server():
+        there = f"refs/remotes/origin/{dev}"
+        return there if there in refs() else f"refs/heads/{dev}"
+
+    @functools.lru_cache(maxsize=None)
+    def merged(module, *there):
+        """Whether the branches of a module are in one of these. A module without one was built on dev."""
+        names = [name for name in sorted(known) if re.match(rf"{module}(?!\d)", name, re.I)] or [dev]
+        for name in names:
+            for copy in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):
+                if copy not in refs() or any(copy in refs("--merged", one) for one in there):
+                    continue
+                done, why, asked = _on_github(root, name, refs()[copy], dev) if ask and name != dev else (False, "", False)
+                if why and asked:
+                    raise ConnectionError(why.removeprefix("GitHub: "))
+                if not done:
+                    return False
+        return True
+
+    @functools.lru_cache(maxsize=None)
+    def board():
+        """The roadmap in dev."""
+        try:
+            return Roadmap.parse((_git(root, "show", f"{server()}:./{merging.BOARD}") or "").replace("\r\n", "\n"))
+        except RoadmapError:
+            return Roadmap.parse("")
+
+    def reached(item):
+        if dev not in known:
+            return False
+        return merged(rm.module_of(item.id), server()) if out else item.id in board().items and issues.finished(board(), board().items[item.id])
+
+    def fetch(quick):
+        if lines and (not quick or now == dev and not out):  # without an answer the last one holds
+            cleanup._run(root, "git", "fetch", "--quiet", "origin", f"+refs/heads/{dev}:refs/remotes/origin/{dev}", seconds=max(1, min(30, _until - time.monotonic())) if _until else 30)
+        for kept in (refs, merged, board):
+            kept.cache_clear()
+        there = f"refs/remotes/origin/{now}"
+        return "" if out or there not in refs() or there in refs("--merged", "HEAD") else f"the server has commits of {now} that this folder lacks. Pull them, then run {issues.COMMAND} again."
+
+    # Where the commits hold the roadmap, the branch of a module knows more about it than dev.
+    mine = lambda module: out or not lines or (merged(module, server(), "HEAD") if whole else module == own)  # noqa: E731
+    return issues.Here(rm, dev, out, whole, mine, reached, fetch)
+
+
+def _issues(path, options):
+    """What people reported on GitHub, for the user to decide, and the plan as GitHub shows it. Each only where issues.json turns it on."""
+    global _asks
+    root, approved, given = _root(path), options.get("approved", False), options.get("item") or "0"
+    take, decline = options.get("take", ()), options.get("decline", ())
+    if wanted := _pairs(options.get("settings", ()), "--set", "NAME=VALUE, such as reported_issues=on"):
+        with _lock(path, read=True):
+            issues.put(root, wanted, approved)
+        return {"settings": issues.read(root), "next_action": f"Run {issues.COMMAND}." if issues.on(issues.read(root)) else "Go on."}
+    if not re.fullmatch(r"#?\d+", given):
+        raise ValueError("Write --id as the number of the issue, such as --id 12.")
+    if (take or decline) and not approved:
+        raise ValueError("Only the user decides about a reported issue, whatever is on auto. Ask them, and after their answer add --approved.")
+    if set(take) & set(decline):
+        raise ValueError("An issue cannot be taken and declined at once.")
+    _asks = True
+    _on_github.cache_clear()
+    with _lock(path, read=True):
+        if broken := durable.damaged(root, (merging.INFO, merging.BOARD)):
+            raise ValueError(durable.advice(broken))
+        if merging.MARKS.search(spec.read(_project_doc(path, "roadmap.md"))):
+            raise ValueError(f"A merge stopped in {merging.BOARD}. Run work.py merge first.")
+        text = path.read_text(encoding="utf-8")
+        rm, saved = _roadmap(path)[1], _pending(text, path)
+
+    def change(number, line):
+        with _lock(path):
+            doc = _project_doc(path, "roadmap.md")
+            before = doc.read_text(encoding="utf-8")
+            after = issues.without(before, number)
+            after = _wait(after, [line]) if line else after
+            if after != before:
+                _atomic_write(doc, after)
+                _show_status(path, text)
+
+    module = _current_module(rm, _checks(path)) if saved["step"] == "3.1" else ""
+    return issues.run(root, _gh, _here(path, rm), change, module=module, take=take, decline=decline, look=int(given.lstrip("#")))
+
+
+def _sent(path):
+    """What a command changed in the plan, sent at once where the user wants it on GitHub. It is no record, so a problem with it stops nothing. A harness may end a
+    command that takes long, so all of it together has its time, and the rest goes with the next command."""
+    global _until
+    _until = time.monotonic() + issues.QUICK
+    try:
+        root = _root(path)
+        return issues.run(root, _gh, _here(path, _roadmap(path)[1]), None, quick=True) if issues.on(issues.read(root)) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+    finally:
+        _until = None
+
+
+def _issues_due(path, saved):
+    """What resume says about issues, or "". Nothing is asked over the network for it."""
+    root = _root(path)
+    try:
+        if not issues.on(issues.read(root)):
+            return ""
+    except ValueError as error:
+        return str(error)
+    try:
+        rm = _roadmap(path)[1]
+        return issues.due(root, _here(path, rm, ask=False), saved["step"], _current_module(rm, _checks(path)))
+    except (KeyError, OSError, ValueError):
+        return ""  # no roadmap yet, or a broken one that the step itself reports
+
+
+def _set_limits(path, options):
+    """The limits of the project, after those that the user chose are set. A file with a wrong number stops the other commands, and this one can repair it."""
+    root = _root(path)
+    if wanted := _pairs(options.get("settings", ()), "--set", "NAME=NUMBER, such as max_hunts=4"):
+        with _lock(path, read=True) as running:
+            limits.put(root, wanted, options.get("approved", False))
+            _show_status(path, path.read_text(encoding="utf-8"), running)
+    return {"limits": limits.shown(root)}
 
 
 def _stop_path(path):
@@ -3179,6 +3335,8 @@ def _work(
                     saved["cleanup_due"] = left
             except (KeyError, OSError, ValueError):
                 pass  # no roadmap yet, or a wrong setting that cleanup itself reports
+            if left := _issues_due(path, saved):
+                saved["issues_due"] = left
             if brief := _step_brief(path, saved):
                 return {"step_brief": brief, **saved}
             return saved
@@ -3238,6 +3396,10 @@ def _work(
                 saved.update({key: value for key, value in due.items() if value}, cleanup=cleanup.brief(root, rm, _lines(root)))
             except (OSError, ValueError):
                 pass  # no roadmap yet
+            try:
+                saved["issues"] = issues.brief(root, lambda: _here(path, _roadmap(path)[1], ask=False))
+            except (KeyError, OSError, ValueError):
+                pass  # the same
             if (listed := path.parent.parent / "docs" / "flaky.md").is_file():
                 saved["flaky_tests"] = sorted(set(re.findall(r"`([^`]+)`", listed.read_text(encoding="utf-8"))))
             if stop := _stopping(path):
@@ -3342,7 +3504,8 @@ def _work(
                 if tests_from:
                     if cwd != ".":
                         raise ValueError("The names in the list start at the project's root: leave --cwd out.")
-                    listed = affected.named(_root(path), tests_from)
+                    lists = [tests_from] if isinstance(tests_from, str) else tests_from
+                    listed = list(dict.fromkeys(name for one in lists for name in affected.named(_root(path), one)))
                     command, files = [*command, *listed], [*files, *listed]
                 else:
                     listed = ()
@@ -3807,7 +3970,7 @@ def main():
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
-    parser.add_argument("--tests-from", default="", help="With check: a list that affected wrote. Its tests are added to the command and the files.")
+    parser.add_argument("--tests-from", action="append", help="With check: a list that affected wrote. Its tests are added to the command and the files. Can be repeated.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
     parser.add_argument("--kind", choices=("startup", "behavior"))
     parser.add_argument("--light", dest="chosen", action="store_const", const="light", default="", help="With weigh: the light path. Against the plan with --markdown WHY for a module that only shows things, or with --approved.")
@@ -3822,7 +3985,7 @@ def main():
                         f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}).")
     parser.add_argument("--check-id")
     parser.add_argument("--pin-evidence", action="store_true", help="Require current check evidence matching the checkpoint outcome.")
-    parser.add_argument("--id", help="Roadmap item ID for check and gate.")
+    parser.add_argument("--id", help="Roadmap item ID for check and gate. With issues: the number of the one to read.")
     parser.add_argument("--signoff", action="store_true", help="With gate: sign off a gated module (needs --approved).")
     parser.add_argument("--delegated", action="store_true", help="With --signoff: the user said to continue without "
                         "them. The module stays listed for their review until they approve it.")
@@ -3839,6 +4002,10 @@ def main():
                         f"({', '.join(assignments.KEYS)}). Repeat for each. Without it, only shows them.")
     parser.add_argument("--approval", action="append", default=[], help="With assign: who approves a section, as KEY=user or KEY=auto, "
                         "such as 3.7=auto. Only when the user asks for it.")
+    parser.add_argument("--set", action="append", default=[], help="With limits: a limit as NAME=NUMBER, such as max_hunts=4. Without it, only shows them. "
+                        "With issues: a setting as NAME=VALUE, such as reported_issues=on. Repeat for each. Only when the user asks for it.")
+    parser.add_argument("--take", type=int, action="append", default=[], metavar="N", help="With issues: the user wants this reported issue as work (needs --approved). Repeat for each.")
+    parser.add_argument("--decline", type=int, action="append", default=[], metavar="N", help="With issues: the user does not want it (needs --approved). Repeat for each.")
     parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
@@ -3858,7 +4025,7 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits", "issues") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(
@@ -3869,6 +4036,7 @@ def main():
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
             since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
+            **({"settings": args.set, "take": args.take, "decline": args.decline} if args.action in ("limits", "issues") else {}),
             dry=args.dry_run, to_step=args.step, level=args.level,
         )
         if args.open and "page" in result:

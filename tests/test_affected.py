@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -260,6 +261,15 @@ class Lists(test_v04.V04):
         self.assertTrue(r.get("passed"), r)
         self.assertRegex(r["output"], "45 tests ran|Ran 45 tests")  # in batches, or in one
         self.assertEqual(self.full()[-1]["command"], ["python3", "-m", "unittest", *names])
+
+    def test_several_lists_run_together_and_no_test_twice(self):
+        for name, numbers in (("one.txt", (1, 2)), ("two.txt", (2, 3))):
+            self.write(name, "".join(f"tests/test_p{n}.py\n" for n in numbers))
+        with mock.patch.object(work, "work", return_value={}) as asked, mock.patch("sys.argv", ["work.py", "check", "--tests-from=one.txt", "--tests-from", "two.txt"]), mock.patch("builtins.print"):
+            work.main()
+        r = work.work("check", path=self.info, command=["python3", "-m", "unittest"], tests_from=asked.call_args.kwargs["tests_from"], files=["shop"], kind="behavior", item="M1.1.1")
+        self.assertTrue(r.get("passed"), r)
+        self.assertEqual(self.full()[-1]["command"], ["python3", "-m", "unittest", "tests/test_p1.py", "tests/test_p2.py", "tests/test_p3.py"])
 
     def test_overlords_files_are_not_the_projects(self):
         self.assertIn("workspace-relative", work.work("affected", path=self.info, files=["overlord/tooling/work.py"])["error"])
