@@ -16,13 +16,15 @@ from project_files import git, left_out
 import roadmap
 from roadmap import ITEM, Roadmap
 import spec
+from unsaved import LINES
 
 BOARD, INFO, GRAPH = "overlord/docs/roadmap.md", "overlord/tooling/info.md", "overlord/tooling/graph.md"
 DESIGN, SPECIFICATION = decisions.RECORD, spec.file("").as_posix()
 PAGES = re.compile(r"overlord/docs/map/[^/]+")  # made again afterwards
 # Both sides add to these, and neither changes what stands there.
 LOGS = re.compile(r"overlord/docs/(?:(?:checks|reviews|security)/[^/]+\.md|(?:session-notes|established-session-notes|handoff-log|feedback|flaky|issues|model-notes|auto-choices|"
-                  r"test-results|validation-results)\.md|\.gitignore)")
+                  r"test-results|validation-results|specification-reviews)\.md|\.gitignore)")
+LOCAL, TIME = [f"overlord/docs{line}" for line in LINES], "overlord/docs/time.md"  # git is meant to leave these out
 CURSOR, GROWING = "## Resume Cursor", re.compile(r"## (?:11\.|18\.|Decisions\b|Backlog\b|Log\b)")
 
 
@@ -216,7 +218,37 @@ def _changed(root, base, side):
     return set((git(root, "diff", "--name-only", "--no-renames", "--relative", "-z", base, side) or "").split("\0")) - {""}
 
 
-def settle(root, head, other, *, head_first=False):
+def of_this_computer(root):
+    """{file: bytes} of what git is meant to leave out."""
+    return {name: (root / name).read_bytes() for name in LOCAL if (root / name).is_file()}
+
+
+def times(first, second):
+    """The time log with the lines of both, each piece of work once and up to its latest end."""
+    seen = {}
+    for start, end, what in re.findall(r"^- (\S+) (\S+) (.+)$", f"{first}\n{second}", re.M):
+        seen[start, what] = max(end, seen.get((start, what), ""))
+    return re.split(r"^- ", first or second, maxsplit=1, flags=re.M)[0] + "".join(f"- {start} {end} {what}\n" for (start, what), end in sorted(seen.items()))
+
+
+def _leave_out(root, head, other, kept):
+    """Take out of git what is meant to stay out, where an older project has it there: it would conflict in every merge. The files stay in this
+    folder as they were before the merge (`kept`, else as `head` has them), and the time log gets the lines of the other side."""
+    if not (git(root, "ls-tree", "--name-only", head, "--", *LOCAL) or "") + (git(root, "ls-tree", "--name-only", other, "--", *LOCAL) or ""):
+        return
+    subprocess.run(["git", "rm", "--cached", "--quiet", "--force", "--ignore-unmatch", "--", *LOCAL], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    show = lambda side, name: (git(root, "show", f"{side}:./{name}") or "").encode("utf-8")  # noqa: E731
+    for name in LOCAL:
+        mine = show(head, name) if kept is None else kept.get(name, b"")
+        if name == TIME:
+            mine = times(*(text.decode("utf-8", errors="replace").replace("\r\n", "\n") for text in (mine, show(other, name)))).encode("utf-8")
+        if mine:
+            durable.write(root / name, mine)
+        else:
+            (root / name).unlink(missing_ok=True)
+
+
+def settle(root, head, other, *, head_first=False, kept=None):
     """Put the records of a merge in progress together and stage them. `head` and `other` are the commits that come together; the one that is
     not `first` gives way where both counted or numbered the same. Returns what was done."""
     base = (git(root, "merge-base", head, other) or "").split()
@@ -291,6 +323,7 @@ def settle(root, head, other, *, head_first=False):
         put(SPECIFICATION, decisions.listed(spec.read(root / SPECIFICATION), own, merged=True))
     if staged := [name for name in settled if name not in faults]:
         subprocess.run(["git", "add", "--", *staged], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    _leave_out(root, head, other, kept)
     named = re.compile(rf"\b(?:{'|'.join(names) or '(?!)'})\b")
     rest = twos - set(settled)
     if names and left_out(root):  # its records are in no commit, and can name a decision of either side

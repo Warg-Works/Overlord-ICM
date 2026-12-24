@@ -238,6 +238,81 @@ class TwoModules(Worktrees):
         self.assertEqual(re.findall(r"(?m)^- \((M\d)\) src", self.read("overlord/docs/roadmap.md").partition("## Backlog")[2]), ["M1", "M2"])
 
 
+class OfThisComputer(Worktrees):
+    """Files that change with every command and that Overlord wants out of git, in a project that has had them there since before."""
+    OURS = ("time.md", "step-brief.md", "pipeline-state.json")
+    HEAD = "# Time\n\nEach line.\n"
+
+    def prepare(self):
+        (self.dev / "overlord/docs/.gitignore").unlink()
+        self.write(self.dev, "overlord/docs/time.md", self.HEAD + "- 2026-12-01T10:00:00 2026-12-01T10:05:00 3.1 M1\n")
+        self.write(self.dev, "overlord/docs/step-brief.md", "Old.\n")
+        self.write(self.dev, "overlord/docs/pipeline-state.json", "{}\n")
+
+    def both(self):
+        for module in ("M1", "M2"):
+            root = self.branch(module)
+            self.build(module)
+            n = int(module[1])
+            log = root / "overlord/docs/time.md"
+            log.write_text(self.HEAD + f"- 2026-12-01T10:00:00 2026-12-01T10:0{5 + n}:00 3.1 M1\n- 2026-12-0{4 - n}T10:00:00 2026-12-0{4 - n}T10:09:00 3.4 {module}.1.1\n", encoding="utf-8")
+            self.write(root, "overlord/docs/step-brief.md", f"The brief of {module}.\n")
+            self.write(root, "overlord/docs/pipeline-state.json", f'{{"{module}": 1}}\n')
+            self.git(root, "add", "-f", *(f"overlord/docs/{name}" for name in self.OURS))
+            self.commit(root, f"{module}: worked")
+
+    def tracked(self, root):
+        return [name for name in self.OURS if self.git(root, "ls-files", "--", f"overlord/docs/{name}")]
+
+    def test_the_merge_takes_them_out_of_git_and_leaves_them_here(self):
+        self.both()
+        self.assertEqual(self.tracked(self.places["M2"]), list(self.OURS))
+        self.merge("M1")
+        root = self.places["M2"]
+        with (root / "overlord/docs/time.md").open("a", encoding="utf-8") as log:
+            log.write("- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M2.1\n")  # since the last commit
+        self.merge("M2")
+        self.assertEqual((self.tracked(root), self.tracked(self.dev)), ([], []))
+        self.assertIn("/time.md", self.read("overlord/docs/.gitignore").split())
+        lines = [line for line in self.read("overlord/docs/time.md", root).splitlines() if line.startswith("- 2026-12-0")]
+        self.assertEqual(lines, ["- 2026-12-01T10:00:00 2026-12-01T10:07:00 3.1 M1", "- 2026-12-02T10:00:00 2026-12-02T10:09:00 3.4 M2.1.1",
+                                 "- 2026-12-03T10:00:00 2026-12-03T10:09:00 3.4 M1.1.1", "- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M2.1"])
+        self.assertTrue(self.read("overlord/docs/time.md", root).startswith(self.HEAD))
+        self.assertEqual(self.read("overlord/docs/pipeline-state.json", root), '{"M2": 1}\n')
+        self.sound("0.0.0.0")
+
+    def test_a_branch_from_before_that_keeps_its_own_too(self):
+        self.both()
+        third = self.branch("M3")
+        self.build("M3")
+        self.merge("M1")
+        self.merge("M2")
+        log = self.read("overlord/docs/time.md", third)
+        self.assertEqual(self.tracked(third), list(self.OURS))
+        self.merge("M3")
+        self.assertEqual((self.tracked(third), self.tracked(self.dev)), ([], []))
+        self.assertTrue(set(log.splitlines()) <= set(self.read("overlord/docs/time.md", third).splitlines()))
+
+    def test_a_merge_that_somebody_began_has_them_out_as_well(self):
+        self.both()
+        self.merge("M1")
+        root = self.places["M2"]
+        self.git(root, "merge", "--no-commit", "dev", fails=True)
+        self.assertNotIn("conflicts", self.ok("merge", root))
+        self.assertEqual(self.tracked(root), [])
+        self.assertNotIn("<<<<", self.read("overlord/docs/time.md", root))
+
+    def test_what_the_second_reader_said_on_both_branches_stays(self):
+        for module in ("M1", "M2"):
+            self.build(module) if self.branch(module) else None
+            self.write(self.places[module], "overlord/docs/specification-reviews.md", f"# What the second reader found\n\n## 2026-12-02: the whole document, passed\n\nFrom {module}.\n")
+            self.commit(self.places[module], "Read")
+        self.merge("M1")
+        self.merge("M2")
+        text = self.read("overlord/docs/specification-reviews.md")
+        self.assertEqual((text.count("From M1."), text.count("From M2.")), (1, 1))
+
+
 class ThreeModules(Worktrees):
     def test_each_comes_first_once(self):
         for order in (("M1", "M2", "M3"), ("M3", "M1", "M2"), ("M2", "M3", "M1")):

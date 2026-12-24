@@ -1862,7 +1862,7 @@ def _merge(path, trailers=()):
     run = lambda *args: subprocess.run(["git", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",  # noqa: E731
                                        errors="replace", timeout=300, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
     other = lambda: (_git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") or "").split()[:1]  # noqa: E731
-    result = {}
+    result, kept = {}, None
     if not other():
         if now in ("", dev, main):
             raise ValueError(f"You are on {now or 'no branch'}. Switch to the branch of the module: it takes {dev} in, and then goes into {dev} without a conflict in Overlord's records.")
@@ -1874,6 +1874,7 @@ def _merge(path, trailers=()):
         if not (source := _ahead(root, dev)):
             rm = _roadmap(path)[1]
             return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), "next_action": f"Nothing to do: {now} has everything that is in {dev}."}
+        kept = merging.of_this_computer(root)
         if listed:
             run("checkout", "--quiet", "HEAD", "--", ".")  # only what Overlord makes again
         done = run("merge", "--no-ff", "--no-commit", source)
@@ -1881,7 +1882,7 @@ def _merge(path, trailers=()):
             raise ValueError((done.stderr or done.stdout).strip()[-600:])
         result["merged"] = source
     head, (their,) = (_git(root, "rev-parse", "HEAD") or "").strip(), other()
-    made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main)))
+    made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main), kept=kept))
     result.update({key: value for key, value in made.items() if key != "faults"})
     if left := merging.conflicts(root, made.get("faults", ())):
         return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, and run their tests. Then `git add` them and run work.py merge again."}
@@ -1911,7 +1912,9 @@ def _merge(path, trailers=()):
             codemap.update(path, _project_fields(text)["name"])
         except Exception as error:  # noqa: BLE001
             result["map"] = f"{error} Fix it, then run work.py map."
-    for place in () if _out_of_git(root) else (merging.BOARD, merging.INFO, merging.GRAPH, "overlord/docs/map"):
+    if not _out_of_git(root):
+        _not_in_git(path.parent.parent / "docs")
+    for place in () if _out_of_git(root) else (merging.BOARD, merging.INFO, merging.GRAPH, unsaved.IGNORED, "overlord/docs/map"):
         run("add", "-A", "--", place)
     done = run("commit", "--quiet", "--no-edit", *(f"--trailer={t}" for t in trailers))
     if done.returncode:
@@ -3239,8 +3242,9 @@ def _clock(path, step, item, next_action):
 def _not_in_git(docs):
     """Git leaves out what belongs to this computer, or changes with every command: it would only cause conflicts between branches."""
     ignored = docs / ".gitignore"
-    if ignored.is_file() and (missing := [n for n in unsaved.LINES if n not in (kept := ignored.read_text(encoding="utf-8")).split()]):
-        _atomic_write(ignored, kept.rstrip("\n") + "\n" + "".join(f"{n}\n" for n in missing))
+    kept = ignored.read_text(encoding="utf-8") if ignored.is_file() else ""
+    if missing := [n for n in unsaved.LINES if n not in kept.split()]:
+        durable.write(ignored, (kept.rstrip("\n") + "\n").lstrip("\n") + "".join(f"{n}\n" for n in missing))
 
 
 def _lessons_file():

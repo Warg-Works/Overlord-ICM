@@ -9,7 +9,8 @@ from project_files import git
 MADE = re.compile(r"overlord/docs/(?:map/index\.html|(?:affected|pictures)/.+|status\.html|time\.md|step-brief\.md|pipeline-state\.json)|overlord/\.local/.+")
 PAGE = re.compile(r"overlord/docs/map/[^/]+\.md")
 IGNORED, GRAPH = "overlord/docs/.gitignore", "overlord/tooling/graph.md"
-LINES = ("/time.md", "/step-brief.md", "/pipeline-state.json", "/cleaned.md", "/issues.json")  # that .gitignore gets in an older project
+# What belongs to this computer, or changes with every command: these lines .gitignore gets in an older project.
+LINES = ("/status.html", "/map/index.html", "/time.md", "/step-brief.md", "/pipeline-state.json", "/cleaned.md", "/issues.json")
 
 
 def last_commit(root, name):
@@ -32,6 +33,7 @@ def by_itself(root, name):
     if PAGE.fullmatch(name):
         return ((last_commit(root, name) if text is None else text) or "").startswith(codemap.GENERATED)
     before = last_commit(root, name) if rest and text is not None else None
+    before = "" if before is None and rest and name == IGNORED and text is not None else before  # it had none
     return before is not None and rest(before) == rest(text)
 
 
