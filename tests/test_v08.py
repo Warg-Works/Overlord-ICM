@@ -241,9 +241,9 @@ class Rules(test_codemap.Codemap):
         self.assertNotIn("error", self.gate("M1.1.1"))
         self.run_check("M1.1", ["check_x.py"])
         self.assertIn("broken_rules", self.gate("M1.1")["map"])  # a feature only says it
-        self.assertIn("In a circle: game-core, view, world", self.run_check("M1", ["check_x.py"])["error"])  # before the tests run
-        self.graph.write_text(self.graph.read_text(encoding="utf-8").replace("\n## Allowed exceptions\n", "\n## Allowed exceptions\n\n- game-core → view: old plugin\n"), encoding="utf-8")
         self.run_check("M1", ["check_x.py"])
+        self.assertIn("In a circle: game-core, view, world", self.gate("M1")["error"])
+        self.graph.write_text(self.graph.read_text(encoding="utf-8").replace("\n## Allowed exceptions\n", "\n## Allowed exceptions\n\n- game-core → view: old plugin\n"), encoding="utf-8")
         self.assertNotIn("error", self.gate("M1"))
 
 

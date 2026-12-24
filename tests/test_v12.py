@@ -711,6 +711,8 @@ class Citations(SpecifiedModule):
         (self.root / "all.py").write_text("import runpy\nrunpy.run_path('check_x.py')\n", encoding="utf-8")
         (self.root / "overlord/_config/pipeline.json").write_text(json.dumps({"steps": [{"name": "lint", "command": ["python3", "-c", "raise SystemExit(1)"], "when": "module"}]}), encoding="utf-8")
         self.assertTrue(check("M1", "all.py")["passed"])  # the hunt has not ended: it runs what it wants
+        (self.root / "bad.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        self.assertFalse(check("M1", "bad.py", "check_x.py")["passed"])  # also with every test of the module, before the security pass
         for action, outcome in (("hunt", "passed"), ("document", "skipped")):
             work.work(action, path=self.info, item="M1", outcome=outcome, markdown="Nothing.")
         before, checks = ran(), work._checks(self.info)
@@ -726,7 +728,8 @@ class Citations(SpecifiedModule):
         self.assertIn("The pipeline failed at lint", check("M1", "all.py", "check_x.py")["error"])
         (self.root / "overlord/_config/pipeline.json").unlink()
         self.assertEqual(ran(), before)
-        self.assertTrue(check("M1", "all.py", "check_x.py")["passed"])
+        with mock.patch.object(work, "_open", return_value=["check_x.py"]), mock.patch.object(work, "_secrets", return_value=["check_x.py:2"]):  # a made-up key, maybe
+            self.assertTrue(check("M1", "all.py", "check_x.py", commit="M1")["passed"])  # the commit names both ways out
         self.assertEqual(ran(), before + 1)
         (self.root / "main.py").write_text("print(2)\n", encoding="utf-8")
         self.assertTrue(check("M1", "all.py")["passed"])  # the test of a repair, and the gate says what is missing

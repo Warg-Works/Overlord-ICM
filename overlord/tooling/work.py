@@ -1670,7 +1670,7 @@ def _barred(path, text, rm, module):
                             risky and f"Module {module} names something risky: do its security pass first: {roadmap.SECURITY.format(mid=module)}") if why]
 
 
-def _in_vain(path, text, rm, item, checks, check, commit):
+def _in_vain(path, text, rm, item, checks, check):
     """Why `gate` would refuse this check of a feature or module whatever its tests say, or "": all of it at once, before a run that can take long."""
     it, root = rm.items[item], _root(path)
     if it.kind == "task" or _proof_of(path, check["command"]) or any(not d.done for d in rm.descendants(item)):
@@ -1678,8 +1678,10 @@ def _in_vain(path, text, rm, item, checks, check, commit):
     module, tests = rm.items[rm.module_of(item)], roadmap._task_tests(rm, item)
     if "signoff" in it.fields or it.done and it.kind == "feature" or "after" in (check["list"] or {}):
         return ""  # not for a gate
+    if it.kind == "module" and not (roadmap.hunted(rm, it) and roadmap.documented(rm, it)):
+        return ""  # what the hunter wants to see
     if it.kind == "module" and not roadmap.ran(check, tests):
-        if roadmap._last_pass(checks, item, -1, tests) is not None or not (roadmap.hunted(rm, it) and roadmap.documented(rm, it)):
+        if roadmap._last_pass(checks, item, -1, tests) is not None:
             return ""  # the test of a repair
         named = lambda c, test: any(batch.names_all(one["command"], one["cwd"], [test]) for one in c.get("parts") or [c])  # noqa: E731
         if any(links.NAMED.search(n) and named(check, n) and not any(c.get("passed") and named(c, n) for c in checks) for n in check["files"]):
@@ -1689,8 +1691,6 @@ def _in_vain(path, text, rm, item, checks, check, commit):
         problems.append(why)
     if it.kind == "module":
         problems += _barred(path, text, rm, item)
-    if commit and (secret := _secrets(root, _for_commit(root, _open(root) or [], check["inputs"]))):
-        problems.append(f"This looks like a key or a password, which no commit takes: {', '.join(secret[:8])}.")
     if not problems and it.kind == "module" and (failed := _pipeline_problem(path, "module")):
         problems.append(failed)
     return f"Nothing ran: whatever the tests say, {item} could not pass its gate. {' '.join(problems)}" if problems else ""
@@ -1711,7 +1711,7 @@ def _is_proof(path, module, command, directory, files):
 OWN = ["work.py", "check"]  # the command of a check whose tests Overlord chose, when they need several
 
 
-def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=(), parts=(), says=None, merging=False, commit=False):
+def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=(), parts=(), says=None, merging=False):
     """`parts`: what `_own_list` chose, and `says` what it chose. `merging`: for the merge of a signed-off module,
     whatever step the project is at. The cursor then stays where it is."""
     step = "3.6" if merging else saved["step"]
@@ -1755,8 +1755,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             if not _is_proof(path, module, command, directory, files):
                 raise
     if step[0] == "3" and not rerun and not merging and (why := _in_vain(path, text, rm, item, earlier_checks, {
-            "command": command, "cwd": directory.relative_to(root).as_posix(), "files": dict.fromkeys(files), "inputs": inputs, "list": says,
-            "overlord": ".".join(map(str, _overlord_version(path)))}, commit)):
+            "command": command, "cwd": directory.relative_to(root).as_posix(), "files": dict.fromkeys(files), "list": says,
+            "overlord": ".".join(map(str, _overlord_version(path)))})):
         raise ValueError(why)
     if step == "4.1" and says and "all" in says and (why := _pipeline_problem(path, "module")):  # the checkpoint asks for all of it after the suite
         raise ValueError(f"Nothing ran. {why}")
@@ -4420,7 +4420,7 @@ def _work(
                     parts, files, says = _own_list(path, text, _roadmap(path)[1], item, step, due, files)
                     command, cwd = ([*OWN, *([f"--id={item}"] if item else [])], ".") if len(parts) > 1 else (parts[0][1], parts[0][0])
                 kind = "behavior" if says or due else kind
-                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun, listed, parts, says, bool(due), commit)
+                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun, listed, parts, says, bool(due))
                 if due:
                     _after_merge_check(path, due, result, rerun, trailers)
             except (OSError, ValueError) as error:
