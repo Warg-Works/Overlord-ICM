@@ -56,7 +56,7 @@ ASK = ("Which of these reported issues should become work? What you take goes in
        "What you decline does not come up again unless it changes. The rest comes up with the next module.")
 ASK_PUBLIC = ("{name} is public. May Overlord publish the plan there? Everybody could read the name and the description of each milestone, and for each module an issue with its title, "
               "its features and tasks, and which of them are done. No files, records or notes go there, and no repair before it is merged.")
-OTHERS = ("{name} has a plan already that this project's records do not know (#{number}), and git leaves Overlord out here, so two plans would overwrite each other. Ask the user. Does a team "
+OTHERS = ("{name} has a plan already that this project's records do not know ({what}), and git leaves Overlord out here, so two plans would overwrite each other. Ask the user. Does a team "
           "work on this: `work.py in_git --team`, so that all share one plan. Is only theirs to be seen: {command} --set publish_plan=off. Is it left from an old copy of this project, and the user is sure that nobody needs it: they delete it on GitHub, then run {command}.")
 
 
@@ -345,7 +345,7 @@ class GitHub:
         there = {"milestones": list(self.pages("/milestones?state=all")), "issues": [one for one in self.pages(f"/issues?state=all&labels={LABEL}&direction=asc") if "pull_request" not in one]}
         known = {kind: {have.get("number") for have in noted[kind].values()} for kind in KINDS}
         made = [(kind, key, one["number"]) for kind in KINDS for one in there[kind] if (key := self.key(kind, one))]
-        if alone and (other := next((number for kind, key, number in made if number not in known[kind] and not noted[kind].get(key, {}).get("making")), None)):
+        if alone and (other := next((f"issue #{number}" if kind == "issues" else f"milestone {number}" for kind, key, number in made if number not in known[kind] and not noted[kind].get(key, {}).get("making")), None)):
             return other
         numbers = {number for kind, _, number in made if kind == "milestones"} | known["milestones"]
         noted["theirs"] = {one["title"]: one["number"] for one in there["milestones"] if one["title"] in titles and one["number"] not in numbers}
@@ -404,7 +404,7 @@ def _send(hub, here, noted, counts, problems, quick):
         have.pop("sent" if "why" in have else "why", None)  # what was refused is tried again
     if not quick or any("number" not in noted[kind].get(key, {}) for kind, cards in _plan(hub.root, here, noted).items() for key in _unsent(cards, noted[kind])):
         if other := hub.find({_line(hub.root, heading, 200) for _, heading, *_ in _stones(here.rm)}, noted, here.alone):
-            return OTHERS.format(name=hub.name, number=other, command=COMMAND)
+            return OTHERS.format(name=hub.name, what=other, command=COMMAND)
     for kind in KINDS:
         cards = _plan(hub.root, here, noted)[kind]  # again: the issues need the numbers of the milestones
         due = _unsent(cards, noted[kind])

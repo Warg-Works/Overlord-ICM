@@ -1009,6 +1009,7 @@ class LeftOut(Project):
         said = self.run_it()["problems"][0]
         self.assertIn("in_git --team", said)
         self.assertIn("publish_plan=off", said)
+        self.assertRegex(said, r"\(milestone \d\)")  # and not #1, which may be the issue of a person
         self.hub.calls.clear()
         self.assertNotIn("issues", self.do("cleanup", self.dev))
         self.assertNotIn("issues_due", self.do("resume", self.dev))
