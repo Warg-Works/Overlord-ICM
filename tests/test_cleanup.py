@@ -227,6 +227,7 @@ class OnGitHub(Finished):
         for name, value in (("core.sshCommand", f"sh '{(self.base / 'ssh').as_posix()}'"), ("ssh.variant", "simple"), ("remote.origin.url", "git@github.com:server.git")):
             self.git(self.dev, "config", name, value)
         self.open, self.merged = set(), {}
+        self.enterContext(mock.patch.object(work, "_looks", False))  # a `status` of another test in this process only looked
         work._on_github.cache_clear()
         self.addCleanup(work._on_github.cache_clear)
 

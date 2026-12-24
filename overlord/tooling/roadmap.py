@@ -495,9 +495,13 @@ def unshown(feature, log):
     return [name for name in feature.states if name not in (check.get("pictures") or {})] if feature.done else []
 
 
+def waits_for_signoff(mod):
+    return mod.kind == "module" and mod.done and "signoff" not in mod.fields
+
+
 def newer(rm, mod, checks):
     """Whether a gated module that waits for its signoff has a passing check after the one that its gate names."""
-    if mod.kind != "module" or not mod.done or "signoff" in mod.fields:
+    if not waits_for_signoff(mod):
         return False
     log = _log(checks)
     gated = max((log.get(v, (-1,))[0] for k, v in mod.fields.items() if GATE_FIELD.match(k)), default=-1)

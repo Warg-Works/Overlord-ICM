@@ -404,6 +404,36 @@ class Commands(unittest.TestCase):
             self.ok("check", **check("M1.1.1", "a.py"))
         self.ok("gate", item="M1.1.1")  # without a name nobody can tell sessions apart
 
+    def test_a_session_that_handed_over_takes_no_step_until_it_resumes(self):
+        self.ok("assign", owners=["preset=standard-chatgpt", "builder=opencode gpt-6.3-astra high"])
+        (self.root / "tests").mkdir()
+        for name in "abcd":
+            (self.root / f"tests/{name}.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        check = lambda item, name: dict(item=item, command=["python3", f"tests/{name}.py"], files=[f"tests/{name}.py"], kind="behavior")  # noqa: E731
+        session = lambda name: mock.patch.dict(work.os.environ, {"OVERLORD_SESSION": name})  # noqa: E731
+        with session("planner"):
+            self.ok("resume")
+            for item, name in (("M1.1.1", "a"), ("M1.1.2", "b"), ("M1.2.1", "c")):
+                self.ok("check", **check(item, name))
+            self.ok("handoff", sender="opencode")
+        with session("builder"):
+            self.assertEqual(self.ok("resume")["assigned"]["role"], "builder")
+            self.ok("wait", item="M1", markdown="Which way?")
+            self.ok("handoff", sender="opencode")
+        with session("planner"):  # the name may be used again: resume begins anew
+            self.assertNotIn("handed over", self.ok("resume")["next_action"])
+        over = "This session has handed over: end your turn."
+        with session("builder"):
+            for action, more in (("check", check("M2.1.1", "d")), ("gate", {"item": "M2.1.1"})):
+                self.assertTrue(work.work(action, path=self.info, **more)["error"].startswith(over), action)
+            r = self.ok("wait", item="M1", outcome="passed", markdown="The short one")  # what the user says counts here too
+            self.assertTrue(r["next_action"].startswith(over), r["next_action"])
+            self.assertTrue(work.work("check", path=self.info, **check("M1.1.1", "a"))["error"].startswith(over))  # also when a builder is needed again
+        self.assertIn("“The short one”", self.ok("resume")["next_action"])
+        with session("builder"):
+            self.assertNotIn("handed over", self.ok("resume")["next_action"])
+            self.ok("check", **check("M1.1.1", "a"))
+
     def test_one_session_does_all_where_no_harness_is_named(self):
         (self.root / "tests").mkdir()
         (self.root / "tests/a.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
@@ -473,6 +503,38 @@ class OnTheRightBranch:
         self.places["M2"] = self.dev
         self.write(self.dev, "src/two/it.py", "")
         self.check("M2", "M2.1.1", passed=False)
+
+    def test_a_module_that_was_begun_on_the_branch_of_a_finished_one_keeps_its_work(self):
+        self.finished("M1")
+        self.go("m1-one")
+        with mock.patch.object(roadmap, "LOCK_TESTS", False), mock.patch.object(work, "_astray", lambda *_: ""):  # as before v0.21
+            self.places["M2"] = self.dev
+            self.write(self.dev, "src/two/it.py", "x = 1\n")
+            self.write(self.dev, "tests/two/test_it.py", "raise SystemExit(1)\n")
+            self.check("M2", "M2.1.1", passed=False)
+        self.write(self.dev, "tests/two/test_it.py", "print(1)\n")
+        self.commit(self.dev, "M2: begun")
+        said = self.do("check", self.dev, item="M2.1.1", command=[sys.executable, "tests/two/test_it.py"], files=["tests/two/test_it.py"], kind="behavior")["error"]
+        self.assertIn("M2 was begun on m1-one", said)
+        self.assertIn("`git branch -m m2-two`", said)
+        self.git(self.dev, "branch", "-m", "m2-two")
+        self.check("M2", "M2.1.1")
+
+    def test_a_session_brings_its_module_into_dev_before_it_hands_over(self):
+        self.finished("M1")
+        self.ok("assign", self.dev, owners=["preset=standard-chatgpt"])
+        self.commit(self.dev, "Roles") if not self.out else None
+        path = self.dev / "overlord/tooling/info.md"
+        first = "First bring m1-one into dev, which is still for this session (overlord/guides/merging.md). Then: Step 3.4 belongs to the planner"
+        with mock.patch.dict(work.os.environ, {"OVERLORD_SESSION": "b"}):
+            work._sessions(path, {"b": {"role": "builder", "harness": "opencode", "model": "gpt-6.3-astra"}})
+            self.assertTrue(self.ok("resume", self.dev)["next_action"].startswith("Step 3.4 belongs to the planner"))  # the user merges
+            self.write(self.dev, "overlord/_config/branches.json", '{"merge_into_dev": "auto"}')
+            r = self.ok("resume", self.dev)
+            self.assertTrue(r["next_action"].startswith(first), r["next_action"])
+            self.go("dev")
+            self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m1-one")
+            self.assertTrue(self.ok("resume", self.dev)["next_action"].startswith("Step 3.4 belongs to the planner"))
 
     def test_what_a_colleague_builds_is_not_offered_without_a_branch_of_my_own(self):
         self.git(self.dev, "update-ref", "refs/remotes/origin/dev", "dev")
@@ -589,6 +651,20 @@ class LeftOut(OnTheRightBranch, Branches):
         self.commit(self.dev, "The same line again")
         self.assertEqual(self.next()["item"], "M1")
         self.assertEqual(yes(outcome="merged")["item"], "M2.1.1")
+
+    def test_the_user_is_believed_when_a_later_module_changed_what_was_squashed(self):
+        self.signed()
+        self.squashed("m1-one")
+        self.begin("M2")
+        self.build("M2")
+        self.git(self.dev, "mv", "src/one/it.py", "src/two/one.py")
+        self.commit(self.dev, "M2 moves a file of M1")
+        self.finish("M2")
+        self.squashed("m2-two")
+        r = self.next()
+        self.assertIn("M1", [one["item"] for one in r.get("waiting", [])] + [r["item"]])  # git cannot tell any more
+        r = self.ok("wait", self.dev, item="M1", outcome="merged")
+        self.assertEqual((r["item"], r.get("waiting")), ("M3.1.1", None))
 
     def test_the_release_does_not_begin_without_the_code(self):
         text = self.board
