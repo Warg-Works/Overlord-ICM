@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import sys
 import time
 
@@ -17,7 +18,7 @@ import assignments
 import decisions
 import durable
 import private
-from project_files import left_out, span
+from project_files import begun, distrusted, left_out, span
 import spec
 from requirements_draft import parse_draft, render_draft
 
@@ -90,6 +91,9 @@ ASK_TEAM = (
     "Ask this in the same call as your next question: “Do you work on this project alone or in a team?” Alone: Overlord's plan and records stay on this "
     "computer. In a team: they are committed with the project, so that everybody has the same plan. Then run work.py in_git --alone or --team."
 )
+SETUP_STEP = "2.7"
+MAKE_GIT = ("add to .gitignore what is built, downloaded or secret, run `work.py first_commit`, which makes the repository and commits the project's files unless one holds a key, "
+            "and tell the user in one line that every step can be undone now, on this computer only.")
 BRIEF_FIELDS = {
     "name": "Project Name",
     "audience": "Audience",
@@ -186,6 +190,38 @@ def team(text, info_path):
     if not said or not said[1] and _read_cursor(text, info_path)["step"] == "1.1":  # there the first question is what to build
         return {}
     return {"team": said[1] != TEAM["alone"]} if said[1] or not left_out(_root(info_path)) else {"ask_team": ASK_TEAM}
+
+
+def no_place(root):
+    """Why this folder can get no Git repository, or ""."""
+    return ("Git is not installed" if not shutil.which("git") else
+            "The project's folder is the home folder, and a Git repository would take in everything there" if Path.home().resolve().is_relative_to(root) else "")
+
+
+def no_git(text, info_path, step=""):
+    """{"no_git": what to do} for a project in no repository, in one without a commit, or in one that git refuses: a new one gets its own at the setup, one that was there
+    before is asked about once. {} after a no, which stands in branches.json, and where another program keeps the versions."""
+    root, step = _root(info_path), step or _read_cursor(text, info_path)["step"] or ""
+    new = bool(re.search(r"^- \[[xX]\] New\b", text, re.M))
+    if step in ("", "1.1"):
+        return {}
+    there = any((folder / ".git").is_file() or (folder / ".git/HEAD").exists() for folder in (root, *root.parents))
+    if there and (has := begun(root)) is not False or any((folder / kept).exists() for kept in (".hg", ".svn", ".jj") for folder in (root, *root.parents)):
+        return {"no_git": why} if there and not has and (why := distrusted(root)) else {}
+    if new and step < SETUP_STEP:
+        return {}
+    try:
+        if json.loads((root / "overlord/_config/branches.json").read_text(encoding="utf-8")).get("git") is False:
+            return {}
+    except (OSError, ValueError, AttributeError):
+        pass
+    if why := no_place(root):
+        return {"no_git": f"{why}. Tell the user in one line that nothing can be undone without a repository, and go on."} if step == SETUP_STEP else {}
+    if there or new and step == SETUP_STEP:
+        return {"no_git": f"This project's Git repository has no commit yet: {MAKE_GIT}" if there else f"This project is in no Git repository. As its setup says, {MAKE_GIT}"}
+    return {"no_git":
+            "This project is in no Git repository. Ask the user once, with your next question: “May I make a Git repository here? Then every step can be undone, and each module gets a "
+            f"branch of its own.” Yes: {MAKE_GIT} No: write \"git\": false into overlord/_config/branches.json, and nobody asks again."}
 
 
 def _root(info_path):
@@ -565,7 +601,7 @@ def resume(info_path=INFO_PATH):
     path = Path(info_path).resolve()
     text = path.read_bytes().decode("utf-8")
     documents = [name for name, there in ((SPEC_FILE, _has_spec(text, path)), (f"docs/{spec.STYLE}.md", spec.exists(_root(path), spec.STYLE))) if there]
-    return assignments.attach({**_read_cursor(text, path), "documents": documents, **team(text, path)}, path)
+    return assignments.attach({**_read_cursor(text, path), "documents": documents, **team(text, path), **no_git(text, path)}, path)
 
 
 def advance(
@@ -756,7 +792,7 @@ def advance(
             if update:
                 _atomic_write(update[0], spec.like(*update))
         _atomic_write(path, text)
-        return assignments.attach({**_shown(result, path, text), **team(text, path)}, path)
+        return assignments.attach({**_shown(result, path, text), **team(text, path), **no_git(text, path)}, path)
 
 
 def main():

@@ -15,12 +15,12 @@ The notes in these marks say what belongs there. They disappear once the section
 
 ## 2. Goals and limits
 <!-- level: prototype; part: what -->
-<!-- prototype: "### Goals": at most five, each so that one can see whether it was reached. "### Non-goals": what one could expect and will not get, with the reason. For a prototype also "### The question": what it has to find out, what answer would end the project, and whether the code is thrown away afterwards. -->
-<!-- standard: The goals as a table “Goal | Today | Target | Measured”: the value of today, the target, and how and when it is measured. What nobody knows is “unknown”, never invented. "### Tenets": three to seven tie-breakers for when two goals collide, most important first, each "A over B" where B is a reasonable choice too, such as "- Safety over speed". Every step brief carries them. -->
+<!-- prototype: "### Goals": at most five, each so that one can see whether it was reached. Their order says what counts more when two collide. Ask the user for it, or take it from the kind of product: a site that has to win people puts how it looks and feels near the top, a tool for daily work clarity and speed, a store of data its safety. Looks are not last by themselves. "### Non-goals": what one could expect and will not get, with the reason. For a prototype also "### The question": what it has to find out, what answer would end the project, and whether the code is thrown away afterwards. -->
+<!-- standard: The goals as a table “Goal | Today | Target | Measured”: the value of today, the target, and how and when it is measured. What nobody knows is “unknown”, never invented. "### Tenets": three to seven tie-breakers for when two goals collide, in the order of the goals, each "A over B" where B is a reasonable choice too, such as "- Safety over speed". Every step brief carries them. -->
 
 ## 3. Requirements
 <!-- level: prototype; part: what -->
-<!-- prototype: One sentence each, about what can be observed from outside. Never how it is built. A rule that stands in section 5 or a chapter is linked, not repeated. "Check" names an input or a situation and the result that has to follow, so that two people would come to the same verdict. Quality requirements need a number, and where and how it is measured. -->
+<!-- prototype: One sentence each, about what can be observed from outside. Never how it is built. A rule that stands in section 5 or a chapter is linked, not repeated. "Check" names an input or a situation and the result that has to follow, so that two people would come to the same verdict. "From" says whose idea it was: "user" for what they said or brought, "proposed" for what you added. How a page is arranged or decorated is no requirement unless the user said so. Quality requirements need a number, and where and how it is measured. -->
 <!-- standard: Also what happens with wrong input, with nothing there yet, at the limits and after an interruption. -->
 <!-- technical: Must, should and may, used strictly. Every limit, default and order is stated. -->
 
@@ -70,7 +70,7 @@ None.
 
 ## 11. Decisions
 <!-- level: prototype; part: how -->
-<!-- prototype: Only what would be costly to change later, at least the choice of technology: what was chosen, why, the best option that was rejected and why. -->
+<!-- prototype: Only what would be costly to change later, at least the choice of technology: what was chosen, why, the best option that was rejected and why, and whether the user said it or you proposed it. -->
 <!-- standard: Each in a file of its own, docs/specification/decisions/D-1.md, with "# D-1 <title>" and: Problem. Choice. Rejected, and why. Cost. Look at it again when (guides/specification.md, 5). work.py lists them here. Sources and further reading below. -->
 
 ## 12. Exact contracts

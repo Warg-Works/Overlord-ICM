@@ -19,10 +19,13 @@ GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 WAITS = re.compile(r"(user|outside|M\d+(?:\.\d+){0,2}) since (\S+): (.+)$")  # what an item waits for, since when, and why
 ASKING = re.compile(r"Ask the user|wait for signoff")  # a next action that needs the user
 FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the user signed it off
-# Words of a plan that need the full path: stored data, security, the network, money, deleting, a public interface.
+# Words of a plan that need the full path: stored data, security, the network, money that is taken or moved, deleting, a public interface.
 RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|(?:log|sign)[ -]?(?:ins?|ups?|outs?)|accounts?|sessions?|roles?|access|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
-                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|checkout|refund\w*|subscri\w*|"
+                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay(?!load)\w*|money|billing|invoices?|purchases?|checkout|refund\w*|subscri\w*|"
                    r"sav(?:es?|ed|ing)|stor(?:es?|ed|ing|age)|delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
+# A server that is no part of the product: any one that hands its files out, or the one of its tests. Only in these words, since a missed risk is worse than a long path.
+NO_SERVER = re.compile(r"(?:^(?:[FT] )?(?:(?:plain|static) files on any|(?:the )?(?:folder|files|pages?|site) (?:works?|runs?|opens?) on any (?:plain|static))(?: web| file)? server|"
+                       r"\bfile server (?:of|for) (?:the|its) tests)(?=[,.;:]|$)(?!.*\b(?:takes?|sends?|receives?|accepts?|collects?|keeps?|posts?)\b)", re.I)
 ASK_DEVIATIONS = True  # every module says whether it leaves the design; off only in the tests of older versions
 OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone: all the final checking, and 1.0.0
 OLD_NUMBERS = "This project has the numbers from before v0.7.1. Run work.py renumber, commit, and go on."
@@ -433,6 +436,39 @@ def _shrunk(rm, log, it, gate):
     return ""
 
 
+def unready(rm, it, checks):
+    """Why a feature or a module cannot be gated whatever its next check says: [reason]. What is not ticked yet is not named: then the check is for something else."""
+    mod, found = rm.items[rm.module_of(it.id)], []
+    if it.kind == "feature" and (problem := _no_flow_test(rm, it)):
+        found.append(problem)
+    if bad := verify(rm, checks, rm.descendants(it.id)):
+        found.append(f"{it.id} refused, {'. '.join(bad[:5])}")
+    if it.kind == "feature":
+        try:
+            _unanswered(rm, it, mod)
+        except GateError as asked:
+            found.append(str(asked))
+    if it.kind == "module":
+        deps = [d.strip() for d in it.fields.get("depends", "none").split(",")]
+        if unsigned := [d for d in deps if d not in ("", "none") and not (d in rm.items and rm.items[d].done and "signoff" in rm.items[d].fields)]:
+            found.append(f"module {it.id} depends on modules not signed off: {', '.join(unsigned)}")
+    return found
+
+
+def before_check(rm, it, checks, check):
+    """`unready`, and what this check of a feature or module lacks for its gate: [reason]. `check` has the evidence as far as it is known before the run."""
+    tests, found = _task_tests(rm, it.id), unready(rm, it, checks)
+    some = "To run only some of them, give the check the ID of their task."
+    if left := [t for t in tests if t not in check["files"]]:
+        found.append(f"The files of the check leave out {', '.join(left[:8])}, which the gate of {it.id} asks for. {some}")
+    elif it.kind == "module" and not ran(check, tests):
+        found.append(f"The command does not name every test file of {it.id}, also when its script runs them: give them to it as arguments, such as "
+                     f"--command={' --command='.join(tests[:2])}. Or leave --command out: `work.py check --id {it.id}` chooses them itself. {some}")
+    if problem := _shrunk(rm, _log(checks), it, check):
+        found.append(problem)
+    return found
+
+
 def ran(check, tests):
     """Whether a check ran all these tests: Overlord chose them, or its command names them. Before v0.20 the files that it lists were enough."""
     return all(t in (check.get("files") or {}) for t in tests) and bool(
@@ -602,19 +638,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         raise GateError(f"{item_id} has no {'tasks' if it.kind == 'feature' else 'features'}")
     if unticked:
         raise GateError(f"{item_id} has unticked items: {', '.join(unticked)}")
-    if problem := _no_flow_test(rm, it):
-        raise GateError(problem)
-    bad = verify(rm, checks, desc)
-    if bad:
-        raise GateError(f"{item_id} refused, {bad[0]}")
-    if it.kind == "feature":
-        _unanswered(rm, it, mod)
-    if it.kind == "module":
-        deps = [d.strip() for d in it.fields.get("depends", "none").split(",")]
-        unsigned = [d for d in deps if d not in ("", "none")
-                    and not (d in rm.items and rm.items[d].done and "signoff" in rm.items[d].fields)]
-        if unsigned:
-            raise GateError(f"module {item_id} depends on modules not signed off: {', '.join(unsigned)}")
+    if problems := unready(rm, it, checks):
+        raise GateError(" ".join(problems))
     log = _log(checks)  # verify passed, so every child's evidence is in the log
     tests = _task_tests(rm, item_id)
     after = max(log[_evidence(k)][0] for k in kids)
@@ -666,7 +691,7 @@ def weigh(rm, mod):
     """("light" or "full", why) from the plan of a module: light when it is small and names nothing risky."""
     items = [mod, *rm.descendants(mod.id)]
     tasks = sum(i.kind == "task" for i in items)
-    if found := next((m[0] for i in items if (m := RISKY.search(i.title))), None):
+    if found := risky(rm, mod):
         return "full", f"its plan names “{found}”"
     if len(rm.children(mod.id)) > 2 or tasks > 6:
         return "full", f"it has {len(rm.children(mod.id))} features and {tasks} tasks, more than 2 and 6"
@@ -675,7 +700,7 @@ def weigh(rm, mod):
 
 def risky(rm, mod):
     """The first risky word in the plan of a module (stored data, security, the network, money, deleting, a public interface), or ""."""
-    return next((m[0] for i in (mod, *rm.descendants(mod.id)) if (m := RISKY.search(i.title))), "")
+    return next((m[0] for i in (mod, *rm.descendants(mod.id)) if (m := RISKY.search(NO_SERVER.sub(",", i.title)))), "")
 
 
 def _approval(rm, key):
@@ -1257,10 +1282,39 @@ def _needed(rm, item_id):
     return {until for i in near for until, *_ in open_waits(rm, i) if until in rm.items} | {d for d in _needs(mod) if d in rm.items and not rm.in_dev(d)}
 
 
+def _unseen(it):
+    """[(since when, what)] of the changes that people see in this module and the user has not looked at yet."""
+    return [tuple(one.split(": ", 1)) for one in it.fields.get("unseen", "").split(" // ") if ": " in one]
+
+
+def unseen(rm):
+    """What the release has to wait for, and nothing else does, or ""."""
+    found = [f"what changed in {m.id}: {what.rstrip('.')}" for m in rm.modules() for _, what in _unseen(m)]
+    return (f"The user has not seen yet {'; '.join(found)}. Show them the pictures in overlord/docs/look/, and write what they say with "
+            "work.py wait --id <module> --for look --outcome passed --markdown \"<their words>\".") if found else ""
+
+
+def _look(rm, item_id, what, today, outcome):
+    """Note that a module changes something that people see, or what the user said when they looked."""
+    if item_id not in rm.items:
+        raise GateError(f"{item_id} is not in the roadmap")
+    mod = rm.items[rm.module_of(item_id)]
+    if not what:
+        raise GateError("say with --markdown " + ("what the user said" if outcome else "what changes, and both pictures"))
+    if outcome:
+        if outcome != "passed" or not mod.fields.pop("unseen", ""):
+            raise GateError(f"nothing in {mod.id} waits for a look of the user" if outcome == "passed" else "a wait ends with --outcome passed")
+    elif what not in [one for _, one in _unseen(mod)]:
+        mod.fields["unseen"] = " // ".join(filter(None, (mod.fields.get("unseen"), f"{today}: {what}")))
+
+
 def wait(rm, item_id, until, why, *, today, outcome=None):
     """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered.
-    `merged`: their word that a finished module is in dev, where git cannot tell."""
-    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")[:300]
+    `merged`: their word that a finished module is in dev, where git cannot tell. `look`: only the release waits, until the user saw what changed."""
+    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")
+    if until == "look":
+        return _look(rm, item_id, why, today, outcome)
+    why = why[:300]
     if it is None or it.done and it.kind != "module":
         raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")
     entries, branch = _entries(it), rm.merges().get(item_id) if "signoff" in it.fields else None
@@ -1293,7 +1347,7 @@ def wait(rm, item_id, until, why, *, today, outcome=None):
     until = until or "user"
     if until not in ("user", "outside"):
         if until not in rm.items:
-            raise GateError(f"--for takes user, outside, or a module, feature or task of the roadmap, and {until} is none")
+            raise GateError(f"--for takes user, outside, look, or a module, feature or task of the roadmap, and {until} is none")
         if _below([item_id], rm.items[until]) or _below([until], it):
             raise GateError(f"{item_id} cannot wait for {until}, which is a part of it or holds it")
         if _there(rm, until):
@@ -1335,20 +1389,25 @@ def waited(rm, module):
     return any({"waits", "answer"} & i.fields.keys() for i in (rm.items[module], *rm.descendants(module)))
 
 
-def _all_waiting(rm):
-    """[(the roadmap that says so, the item, what it waits for, since when, why)] on this branch and on those of other unfinished modules."""
+def _everywhere(rm):
+    """[(the roadmap that says so, the item)] on this branch and on those of other unfinished modules."""
     there = rm.others()
-    items = [(rm, i) for i in rm.items.values() if rm.module_of(i.id) not in there] + [(one, i) for module, one in there.items() for i in (one.items[module], *one.descendants(module))]
-    return [(one, i, *found) for one, i in items for found in open_waits(one, i)]
+    return [(rm, i) for i in rm.items.values() if rm.module_of(i.id) not in there] + [(one, i) for module, one in there.items() for i in (one.items[module], *one.descendants(module))]
+
+
+def _all_waiting(rm):
+    """[(the roadmap that says so, the item, what it waits for, since when, why)]"""
+    return [(one, i, *found) for one, i in _everywhere(rm) for found in open_waits(one, i)]
 
 
 def waiting(rm):
-    """What waits, for whoever shows it. A finished module can wait for the user's yes to its merge."""
+    """What waits, for whoever shows it. A finished module can wait for the user's yes to its merge, and a change that people see for their look at it."""
     found = _all_waiting(rm)
     for module, branch in rm.merges().items():
         one = rm.others().get(module, rm)
         if module not in {i.id for _, i, *_ in found} and "answer" not in one.items[module].fields:
             found.append((one, one.items[module], "user", one.items[module].fields["signoff"], f"Merge {branch} into dev"))
+    found += [(one, i, "look", since, what) for one, i in _everywhere(rm) for since, what in _unseen(i)]
     return [{"item": i.id, "title": title(i), "for": until, "since": since, "why": why, **({"branch": one.branch} if one is not rm else {})}
             for one, i, until, since, why in found]
 

@@ -1,22 +1,40 @@
 """Render a local HTML mockup for the Overlord visual review."""
 
 import argparse
+import base64
+from contextlib import closing, suppress
 from functools import partial
+from http.client import HTTPConnection
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 from threading import Thread
-from urllib.parse import quote
+import time
+from urllib.parse import quote, urlsplit
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import durable
 import spec
 from ui_plan import NARROW_PREVIEW, PREVIEW, preview_size
+
+WINDOW, LONGEST = 800, 16384  # the height of a usual window, and of the longest picture that a browser draws
+# Goes once through the page, so that what appears on the way is there, and says how high it is.
+WALK = """(async () => {
+  const page = document.scrollingElement, wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  const drawn = () => Promise.race([wait(500), new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))])
+  await document.fonts.ready
+  for (let y = 0; y < Math.min(page.scrollHeight, %d); y += innerHeight / 2) { scrollTo({ top: y, behavior: "instant" }); await drawn() }
+  scrollTo({ top: 0, behavior: "instant" })
+  await wait(500)
+  return page.scrollHeight
+})()""" % LONGEST
 
 
 class PreviewFiles(SimpleHTTPRequestHandler):
@@ -31,6 +49,95 @@ class PreviewFiles(SimpleHTTPRequestHandler):
         pass
 
 
+def find_browser():
+    return os.environ.get("OVERLORD_BROWSER") or next(filter(None, map(shutil.which, ("chromium", "google-chrome", "chromium-browser", "chrome", "msedge"))), "")
+
+
+class Tab:
+    """The page of a browser that was started with --remote-debugging-port, by its DevTools."""
+
+    def __init__(self, port):
+        asked = HTTPConnection("127.0.0.1", port, timeout=25)
+        asked.request("GET", "/json/list")
+        page = next(one for one in json.load(asked.getresponse()) if one["type"] == "page")
+        asked.close()
+        self.socket, self.number, self.seen = socket.create_connection(("127.0.0.1", port), timeout=25), 0, set()
+        self.answers = self.socket.makefile("rb")
+        self.socket.sendall((f"GET {urlsplit(page['webSocketDebuggerUrl']).path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                             f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        while self.answers.readline().strip():
+            pass
+
+    def ask(self, method, **params):
+        self.number += 1
+        data = json.dumps({"id": self.number, "method": method, "params": params}).encode()
+        size = bytes([0x80 | len(data)]) if len(data) < 126 else b"\xfe" + len(data).to_bytes(2, "big")
+        self.socket.sendall(b"\x81" + size + bytes(4) + data)  # its mask is zero
+        while (answer := self._next()).get("id") != self.number:
+            pass
+        if "error" in answer or "exceptionDetails" in answer["result"]:
+            raise ValueError("Chromium could not draw the page.")
+        return answer["result"]
+
+    def wait(self, event):
+        while event not in self.seen:
+            self._next()
+
+    def close(self):
+        self.answers.close()
+        self.socket.close()
+
+    def _next(self):
+        data, last = b"", False
+        while not last:
+            kind, size = self._read(2)
+            size = int.from_bytes(self._read(2 if size == 126 else 8), "big") if size > 125 else size
+            part, last = self._read(size), kind & 0x88 == 0x80  # the end of a message, and no word of the connection itself
+            data += part if kind & 8 == 0 else b""
+        said = json.loads(data)
+        self.seen.add(said.get("method"))
+        return said
+
+    def _read(self, size):
+        data = self.answers.read(size)
+        if len(data) < size:
+            raise ValueError("Chromium ended before the picture was there.")
+        return data
+
+
+def _draw(browser, address, width, height):
+    """The picture of a page, and its height: that of the page in a usual window, or of a window that is so high."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        started = subprocess.Popen([
+            browser, "--headless", "--no-first-run", "--disable-background-networking", "--hide-scrollbars", f"--user-data-dir={profile}", "--remote-debugging-port=0",
+            "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            port, until = "", time.monotonic() + 25
+            while "\n" not in port:
+                if started.poll() is not None or time.monotonic() > until:
+                    raise ValueError("Chromium did not start.")
+                time.sleep(0.05)
+                with suppress(OSError):  # not there yet, or Windows is still writing it
+                    port = (Path(profile) / "DevToolsActivePort").read_text(encoding="utf-8")
+            with closing(Tab(int(port.split()[0]))) as tab:
+                tab.ask("Emulation.setDeviceMetricsOverride", width=width, height=height or WINDOW, deviceScaleFactor=1, mobile=False)
+                tab.ask("Page.enable")
+                tab.ask("Page.navigate", url=address)
+                tab.wait("Page.loadEventFired")
+                page = tab.ask("Runtime.evaluate", expression=WALK, awaitPromise=True, returnByValue=True)["result"]["value"]
+                shown = height or min(page, LONGEST)
+                picture = tab.ask("Page.captureScreenshot", format="png", captureBeyondViewport=not height, clip={"x": 0, "y": 0, "width": width, "height": shown, "scale": 1})
+                tab.ask("Browser.close")
+            return base64.b64decode(picture["data"]), shown, page
+        finally:
+            try:
+                started.wait(10)
+            except subprocess.TimeoutExpired:
+                started.kill()
+                started.wait()
+
+
 def capture(root, page, width, height, narrow, name=""):
     relative = Path(page)
     source = root / relative
@@ -38,13 +145,9 @@ def capture(root, page, width, height, narrow, name=""):
             or source.resolve() != source or not source.is_file()
             or source.suffix.lower() not in {".html", ".htm"}):
         raise ValueError("Choose a regular workspace-relative HTML file for the preview.")
-    if not (240 <= width <= 4096 and 240 <= height <= 4096):
-        raise ValueError("Set the viewport width and height between 240 and 4096 pixels.")
-    browser = os.environ.get("OVERLORD_BROWSER") or next(
-        (path for name in ("chromium", "google-chrome", "chromium-browser", "chrome", "msedge")
-         if (path := shutil.which(name))), None,
-    )
-    if not browser:
+    if not (240 <= width <= 4096 and (height is None or 240 <= height <= 4096)):
+        raise ValueError("Set the width and height of the window between 240 and 4096 pixels.")
+    if not (browser := find_browser()):
         raise ValueError("Chromium was not found. Set OVERLORD_BROWSER to its executable or capture the preview manually.")
     docs = root / "overlord" / "docs"
     output = docs / (name or (NARROW_PREVIEW if narrow else PREVIEW))
@@ -59,45 +162,36 @@ def capture(root, page, width, height, narrow, name=""):
         raise ValueError("The preview needs a regular output path under overlord/docs/.")
 
     original = source.read_bytes()
-    with tempfile.TemporaryDirectory() as profile, tempfile.TemporaryDirectory(dir=docs) as pending:
-        screenshot = Path(pending) / PREVIEW
-        handler = partial(PreviewFiles, directory=str(root))
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            server_thread = Thread(target=server.serve_forever, daemon=True)
-            server_thread.start()
-            port = server.server_address[1]
-            try:
-                subprocess.run([
-                    browser, "--headless", "--no-first-run", "--disable-background-networking",
-                    f"--user-data-dir={profile}", f"--window-size={width},{height}",
-                    "--force-device-scale-factor=1", "--virtual-time-budget=1000",
-                    "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-                    f"--screenshot={screenshot}", f"http://127.0.0.1:{port}/{quote(relative.as_posix())}",
-                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25, check=True)
-            finally:
-                server.shutdown()
-                server_thread.join()
-        if preview_size(screenshot.read_bytes()) != (width, height):
-            raise ValueError("Chromium did not capture the requested viewport size.")
-        if source.read_bytes() != original:
-            raise ValueError("The mockup changed during capture. Render the current file again.")
-        screenshot.replace(output)
-    return {"preview": output.relative_to(root).as_posix(), "source": relative.as_posix(), "width": width, "height": height}
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(PreviewFiles, directory=str(root))) as server:
+        server_thread = Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        try:
+            picture, height, whole = _draw(browser, f"http://127.0.0.1:{server.server_address[1]}/{quote(relative.as_posix())}", width, height)
+        finally:
+            server.shutdown()
+            server_thread.join()
+    if preview_size(picture) != (width, height):
+        raise ValueError("Chromium did not capture the requested size.")
+    if source.read_bytes() != original:
+        raise ValueError("The mockup changed during capture. Render the current file again.")
+    durable.write(output, picture)
+    return {"preview": output.relative_to(root).as_posix(), "source": relative.as_posix(), "width": width, "height": height,
+            **({"hint": f"The page is {whole} px high, and a picture ends at {LONGEST}."} if whole > LONGEST == height else {})}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", help="Workspace-relative HTML file")
     parser.add_argument("--width", type=int)
-    parser.add_argument("--height", type=int, default=800)
+    parser.add_argument("--height", type=int, help="Only what a window of this height shows. Without it the picture is as high as the page, seen in a window of 800 px")
     parser.add_argument("--narrow", action="store_true", help="Save to the secondary narrow preview file")
-    parser.add_argument("--output", default="", help="Another file below overlord/docs/, such as modules/M1-ui.png")
+    parser.add_argument("--output", default="", help="Another file below overlord/docs/, such as look/direction-a.png or modules/M1-ui.png")
     args = parser.parse_args()
     try:
         width = args.width if args.width is not None else 400 if args.narrow else 1280
         result = capture(Path(__file__).resolve().parents[2], args.path, width, args.height, args.narrow, args.output)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        if isinstance(error, subprocess.SubprocessError):
+        if isinstance(error, (subprocess.SubprocessError, TimeoutError)):
             error = "Chromium could not finish the capture. Use a browser capture and save it in overlord/docs/."
         print(json.dumps({"error": str(error)}))
         return 1

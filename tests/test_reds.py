@@ -1,4 +1,5 @@
 """One check records the failing tests of many tasks: each test file runs by itself, so its own exit says whether it failed."""
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -33,6 +34,12 @@ class Module(V04):
         files = [f"tests/test_{one}.py" for one in names]
         return work.work("check", path=self.info, command=[*command, *files], files=["tests", "main.py"], kind="behavior", item=item, **more)
 
+    def board(self, **tests):
+        text = self.roadmap()
+        for name, place in tests.items():
+            text = text.replace(f"test: tests/{name}.py", f"test: {place}")
+        (self.docs / "roadmap.md").write_text(text, encoding="utf-8")
+
     def red(self, task):
         test_of = work._roadmap(self.info)[1].items[task].fields["test"]
         return [c["id"] for c in work._checks(self.info) if roadmap.is_red(c, task, test_of)]
@@ -56,6 +63,13 @@ class Together(Module):
         said = work.work("check", path=self.info, item="M1")
         self.assertEqual((said["passed"], list(said["recorded"]), said.get("not_recorded")), (False, ["M1.1.1", "M1.1.2", "M1.2.1"], None))
         self.assertEqual([len(self.red(t)) for t in said["recorded"]], [1, 1, 1])
+
+    def test_after_a_mistake_in_one_test_only_that_one_runs_again(self):
+        self.write("overlord/_config/affected.json", '{"runners": {".py": ["python3", "-m", "unittest"]}}')
+        work.work("check", path=self.info, item="M1")
+        self.write("tests/test_b.py", test("B", "import shop\n        self.assertEqual(shop.price(), 4)"))
+        said = work.work("check", path=self.info, item="M1")
+        self.assertEqual((list(said["recorded"]), said["list"]["own"], [len(self.red(t)) for t in ("M1.1.1", "M1.1.2", "M1.2.1")]), (["M1.1.2"], 1, [1, 2, 1]))
 
     def test_a_test_that_passes_already_or_did_not_run_counts_for_nothing(self):
         self.write("tests/test_a.py", test("A", "pass"))
@@ -85,6 +99,29 @@ class Together(Module):
         self.write("tests/test_a.py", "import os\nos.write(1, b'cannot start\\n')\nos._exit(1)\n")
         said = self.together(*"ab")
         self.assertEqual((list(said["recorded"]), said["not_recorded"]["M1.1.1"]), (["M1.1.2"], "tests/test_a.py ran no test: cannot start"))
+
+    @unittest.skipIf(os.name == "nt", "a stand-in for npx that Windows does not start")
+    def test_a_browser_run_that_has_to_fail_ends_at_the_first_failure_of_each_file(self):
+        self.write("npx", "#!/bin/sh\n[ \"$1\" = playwright ] || exit 0\necho \"$@\" >> ran\necho 'Error: no page\n\n  1 failed\n  45 did not run'\nexit 1\n")
+        (self.root / "npx").chmod(0o755)
+        for one in "ab":
+            self.write(f"e2e/{one}.spec.ts", "")
+        self.board(test_a="e2e/a.spec.ts", test_b="e2e/b.spec.ts")
+        ran = lambda: ((self.root / "ran").read_text().splitlines(), (self.root / "ran").unlink())[0]  # noqa: E731
+        check = lambda item, *files: work.work("check", path=self.info, command=["npx", "playwright", "test", *files], files=[*files, "main.py"], kind="behavior", item=item)  # noqa: E731
+        with mock.patch.dict("os.environ", {"PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}"}):
+            said = check("M1", "e2e/a.spec.ts", "e2e/b.spec.ts")
+            self.assertEqual(said["recorded"], dict.fromkeys(("M1.1.1", "M1.1.2"), "Error: no page The run ended there: 45 more tests of the file did not run."))
+            self.assertEqual(ran(), [f"playwright test --max-failures=1 e2e/{one}.spec.ts" for one in "ab"])
+            self.write("e2e/b.spec.ts", "// a mistake\n")
+            self.assertIn("45 more tests of the file did not run.", check("M1.1.2", "e2e/b.spec.ts")["next_action"])
+            self.assertEqual(ran(), ["playwright test e2e/b.spec.ts --max-failures=1"])
+            check("M1.1.2", "e2e/b.spec.ts")
+            self.assertEqual(ran(), ["playwright test e2e/b.spec.ts"])  # from now on all that fails is of use
+
+    def test_every_other_runner_goes_on_to_the_end(self):
+        for head in ("pytest", "python3 -m unittest", "npx vitest run", "npx jest", "node --test", "npx playwright", "npx playwright test --max-failures=2", "cargo test"):
+            self.assertEqual(batch.to_first([*head.split(), "a.spec.ts"]), [*head.split(), "a.spec.ts"])
 
     @mock.patch.object(roadmap, "LOCK_TESTS", True)
     def test_a_test_must_not_change_after_it_failed(self):

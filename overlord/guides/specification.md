@@ -40,10 +40,12 @@ Take what the user said already, look at what is there, and write down what foll
 2. **What it does:** the main tasks from beginning to end; what happens when something goes wrong; the first release and what can wait.
 3. **Limits:** platforms, technology that is fixed, people and amounts (how many, how big, how often, how fast), licence, money, dates.
 4. **Trust:** personal data, accounts, secrets, what must never be lost.
-5. **Looks:** only whether there is an interface, and whether a logo, colors or a style guide exist. With an interface also the questions in [accessibility](accessibility.md#1-the-requirement).
+5. **Looks:** whether there is an interface, how it should feel, how much its look counts beside the other goals, and whether a logo, colors or a style guide exist. The look itself is decided in 2.5. With an interface also the questions in [accessibility](accessibility.md#1-the-requirement).
 6. **What worries the user:** the risk that they see, and what they would cut first.
 
 Ask about facts and wishes, not about technology that you can judge better yourself; propose that and give the reason. What the user leaves to you stands in the document as your choice (section 11 or “Assumptions”), so that they see it at the approval. Never invent a number: propose one and write “(proposed)” behind it. At the approval list these numbers.
+
+**Whose idea it was.** Each requirement has a line `- From: user` for what they said or brought, or `- From: proposed` for what you added; decisions say it too. Write down what they said, not more: from “visitors can see our products” does not follow “the first page shows every product”. A proposal never overrules something that the user has or said, and is never a reason to take it away: change the proposal. At the approval name the proposals.
 
 ## 3. A document that the user brought
 
@@ -79,6 +81,7 @@ When the work shows that the document is wrong, do not work around it. Ask the u
 Module: M5. Replaces D-7. Ask the user: yes, their files get another format.
 - Problem: ...
 - Choice: ...
+- From: user, or proposed
 - Rejected, and why: ...
 - Cost: ...
 - Look at it again when: ...

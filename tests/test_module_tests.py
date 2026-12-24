@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affected  # noqa: E402
 import batch  # noqa: E402
 import pipeline  # noqa: E402
+import project_files  # noqa: E402
 import work  # noqa: E402
 from test_merging import BOARD, Worktrees  # noqa: E402
 
@@ -95,6 +96,29 @@ class Table(Built):
         said, ran = self.run_own(files=["tests/one/test_it.py"])
         self.assertEqual((said["passed"], said["list"]["again"], ran), (True, 1, {"tests/one/test_it.py"}))
         self.ok("gate", self.root, item="M1")
+
+    def test_after_a_change_of_comments_alone_the_check_still_counts(self):
+        self.built()
+        code = "import os\n\n\ndef one():\n    return 'one'  # said\n"
+        self.write(self.root, "src/one/it.py", code)
+        self.commit(self.root, "One")
+        self.ok("hunt", self.root, item="M1", outcome="passed", markdown="No bugs.")
+        self.run_own()
+        self.write(self.root, "src/one/it.py", code.replace("def", "# Says one, @spec FR-1.\ndef").replace("  # said", ""))
+        self.ok("gate", self.root, item="M1")
+        self.write(self.root, "src/one/it.py", code.replace("def", "# type: ignore\ndef"))
+        self.assertIn("src/one/it.py", self.do("gate", self.root, item="M1", signoff=True, approved=True)["error"])
+        self.write(self.root, "src/one/it.py", code)
+        self.commit(self.root, "Gated")
+        self.ok("review", self.root, item="M1", outcome="passed", markdown="No defects.")
+        self.sign("M1")
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed")
+        self.write(self.root, "src/one/it.py", code + "# The end.\n")
+        self.commit(self.root, "A comment")
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed")
+        self.write(self.root, "src/one/it.py", code + "del os\n")
+        self.commit(self.root, "Code")
+        self.assertNotEqual(self.ok("status", self.root)["merge_check"]["state"], "passed")
 
     def test_after_a_failure_only_what_failed_runs_again(self):
         self.built()
@@ -474,6 +498,47 @@ class Many(Built):
         self.git(self.root, "rm", "-q", "tests/uses/test_20.py")
         self.commit(self.root, "One less")
         self.assertEqual(len(affected.of_module(self.root, "x", ["src/shared.py"])[1]), 20)
+
+
+class Comments(unittest.TestCase):
+    """What a change of comments alone is, in each language. In doubt it is more."""
+
+    def same(self, name, old, new):
+        both = [project_files.same_code(name, *two) for two in ((old, new), (new, old))]
+        self.assertEqual(both[0], both[1])
+        return both[0]
+
+    def test_python(self):
+        old = 'def f(a):\n    """Says a."""\n    return "# a"\n'
+        for new in (old.replace("def", "# Says a.\n\ndef"), old.replace('"# a"', '"# a"  # as it is'), old + "\n\n# @spec FR-1, NFR-2\n", "# @spec FR-1: says a\n" + old):
+            self.assertTrue(self.same("a.py", old, new), new)
+        for new in (old.replace("Says a", "Says b"), old.replace("# a", "# b"), old + "f(1)\n", old + "f(\n", old + "# type: ignore\n", old + "# fmt: off\n",
+                    old.replace("(a):", "(a):  # noqa"), old.replace("def", "#!/bin/python\ndef"), old.replace("def", "# -*- coding: latin-1 -*-\ndef")):
+            self.assertFalse(self.same("a.py", old, new), new)
+        self.assertFalse(self.same("a.py", "a = 1  # noqa\nb = 2\n", "a = 1\nb = 2  # noqa\n"))
+        for name in ("tests/fixtures/a.py", "app/templates/a.py", "tests/expected/a.py"):
+            self.assertFalse(self.same(name, old, old + "# More.\n"), name)
+        script = "# /// script\n# dependencies = [\n#   \"rich\",\n# ]\n# ///\n" + old
+        self.assertFalse(self.same("a.py", script, script.replace("#   \"rich\",\n", "")))
+
+    def test_languages_with_two_slashes(self):
+        old = 'import x from "x"\n\nexport function f() {\n  return x("//")\n}\n'
+        for name in ("a.ts", "a.js", "a.rs", "a.go", "a.swift"):
+            self.assertTrue(self.same(name, old, old.replace("export", "// @spec FR-1\n// It calls x.\nexport")), name)
+            for new in (old.replace('("//")', '("// a")'), old.replace("return", "// @ts-ignore\n  return"), old.replace("return", "// eslint-disable-next-line\n  return"),
+                        old.replace("return", "//go:noinline\n  return"), old.replace("return", "/// A doc test\n  return"), old.replace('("//")', '("//") // so')):
+                self.assertFalse(self.same(name, old, new), new)
+        said = "\n// one more line\n"
+        for name, opens in (("a.ts", "const a = `"), ("a.ts", 'const b = /"/; const a = `x " '), ("a.jsx", "const a = <p>"), ("a.rs", 'let a = "'), ("a.go", "a := `"),
+                            ("a.kt", 'val a = """'), ("a.cs", 'var a = @"'), ("a.c", "#define A \\"), ("a.ts", "/* one `*/")):
+            self.assertFalse(self.same(name, f"{opens}\n", f"{opens}{said}"), opens)
+            self.assertTrue(self.same(name, f"f()\n{opens}\n", f"{said}f()\n{opens}\n"), opens)
+        self.assertFalse(self.same("a_test.go", "func ExampleA() {\n// Output:\n// one\n}\n", "func ExampleA() {\n// Output:\n// two\n}\n"))
+        self.assertFalse(self.same("a.go", '// int a = 1;\nimport "C"\n', '// int a = 2;\nimport "C"\n'))
+
+    def test_every_other_file(self):
+        for name, new in (("a.css", "/* b */\n"), ("a.html", "<!-- b -->\n"), ("a.sh", "# b\n"), ("a.sql", "-- b\n"), ("a.json", "\n"), ("Makefile", "# b\n")):
+            self.assertFalse(self.same(name, "", new), name)
 
 
 class Lists(unittest.TestCase):

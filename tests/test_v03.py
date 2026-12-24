@@ -27,7 +27,7 @@ class Base(unittest.TestCase):
     module = "### [ ] M1 Core | depends: none"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # on Windows the virus scanner still holds what a test ended
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.info = workspace.make_workspace(self.root)
@@ -138,6 +138,51 @@ class CargoTargets(Base):
                                (["cargo", "nextest", "list"], ["Cargo.toml"])):
             with self.assertRaisesRegex(ValueError, "Cargo.toml"):
                 self.target(command, ".", files)
+
+
+class PageTargets(Base):
+    def target(self, command, files):
+        for f in files:
+            (self.root / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / f).write_text("{}", encoding="utf-8")
+        work._check_target(command, self.root, self.root, files)
+
+    def test_a_runner_of_page_tests_is_a_check_by_its_own_name(self):
+        files = ["e2e/a.spec.ts", "e2e/b.spec.ts", "playwright.config.ts", "package.json"]
+        for head in ("npx playwright test", "npx.cmd playwright test", "npx --no-install playwright test --project=chromium", "node_modules/.bin/playwright test", "pnpm exec vitest run", "npx jest"):
+            for named in (files[:1], files[:2], ["e2e"], []):
+                self.target([*head.split(), *named], files)
+        self.target(["npx", "playwright", "test", "e2e/a.spec.ts", "--config", "playwright.config.ts"], files)
+
+    def test_only_options_that_leave_every_test_in_the_run(self):
+        files = ["e2e/a.spec.ts", "playwright.config.ts", "vitest.config.ts", "package.json"]
+        for head, options in (("npx playwright test", "--list|--last-failed|--only-changed|--grep=a|--grep a|--grep-invert b|-g a|--ui|--debug|--pass-with-no-tests|--update-snapshots|--retries=2|--retries 2|--shard=1/2|--help|--version|--output=src"),
+                              ("npx playwright", "--version|--help"), ("npx vitest run", "--passWithNoTests|--changed|-t a|--testNamePattern=a|--watch|-w|-u|--help|--version|--ui"),
+                              ("npx vitest", "--list|--watch"), ("npx jest", "--listTests|--showConfig|--clearCache|--passWithNoTests|--onlyChanged|-o|--onlyFailures|-t a|--watchAll|-u|--version|--help")):
+            for option in options.split("|"):
+                for named in ([], files[:1]):
+                    with self.assertRaisesRegex(ValueError, f"Leave out {option.split()[0]}|Run playwright test", msg=(head, option)):
+                        self.target([*head.split(), *option.split(), *named], files)
+        with self.assertRaisesRegex(ValueError, "Leave out --list"):  # also as a file of the check
+            self.target(["node_modules/.bin/playwright", "test", "--list"], [*files, "node_modules/.bin/playwright"])
+        for head, words in (("npx jest", "-i|-w 4|-w=4|-w4|-w 50%|--forceExit"), ("npx playwright test", "-j 4|-j=4|-j4|-j 50%")):
+            for word in words.split("|"):
+                self.target([*head.split(), *word.split(), files[0]], files)
+        for head, words in (("npx jest", "-w|-j 4"), ("npx vitest run", "-w 4|-i|-j 4|--forceExit"), ("npx playwright test", "-j|-w 4|-i|--forceExit")):  # -w watches there, or means nothing
+            for word in words.split("|"):
+                with self.assertRaisesRegex(ValueError, "Leave out -", msg=(head, word)):
+                    self.target([*head.split(), *word.split(), files[0]], files)
+        for head in ("npx playwright test --reporter=line --workers=1 --retries=0 --project=chromium --max-failures 1", "npx playwright test --reporter line --config playwright.config.ts --retries 0",
+                     "npx vitest --run --reporter verbose -c vitest.config.ts", "npx vitest run --no-file-parallelism --coverage", "npx jest --ci --runInBand --maxWorkers 2 --"):
+            for named in ([], files[:1]):
+                self.target([*head.split(), *named], files)
+
+    def test_what_is_no_run_of_these_tests_is_refused(self):
+        self.target(["npx", "playwright", "test"], ["other/c.spec.ts", "playwright.config.ts"])
+        for command, files in ((["npx", "playwright", "test", "other/c.spec.ts"], ["playwright.config.ts"]), (["npx", "playwright", "test"], ["e2e/a.spec.ts"]),
+                               (["npx", "playwright", "install"], ["playwright.config.ts"]), (["npx", "cowsay", "e2e/a.spec.ts"], ["e2e/a.spec.ts"])):
+            with self.assertRaises(ValueError, msg=command):
+                self.target(command, files)
 
 
 class BuildTargets(Base):

@@ -14,6 +14,7 @@ import zlib
 
 from tests.workspace import intake, make_workspace, set_cursor, spec, work
 import roadmap  # noqa: E402
+import ui_preview  # noqa: E402
 
 CALL = """### Interface: book a seat
 
@@ -415,6 +416,30 @@ class Intake(Documents):
         work.work("propose_stack", path=self.info, stack_needs=["web_ui"])
         self.assertIn("part 2", work.work("resume", path=self.info)["next_action"])
 
+    def test_it_stays_known_whose_idea_a_requirement_was(self):
+        self.brief()
+        self.fill(level="prototype")
+        self.assertIn("FR-1, NFR-1 do not say whose idea they were", " ".join(self.spec()["hints"]))
+        plain = spec.accepted(self.doc.read_text(encoding="utf-8"))
+        told = REQUIREMENTS.replace("reads that it is gone.", "reads that it is gone.\n  - From: user").replace("on the server.", "on the server.\n  - **From**: Proposed, since nobody waits.\n    Longer than that")
+        self.fill({3: told})
+        text = self.doc.read_text(encoding="utf-8")
+        found = spec.requirements(text)[0]
+        self.assertEqual((found["FR-1"].origin, found["NFR-1"].origin), ("user", "Proposed, since nobody waits. Longer than that"))
+        self.assertEqual(spec.accepted(text), plain)  # an older acceptance goes on counting
+        said = self.spec()
+        self.assertEqual(said["proposed"], ["NFR-1: The plan of seats appears quickly."])
+        self.assertNotIn("whose idea", " ".join(said.get("hints", [])))
+        self.approve()
+        self.assertNotIn("proposed", self.spec())  # the user saw it
+        self.modules(" | covers: FR-1, NFR-1")
+        rows = work._covered(self.info, work._roadmap(self.info)[1], "M1")
+        self.assertTrue(rows[0].endswith("the other reads that it is gone."))
+        self.assertTrue(rows[1].endswith("measured on the server. (An agent proposed it: it never overrules what the user has or said.)"))
+        self.fill({3: REQUIREMENTS.replace("Within 200 ms", "From: the button to the plan within 200 ms").replace("prints 80 names.", "prints 80 names.\n  - From: the list of today")})
+        rows = spec.requirements(self.doc.read_text(encoding="utf-8"))[0]
+        self.assertEqual((rows["FR-2"].origin, rows["FR-2"].check), ("", "A show with 80 bookings prints 80 names. - From: the list of today"))
+
     def test_the_words_of_the_user_are_a_source(self):
         self.brief(requirements=["Visitors can book"], source_brief="Visitors can book. Row 37 stays free for the fire brigade.")
         self.fill()
@@ -787,18 +812,49 @@ class Design(Documents):
         guide.write_text(good, encoding="utf-8")
         self.assertIn("text on canvas (Light) has a contrast of 3.14, and needs 4.5", self.save(visual)["error"])
         guide.write_text(guide.read_text(encoding="utf-8").replace("#8A8A8A", "#12101D"), encoding="utf-8")
-        self.assertIn("style-guide.png", self.save(visual)["error"])
+        (self.root / "overlord/docs/look").mkdir()
+        for made in ("", "direction-a.png", "direction-a-rest.png", "direction-b.png"):  # one direction is no choice, nor is the same picture twice
+            if made:
+                (self.root / "overlord/docs/look" / made).write_bytes(png(width=1200 if "rest" in made else 1280))
+            self.assertIn("Draw two directions first", self.save(visual)["error"])
+        (self.root / "overlord/docs/look/direction-a-rest.png").unlink()
+        (self.root / "overlord/docs/look/direction-b.png").write_bytes(b"no picture")
+        self.assertIn("direction-b.png must be a PNG", self.save(visual)["error"])
         (self.root / "assets").mkdir()
         (self.root / "assets" / "my logo.svg").write_text("<svg/>", encoding="utf-8")
         sections[1].body = "The logo: ![Logo](<../assets/my logo.svg>), never `![x](no.png)`."
-        sections[12].body = "![Palette and main screen](/docs/style-guide.png)"
+        sections[12].body = "![Colors and parts](/docs/style-guide.png)"
         sections[2].body = sections[2].body.replace("#8A8A8A", "#12101D")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
         self.assertIn("leads nowhere", self.save(visual)["error"])
         (self.root / "docs" / "style-guide.png").write_bytes(png())
         self.modules(" | covers: FR-1, NFR-1, NFR-2")
+        with_picture = guide.read_text(encoding="utf-8")
+        guide.write_text(with_picture.replace(sections[12].body, "Direction A, since it comes from the river."), encoding="utf-8")
+        for line in ("Look: given by the pages that exist", "**Look:** given", "- Look: given", "* **Look**: given", "Look: **Given** by their site", "> look: “given by the logo”"):
+            given = self.save(visual.replace("visual\n", f"visual\n{line}\n", 1))
+            self.assertEqual((given.get("error"), given.get("look_files")), (None, []), line)  # the guide is text, and a look that exists needs no directions
+        for line in ("Look:", "**Look:**", "- Look: ", "- Look: direction A, the river", "Look: free, nothing exists yet", "Look: not given", "Outlook: given"):
+            self.assertIn("direction-b.png must be a PNG", self.save(visual.replace("visual\n", f"visual\n{line}\n", 1))["error"], line)
+        (self.root / "overlord/docs/look/direction-b.png").write_bytes(png(width=1200))
+        for line in ("", "Look: free\n", "Look: direction c\n"):
+            self.assertIn("which direction was chosen, such as “Look: direction a, since", self.save(visual.replace("visual\n", f"visual\n{line}", 1))["error"], line)
+        visual = visual.replace("visual\n", "visual\n- **Look:** Direction B, the river; direction A was dull\n", 1)
+        guide.write_text(with_picture, encoding="utf-8")
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("### [ ] M1", "### [x] M7 Old | depends: none | gate: x | signoff: 2026-12-01\n\n### [ ] M1"), encoding="utf-8")
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
+        self.assertEqual(saved["look_files"], ["overlord/docs/look/direction-a.png", "overlord/docs/look/direction-b.png"])
+        seen = "the look, chosen for them: look/direction-b.png; the other direction: look/direction-a.png"
+        kept = {file: file.read_bytes() for file in (self.info, board, self.root / "overlord/_config/assignments.md")}
+        for session, approval, note in ("New Project", {"approved": True}, 0), ("New Project", {}, 1), (intake.NEXT_RELEASE, {}, 1), ("Established Project", {}, 1):  # on auto nobody saw it, and the release waits for that
+            work.work("assign", path=self.info, approvals=["1=auto", "2.6=auto"])
+            self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Session type: New Project", f"- Session type: {session}"), encoding="utf-8")
+            self.assertEqual(work.work("approve_design", path=self.info, **approval)["step"], "2.7")
+            self.assertEqual([seen in line for line in board.read_text(encoding="utf-8").splitlines() if line.startswith("### ")], [False, bool(note)])
+            for file, was in kept.items():
+                file.write_bytes(was)
         made = json.loads((self.root / spec.TOKENS).read_text(encoding="utf-8"))
         self.assertEqual(made["color"]["dark"], {"$type": "color", "canvas": {"$value": {"colorSpace": "srgb", "components": [0.0706, 0.0627, 0.1137], "hex": "#12101d"}, "$description": "Window"},
                                                  "text": {"$value": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff"}, "$description": "Words, as on #FFF"}})
@@ -1021,6 +1077,27 @@ class Templates(unittest.TestCase):
                 with self.subTest(kind=kind, section=section.number):
                     self.assertIn(section.level, section.notes)
                     self.assertTrue(set(section.notes) <= set(spec.LEVELS[spec.LEVELS.index(section.level):]))
+
+
+@unittest.skipUnless(shutil.which(ui_preview.find_browser() or "none"), "needs Chromium")
+class Pictures(unittest.TestCase):
+    def test_a_picture_is_as_high_as_the_page_seen_in_a_usual_window(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        (root / "overlord/docs").mkdir(parents=True)
+        page = lambda *parts: (root / "a.html").write_text("<!doctype html><meta charset=utf-8><style>body { margin: 0 }</style>" + "".join(  # noqa: E731
+            f'<div style="height: {one}"></div>' for one in parts) + "<script>new IntersectionObserver((seen) => seen.some((one) => one.isIntersecting) && (document.querySelector('div:last-of-type')"
+            ".style.height = '100px')).observe(document.querySelector('div:last-of-type'))</script>", encoding="utf-8")
+        size = lambda **more: [ui_preview.capture(root, "a.html", 500, more.get("height"), False, "look/a.png").get(one) for one in ("width", "height", "hint")]  # noqa: E731
+        page("100vh", "700px", "1px")  # the last one grows when somebody has scrolled there
+        self.assertEqual(size(), [500, 1600, None])
+        self.assertEqual(size(height=900), [500, 900, None])
+        page("20000px", "1px")
+        self.assertEqual(size(), [500, 16384, "The page is 20001 px high, and a picture ends at 16384."])
+        self.assertTrue((root / "overlord/docs/look/a.png").is_file())
+        with self.assertRaises(ValueError):
+            size(height=5000)
 
 
 NODE = shutil.which("node")
@@ -1264,7 +1341,9 @@ class Plugins(Documents):
             work.work("assign", path=self.info, approvals=[f"2.6={approval}"])
             self.assertEqual(work_tool("save it again", action="save_design", markdown=design)["step"], "2.6")
             before = self.info.read_bytes()
-            self.assertIn("approve design", work_tool("Go on", action="approve_design")["error"])
+            answer, asked = self.call("overlord-work", "overlord_work", "Go on", action="approve_design")
+            self.assertIn("approve design", answer["error"])
+            self.assertEqual("edit overlord/docs/roadmap.md" in asked, approval == "auto")  # it notes there that the user has not seen the look
             self.assertEqual(work_tool("approve design", action="approve_design")["step"], "2.7")
             accepted = self.root / "overlord/docs/scope-and-acceptance.md"
             accepted.write_text(accepted.read_text(encoding="utf-8").replace("FR-1=", "FR-1=0"), encoding="utf-8")
@@ -1330,6 +1409,12 @@ class Plugins(Documents):
             if not narrow:
                 guide.unlink()
                 (self.root / "own.md").rename(guide)
+        asked = self.call("overlord-work", "overlord_ui_preview", path="look.html", output="look/direction-a.png")[1]
+        self.assertIn("edit overlord/docs/look/direction-a.png", asked)
+        self.assertTrue([one for one in asked if "--output=look/direction-a.png" in one and "--height" not in one])
+        self.assertTrue([one for one in self.call("overlord-work", "overlord_ui_preview", path="look.html", height=900)[1] if "--height=900" in one])
+        for wrong in ("../a.png", "/tmp/a.png", "look/a.html", "style-guide.png"):
+            self.assertIn("below look/", str(self.call("overlord-work", "overlord_ui_preview", path="look.html", output=wrong)[0]), wrong)
         self.spec(level="prototype")
         for step in ("2.7", "3.4", "4.3"):
             set_cursor(self.info, step, "overlord/3_development_loop/skills.md", "Go on.")

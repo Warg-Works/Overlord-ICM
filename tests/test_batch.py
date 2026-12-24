@@ -368,9 +368,9 @@ class Project(unittest.TestCase):
         (self.root / name).write_text(text, encoding="utf-8")
 
     def case(self, name, body="pass", before=""):
-        """A file with one test, which first writes down that it ran, and where."""
+        """A file with one test, which first writes down that it ran, and where. Each process has a log of its own: on Windows two that add to one file at once lose a line."""
         log = ("import json, os, time, unittest\nfrom pathlib import Path\n"
-               f"def note(what):\n    with open({str(self.root / 'log')!r}, 'a') as f: f.write(json.dumps([what, {name!r}, os.environ.get('OVERLORD_BATCH'), os.environ['TMPDIR'], os.getpid()]) + '\\n')\n")
+               f"def note(what):\n    with open({str(self.root / 'log-')!r} + str(os.getpid()), 'a') as f: f.write(json.dumps([time.perf_counter_ns(), what, {name!r}, os.environ.get('OVERLORD_BATCH'), os.environ['TMPDIR'], os.getpid()]) + '\\n')\n")
         self.write(f"tests/{name}.py", f"{log}{before}\nclass A(unittest.TestCase):\n    def test_it(self):\n        note('begin')\n        try:\n            {body}\n        finally:\n            note('end')\n")
         return f"tests/{name}.py"
 
@@ -383,7 +383,7 @@ class Project(unittest.TestCase):
                 self.output = output.read().decode()
 
     def log(self):
-        return [json.loads(line) for line in (self.root / "log").read_text().splitlines()]
+        return [said for _, *said in sorted((json.loads(line) for file in self.root.glob("log-*") for line in file.read_text().splitlines()), key=lambda line: line[0])]
 
 
 class PassedOver(Project):
@@ -533,9 +533,11 @@ class Runs(Project):
         self.run_batches(files)
         self.run_batches(files)
         saved, = self.runs.glob("known-*.json")
-        times = json.loads(saved.read_text())["files"]
+        known = json.loads(saved.read_text())
+        times = known["files"]
         self.assertEqual(set(times), set(files))
         self.assertEqual(max(times, key=times.get), "tests/test_5.py")
+        saved.write_text(json.dumps({**known, "files": {name: 3 if name == "tests/test_5.py" else .1 for name in times}}))  # a busy computer takes longer
         with mock.patch.object(batch, "take", wraps=batch.take) as take:
             self.run_batches(files)
         self.assertEqual(take.call_count, 1)  # all of them take a few seconds: one process, as without batches
@@ -595,7 +597,7 @@ class Runs(Project):
         files = [self.case(f"test_{n}", "time.sleep(60)") for n in range(3)]
         run = subprocess.Popen([sys.executable, "-B", str(REPO / "overlord/tooling/batch.py"), *UNITTEST, *files], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 30
-        while not (self.root / "log").exists():
+        while not list(self.root.glob("log-*")):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.05)
         run.send_signal(signal.SIGTERM)
@@ -611,10 +613,11 @@ class Runs(Project):
         files = [self.case(f"test_{n}", body) for n in range(3)]
         command = [sys.executable, "-B", str(REPO / "overlord/tooling/batch.py"), *UNITTEST, *files]
         for number, words in ((signal.SIGINT, command), (signal.SIGTERM, command), (signal.SIGTERM, ["sh", "-c", 'trap "" INT; exec "$@"', "sh", *command])):  # a shell's & does that
-            (self.root / "log").unlink(missing_ok=True)
+            for file in self.root.glob("log-*"):
+                file.unlink()
             run = subprocess.Popen(words, cwd=self.root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             deadline = time.monotonic() + 30
-            while not (self.root / "log").exists():
+            while not list(self.root.glob("log-*")):
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(.05)
             run.send_signal(number)

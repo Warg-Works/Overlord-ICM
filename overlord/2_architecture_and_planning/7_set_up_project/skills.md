@@ -10,7 +10,7 @@ First ask once: "Who should run each section (harness, optional model), and whic
 
 For a compiled stack, also read [native](./native/skills.md). A check has no time limit, also not for a cold build.
 
-In a git repository, commit the setup on `main`, with the lines in `.gitignore` that leave Overlord out, and make the branch `dev` from it ([Branches](../../agent.md#branches)).
+The project gets a Git repository: when `resume` has `no_git`, do what it says. Commit the setup on `main` and make the branch `dev` from it ([Branches](../../agent.md#branches)). When Git lacks the user's name and email, ask for them.
 
 Write the project's pipeline into [pipeline.json](../../_config/pipeline.json): its check steps in order, fast first, such as lint, unit tests, build, end-to-end and security (the audit of dependencies), each with its command and its input folders. Quick steps that run no tests (lint, type check, build, the audit of dependencies) get `"when": "module"`: every module gate runs those whose inputs changed. Test steps stay at `milestone`, the default: the whole pipeline runs once at the end of a milestone (3.8, after the last module Stage 4), while the loop runs only [the tests of what it builds](../../agent.md#test-runs). All of it runs on the user's computer: Overlord sets up no workflow on a server. Each step gives what a clean computer would: it uses no tool caches that hide problems (such as `ruff check --no-cache`) and runs on the committed state, without unsaved files.
 

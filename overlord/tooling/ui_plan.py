@@ -37,13 +37,51 @@ def _read_file(docs, name, place="overlord/docs/"):
     return path.read_bytes()
 
 
-def preview_size(preview):
+def preview_size(preview, name=PREVIEW):
     width = int.from_bytes(preview[16:20], "big")
     height = int.from_bytes(preview[20:24], "big")
     if (preview[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" or not width or not height
             or not preview.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
-        raise ValueError(f"{PREVIEW} must be a PNG capture of the proposed interface.")
+        raise ValueError(f"{name} must be a PNG capture of the proposed interface.")
     return width, height
+
+
+LOOK = re.compile(r"^[ \t#>*_+-]*Look[*_]*:[ \t*_“\"]*(.*)", re.M | re.I)  # “Look: given by the pages that exist” or “Look: direction a, since …”, in any dress
+
+
+def _given(markdown):
+    return any(re.match(r"given\b", said, re.I) for said in LOOK.findall(markdown))
+
+
+def _direction(picture):
+    """“a”, also for direction-a-rest.png."""
+    return re.split("[-.]", picture.name)[1]
+
+
+def directions(docs, markdown):
+    """The pictures of the directions from which the look was chosen (2.5). None where the design record says by what it is given."""
+    return [] if _given(markdown) else sorted((docs / "look").glob("direction-*.png"))
+
+
+def chosen(drawn, markdown):
+    """(the pictures of the direction that “Look:” names first, those of the others)"""
+    said = "\n".join(LOOK.findall(markdown))
+    at = {name: found.start() for name in map(_direction, drawn) if (found := re.search(rf"\bdirection[\W_]+{re.escape(name)}\b", said, re.I))}
+    first = min(at, key=at.get, default=None)
+    return [one for one in drawn if _direction(one) == first], [one for one in drawn if _direction(one) != first]
+
+
+def check_directions(docs, markdown):
+    """A look without a second one to compare is mostly the first thought of whoever drew it."""
+    drawn = directions(docs, markdown)
+    first = {_direction(one): one.read_bytes() for one in sorted(drawn, key=lambda one: -len(one.name))}
+    if len({*first.values()}) < 2 and not _given(markdown):
+        raise ValueError("Draw two directions first, as pictures of the real main page: overlord/docs/look/direction-a.png and direction-b.png (step 2.5 says how). "
+                         "Where the look is given, write below the line “Interface:” by what, such as “Look: given by the pages that exist”.")
+    for picture in drawn:
+        preview_size(picture.read_bytes(), picture.name)
+    if drawn and not chosen(drawn, markdown)[0]:
+        raise ValueError("Write below the line “Interface:” which direction was chosen, such as “Look: direction a, since it comes from the river”.")
 
 
 def _style_digest(root):
@@ -51,15 +89,12 @@ def _style_digest(root):
     if missing:
         raise ValueError("The style guide is not ready: " + " ".join(missing[:8]))
     docs = root / "docs"
-    guide, preview = _read_file(docs, "style-guide.md", "docs/"), (docs / "style-guide.png").resolve()
+    guide = _read_file(docs, "style-guide.md", "docs/")
     chapters = spec.chapters(root, spec.STYLE)
     shown = {spec.aim(root, doc, name): name for doc in (docs / "style-guide.md", *chapters) for name in spec.pictures(doc)}
-    if preview not in shown:
-        raise ValueError("Show the picture in section 12 of docs/style-guide.md: ![What it shows](style-guide.png), with its file docs/style-guide.png.")
     for picture, name in shown.items():
         if root.resolve() not in picture.parents or not picture.is_file():
             raise ValueError(f"{name} in the style guide is no file of the project.")
-    preview_size(preview.read_bytes())
     review = [file.read_bytes() for file in (*chapters, *shown)]
     return hashlib.sha256(b"".join(hashlib.sha256(file).digest() for file in (guide, *review))).hexdigest()
 

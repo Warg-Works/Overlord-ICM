@@ -299,6 +299,36 @@ class Commands(unittest.TestCase):
         self.assertIn("“JSON”", self.ok("resume")["next_action"])
         self.assertEqual(self.cards(), [])
 
+    def test_a_changed_look_holds_nothing_back_until_the_user_saw_it(self):
+        what = f"The home page lost its slider{', and with it every picture' * 12}: look/M1-before.png, look/M1-after.png"
+        see = dict(item="M1.1", until="look")
+        look = self.root / "overlord/docs/look"
+        look.mkdir()
+        (look / "M1-before.png").write_bytes(b"x")
+        self.assertIn("both pictures", work.work("wait", path=self.info, markdown=what, **see)["error"])
+        (look / "M1-after.png").write_bytes(b"y")
+        before = self.ok("resume")
+        r = self.ok("wait", markdown=what, **see)
+        self.assertEqual((r["item"], r.get("blocked"), r.get("notify")), (before["item"], None, None))
+        self.assertEqual(r["waiting"], [{"item": "M1", "title": "One", "for": "look", "since": str(work.date.today()), "why": what}])
+        self.assertEqual([(one["title"], one["say"], one["about"], [p["src"] for p in one["pictures"]]) for one in self.cards()],
+                         [("See what changed: One", "", what, ["look/M1-before.png", "look/M1-after.png"])])
+        self.ok("wait", markdown="Also the menu: look/M1-before.png, look/M1-after.png", **see)
+        self.ok("wait", item="M1", markdown="Go on?")
+        self.assertEqual([one["for"] for one in self.ok("wait", item="M1", outcome="passed", markdown="Yes")["waiting"]], ["look", "look"])  # an answer is no look
+        self.assertIn("what the user said", work.work("wait", path=self.info, outcome="passed", **see)["error"])
+        kept = self.info.read_bytes()
+        for step in ("4.1", "4.3", "5.1"):
+            workspace.set_cursor(self.info, step, f"overlord/{work.STEPS[step][0]}/skills.md", "Go on.")
+            r = self.ok("resume")
+            self.assertEqual((r["step"], [one["for"] for one in r["waiting"]], len(self.cards())), (step, ["look", "look"], 2))
+            self.assertEqual("The user has not seen yet what changed in M1" in r["next_action"], step[0] == "5", step)
+        self.info.write_bytes(kept)
+        r = self.ok("wait", outcome="passed", markdown="The slider comes back", **see)
+        self.assertNotIn("waiting", r)
+        self.assertIn("The slider comes back", (self.root / "overlord/docs/reviews/M1.md").read_text(encoding="utf-8"))
+        self.assertIn("nothing", work.work("wait", path=self.info, outcome="passed", markdown="Yes", **see)["error"])
+
     def test_nothing_left_is_blocked_and_the_step_stays_answerable(self):
         self.ok("wait", item="M1", until="outside", markdown="The account")
         r = self.ok("wait", item="M2", markdown="Go on at all?")

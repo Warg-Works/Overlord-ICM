@@ -423,7 +423,7 @@ class Processes(unittest.TestCase):
                 self.stopped(*limits)
 
     def stopped(self, seconds, silent):
-        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, tempfile.TemporaryFile() as output:
             mark = Path(folder) / "alive"
             child = f"import time,pathlib\nfor n in range(60): pathlib.Path({str(mark)!r}).write_text(str(n)); time.sleep(.1)"
             parent = f"import subprocess,sys; subprocess.run([sys.executable, '-c', {child!r}])"

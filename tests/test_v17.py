@@ -1,8 +1,10 @@
 """What v0.17 adds: chapters and a limit for the main document of a technical specification, decisions in files of their own, proofs, the default stack,
 and the question whether the user works alone or in a team."""
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -835,14 +837,14 @@ class Proofs(only(test_v12.SpecifiedModule)):
         self.assertIn("The proof of seats (Hypothesis) has not run.", self.step())
         tests = lambda: self.check(["python3", "check_x.py"], "check_x.py", "main.py")  # noqa: E731
         gate = lambda: work.work("gate", path=self.info, item="M1").get("error", "")  # noqa: E731
-        tests()
-        self.assertIn("The proof of seats (Hypothesis) has not run.", gate())
+        self.assertIn("The proof of seats (Hypothesis) has not run.", tests()["error"])  # said before the tests run
         self.assertTrue(self.check(words, "main.py")["passed"])
         self.assertNotIn("proof", self.step())
+        self.assertTrue(tests()["passed"])
         (self.root / "main.py").write_text("# @spec FR-1\nprint(2)\n", encoding="utf-8")
-        tests()
-        self.assertIn("is older than main.py", gate())
+        self.assertIn("is older than main.py", tests()["error"])
         self.check(words, "main.py")
+        self.assertTrue(tests()["passed"])
         self.assertEqual(gate(), "")
 
     def proof(self, name, command):
@@ -991,6 +993,131 @@ class Stack(unittest.TestCase):
         words = (REPO / "overlord/2_architecture_and_planning/2_high_level_architecture/skills.md").read_text(encoding="utf-8")
         for need in work._stack_defaults(path):
             self.assertIn(f"`{need}`", words)
+
+
+class NoGit(only(test_v15.Folder)):
+    def at(self, step, new=True):
+        self.write("overlord/tooling/info.md", re.sub(r"(?m)^- \[.\] New(?=\r?$)", f"- [{'x' if new else ' '}] New", self.read("overlord/tooling/info.md")))
+        set_cursor(self.info, step, intake.STEPS[step][0] if step in intake.STEPS else f"overlord/{work.STEPS[step][0]}/skills.md", "Go on.")
+        return intake.no_git(self.read("overlord/tooling/info.md"), self.info).get("no_git", "")
+
+    def test_a_new_project_gets_a_repository_with_its_setup(self):
+        self.install()
+        self.assertEqual([self.at(step) for step in ("1.1", "1.3", "2.1", "2.6")], [""] * 4)
+        self.assertIn("run `work.py first_commit`", self.at("2.7"))
+        self.assertNotIn("Ask", self.at("2.7"))
+        self.assertIn("Ask the user once", self.at("3.1"))  # one that goes on without: it may be meant
+        with mock.patch.object(shutil, "which", return_value=None):
+            self.assertIn("not installed", self.at("2.7"))
+            self.assertEqual(self.at("3.1"), "")
+        with mock.patch.object(Path, "home", return_value=self.root):  # everything private would be in it
+            self.assertEqual(self.at("3.1"), "")
+            self.assertIn("home folder", self.at("2.7"))
+            self.assertIn("home folder", self.do("first_commit")["error"])
+        self.assertFalse((self.root / ".git").exists())
+        self.repository()
+        self.assertEqual(self.at("2.7") + self.at("3.1"), "")
+
+    def test_the_first_commit_holds_no_key_and_no_data_of_the_user(self):
+        self.install()
+        self.at("2.7")
+        key = "api_key = 'k3Jd92Lm" + "x8Qp71Zr55Tt'\n"
+        for name, text in (("main.py", "print(1)\n"), ("settings.py", key), (".env", "A=1\n"), (".env.example", "A=\n"), ("certs/server.key", "x"), ("shop.db", "x"), (".gitignore", self.read(".gitignore") + "dist/\n"), ("dist/a.js", "x")):
+            self.write(name, text)
+        mine = [".aws/credentials", ".env", ".env.local", ".netrc", ".ssh/config", "certs/server.key", "deploy/prod.env", "deploy/tls.PEM", "shop.db", *(f"data/{n}.sqlite" for n in range(9))]
+        for name in mine + ["deploy/.env.sample", "docs/env.md", "src/site.env.js"]:
+            self.write(name, "x")
+        with mock.patch.dict(os.environ, self.WHO):
+            self.assertIn("settings.py:1", self.do("first_commit")["error"])
+            self.assertEqual(self.git("rev-list", "--all"), "")
+            self.assertIn("run `work.py first_commit`", self.at("2.7"))  # a repository without a commit is none yet
+            self.assertNotIn("Ask", self.at("3.1", new=False) + self.at("3.1"))
+            self.assertIn("run `work.py first_commit`", self.at("3.1"))
+            self.at("2.7")
+            self.write("settings.py", "import os\n")
+            result = self.ok("first_commit")
+            self.assertEqual(sorted(result["not_committed"]), sorted(mine))
+            self.assertLessEqual({"deploy/.env.sample", "docs/env.md", "src/site.env.js"}, self.in_commits())
+            self.assertEqual((self.git("branch", "--show-current").strip(), len(result["committed"]) > 3), ("main", True))
+            self.assertLessEqual({"main.py", "settings.py", ".env.example", ".gitignore"}, self.in_commits())
+            self.assertFalse([name for name in self.in_commits() if name.startswith("overlord/") or name in (".env", "dist/a.js")])
+            self.assertIn("has commits already", self.do("first_commit")["error"])
+            self.git("checkout", "-q", "--orphan", "pages")  # a branch without a commit in a project that has some
+            self.assertEqual(self.at("2.7"), "")
+            self.assertIn("has commits already", self.do("first_commit")["error"])
+
+    WHO = {f"GIT_{role}_{part}": "t@example.com" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")}
+
+    def test_a_first_commit_after_git_add(self):
+        self.install()
+        self.at("2.7")
+        self.write(".gitignore", "node_modules/\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        with mock.patch.dict(os.environ, self.WHO):
+            self.assertIn("git rm -r --cached overlord", self.do("first_commit")["error"])
+
+    def test_the_first_commit_takes_overlord_along_only_when_somebody_chose_that(self):
+        rules = {"new": "node_modules/\n", "their own": "/overlord/\nnode_modules/\n", "none": None}  # the setup wrote the file anew
+        for chosen, holds, asks in (("", False, False), ("alone", False, False), ("team", True, False), ("on", True, False), ("before v0.17", False, True)):
+            for name, rule in rules.items():
+                with self.subTest(chosen=chosen, rules=name):
+                    self.setUp()
+                    self.install()
+                    self.at("2.7")
+                    if chosen == "before v0.17":
+                        self.write("overlord/tooling/info.md", re.sub(r"(?m)^- Worked on:.*\n", "", self.read("overlord/tooling/info.md")))
+                        update._marks(self.root, {update.ATTRIBUTES: True})[update.ATTRIBUTES]()  # as every update did then
+                    elif chosen:
+                        self.ok("in_git", chosen=chosen)
+                    if chosen == "team":
+                        self.write(".gitattributes", "* text=auto\n")
+                    (self.root / ".gitignore").unlink(missing_ok=True)
+                    if rule and not holds:
+                        self.write(".gitignore", rule)
+                    self.write("main.py", "print(1)\n")
+                    with mock.patch.dict(os.environ, self.WHO):
+                        if asks and name != "their own":
+                            self.assertIn("No: work.py in_git --off", self.do("first_commit")["error"])
+                            self.assertFalse((self.root / ".git").exists())
+                            self.ok("in_git", chosen="team" if name == "none" else "off")
+                        self.ok("first_commit")
+                    self.assertEqual(bool([one for one in self.in_commits() if "overlord" in one]), holds or asks and name == "none", sorted(self.in_commits())[:9])
+                    self.assertIn("main.py", self.in_commits())
+                    if rule and not holds:
+                        self.assertIn("node_modules/", self.read(".gitignore").splitlines())
+
+    def test_a_folder_that_git_does_not_trust(self):
+        self.install()
+        self.write("empty", "")
+        strange = {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(self.root / "empty")}
+        for made in (False, True):
+            self.assertEqual("first_commit" in self.at("2.7"), not made)
+            with mock.patch.dict(os.environ, strange):
+                if made:
+                    self.assertIn("`git config --global --add safe.directory ", self.at("2.7"))
+                self.assertIn("does not trust", self.do("first_commit")["error"])  # also when it has just made the repository itself
+                self.assertIn("`git config --global --add safe.directory ", self.at("2.7"))
+            self.assertEqual("first_commit" in self.at("2.7"), not made)
+            if not made:
+                self.repository()
+
+    def test_an_established_one_is_asked_about_until_the_user_says_no(self):
+        self.install()
+        self.assertEqual(self.at("1.1", new=False), "")
+        self.assertIn("Ask the user once", self.at("1.2", new=False))
+        self.assertIn("Ask the user once", self.do("resume")["no_git"])
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "user", "git": false}')
+        self.assertEqual(self.at("1.2", new=False), "")
+        self.assertNotIn("no_git", self.do("resume"))
+
+    def test_the_versions_of_another_program_count(self):
+        self.install()
+        (self.root / ".hg").mkdir()
+        self.assertEqual(self.at("2.7"), "")
+        (self.root / ".hg").rmdir()
+        (self.root.parent / ".git").mkdir()  # empty: no repository
+        self.assertIn("first_commit", self.at("2.7"))
 
 
 class Team(only(test_v15.Folder)):

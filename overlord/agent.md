@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.21.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.22.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
@@ -19,7 +19,7 @@ When nothing can go on without the answer, ask with the question tool of your ha
 
 - `python3 overlord/tooling/work.py wait --id <item> --markdown "<the question>"`. The item waits. With `blocked`, ask with the tool and stop. Otherwise put the question in the chat, since the tool would hold you, and do what the result names: another task or feature, another module on its own branch, a plan made ahead, or a repair that the user agreed to.
 - The same for something from outside, such as an account (`--for outside`), and for a module or item that comes first (`--for M5`), which ends by itself. An item can wait for several things.
-- `waiting` lists what waits. Never answer it yourself. When the user does, run the command that the question was about, or `wait --id <item> --outcome passed --markdown "<their answer>"`: the item comes back when the task that you are on is done. A yes to a merge is no merge: do it then.
+- `waiting` lists what waits; `look` belongs into every report. Never answer it yourself. When the user does, run the command that the question was about, or `wait --id <item> --outcome passed --markdown "<their answer>"`: the item comes back when the task that you are on is done. A yes to a merge is no merge: do it then.
 - `go_on_in` beside `blocked` names the project's own folder, where other work may be left. Go on there only when no other session works in it.
 - `also_changed` names files that another unfinished branch changed too. Keep your change there small, or let your item wait for that module.
 
@@ -28,7 +28,7 @@ For every question:
 - Send the links and the summary as a normal message first. The question has to make sense without them: name the item and what changes.
 - Offer 2 to 4 short answers, each with what follows from it. Put the one you recommend first and say so. If you have a proposal, it is such a question: offer to accept it. Several questions go into one call.
 - Only a question without any proposal stays in the chat, such as what the project is for.
-- The approval of the section you are in holds for every question in it, Overlord's and your own. `user`: ask. Under `auto` take the option you recommend without asking, write what you chose and why into the session notes, and go on. `risky`: ask only when it is about stored data, security, the network, money, deleting or a public interface; otherwise as under `auto`. Some stops are no approval and wait under any setting: private details before a push, the user's credentials, money or accounts, merging into `main`, which reported issues become work, whether everybody may see the plan, the tool and model of a role, and what the user told you to ask about.
+- The approval of the section you are in holds for every question in it, Overlord's and your own. `user`: ask. Under `auto` take the option you recommend without asking, write what you chose and why into the session notes, and go on. `risky`: ask only when it is about stored data, security, the network, money, deleting or a public interface; otherwise as under `auto`. Some stops are no approval and wait under any setting: private details before a push, the user's credentials, money or accounts, merging into `main`, a changed look before it goes live, which reported issues become work, whether everybody may see the plan, the tool and model of a role, and what the user told you to ask about.
 - With `assigned.approval` `auto` the user leaves this approval to you: check the result once more as they would, run the same command without its approval flag (`--approved`; requirements still need `approve`), tell them in one line what was decided, and go on. Change the setting (`assign --approval <key>=auto`) only when they say so.
 - For an approval offer “Approve <requirements | design | plan <id> | decision <id> | module <id> | results | release>” and “Request changes”, and recommend neither. Choosing to approve counts as saying the words. Anything else, also a dismissed question, is no approval.
 - OpenCode accepts an approval only as typed words. Use its `question` tool for the other questions.
@@ -84,7 +84,7 @@ On “resume” or “continue”, use the available resume tool before replying
 **Act on the tool's next instruction in this turn. Do not repeat tool directions in chat.** Pause for missing input or approval. A tool error means the step is unfinished.
 
 - At 2.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [2.2](2_architecture_and_planning/2_high_level_architecture/skills.md).
-- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the page with `overlord_ui_preview`. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
+- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md). In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
 - On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` if your harness has it, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (version `0.0.0`) and enter Stage 3.
 
 ## Development Loop
@@ -134,11 +134,11 @@ In a git repository, `main` is always stable and `dev` collects finished work:
 - **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge, or before it when it does not build on this one. A fix after the merge does the same with its own tag, on a branch from `dev` in the project's own folder and not in the worktree of the module.
 - **Milestone**: when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
 
-Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, `git add`, and run it again, then what the row “Merge into `dev`” [above](#test-runs) says. When GitHub reports a conflict in files under `overlord/`, do the same.
+Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records. `conflicts` names what it leaves to you: put both changes together, and ask, whatever the approval, only where they contradict each other. Then `git add`, run it again, then what the row “Merge into `dev`” [above](#test-runs) says. Do the same when GitHub reports a conflict under `overlord/`.
 
 A pull request into `dev` is merged once `merge_check` in `resume` and `status` says `may_merge`, and not before. Otherwise `why` says what is missing ([more](guides/merging.md#when-it-may-be-merged)).
 
-Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
+Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names (`master`, `develop`), use those. An urgent repair starts from `main` and goes into it, and then `main` into `dev`.
 
 A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way.
 
@@ -173,15 +173,15 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `affected [--since REF | --file PATH]`: for whoever asks what a change can break: the components, and the tests that reach it in `commands`, those one step away in `closest`. No step asks for it. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed. With test files in the command, those closest to each bug run first, and the others only when they notice nothing.
-- `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
+- `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6.
 - `deviate --id MODULE`: whether a module leaves the design ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). With `--markdown WHAT` it reports a deviation, `--outcome passed` says that all have their decision or that there are none.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
 - `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
 - `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found. `spec --decisions-to-files [--dry-run]`, only when the user asks: gives each decision of section 11 a file of its own.
-- `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
-- `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
+- `lean [--since REF]`: places that are often bloat, in the project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
+- `review --id MODULE`: what a reviewer needs, and with `--outcome` the result.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
-- `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
+- `first_commit`: makes the repository with its first commit. `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.
 - `issues`: see [issues.md](guides/issues.md). Off until the user asks for it.
 - `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.

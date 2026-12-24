@@ -36,7 +36,7 @@ def only(case):
 
 class Runs(unittest.TestCase):
     def run_code(self, code, seconds=None, silent=None):
-        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, tempfile.TemporaryFile() as output:
             try:
                 return project_files.run([sys.executable, "-c", code], folder, seconds, output, silent)
             finally:

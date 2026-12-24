@@ -4,14 +4,14 @@ For a feature with `| look: <states>` in the roadmap. A passing test does not sa
 
 ## Take the pictures
 
-A test of the feature opens the real program, brings it into each state and saves `overlord/docs/pictures/<feature>/<state>.png`, such as `M2.3/dark.png`. Use realistic content: long names, many rows, an empty list. The feature's check has to run this test, so the pictures are always from the code that is checked. Git ignores them.
+A test of the feature opens the real program, brings it into each state and saves `overlord/docs/pictures/<feature>/<state>.png`, such as `M2.3/dark.png`. Use realistic content: long names, many rows, an empty list. Take a page that scrolls whole, and its first window too: a long picture is shrunk when somebody opens it. The feature's check has to run this test, so the pictures are always from the code that is checked. Git ignores them.
 
-- **Website or web app**: Playwright, as a development dependency of the project. With `channel: "msedge"` or `"chrome"` it uses the installed browser and downloads none. `page.screenshot({ path })`, `page.setViewportSize(...)` for a small window, `colorScheme: "dark"` for the dark look.
+- **Website or web app**: Playwright, as a development dependency of the project. With `channel: "msedge"` or `"chrome"` it uses the installed browser and downloads none. `page.screenshot({ path, fullPage: true })`, `page.setViewportSize(...)` for a small window, `colorScheme: "dark"` for the dark look.
 - **Tauri**: its pages in a browser through the development server, and the app itself through `tauri-driver` (not on macOS).
 - **Electron**: Playwright's `_electron.launch({ args: ["."] })`, then the same on its first window.
 - **Any other program**: its own way to save a frame, or a picture test that the project has already. A program without any gets a command for it. Do not take a picture of the whole desktop: it can show private things of the user.
 
-Wait for what the state shows, never for a fixed time. Turn animations off.
+Wait for what the state shows, never for a fixed time. Turn animations off for the picture. What moves gets a test that it moves, and one that it stands still with less motion switched on. No other test demands that nothing moves.
 
 ## Look
 
@@ -22,7 +22,11 @@ Open every picture itself with your image tool, not only its name or size. Compa
 3. Can everything be read, in the light and the dark look?
 4. Does it still work in the small window?
 5. Is every text and control said once, needed, with its like, and short ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
-6. Does it look like the rest of the program, and like somebody cared?
+6. Does it look good? Does it have the character and the idea of the style guide, from the top to the end?
+7. Is anything on it dull or generic, so that it could stand in any other product? In a tool: does it look cared for, and leave the room to the work?
+8. Where section 9 of the style guide names a movement: does the running program do it, and stand still with less motion set?
+
+Let 6 and 7 be answered by somebody who did not make it: a sub-agent that gets the pictures, the style guide and these questions, and nothing else; without sub-agents answer them yourself, last and from the pictures alone. What they find counts like every other finding. What concerns a later feature goes to that feature in the module's plan, where its builder reads it.
 
 Repair what you find and run the check again. Then write in a file what you saw and what you changed, one line for each state, and record it: `python3 overlord/tooling/work.py look --id=<feature> --markdown-file=PATH`. Gate the feature. New pictures after a later change need another look. Equal ones do not.
 

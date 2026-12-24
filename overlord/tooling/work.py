@@ -22,9 +22,9 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, TEAM, WORKED_ON, WRITE_SPEC,
+    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, SETUP_STEP, TEAM, WORKED_ON, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, team as _team,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, no_git as _no_git, no_place, team as _team,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -46,21 +46,20 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import CHECK_CONFIG, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, begun, content_hash as _content_hash, distrusted, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
 from roadmap import Roadmap, RoadmapError
 import spec
 import status
-from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, review_digest, review_link, visual_interface
+from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, check_directions, chosen as _chosen, directions, review_digest, review_link, visual_interface
 import unsaved
 import update
 import versions
 
 
 DESIGN_REVIEW_STEP = "2.6"
-SETUP_STEP = "2.7"
 CHECK_GATE = "<!-- overlord:require-checks -->"
 CHECK_EVIDENCE = r"^<!-- overlord-check (.+) -->$"
 BRANCH_CONFIG = "overlord/_config/branches.json"
@@ -88,7 +87,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-SPEC_STYLE = " When this release builds screens, finish the style guide and its picture (2.5)."
+SPEC_STYLE = " When this release builds screens, finish the style guide, from one of two directions that you draw first (2.5)."
 SPEC_READ = f"Write the open sections of part 2 in docs/specification.md (work.py spec names them).{SPEC_STYLE} Then call overlord_work save_design."
 SECTION_3 = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
 PROPOSE_STACK = (
@@ -618,6 +617,8 @@ def _pending(text, path, *, include_context=False):
             body, stack = _design_parts(_design(path).read_text(encoding="utf-8"))
             if REVIEW_STAMP.search(body):
                 result["ui_plan_file"] = "docs/style-guide.md" if STYLE_LINK in body else f"overlord/docs/{PLAN}"
+                if STYLE_LINK in body:
+                    result["look_files"] = [f"overlord/docs/look/{one.name}" for one in directions(_design(path).parent, body)]
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
@@ -653,6 +654,10 @@ def _pending(text, path, *, include_context=False):
         try:
             rm = _roadmap(path)[1]
             found, item, _ = roadmap.position(rm, _checks(path))
+            if looks := [one for one in roadmap.waiting(rm) if one["for"] == "look"]:
+                result["waiting"] = looks
+                if step[0] == "5":
+                    result["next_action"] = f"{result['next_action'] or ''} Before anything goes live: {roadmap.unseen(rm)}"
             step = found if rm.named and item and "signoff" in rm.items[rm.module_of(item)].fields else step
         except (OSError, ValueError):
             pass  # the step itself reports a broken roadmap
@@ -736,10 +741,10 @@ def _covered(path, rm, module):
     except ValueError as error:
         return [str(error)]
     known = {i: r for i, r in {**spec.finished(root), **now}.items() if i not in later}
-    return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
+    return [f"{i}: {known[i].text} Check: {known[i].check}" + (" (An agent proposed it: it never overrules what the user has or said.)" if known[i].proposed else "")
+            for i in _covers(rm.items[module]) if i in known]
 
 
-CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
 NOT_CODE = ("overlord/", "docs/", ".opencode/", ".claude/", ".agents/", "node_modules/", ".git/")
 SOURCE = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".rs", ".go", ".java", ".kt", ".kts", ".swift", ".c", ".h",
           ".cc", ".cpp", ".hpp", ".cxx", ".cs", ".fs", ".rb", ".php", ".lua", ".dart", ".scala", ".zig", ".ex", ".exs", ".erl", ".hs", ".ml",
@@ -779,7 +784,7 @@ def _pipeline_problem(path, when=None, again=""):
     if not failed:
         return ""
     why, shown = failed.get("error"), failed.get("output")
-    return (f"The pipeline failed at {failed['name']}{f' ({why})' if why else ''}. Repair it, try it with python3 overlord/tooling/pipeline.py, then gate again."
+    return (f"The pipeline failed at {failed['name']}{f' ({why})' if why else ''}. Repair it, and try it with python3 overlord/tooling/pipeline.py."
             + (f" The end of its output:\n{shown}" if shown else ""))
 
 
@@ -1026,24 +1031,24 @@ def _unlinked(path, rm):
 
 
 def _uncited(path, rm, module):
-    """Why a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
+    """Everything for which a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
     root = _root(path)
     known = _known(root)
     if known is None or module not in rm.items or not _cites_apply(path, module):
         return ""
     tests = {t.fields.get("test") for t in rm.items.values() if t.kind == "task"}
     files = [n for n in _project_files(root) if not n.startswith(NOT_CODE) and (PurePosixPath(n).suffix.lower() in SOURCE or n in tests)]
-    in_code = _cited(root, [n for n in files if n not in tests])
+    in_code, problems = _cited(root, [n for n in files if n not in tests]), []
     if missing := [i for i in _covers(rm.items[module]) if i.startswith("FR-") and i not in in_code]:
-        return (f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
-                f"so that a search for {missing[0]} finds it.")
+        problems.append(f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
+                        f"so that a search for {missing[0]} finds it.")
     in_tests = _cited(root, [t.fields["test"] for t in rm.descendants(module) if t.fields.get("test")])
     if (missing := [i for i in _covers(rm.items[module]) if i not in in_tests]) and _begun_since(path, module, (0, 21, 0)):
-        return f"No test of {module} cites {', '.join(missing)}: put “@spec {missing[0]}” in the test that checks it."
+        problems.append(f"No test of {module} cites {', '.join(missing)}: put “@spec {missing[0]}” in the test that checks it.")
     if wrong := sorted({f"{name} cites {i}" for i, names in {**in_code, **_cited(root, [n for n in files if n in tests])}.items()
                         if i not in known for name in names}):
-        return f"{', '.join(wrong[:5])}, which the specification does not have. Correct the ID."
-    return ""
+        problems.append(f"{', '.join(wrong[:5])}, which the specification does not have. Correct the ID.")
+    return " ".join(problems)
 
 
 def _uncovered(path, rm, still="open "):
@@ -1152,6 +1157,12 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and missing and approved and not outcome and not early:
         shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
     if kind == spec.SPEC and not missing:
+        now, known = spec.read(doc), _accepted(_project_doc(path, "scope-and-acceptance.md")) or {}
+        fresh = {i: r for i, r in spec.in_scope(now).items() if spec.accepted(now).get(i) != known.get(i)}  # what the user has not agreed to yet
+        if ideas := [f"{i}: {r.text}" for i, r in fresh.items() if r.proposed]:
+            shown["proposed"] = ideas
+        if silent := [i for i, r in fresh.items() if not r.origin]:
+            hints.append(f"{', '.join(silent[:8])} do not say whose idea they were. Write below each: “  - From: user” for what the user said or brought, or “  - From: proposed”.")
         if step == "established" and (gap := _uncovered(path, _roadmap(path)[1], still="")):  # its modules come with the route that the user chooses
             if approved and not outcome:
                 raise ValueError(gap)
@@ -1294,8 +1305,19 @@ def _hash_files(root, files):
     return {relative: _content_hash(root / relative) for relative in files}
 
 
+def _same_code(root, check, name):
+    """Whether a file differs from what the check recorded in comments and blank lines alone, as far as git still has its text of then."""
+    if not check["files"].get(name) or not (root / name).is_file():
+        return False
+    for commit in dict.fromkeys((check.get("commit"), "HEAD")):
+        old = (_git(root, "show", f"{commit}:./{name}") or "").replace("\r\n", "\n") if commit else ""
+        if hashlib.sha256(old.encode("utf-8")).hexdigest() == check["files"][name]:
+            return project_files.same_code(name, old.lstrip("\ufeff"), spec.read(root / name))
+    return False
+
+
 def _changed(path, check):
-    """Files that differ from what the check recorded, including ones added to its folders since."""
+    """Files that differ from what the check recorded in more than comments, including ones added to its folders since."""
     hashes = (check or {}).get("files") or {}
     if not hashes:
         return []
@@ -1307,7 +1329,7 @@ def _changed(path, check):
         except ValueError:
             pass  # a whole folder is gone: its files are missing below
     now = _hash_files(root, _files(path, names))
-    return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n))
+    return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n) and not _same_code(root, check, n))
 
 
 def _few(names):
@@ -1435,6 +1457,40 @@ def _build_target(runner, args, root, directory, tracked):
     return None
 
 
+# What a check may tell Playwright, vitest and jest: no option that lists, picks, watches or writes, forgives a failure, or lets a run without tests pass.
+WITH_VALUE = "config|project|reporters?|workers|maxWorkers|max-failures|timeout|testTimeout"
+WHOLE_RUN = re.compile(rf"--|-x|--(?:run|ci|runInBand|runTestsByPath|no-file-parallelism|headed|quiet|silent|verbose|(?:no-)?colors?|coverage|forbid-only|bail(?:=\d+)?|retr(?:ies|y)=0|(?:{WITH_VALUE})=.+)")
+SHORT = {"jest": r"-i|--forceExit|-w[= ]?\d+%?", "playwright": r"-j[= ]?\d+%?"}  # in vitest -w watches
+
+
+def _page_target(command, directory, tracked):
+    """Whether Playwright, vitest or jest runs tracked test files here, all tests in them. None for other commands."""
+    at = next((n for n in range(1, len(command) + 1) if batch.known_runner(command[:n]) in ("playwright", "vitest", "jest")), 0)
+    if not at:
+        return None
+    known, words = batch.known_runner(command[:at]), [*command[at:]]
+    if known == "playwright" and words[:1] != ["test"]:
+        raise ValueError("Run playwright test. Nothing else of Playwright is a check.")
+    words = words[1:] if words[:1] == [{"playwright": "test", "vitest": "run"}.get(known)] else words
+    named, wrong = [], [word for word in command[1:at - 1] if word.startswith("-") and word not in ("--no-install", "--yes", "-y")]
+    while words:
+        word = re.sub("^-c$", "--config", words.pop(0))
+        if word in ("-w", "-j") and words and re.fullmatch(r"\d+%?", words[0]):
+            word += f" {words.pop(0)}"
+        if words and re.fullmatch(f"--(?:{WITH_VALUE}|retries|retry)", word):
+            word += f"={words.pop(0)}"
+        if not word.startswith("-") and (directory / word).exists():
+            named.append((directory / word).resolve())
+        elif not WHOLE_RUN.fullmatch(word) and not re.fullmatch(SHORT.get(known, "-x"), word):
+            wrong.append(word)
+    if wrong:
+        raise ValueError(f"Leave out {', '.join(wrong)}: a check runs every test of the files that it names. Beside them it may have --config, --project, --reporter, --workers and --retries=0.")
+    if named and all(any(file.is_relative_to(place) for file in tracked) for place in named) or not named and any(
+            re.match(rf"(?:{known}|vite)\.config\.|package\.json$", file.name) and file.parent == directory for file in tracked):
+        return True
+    raise ValueError(f"Run {known} on tracked test files or a folder of them, or without any and with its config file in files.")
+
+
 def _ran_no_test(command, directory, started, output):
     """Why a passing Java, C or C++ run proves nothing: these tools succeed when there is no test at all."""
     tool = re.sub(r"\.(?:cmd|bat|exe)$", "", Path(command[0]).name, flags=re.I)
@@ -1463,7 +1519,7 @@ def _check_target(command, root, directory, files):
     tracked = {(root / file).resolve() for file in files}
     tool = re.sub(r"\.(?:cmd|bat|exe)$", "", runner, flags=re.I)
 
-    if _build_target(tool, args, root, directory, tracked):
+    if _build_target(tool, args, root, directory, tracked) or _page_target(command, directory, tracked):
         return
 
     if ("/" in executable or "\\" in executable) and (directory / executable).resolve() in tracked:
@@ -1608,10 +1664,48 @@ def _ends(output, size, change=lambda part: part):
     return f"{head[:2200]}\n... output omitted ...\n{tail[-1300:]}".strip()
 
 
+def _proof_of(path, command):
+    """The name of the proof in section 14 of the specification that is made with this command, or None."""
+    root = _root(path)
+    return next((proof for of in spec.proofs(root).values() for proof, one in of if one and private.same(command, _proof_words(one))), None) if spec.parts(root) else None
+
+
+def _barred(path, text, rm, module):
+    """[why] a module cannot pass its gate that no run of its tests changes."""
+    risky = roadmap.risky(rm, rm.items[module]) and _unsecured(path, module)
+    return [why for why in (_against_architecture(path, text), _uncited(path, rm, module), rm.unproven(module),
+                            risky and f"Module {module} names something risky: do its security pass first: {roadmap.SECURITY.format(mid=module)}") if why]
+
+
+def _in_vain(path, text, rm, item, checks, check):
+    """Why `gate` would refuse this check of a feature or module whatever its tests say, or "": all of it at once, before a run that can take long."""
+    it, root = rm.items[item], _root(path)
+    if it.kind == "task" or _proof_of(path, check["command"]) or any(not d.done for d in rm.descendants(item)):
+        return ""
+    module, tests = rm.items[rm.module_of(item)], roadmap._task_tests(rm, item)
+    if "signoff" in it.fields or it.done and it.kind == "feature" or "after" in (check["list"] or {}):
+        return ""  # not for a gate
+    if it.kind == "module" and not (roadmap.hunted(rm, it) and roadmap.documented(rm, it)):
+        return ""  # what the hunter wants to see
+    if it.kind == "module" and not roadmap.ran(check, tests):
+        if roadmap._last_pass(checks, item, -1, tests) is not None:
+            return ""  # the test of a repair
+        named = lambda c, test: any(batch.names_all(one["command"], one["cwd"], [test]) for one in c.get("parts") or [c])  # noqa: E731
+        if any(links.NAMED.search(n) and named(check, n) and not any(c.get("passed") and named(c, n) for c in checks) for n in check["files"]):
+            return ""  # it shows how a test runs that no check has run yet
+    problems = roadmap.before_check(rm, it, checks, {**check, "shape": {n: _shape(root / n) for n in tests}})
+    if why := rm.deviation(module.id):
+        problems.append(why)
+    if it.kind == "module":
+        problems += _barred(path, text, rm, item)
+    if not problems and it.kind == "module" and (failed := _pipeline_problem(path, "module")):
+        problems.append(failed)
+    return f"Nothing ran: whatever the tests say, {item} could not pass its gate. {' '.join(problems)}" if problems else ""
+
+
 def _is_proof(path, module, command, directory, files):
     """Whether section 14 of the specification names this command as a proof. Its evidence has to hold the files that it stands for."""
-    root = _root(path)
-    proof = next((proof for of in spec.proofs(root).values() for proof, one in of if one and private.same(command, _proof_words(one))), None) if spec.parts(root) else None
+    root, proof = _root(path), _proof_of(path, command)
     if proof is None:
         return False
     if left := [n for n in _proven(path, _roadmap(path)[1], module, proof, command, directory) if n not in files]:
@@ -1667,8 +1761,15 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         except ValueError:
             if not _is_proof(path, module, command, directory, files):
                 raise
+    if step[0] == "3" and not rerun and not merging and (why := _in_vain(path, text, rm, item, earlier_checks, {
+            "command": command, "cwd": directory.relative_to(root).as_posix(), "files": dict.fromkeys(files), "list": says,
+            "overlord": ".".join(map(str, _overlord_version(path)))})):
+        raise ValueError(why)
+    if step == "4.1" and says and "all" in says and (why := _pipeline_problem(path, "module")):  # the checkpoint asks for all of it after the suite
+        raise ValueError(f"Nothing ran. {why}")
     before = _hash_files(root, files)
-    bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun else []
+    bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun and rm.items[item].kind != "task" else []
+    first = step[0] == "3" and not rerun and rm.items[item].kind == "task" and bool(_without_red(rm, earlier_checks, item, before))  # it has to fail now
     ours, parts = bool(parts), [(_check_directory(root, place), *more) for place, *more in parts or [(cwd, command, listed, True, ())]]
     tests = {(root / t.fields["test"]).resolve() for t in rm.descendants(item) if "test" in t.fields} if bare else set()
     eachs = [(batch.each(place, words, tests) or (ours and len(names) == 1 and (words[:-1], names))) if bare else None for place, words, names, *_ in parts]
@@ -1699,11 +1800,11 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
                     output.write("\n".join(": ".join(filter(None, (one["name"], one["result"], one.get("error")))) + (f"\n{one['output']}" if one.get("output") else "") for one in done["steps"]).encode())
                     result = int(not done["passed"])
                 elif not rerun and (split := each or (able or not names) and batch.split(root, place, words, names, silent, starts)):
-                    batches = batch.run(root, place, starts(split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
+                    batches = batch.run(root, place, starts(batch.to_first(split[0]) if each else split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
                     result = batches.code
                 else:
                     with batch.room() as jobs:
-                        result = _run(starts(words), place, limit, output, silent, jobs=jobs)
+                        result = _run(starts(batch.to_first(words) if first else words), place, limit, output, silent, jobs=jobs)
                 output.flush()
                 output.seek(begun)
                 text_ = output.read().decode("utf-8", errors="replace") if result or own and not batches else ""
@@ -1795,7 +1896,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         text = _complete_substeps(_complete_step(text, 2), *(f"2.{i}" for i in range(1, 8)))
         updated = _move(text, loop_step, f"Startup check {evidence['id']} passed; project set up.", action)
         _atomic_write(path, updated)
-        return {**_pending(updated, path, include_context=True), **_refresh_map(path, updated),
+        return {**_pending(updated, path, include_context=True), **_refresh_map(path, updated), **_no_git(text, path, SETUP_STEP),
                 "check_id": evidence["id"], "passed": True, "exit_code": exit_code, "cwd": evidence["cwd"], "command": command, "output": output_text}
     if merging:
         updated, next_action = text, ""
@@ -1816,6 +1917,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     if bare and not any(eachs) and not passed and not detail and any(t.fields["test"] in before for t in bare):
         next_action += (" This check records no failing test for a task: it cannot say which of them failed. Its command has to begin with a runner such as pytest, "
                         f"unittest or vitest and end with test files of the tasks of {item} alone. Otherwise run check with --id of each task.")
+    if first and not passed:
+        next_action += batch.cut(tail)
     if untaken and error == "no-tests":
         next_action = detail
     elif says and not passed and not detail and not merging and (item is None or rm.items[item].kind == "module") and not red:
@@ -1831,8 +1934,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
 
 
 def _without_red(rm, checks, item, now):
-    """The open tasks below a feature or a module whose test, as it is `now`, was not seen to fail."""
-    return [t for t in rm.descendants(item) if not t.done and "test" in t.fields and not any(
+    """The open tasks of an item whose test, as it is `now`, was not seen to fail."""
+    return [t for t in (rm.items[item], *rm.descendants(item)) if t.kind == "task" and not t.done and "test" in t.fields and not any(
         roadmap.is_red(c, t.id, t.fields["test"]) and c["files"][t.fields["test"]] == now.get(t.fields["test"], c["files"][t.fields["test"]]) for c in checks)]
 
 
@@ -2085,7 +2188,7 @@ def _merge(path, trailers=()):
     made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main), kept=kept))
     result.update({key: value for key, value in made.items() if key != "faults"})
     if left := merging.conflicts(root, made.get("faults", ())):
-        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, `git add` them and run work.py merge again. It then says which tests are due."}
+        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, and ask only where these contradict each other. Then `git add` them and run work.py merge again. It then says which tests are due."}
 
     text, (doc, rm) = path.read_text(encoding="utf-8"), _roadmap(path)
     own = rm.items.get(rm.focus)
@@ -2427,6 +2530,8 @@ def _merges(root, rm, done="signoff", complete=False, bring=False):
     else:
         own = ""
     person = f" Merging into {main} always needs the user." if own and steps else ""
+    if rm and any(one.endswith(", as the milestone is complete") for one in steps) and (look := roadmap.unseen(rm)):
+        person += f" Before {dev} goes into {main}: {look}"
     person += " Ask Copilot for a review of each pull request as soon as it is open (overlord/guides/merging.md)." if copilot else ""
     out = _out_of_git(root)
     said = " ".join(filter(None, (
@@ -2496,7 +2601,8 @@ def _new_code(root, rm, check, commit):
     there = {name: entry.split()[2] for entry in _names(root, "ls-tree", "-r", commit) for entry, _, name in [entry.partition("\t")]} if beside else {}
     names = {n for n in since.split("\0") if n and n not in beside} | {n for n, blob in beside.items() if there.get(n, "") != blob}
     old = lambda n: (_git(root, "show", f"{one}:./{n}") or "" for one in (check["commit"], commit))  # noqa: E731
-    code = [n for n in names if (n in check["files"] or project_files._is_code(n)) and not (n in update.MARKS and update.own_lines(root, n, *old(n)))]
+    code = [n for n in names if (n in check["files"] or project_files._is_code(n)) and not (n in update.MARKS and update.own_lines(root, n, *old(n)))
+            and (n in beside or not all(old(n)) or not project_files.same_code(n, *old(n)))]
     return sorted(code) or _read_by_tests(root, rm, commit, sorted(n for n in names if n.endswith(".md") and n.split("/")[0] not in WORKFLOW_ROOTS))
 
 
@@ -2570,6 +2676,10 @@ def _own_list(path, text, rm, item, step, due, given):
     mine = [it, *rm.descendants(item)] if it else []
     asked, own, given = given, there(dict.fromkeys(t.fields["test"] for t in mine if t.kind == "task" and "test" in t.fields)), _files(path, given) if given else []
     named = {t.fields["test"]: t.id for t in rm.items.values() if "test" in t.fields}
+    if not suite and not due and (bare := there(dict.fromkeys(t.fields["test"] for t in _without_red(rm, checks, item, _hash_files(root, own))))):
+        own = bare  # they have to fail first, and those that did need not again
+    else:
+        bare = []
     if not suite and it.kind != "module":
         tests, every = own, {*named, *(n for n in _project_files(root) if links.NAMED.search(n))}
         files, says = [*given, *there(n for c in checks if c.get("item") in {t.id for t in mine} for n in c.get("files") or {})], {"own": len(own)}
@@ -2578,11 +2688,12 @@ def _own_list(path, text, rm, item, step, due, given):
         changed = _names(root, "diff", "--name-only", "--relative", begun[2]) if len(begun) > 2 else [] if suite else _module_files(path, rm, it, due)
         new, direct, every = affected.of_module(root, _project_fields(text)["name"], changed, {posixpath.splitext(t)[1] for t in named} - {""})
         every |= {*named} & {*there(named)}
+        new, direct = ([], []) if bare else (new, direct)
         chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if project_files._is_code(n))]
         if suite and pipeline.whole(root):
             return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if project_files._is_code(n)], {"pipeline": len(pipeline.steps(root))}
         files += [n for n in _project_files(root) if project_files._is_code(n)] if suite and not begun else []  # stage 4 speaks for the code as it is now
-        last = None if due and not {*given} & every else _last_list(rm, it, checks, step if suite else "", begun)
+        last = None if bare or due and not {*given} & every else _last_list(rm, it, checks, step if suite else "", begun)
         failed = there(last.get("failed_files", [])) if last else []
         if last and not last.get("passed") and not failed:
             last = None  # nobody can say what failed
@@ -2877,7 +2988,37 @@ def _commit(path, message, inputs, trailers=()):
     if any((root / place).exists() for place in under_way) or _git(root, "ls-files", "--unmerged", ":/"):
         return {"commit_error": "Nothing was committed: git is in the middle of a merge, a rebase, a cherry-pick or a revert. Finish that first, a merge with `work.py merge`."}
     ours = _for_commit(root, dirty, inputs)
-    left = sorted(set(dirty) - set(ours))
+    return _put(root, ours, sorted(set(dirty) - set(ours))[:10], message, trailers)
+
+
+# What a first commit leaves to the user, beside their own data (cleanup.PERSONAL): the files of keys, also those that are no text.
+KEYS = re.compile(r"(?:.*/)?(?:\.(?:aws|ssh)/.*|[._]netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:env|pem|key|p12|pfx|jks|keystore|kdbx))", re.I)
+
+
+def _first_commit(text, root, trailers=()):
+    """Give a project its repository, on `main`, and the first commit. Overlord goes into it only where somebody chose that."""
+    if begun(root):
+        return {"commit_error": "This project has commits already."}
+    if why := no_place(root) or distrusted(root):
+        return {"commit_error": why}
+    worked = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text, re.M)
+    if not (worked and worked[1] == TEAM["team"]):
+        if not update.said_in(root):
+            update.stay_out(root)
+        elif not worked:  # begun before v0.17: every update wrote those lines, whether somebody wanted Overlord in git or not
+            return {"commit_error": "Ask the user: “Shall the commits of this project hold Overlord's plan and records, as a team needs it?” "
+                                    "Yes: work.py in_git --team. No: work.py in_git --off. Then run first_commit again."}
+    if _git(root, "rev-parse", "--git-dir") is None:
+        subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    if (dirty := _open(root)) is None:
+        return {"commit_error": distrusted(root) or "git init failed. Run it by hand and read what it says."}
+    left = [n for n in dirty if cleanup.PERSONAL.fullmatch(Path(n).name) or KEYS.fullmatch(n)]
+    made = _put(root, sorted(set(dirty) - set(left)), left, "Start the history of this project", trailers)
+    return {**made, **({"next_action": "Add what stands in not_committed to .gitignore. What the project needs of it, commit by its name."} if left and "committed" in made else {})}
+
+
+def _put(root, ours, left, message, trailers=()):
+    """Commit these files, unless one seems to hold a key. `left`: those that stay open."""
     if not ours:
         return {"commit_error": "Nothing to commit."}
     if secret := _secrets(root, ours):
@@ -2895,7 +3036,7 @@ def _commit(path, message, inputs, trailers=()):
                 return {"commit_error": (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-600:]}
     finally:
         os.unlink(handle.name)
-    return {"committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), **({"not_committed": left[:10]} if left else {})}
+    return {"committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), **({"not_committed": left} if left else {})}
 
 
 def _base(root, module, was=""):
@@ -2913,11 +3054,13 @@ def _is_test(rm, name):
 
 
 def _code_since(root, rm, tree):
-    """The code, without tests, that differs from this git tree. None when git cannot say."""
+    """The code, without tests, that differs from this git tree in more than comments. None when git cannot say."""
     if not tree or _git(root, "cat-file", "-e", tree) is None or not (now := _source_tree(root)):
         return None
-    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n)
-            and not (n in update.MARKS and update.own_lines(root, n, _git(root, "show", f"{tree}:./{n}") or ""))]
+    def same(name):
+        old = (_git(root, "show", f"{tree}:./{name}") or "").replace("\r\n", "\n")
+        return name in update.MARKS and update.own_lines(root, name, old) or old and (root / name).is_file() and project_files.same_code(name, old, spec.read(root / name))
+    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n) and not same(n)]
 
 
 def _unhunted(root, rm, module):
@@ -3490,7 +3633,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup", "limits", "issues", "wait")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -4095,6 +4238,7 @@ def _work(
         if action in ("resume", "status"):
             saved.update(_in_git(root), **_team(text, path))
         if action == "resume":
+            saved.update(_no_git(text, path))
             if broken:
                 saved.update(damaged=broken, next_action=f"{durable.advice(broken)} Then: {saved.get('next_action') or 'resume again.'}")
             try:
@@ -4147,6 +4291,12 @@ def _work(
                 return refused(str(error))
             return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}),
                     "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
+        if action == "first_commit":
+            try:
+                made = _first_commit(text, root, trailers)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+            return refused(made["commit_error"]) if "commit_error" in made else {**saved, **made}
         if action == "in_git":
             try:
                 begin, end = _section(text, "### Project Info") if chosen in TEAM else (0, 0)  # before anything changes
@@ -4445,6 +4595,8 @@ def _work(
             if visual:
                 try:
                     stamp = review_digest(doc.parent)
+                    if spec.exists(root, spec.STYLE):
+                        check_directions(doc.parent, body)
                 except (OSError, ValueError) as error:
                     return refused(str(error))
                 if review_link(doc.parent) not in body:
@@ -4534,6 +4686,12 @@ def _work(
                 text = _record(text, CHECK_GATE)
             updated = _move(text, SETUP_STEP, f"{'User' if approved else 'Agent, as the user allows,'} approved the design and plan.")
             records = [_accept(path)] if spec.exists(root) else []
+            if stamp and not approved and (drawn := directions(doc.parent, body)):
+                mine, others = (", ".join(f"look/{one.name}" for one in some) for some in _chosen(drawn, body))
+                mine, others = (mine, others) if mine else (others, mine)  # a design record from before the line “Look:”
+                roadmap.wait(rm, next((m.id for m in rm.modules() if "signoff" not in m.fields), rm.modules()[0].id), "look",
+                             f"the look, chosen for them: {mine}" + (f"; the other direction: {others}" if others else ""), today=str(date.today()))
+                records.append((_project_doc(path, "roadmap.md"), rm.render()))
         elif action == "checkpoint":
             if phase not in PHASES:
                 return refused("Choose testing, validation, or handoff.")
@@ -4564,6 +4722,8 @@ def _work(
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
+                if phase == "handoff" and outcome == "passed" and (look := roadmap.unseen(_roadmap(path)[1])):
+                    raise ValueError(f"The release waits. {look}")
                 section, words = {"validation": ("4.3", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
                 if section and outcome == "passed" and not approved and waits[section] == "user":
                     ask = f"Ask the user for “approve {words}”: show what was done and what is known not to work. After it, run the same checkpoint with --approved."
@@ -4613,6 +4773,19 @@ def _work(
                 _deviate(path, rm, module, outcome, markdown)
                 next_step, _, next_action = roadmap.position(rm, _checks(path))
                 updated, records = _move(text, next_step, f"Deviation of {module}: {rm.items[module].fields['deviates']}.", next_action), [(doc, rm.render())]
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        elif action == "wait" and until == "look":  # in every step: it holds only the release back
+            try:
+                doc, rm = _roadmap(path)
+                if item in rm.items and rm.module_of(item) in rm.others():
+                    return refused(_on_its_branch(root, rm, item))
+                if item in rm.items and not outcome and markdown.strip() and len({name for name in status.LOOK.findall(markdown) if (root / "overlord/docs" / name).is_file()}) < 2:
+                    module = rm.module_of(item)
+                    return refused(f"Name both pictures in --markdown, before and after, as files of overlord/docs: look/{module}-before.png, look/{module}-after.png.")
+                roadmap.wait(rm, item, until, markdown, today=str(date.today()), outcome=outcome)
+                _review_log(path, rm.module_of(item), "The user saw what changed" if outcome else "What changed for people, and the user has not seen yet", markdown)
+                updated, records, asked = text, [(doc, rm.render())], ""
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "wait":
@@ -4684,9 +4857,7 @@ def _work(
                     if code or changed and not newer:
                         return refused(_before_signoff(path, rm, item, [] if newer else changed, code))
                     newer = newer and bool(changed)
-                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or rm.unproven(item) or _pipeline_problem(path, "module")
-                        or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
-                            + roadmap.SECURITY.format(mid=item))):
+                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := " ".join(_barred(path, text, rm, item)) or _pipeline_problem(path, "module")):
                     return refused(wrong)
                 if (item in rm.items and rm.items[item].kind == "task" and not reopen and module
                         and not any(t.done for t in rm.descendants(module) if t.kind == "task") and (drift := _drift(path, rm, module))):
@@ -4816,7 +4987,7 @@ def main():
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
-                        "or a module, feature or task that comes first. --outcome passed says that it is over, with the user's answer as --markdown.")
+                        "a module, feature or task that comes first, or look: the user has not seen yet what changed for people, and only the release waits. --outcome passed says that it is over, with the user's answer as --markdown.")
     parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
                         f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}). "
                         "With wait: wait no longer than that; the check goes on.")

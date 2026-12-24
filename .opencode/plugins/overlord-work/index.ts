@@ -241,7 +241,7 @@ export default Plugin.define({
         }
         if (action === "resume") await assertDoc(phaseDocs.testing)
         const writes = action === "save_design" ? ["docs/style-guide.tokens.json"]
-          : action === "approve_design" ? ["overlord/docs/" + scope]
+          : action === "approve_design" ? ["overlord/docs/" + scope, ...(designApproved ? [] : ["overlord/docs/roadmap.md"])]
           : action === "next_release" ? ["docs/specification.md", "docs/specification", "overlord/docs/specification-reviews.md", "overlord/docs/specification-sources.md"] : []
         for (const name of writes) await assert("edit", resolve(root, name))
         if (action === "save_design" || action === "approve_design") {
@@ -362,7 +362,7 @@ export default Plugin.define({
         }
         if (result.design_file && result.assigned?.approval !== "auto") {  // with auto the turn goes on
           const stackNote = result.proposed_stack ? "Proposed stack: " + result.proposed_stack + "\n\n" : ""
-          const ui = result.ui_plan_file === "docs/style-guide.md" ? ", the [style guide](docs/style-guide.md) and its [picture](docs/style-guide.png)"
+          const ui = result.ui_plan_file === "docs/style-guide.md" ? ", the [style guide](docs/style-guide.md)" + (result.look_files || []).map((file: string) => `, [${file.split("/").pop()!.replace(".png", "").replace("-", " ")}](${file})`).join("")
             : result.ui_plan_file ? ", [UI/UX plan](overlord/docs/ui-ux-plan.md), and [rendered preview](overlord/docs/ui-ux-preview.png)" : ""
           const whole = result.specification ? `the [specification](${result.specification}), the [roadmap](overlord/docs/roadmap.md), ` : ""
           result.user_reply = stackNote + "Review " + whole + "the [design record](overlord/docs/design-record.md)" + ui + ". Request edits or reply `approve design`."
@@ -401,25 +401,27 @@ export default Plugin.define({
 
       tools.add({
         name: "overlord_ui_preview",
-        description: "Render a local HTML mockup to an actual Chromium screenshot for Step 2.5. Pass its project-relative path. The reviewer should inspect the resulting image.",
+        description: "Render a local HTML page to an actual Chromium screenshot for Step 2.5: the two directions with output, and without it the sheet of colors and parts. Pass its project-relative path. Look at the resulting image.",
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             path: { type: "string", description: "Existing workspace-relative .html mockup." },
             width: { type: "integer", minimum: 240, maximum: 4096, description: "Viewport width. Defaults to 1280, or 400 with narrow:true." },
-            height: { type: "integer", minimum: 240, maximum: 4096, description: "Viewport height, default 800." },
+            height: { type: "integer", minimum: 240, maximum: 4096, description: "Only what a window of this height shows. Without it the whole page." },
+            output: { type: "string", description: "look/direction-a.png or look/direction-b.png, for a direction." },
             narrow: { type: "boolean", description: "Save a second picture for a narrow window." },
           },
           required: ["path"], additionalProperties: false,
         },
         execute: async (input, context) => {
-          const { path, width, height = 800, narrow = false } = input as {
-            path: string, width?: number, height?: number, narrow?: boolean
+          const { path, width, height, narrow = false, output: named = "" } = input as {
+            path: string, width?: number, height?: number, narrow?: boolean, output?: string
           }
           if (context.agent !== "overlord" || !path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) {
             return fail("Provide an Overlord workspace-relative HTML path.")
           }
+          if (named && !/^look\/[\w-]+\.png$/.test(named)) return fail("Pass output as a .png below look/, such as look/direction-a.png.")
           const workspace = await realpath(root)
           const source = resolve(workspace, path)
           if (await realpath(source).catch(() => null) !== source || !source.startsWith(workspace + sep)) {
@@ -435,8 +437,8 @@ export default Plugin.define({
           if (!/^2\.[1-6]$/.test(state.step) || state.status !== "Active") {
             return fail("Capture a design preview while Step 2 design is active.")
           }
-          const output = resolve(workspace, (state.documents?.includes("docs/style-guide.md") ? "docs/style-guide" : "overlord/docs/ui-ux-preview") + (narrow ? "-narrow.png" : ".png"))
-          const args = ["-B", previewScript, `--width=${width ?? (narrow ? 400 : 1280)}`, `--height=${height}`, ...(narrow ? ["--narrow"] : []), "--", path]
+          const output = resolve(workspace, named ? "overlord/docs/" + named : (state.documents?.includes("docs/style-guide.md") ? "docs/style-guide" : "overlord/docs/ui-ux-preview") + (narrow ? "-narrow.png" : ".png"))
+          const args = ["-B", previewScript, `--width=${width ?? (narrow ? 400 : 1280)}`, ...(height ? [`--height=${height}`] : []), ...(narrow ? ["--narrow"] : []), ...(named ? ["--output=" + named] : []), "--", path]
           await permit("edit", [output])
           await permit("shell", [commandResource(["python3", ...args])])
           try {

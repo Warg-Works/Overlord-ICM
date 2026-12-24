@@ -10,7 +10,7 @@ Write part 2 of the [specification](../guides/specification.md): how it is built
 6. [2.6 Build the roadmap](./6_roadmap/skills.md)
 7. [2.7 Set up the project](./7_set_up_project/skills.md)
 
-2.1 to 2.6 can belong to different models: the architecture, the style guide, the roadmap. `resume` says so. Finish what comes before, save the design so far and go to that step with `python3 overlord/tooling/work.py design_step --step 2.5 --markdown-file PATH`, then [hand over](../agent.md#handoff). When one model does everything, go straight to `save_design`.
+2.1 to 2.6 can belong to different models: the architecture, the style guide, the roadmap. `resume` says so. Finish what comes before, save the design so far and go to that step with `python3 overlord/tooling/work.py design_step --step 2.5 --markdown-file PATH`, then [hand over](../agent.md#handoff). Where [assignments.md](../_config/assignments.md) names no harness, one session does everything and goes straight to `save_design`. Leave the look to 2.5: whoever plans before it writes down only what the user said about it.
 
 In a later release (session type `Next Release`), write a Design Record for this release only. Link earlier ones (`docs/releases/v<version>/design-record.md`) where this release builds on them; do not copy them. What exists already is in the [architecture graph](../tooling/graph.md) and its component pages. Extend the graph and roadmap, and keep what earlier releases built.
 
