@@ -2788,7 +2788,7 @@ def _to_merge(path, due):
     branch, dev, again = one["branch"], one["into"], f"check --id {one['module']}"
     if one.get("changed") and not _looks:  # it reads the whole project
         again = _again(path, _roadmap(path)[1], one["module"], one["changed"])
-    again = f"run `work.py {again}`"
+    again = re.sub(r"^[^,]+", r"run `work.py \g<0>`", again)
     if one["may_merge"]:
         return f"{branch} may go into {dev} at {one['head'][:7]}: push it, and see Branches in overlord/agent.md." + (
             " When GitHub reports a conflict, run `work.py merge` and push again." if _ahead(root, dev, one["head"]) else "")
