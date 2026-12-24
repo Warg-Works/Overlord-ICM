@@ -381,6 +381,36 @@ class Commands(unittest.TestCase):
             self.ok("check", **check("M1.1.1", "a.py"))
         self.ok("gate", item="M1.1.1")  # without a name nobody can tell sessions apart
 
+    def test_a_session_that_handed_over_takes_no_step_until_it_resumes(self):
+        self.ok("assign", owners=["preset=standard-chatgpt", "builder=opencode gpt-6.3-astra high"])
+        (self.root / "tests").mkdir()
+        for name in "abcd":
+            (self.root / f"tests/{name}.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        check = lambda item, name: dict(item=item, command=["python3", f"tests/{name}.py"], files=[f"tests/{name}.py"], kind="behavior")  # noqa: E731
+        session = lambda name: mock.patch.dict(work.os.environ, {"OVERLORD_SESSION": name})  # noqa: E731
+        with session("planner"):
+            self.ok("resume")
+            for item, name in (("M1.1.1", "a"), ("M1.1.2", "b"), ("M1.2.1", "c")):
+                self.ok("check", **check(item, name))
+            self.ok("handoff", sender="opencode")
+        with session("builder"):
+            self.assertEqual(self.ok("resume")["assigned"]["role"], "builder")
+            self.ok("wait", item="M1", markdown="Which way?")
+            self.ok("handoff", sender="opencode")
+        with session("planner"):  # the name may be used again: resume begins anew
+            self.assertNotIn("handed over", self.ok("resume")["next_action"])
+        over = "This session has handed over: end your turn."
+        with session("builder"):
+            for action, more in (("check", check("M2.1.1", "d")), ("gate", {"item": "M2.1.1"})):
+                self.assertTrue(work.work(action, path=self.info, **more)["error"].startswith(over), action)
+            r = self.ok("wait", item="M1", outcome="passed", markdown="The short one")  # what the user says counts here too
+            self.assertTrue(r["next_action"].startswith(over), r["next_action"])
+            self.assertTrue(work.work("check", path=self.info, **check("M1.1.1", "a"))["error"].startswith(over))  # also when a builder is needed again
+        self.assertIn("“The short one”", self.ok("resume")["next_action"])
+        with session("builder"):
+            self.assertNotIn("handed over", self.ok("resume")["next_action"])
+            self.ok("check", **check("M1.1.1", "a"))
+
     def test_one_session_does_all_where_no_harness_is_named(self):
         (self.root / "tests").mkdir()
         (self.root / "tests/a.py").write_text("raise SystemExit(1)\n", encoding="utf-8")

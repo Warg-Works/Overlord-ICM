@@ -2451,6 +2451,16 @@ def _due(root, rm):
     return None
 
 
+def _merge_first(path):
+    """The branch of a finished module that the agent merges without asking (`merge_into_dev`), while dev lacks it, or ""."""
+    try:
+        root = _root(path)
+        due = _branch_settings(root)[0] and _due(root, _roadmap(path)[1])
+    except (KeyError, OSError, ValueError):
+        return ""
+    return due[0] if due else ""
+
+
 def _open_merge(root, rm, finished=False):
     """The merge that is still due for finished work, or "". For whoever only looks at the status."""
     lines = _lines(root)
@@ -3344,7 +3354,9 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
                                                       saved["next_action"], notes, date.today().isoformat(), stopping)
         new = assignments.lookup(assignments.parse(changed), assignments.key_for(saved["step"], saved["next_action"]))
         how = ", ".join(filter(None, (new["model"], new["effort"] and f"effort {new['effort']}"))) if new["harness"] == receiver else ""
-        _sessions(path, {name: whose for name, whose in _sessions(path).items() if name != os.environ.get("OVERLORD_SESSION", "")})
+        if name := os.environ.get("OVERLORD_SESSION", ""):
+            known = _sessions(path)
+            _sessions(path, {**known, name: {"role": "", **known.get(name, {}), "over": True}})
         reply = {"handed_to": receiver, "user_reply": ("Stopped at a safe point. " if stopping else "") +
                  f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. "
                  + (f"Say resume there in the session of the {assignments.ROLE_OF[new['key']]}, or in a new one." if receiver == sender else "Open it and say resume.")}
@@ -3384,12 +3396,14 @@ OF_A_ROLE = {"check", "gate", "review", "hunt", "document", "module_ui", "tidy",
 _doer = {}  # whose step it was when the command began, or whose session this is
 
 
-def _session_of(path, assigned, begin):
-    """Whose session this is: that of the role whose step it did first, until it hands over. Without OVERLORD_SESSION nobody can tell sessions apart,
-    and it counts as that of the step."""
+def _session_of(path, assigned, action):
+    """Whose session this is: that of the role whose step it did first. After its handoff it is `over`, and only `resume` gives it a role again.
+    Without OVERLORD_SESSION nobody can tell sessions apart, and it counts as that of the step."""
     name, whose = os.environ.get("OVERLORD_SESSION", ""), {key: assigned.get(key, "") for key in ("role", "harness", "model")}
     known = _sessions(path) if name else {}
-    if name and begin and name not in known:
+    if action == "resume" and known.get(name, {}).get("over"):
+        del known[name]
+    if name and name not in known and (action == "resume" or action in OF_A_ROLE):
         _sessions(path, {**known, name: whose})
     return known.get(name, whose)
 
@@ -3408,7 +3422,11 @@ def _sessions(path, new=None):
 
 def _not_yours(step, assigned, doer):
     """What a session hears when a step belongs to another role, or "". Where assignments.md names no harness, one session may do all."""
-    if not doer or assigned.get("harness", "any") == "any" or assigned.get("role", "") in ("", doer["role"]):
+    if not doer or assigned.get("harness", "any") == "any" or not assigned.get("role"):
+        return ""
+    if doer.get("over"):
+        return "This session has handed over: end your turn. It goes on only when the user says resume here."
+    if assigned["role"] == doer["role"]:
         return ""
     other = assigned["harness"] != doer["harness"] or not assignments.fits(doer["model"], assigned["model"])
     return (f"Step {step} belongs to the {assigned['role']}, in a session of its own, and this is the session of the {doer['role']}: "
@@ -3454,6 +3472,8 @@ def work(action, **options):
         result = {**gated, **{k: checked[k] for k in ("check_id", "passed", "exit_code")}, **({} if "error" in gated else {"gated": options["item"]})}
         action = "gate"
     if not {"error", "blocked", "built_in"} & result.keys() and action not in ("assign", "handoff") and (said := _not_yours(result.get("step"), result.get("assigned") or {}, _doer)):
+        if not _doer.get("over") and (branch := _merge_first(path)):
+            said = f"First bring {branch} into dev, which is still for this session (overlord/guides/merging.md). Then: {said}"
         result["next_action"] = f"{said} There: {result.get('next_action') or 'resume.'}"
     if action in SENDS and "error" not in result and not (options.get("verify") or options.get("dry")) and (sent := _sent(path)):
         result["issues"] = sent
@@ -4027,7 +4047,7 @@ def _work(
             except (OSError, ValueError):
                 pass  # the time log is no record that work depends on
         if (who := saved.get("assigned")) and who.get("role"):
-            _doer.update(_session_of(path, who, action == "resume" or action in OF_A_ROLE))
+            _doer.update(_session_of(path, who, action))
         if action in ("resume", "status"):
             saved.update(_in_git(root), **_team(text, path))
         if action == "resume":

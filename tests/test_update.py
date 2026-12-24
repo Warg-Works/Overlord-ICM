@@ -89,6 +89,7 @@ class Update(unittest.TestCase):
         self.assertIn(self.version, self.read("overlord/agent.md"))
         self.assertIn("standard specification", r["offer"])
         self.assertTrue(r["depends"].startswith("In the roadmap M2 has no “depends:”, which counts as none"), r["depends"])
+        self.assertTrue(r["roles"].startswith("A step of another role is now for another session, also with the same model"), r["roles"])
         self.assertEqual(r["remove"], ["overlord/tooling/old_tool.py"])
         self.assertFalse((self.project / "overlord/tooling/old_tool.py").exists())
         self.assertEqual(r["own_files"], ["overlord/tooling/agent_helper.py"])
@@ -102,7 +103,7 @@ class Update(unittest.TestCase):
         self.assertEqual(self.git(self.project, "log", "-1", "--format=%h %s"), f"{r['committed']} Update Overlord to {self.version}\n")
         self.assertEqual(self.git(self.project, "status", "--porcelain"), "")  # the update is committed, and nothing else
         again = self.run_update()
-        self.assertEqual((again["status"], again["replaced"], again.get("added")), ("Updated", [], None))
+        self.assertEqual((again["status"], again["replaced"], again.get("added"), again.get("roles")), ("Updated", [], None, None))
 
     def test_the_roadmap_gets_the_new_explanation_and_keeps_the_rest(self):
         old = "<!--\nWork has names: as before v0.13.\n-->"

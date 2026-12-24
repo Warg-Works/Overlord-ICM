@@ -18,6 +18,7 @@ import tempfile
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 import apart
+import assignments
 import durable
 from intake import LOCAL, _lock
 import planted
@@ -511,6 +512,9 @@ def update(source, project, *, dry=False, replace=False):
                            "overlord/guides/specification.md, “A document that the user brought”. Their document stays as it is. Without it everything goes on as before. After a handoff, make them in the next release.")
     if old < (0, 21, 0) and (free := [f"M{n}" for n in re.findall(r"(?m)^### \[ \] (?:[\d.]+ )?M(\d+)\b(?!.*\bdepends:)", (project / BOARD).read_text(encoding="utf-8", errors="replace") if (project / BOARD).is_file() else "")]):
         result["depends"] = f"In the roadmap {', '.join(free)} has no “depends:”, which counts as none: it may be built while an earlier module waits. Name there what it builds on."
+    if old < (0, 21, 0) and _named(project):
+        result["roles"] = ("A step of another role is now for another session, also with the same model: the agent hands over where the role changes. "
+                           "With `any` as the harness of all roles (assign --owner <role>=any) one session goes on through all of them.")
     if committed:
         return {**result, "status": "Updated", "committed": committed,
                 "next_action": f"Read the new overlord/agent.md. Tell the user what changed. The update is commit {committed}; git revert {committed} undoes it."}
@@ -518,6 +522,14 @@ def update(source, project, *, dry=False, replace=False):
         return {**result, "status": "Updated", "next_action": "Read the new overlord/agent.md. Tell the user what changed." + (f" Commit {IGNORE}." if writes else "")}
     return {**result, "status": "Updated", "commit": f"Update Overlord to {_name(new)}", "not_committed": why,
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
+
+
+def _named(project):
+    """Whether a harness is named for a role, so that each has sessions of its own."""
+    try:
+        return any(row["harness"] != "any" for row in assignments.parse((project / "overlord/_config/assignments.md").read_text(encoding="utf-8")).values())
+    except (OSError, ValueError):
+        return False
 
 
 def fetch(info, source, *, dry=False, replace=False):
