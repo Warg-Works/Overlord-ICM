@@ -4185,7 +4185,7 @@ def _work(
                 if asks and shown.get("requirements_accepted"):
                     doc, rm = _roadmap(path)
                     for module in asks:
-                        roadmap.answered(rm.items[module])
+                        rm.items[module].fields.pop("waits", None)
                     _atomic_write(doc, rm.render())
             except (OSError, ValueError) as error:
                 return refused(str(error))
@@ -4434,8 +4434,6 @@ def _work(
                 doc, rm = _roadmap(path)
                 module = rm.module_of(item) if item in rm.items else item
                 _deviate(path, rm, module, outcome, markdown)
-                if outcome:
-                    roadmap.answered(rm.items[module])
                 next_step, _, next_action = roadmap.position(rm, _checks(path))
                 updated, records = _move(text, next_step, f"Deviation of {module}: {rm.items[module].fields['deviates']}.", next_action), [(doc, rm.render())]
             except (OSError, ValueError) as error:

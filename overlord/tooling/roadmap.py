@@ -1439,8 +1439,8 @@ def _develop(rm, checks, log, mod, held=()):
 def _asked(rm, step, item, action):
     """A step, with the answer that came for it, or how the work goes on while a question is open."""
     it = rm.items.get(item)
-    if said := next((i.fields["answer"] for i in (it, rm.items.get(it.parent)) if i and "answer" in i.fields and (i is it or i.kind != "module")), "") if it else "":
-        return step, item, f"{action} What {item} waited for is there: “{said}”."
+    if held := next((i for i in (it, rm.items.get(it.parent), rm.items[rm.module_of(item)]) if i and "answer" in i.fields), None) if it else None:
+        return step, item, f"{action} What {held.id} waited for is there: “{held.fields['answer']}”."
     if it and ASKING.search(action):
         action += f" Then run work.py wait --id {item} --markdown \"<the question>\": it names what can be done until they answer."
     return step, item, action
