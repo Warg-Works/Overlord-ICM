@@ -415,6 +415,30 @@ class Intake(Documents):
         work.work("propose_stack", path=self.info, stack_needs=["web_ui"])
         self.assertIn("part 2", work.work("resume", path=self.info)["next_action"])
 
+    def test_it_stays_known_whose_idea_a_requirement_was(self):
+        self.brief()
+        self.fill(level="prototype")
+        self.assertIn("FR-1, NFR-1 do not say whose idea they were", " ".join(self.spec()["hints"]))
+        plain = spec.accepted(self.doc.read_text(encoding="utf-8"))
+        told = REQUIREMENTS.replace("reads that it is gone.", "reads that it is gone.\n  - From: user").replace("on the server.", "on the server.\n  - **From**: Proposed, since nobody waits.\n    Longer than that")
+        self.fill({3: told})
+        text = self.doc.read_text(encoding="utf-8")
+        found = spec.requirements(text)[0]
+        self.assertEqual((found["FR-1"].origin, found["NFR-1"].origin), ("user", "Proposed, since nobody waits. Longer than that"))
+        self.assertEqual(spec.accepted(text), plain)  # an older acceptance goes on counting
+        said = self.spec()
+        self.assertEqual(said["proposed"], ["NFR-1: The plan of seats appears quickly."])
+        self.assertNotIn("whose idea", " ".join(said.get("hints", [])))
+        self.approve()
+        self.assertNotIn("proposed", self.spec())  # the user saw it
+        self.modules(" | covers: FR-1, NFR-1")
+        rows = work._covered(self.info, work._roadmap(self.info)[1], "M1")
+        self.assertTrue(rows[0].endswith("the other reads that it is gone."))
+        self.assertTrue(rows[1].endswith("measured on the server. (An agent proposed it: it never overrules what the user has or said.)"))
+        self.fill({3: REQUIREMENTS.replace("Within 200 ms", "From: the button to the plan within 200 ms").replace("prints 80 names.", "prints 80 names.\n  - From: the list of today")})
+        rows = spec.requirements(self.doc.read_text(encoding="utf-8"))[0]
+        self.assertEqual((rows["FR-2"].origin, rows["FR-2"].check), ("", "A show with 80 bookings prints 80 names. - From: the list of today"))
+
     def test_the_words_of_the_user_are_a_source(self):
         self.brief(requirements=["Visitors can book"], source_brief="Visitors can book. Row 37 stays free for the fire brigade.")
         self.fill()

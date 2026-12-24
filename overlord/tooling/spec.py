@@ -69,6 +69,11 @@ class Requirement:
     text: str
     check: str = ""
     done: str = ""
+    origin: str = ""  # whose idea it was: "user ..." or "proposed ..."
+
+    @property
+    def proposed(self):
+        return self.origin.lower().startswith("proposed")
 
 
 def file(root, kind=SPEC):
@@ -271,8 +276,8 @@ def _requirements_in(body):
     for identifier, numbers in _requirement_lines(body):
         last, part = Requirement(identifier, ROW.match(raw[numbers[0]])[2].strip()), "text"
         for n in numbers[1:]:
-            if extra := re.match(r"[ \t]*[-*+][ \t]+[*_]{0,2}(Check|Done)[*_]{0,2}:[*_]{0,2}[ \t]*(.*)$", seen[n]):
-                part = extra[1].lower()
+            if extra := re.match(r"[ \t]*[-*+][ \t]+[*_]{0,2}(Check|Done|From(?=[*_]{0,2}:[*_]{0,2}[ \t]*(?i:user|proposed)\b))[*_]{0,2}:[*_]{0,2}[ \t]*(.*)$", seen[n]):
+                part = extra[1].lower().replace("from", "origin")
                 setattr(last, part, raw[n][extra.start(2):].strip())
             else:
                 setattr(last, part, f"{getattr(last, part)} {raw[n].strip()}".strip())

@@ -737,7 +737,8 @@ def _covered(path, rm, module):
     except ValueError as error:
         return [str(error)]
     known = {i: r for i, r in {**spec.finished(root), **now}.items() if i not in later}
-    return [f"{i}: {known[i].text} Check: {known[i].check}" for i in _covers(rm.items[module]) if i in known]
+    return [f"{i}: {known[i].text} Check: {known[i].check}" + (" (An agent proposed it: it never overrules what the user has or said.)" if known[i].proposed else "")
+            for i in _covers(rm.items[module]) if i in known]
 
 
 CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
@@ -1153,6 +1154,12 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     if kind == spec.SPEC and missing and approved and not outcome and not early:
         shown["error"] = "Nothing was accepted: the document is not complete. " + missing[0]
     if kind == spec.SPEC and not missing:
+        now, known = spec.read(doc), _accepted(_project_doc(path, "scope-and-acceptance.md")) or {}
+        fresh = {i: r for i, r in spec.in_scope(now).items() if spec.accepted(now).get(i) != known.get(i)}  # what the user has not agreed to yet
+        if ideas := [f"{i}: {r.text}" for i, r in fresh.items() if r.proposed]:
+            shown["proposed"] = ideas
+        if silent := [i for i, r in fresh.items() if not r.origin]:
+            hints.append(f"{', '.join(silent[:8])} do not say whose idea they were. Write below each: “  - From: user” for what the user said or brought, or “  - From: proposed”.")
         if step == "established" and (gap := _uncovered(path, _roadmap(path)[1], still="")):  # its modules come with the route that the user chooses
             if approved and not outcome:
                 raise ValueError(gap)
