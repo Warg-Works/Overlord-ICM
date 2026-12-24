@@ -25,7 +25,7 @@ class Update(unittest.TestCase):
         base = Path(tmp.name).resolve()
         self.new, self.project = base / "new", base / "project"
         for place in ("overlord", ".claude"):
-            shutil.copytree(REPO / place, self.new / place, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(REPO / place, self.new / place, ignore=shutil.ignore_patterns("__pycache__", ".local"))
         agent, notify = self.new / "overlord/agent.md", self.new / "overlord/tooling/notify.py"
         text, code = agent.read_text(encoding="utf-8"), notify.read_bytes()
         self.version = "v" + ".".join(map(str, update.version(REPO)))
