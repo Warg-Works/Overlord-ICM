@@ -89,7 +89,7 @@ class Texts(unittest.TestCase):
     def test_the_whole_suite_has_one_rule(self):
         self.assertIn("found at the end of the milestone, where the whole suite runs", text("3_development_loop/6_validate_module/skills.md"))
         self.assertIn("Run nothing else, unless the user asks for more.", text("agent.md"))
-        self.assertIn("without waiting for a server", text("agent.md"))
+        self.assertIn("without waiting for a server", text("guides/merging.md"))
         self.assertIn("merged once `merge_check` in `resume` and `status` says `may_merge`, and not before", text("agent.md"))
         self.assertIn("`ruff check --no-cache`", text("2_architecture_and_planning/7_set_up_project/skills.md"))
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))

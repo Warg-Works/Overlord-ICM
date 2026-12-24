@@ -2,6 +2,10 @@
 
 The user decides in [branches.json](../_config/branches.json). Change it only when they say so. Nothing there covers `main`: the user merges into it, or says yes to exactly that merge. Never get around a rule of the server.
 
+## When it may be merged
+
+`merge_check` says `may_merge` when the test files that the module added or changed passed on this computer on the code of exactly the commit in `head`, with all code of `dev` (`into_head`) in it, without waiting for a server. What `why` misses is mostly `work.py check --id MODULE`, after `dev` or a repair brought code in. When that fails, the signoff stays: repair it on the branch, commit, check again, then merge. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
+
 ## Copilot reviews
 
 With `"copilot_review": true`, GitHub's Copilot reviews every pull request, also those into `main`.
@@ -25,4 +29,4 @@ When another branch goes into `dev` before yours, begin again at 1.
 
 When a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module, ask, let the module wait (`work.py wait --id M<n>`, with `--for outside` for the review), and go on with what does not build on it.
 
-A merge on your computer alone does not count. On GitHub a module is in `dev` when its pull request is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge, and go on meanwhile.
+A merge on your computer alone does not count. On GitHub a module is in `dev` when its pull request is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge, which `work.py wait --id M<n> --outcome merged` records, and go on meanwhile.

@@ -14,7 +14,7 @@ In a git repository, commit the setup on `main`, with the lines in `.gitignore` 
 
 Write the project's pipeline into [pipeline.json](../../_config/pipeline.json): its check steps in order, fast first, such as lint, unit tests, build, end-to-end and security (the audit of dependencies), each with its command and its input folders. Quick steps that run no tests (lint, type check, build, the audit of dependencies) get `"when": "module"`: every module gate runs those whose inputs changed. Test steps stay at `milestone`, the default: the whole pipeline runs once at the end of a milestone (3.8, after the last module Stage 4), while the loop runs only [the tests of what it builds](../../agent.md#test-runs). All of it runs on the user's computer: Overlord sets up no workflow on a server. Each step gives what a clean computer would: it uses no tool caches that hide problems (such as `ruff check --no-cache`) and runs on the committed state, without unsaved files.
 
-Tests run in several processes at once ([how](../../agent.md#test-runs)), so each process gets its own database, port, folder, container and image names from the start: take a free port from the system or count from `OVERLORD_BATCH`, name the database after it, and write only below `TMPDIR`. Under one fixed image name a run can test the code of another module, and a clean-up removes only what its own run made, never all that has a shared label. A pipeline step names its test files or, for pytest, its folders.
+Tests run in several processes at once ([how](#tests-in-batches)), so each process gets its own database, port, folder, container and image names from the start: take a free port from the system or count from `OVERLORD_BATCH`, name the database after it, and write only below `TMPDIR`. Under one fixed image name a run can test the code of another module, and a clean-up removes only what its own run made, never all that has a shared label. A pipeline step names its test files or, for pytest, its folders.
 
 A script, a container or a runner without named files runs as one command. `OVERLORD_JOBS` tells it how many workers it may start, and it has to pass that on: into a container with `-e OVERLORD_JOBS`, to the runner as `--workers`, `--maxWorkers` or `--test-threads`, or in the runner's settings, such as `workers: Number(process.env.OVERLORD_JOBS) || undefined` for Playwright. Otherwise it takes the whole computer. Cargo's builds and `pytest -n auto` hear it by themselves.
 
@@ -25,6 +25,12 @@ When the specification asks for accessibility, set up its automatic test now ([h
 In a later release, keep the existing launch files and rerun the startup check.
 
 With local Ollama, call `overlord_setup` to write the entry point, dependency manifest, startup test and run instructions. Otherwise create those files using the approved design. Run a bounded startup check through that entry point with configured dependencies. A passing setup check is enough to start Stage 3.
+
+## Tests in batches
+
+A check or a step of the pipeline that names several test files, or runs pytest on a folder, runs them in batches: several processes, as many at once as the computer has room for beside the user and their other sessions. `running_check` says how far it is. From a shell `python3 overlord/tooling/batch.py COMMAND...` does the same. Any other command runs as one, and `OVERLORD_JOBS` tells it how many workers it may start. To end a run, interrupt it or `kill` its process, never with `-9`: the tests then get 20 seconds to take down what they started, such as containers.
+
+A file that fails beside others runs once more alone. When it passes then, the check fails all the same: the test shares a database, a port, a folder or a name with others. Repair that. `OVERLORD_BATCH` is a number that no other run on this computer has at that time, and `TMPDIR` a folder of its own. Only what cannot run beside others, such as a test that measures time, goes into [checks.json](../../_config/checks.json) with its reason: `"batch": {"alone": {"tests/timing/*": "measures time"}}`. When most tests of a project are not ready for it, `"batch": false` turns it off: tell the user, and put the repair into the Backlog.
 
 ## Outputs
 
