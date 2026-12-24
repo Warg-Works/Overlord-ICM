@@ -644,10 +644,9 @@ class Batches:
                     self._tell(now)
             self._save()
             return self._report(time.monotonic() - started)
-        except BaseException:
+        except BaseException as why:
+            project_files.stop(*(batch.process for batch in self.running if hasattr(batch, "process")), gently=project_files.ended(why))
             for batch in self.running:
-                if hasattr(batch, "process"):
-                    project_files.stop(batch.process)
                 batch.leave()
             raise
         finally:

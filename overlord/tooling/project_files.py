@@ -194,6 +194,8 @@ def end_with_me():
     for number in filter(None, (getattr(signal, name, None) for name in ("SIGTERM", "SIGHUP"))):
         if signal.getsignal(number) is signal.SIG_DFL:
             signal.signal(number, lambda which, _: sys.exit(128 + which))
+    if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:  # as behind a shell's &: the programs that this one starts would not hear an interrupt either
+        signal.signal(signal.SIGINT, lambda *_: None)
 
 
 def _wants_reports(cwd):
@@ -247,17 +249,43 @@ def start(command, cwd, output, place):
     return process
 
 
-def stop(process):
-    """End a command with everything that it started. Build tools run tests in processes of their own, which would go on and hold their files."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
-    else:
+PATIENCE = 20  # seconds that tests get after an interrupt to take down what they started, such as containers
+
+
+def stop(*processes, gently=False):
+    """End commands with everything that they started. Build tools run tests in processes of their own, which would go on and hold their files.
+    `gently`: with an interrupt first. On Windows only a console can send one, and it did so already when the user pressed Ctrl+C."""
+    try:
+        for process in processes if gently else ():
+            _signal(process, signal.SIGINT)
+        until = time.monotonic() + PATIENCE
+        for process in processes if gently else ():
+            try:
+                process.wait(max(0, until - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        for process in processes:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
+            else:
+                _signal(process, signal.SIGKILL)
+            process.kill()
+            process.wait()
+
+
+def _signal(process, number):
+    """Tell a command and everything that it started."""
+    if os.name != "nt":
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            os.killpg(process.pid, number)
         except ProcessLookupError:
             pass
-    process.kill()
-    process.wait()
+
+
+def ended(why):
+    """Whether somebody ended this program itself, rather than a limit the command that it runs."""
+    return isinstance(why, (KeyboardInterrupt, SystemExit))
 
 
 def run(command, cwd, seconds, output, silent=None, jobs=1):
@@ -282,7 +310,7 @@ def run(command, cwd, seconds, output, silent=None, jobs=1):
                 if silent and quiet >= silent:
                     raise Silent(command, silent, now - started)
         except BaseException as why:
-            stop(process)
+            stop(process, gently=ended(why))
             keep = isinstance(why, subprocess.TimeoutExpired)
             raise
     finally:

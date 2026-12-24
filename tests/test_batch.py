@@ -552,6 +552,38 @@ class Runs(Project):
         for _, _, _, folder, _ in self.log():
             self.assertFalse(Path(folder).exists())
 
+    @unittest.skipIf(os.name == "nt", "Windows ends a program without telling it")
+    def test_tests_of_a_run_that_is_ended_take_down_what_they_started(self):
+        body = "try: time.sleep(60)\n            finally: time.sleep(1); note('down')"
+        files = [self.case(f"test_{n}", body) for n in range(3)]
+        command = [sys.executable, "-B", str(REPO / "overlord/tooling/batch.py"), *UNITTEST, *files]
+        for number, words in ((signal.SIGINT, command), (signal.SIGTERM, command), (signal.SIGTERM, ["sh", "-c", 'trap "" INT; exec "$@"', "sh", *command])):  # a shell's & does that
+            (self.root / "log").unlink(missing_ok=True)
+            run = subprocess.Popen(words, cwd=self.root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 30
+            while not (self.root / "log").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.05)
+            run.send_signal(number)
+            self.assertNotEqual(run.wait(40), 0)
+            said = [what for what, *_ in self.log()]
+            self.assertEqual(said.count("begin"), said.count("down"), said)
+            self.gone([pid for *_, pid in self.log()])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a program without telling it")
+    def test_a_test_that_does_not_listen_is_ended_after_a_while(self):
+        self.write("deaf.py", "import signal, sys, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nprint(1, flush=True)\ntime.sleep(60)\n")
+        with (self.root / "out").open("w+b") as output, mock.patch.object(project_files, "PATIENCE", 1):
+            place = apart.Place()
+            self.addCleanup(place.leave)
+            deaf = project_files.start([sys.executable, "deaf.py"], self.root, output, place)
+            while not (self.root / "out").stat().st_size:
+                time.sleep(.02)
+            began = time.monotonic()
+            project_files.stop(deaf, gently=True)
+        self.assertTrue(1 <= time.monotonic() - began < 10)
+        self.gone([deaf.pid])
+
 
 class Together(Project):
     """Several runs of the user on one computer."""
