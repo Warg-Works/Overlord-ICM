@@ -780,7 +780,7 @@ def _pipeline_problem(path, when=None, again=""):
     if not failed:
         return ""
     why, shown = failed.get("error"), failed.get("output")
-    return (f"The pipeline failed at {failed['name']}{f' ({why})' if why else ''}. Repair it, try it with python3 overlord/tooling/pipeline.py, then gate again."
+    return (f"The pipeline failed at {failed['name']}{f' ({why})' if why else ''}. Repair it, and try it with python3 overlord/tooling/pipeline.py."
             + (f" The end of its output:\n{shown}" if shown else ""))
 
 
@@ -1027,24 +1027,24 @@ def _unlinked(path, rm):
 
 
 def _uncited(path, rm, module):
-    """Why a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
+    """Everything for which a module may not pass: code that builds one of its functional requirements does not cite it, or a citation resolves nowhere."""
     root = _root(path)
     known = _known(root)
     if known is None or module not in rm.items or not _cites_apply(path, module):
         return ""
     tests = {t.fields.get("test") for t in rm.items.values() if t.kind == "task"}
     files = [n for n in _project_files(root) if not n.startswith(NOT_CODE) and (PurePosixPath(n).suffix.lower() in SOURCE or n in tests)]
-    in_code = _cited(root, [n for n in files if n not in tests])
+    in_code, problems = _cited(root, [n for n in files if n not in tests]), []
     if missing := [i for i in _covers(rm.items[module]) if i.startswith("FR-") and i not in in_code]:
-        return (f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
-                f"so that a search for {missing[0]} finds it.")
+        problems.append(f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
+                        f"so that a search for {missing[0]} finds it.")
     in_tests = _cited(root, [t.fields["test"] for t in rm.descendants(module) if t.fields.get("test")])
     if (missing := [i for i in _covers(rm.items[module]) if i not in in_tests]) and _begun_since(path, module, (0, 21, 0)):
-        return f"No test of {module} cites {', '.join(missing)}: put “@spec {missing[0]}” in the test that checks it."
+        problems.append(f"No test of {module} cites {', '.join(missing)}: put “@spec {missing[0]}” in the test that checks it.")
     if wrong := sorted({f"{name} cites {i}" for i, names in {**in_code, **_cited(root, [n for n in files if n in tests])}.items()
                         if i not in known for name in names}):
-        return f"{', '.join(wrong[:5])}, which the specification does not have. Correct the ID."
-    return ""
+        problems.append(f"{', '.join(wrong[:5])}, which the specification does not have. Correct the ID.")
+    return " ".join(problems)
 
 
 def _uncovered(path, rm, still="open "):
@@ -1633,10 +1633,48 @@ def _ends(output, size, change=lambda part: part):
     return f"{head[:2200]}\n... output omitted ...\n{tail[-1300:]}".strip()
 
 
+def _proof_of(path, command):
+    """The name of the proof in section 14 of the specification that is made with this command, or None."""
+    root = _root(path)
+    return next((proof for of in spec.proofs(root).values() for proof, one in of if one and private.same(command, _proof_words(one))), None) if spec.parts(root) else None
+
+
+def _barred(path, text, rm, module):
+    """[why] a module cannot pass its gate that no run of its tests changes."""
+    risky = roadmap.risky(rm, rm.items[module]) and _unsecured(path, module)
+    return [why for why in (_against_architecture(path, text), _uncited(path, rm, module), rm.unproven(module),
+                            risky and f"Module {module} names something risky: do its security pass first: {roadmap.SECURITY.format(mid=module)}") if why]
+
+
+def _in_vain(path, text, rm, item, checks, check, commit):
+    """Why `gate` would refuse this check of a feature or module whatever its tests say, or "": all of it at once, before a run that can take long."""
+    it, root = rm.items[item], _root(path)
+    if it.kind == "task" or _proof_of(path, check["command"]) or any(not d.done for d in rm.descendants(item)):
+        return ""
+    module, tests = rm.items[rm.module_of(item)], roadmap._task_tests(rm, item)
+    if "signoff" in it.fields or it.done and it.kind == "feature" or "after" in (check["list"] or {}):
+        return ""  # not for a gate
+    if it.kind == "module" and not roadmap.ran(check, tests):
+        if roadmap._last_pass(checks, item, -1, tests) is not None or not (roadmap.hunted(rm, it) and roadmap.documented(rm, it)):
+            return ""  # the test of a repair
+        named = lambda c, test: any(batch.names_all(one["command"], one["cwd"], [test]) for one in c.get("parts") or [c])  # noqa: E731
+        if any(links.NAMED.search(n) and named(check, n) and not any(c.get("passed") and named(c, n) for c in checks) for n in check["files"]):
+            return ""  # it shows how a test runs that no check has run yet
+    problems = roadmap.before_check(rm, it, checks, {**check, "shape": {n: _shape(root / n) for n in tests}})
+    if why := rm.deviation(module.id):
+        problems.append(why)
+    if it.kind == "module":
+        problems += _barred(path, text, rm, item)
+    if commit and (secret := _secrets(root, _for_commit(root, _open(root) or [], check["inputs"]))):
+        problems.append(f"This looks like a key or a password, which no commit takes: {', '.join(secret[:8])}.")
+    if not problems and it.kind == "module" and (failed := _pipeline_problem(path, "module")):
+        problems.append(failed)
+    return f"Nothing ran: whatever the tests say, {item} could not pass its gate. {' '.join(problems)}" if problems else ""
+
+
 def _is_proof(path, module, command, directory, files):
     """Whether section 14 of the specification names this command as a proof. Its evidence has to hold the files that it stands for."""
-    root = _root(path)
-    proof = next((proof for of in spec.proofs(root).values() for proof, one in of if one and private.same(command, _proof_words(one))), None) if spec.parts(root) else None
+    root, proof = _root(path), _proof_of(path, command)
     if proof is None:
         return False
     if left := [n for n in _proven(path, _roadmap(path)[1], module, proof, command, directory) if n not in files]:
@@ -1649,7 +1687,7 @@ def _is_proof(path, module, command, directory, files):
 OWN = ["work.py", "check"]  # the command of a check whose tests Overlord chose, when they need several
 
 
-def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=(), parts=(), says=None, merging=False):
+def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=(), parts=(), says=None, merging=False, commit=False):
     """`parts`: what `_own_list` chose, and `says` what it chose. `merging`: for the merge of a signed-off module,
     whatever step the project is at. The cursor then stays where it is."""
     step = "3.6" if merging else saved["step"]
@@ -1692,6 +1730,12 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         except ValueError:
             if not _is_proof(path, module, command, directory, files):
                 raise
+    if step[0] == "3" and not rerun and not merging and (why := _in_vain(path, text, rm, item, earlier_checks, {
+            "command": command, "cwd": directory.relative_to(root).as_posix(), "files": dict.fromkeys(files), "inputs": inputs, "list": says,
+            "overlord": ".".join(map(str, _overlord_version(path)))}, commit)):
+        raise ValueError(why)
+    if step == "4.1" and says and "all" in says and (why := _pipeline_problem(path, "module")):  # the checkpoint asks for all of it after the suite
+        raise ValueError(f"Nothing ran. {why}")
     before = _hash_files(root, files)
     bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun and rm.items[item].kind != "task" else []
     first = step[0] == "3" and not rerun and rm.items[item].kind == "task" and bool(_without_red(rm, earlier_checks, item, before))  # it has to fail now
@@ -4350,7 +4394,7 @@ def _work(
                     parts, files, says = _own_list(path, text, _roadmap(path)[1], item, step, due, files)
                     command, cwd = ([*OWN, *([f"--id={item}"] if item else [])], ".") if len(parts) > 1 else (parts[0][1], parts[0][0])
                 kind = "behavior" if says or due else kind
-                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun, listed, parts, says, bool(due))
+                result = _run_check(text, path, saved, command, cwd, files, kind, timeout_seconds, item, rerun, listed, parts, says, bool(due), commit)
                 if due:
                     _after_merge_check(path, due, result, rerun, trailers)
             except (OSError, ValueError) as error:
@@ -4738,9 +4782,7 @@ def _work(
                     if code or changed and not newer:
                         return refused(_before_signoff(path, rm, item, [] if newer else changed, code))
                     newer = newer and bool(changed)
-                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := _against_architecture(path, text) or _uncited(path, rm, item) or rm.unproven(item) or _pipeline_problem(path, "module")
-                        or (roadmap.risky(rm, rm.items[item]) and _unsecured(path, item) and f"Module {item} names something risky: do its security pass first: "
-                            + roadmap.SECURITY.format(mid=item))):
+                if item in rm.items and rm.items[item].kind == "module" and (newer or not (signoff or reopen)) and (wrong := " ".join(_barred(path, text, rm, item)) or _pipeline_problem(path, "module")):
                     return refused(wrong)
                 if (item in rm.items and rm.items[item].kind == "task" and not reopen and module
                         and not any(t.done for t in rm.descendants(module) if t.kind == "task") and (drift := _drift(path, rm, module))):

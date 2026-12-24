@@ -836,14 +836,14 @@ class Proofs(only(test_v12.SpecifiedModule)):
         self.assertIn("The proof of seats (Hypothesis) has not run.", self.step())
         tests = lambda: self.check(["python3", "check_x.py"], "check_x.py", "main.py")  # noqa: E731
         gate = lambda: work.work("gate", path=self.info, item="M1").get("error", "")  # noqa: E731
-        tests()
-        self.assertIn("The proof of seats (Hypothesis) has not run.", gate())
+        self.assertIn("The proof of seats (Hypothesis) has not run.", tests()["error"])  # said before the tests run
         self.assertTrue(self.check(words, "main.py")["passed"])
         self.assertNotIn("proof", self.step())
+        self.assertTrue(tests()["passed"])
         (self.root / "main.py").write_text("# @spec FR-1\nprint(2)\n", encoding="utf-8")
-        tests()
-        self.assertIn("is older than main.py", gate())
+        self.assertIn("is older than main.py", tests()["error"])
         self.check(words, "main.py")
+        self.assertTrue(tests()["passed"])
         self.assertEqual(gate(), "")
 
     def proof(self, name, command):

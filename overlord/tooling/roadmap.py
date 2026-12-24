@@ -433,6 +433,39 @@ def _shrunk(rm, log, it, gate):
     return ""
 
 
+def unready(rm, it, checks):
+    """Why a feature or a module cannot be gated whatever its next check says: [reason]. What is not ticked yet is not named: then the check is for something else."""
+    mod, found = rm.items[rm.module_of(it.id)], []
+    if it.kind == "feature" and (problem := _no_flow_test(rm, it)):
+        found.append(problem)
+    if bad := verify(rm, checks, rm.descendants(it.id)):
+        found.append(f"{it.id} refused, {'. '.join(bad[:5])}")
+    if it.kind == "feature":
+        try:
+            _unanswered(rm, it, mod)
+        except GateError as asked:
+            found.append(str(asked))
+    if it.kind == "module":
+        deps = [d.strip() for d in it.fields.get("depends", "none").split(",")]
+        if unsigned := [d for d in deps if d not in ("", "none") and not (d in rm.items and rm.items[d].done and "signoff" in rm.items[d].fields)]:
+            found.append(f"module {it.id} depends on modules not signed off: {', '.join(unsigned)}")
+    return found
+
+
+def before_check(rm, it, checks, check):
+    """`unready`, and what this check of a feature or module lacks for its gate: [reason]. `check` has the evidence as far as it is known before the run."""
+    tests, found = _task_tests(rm, it.id), unready(rm, it, checks)
+    some = "To run only some of them, give the check the ID of their task."
+    if left := [t for t in tests if t not in check["files"]]:
+        found.append(f"The files of the check leave out {', '.join(left[:8])}, which the gate of {it.id} asks for. {some}")
+    elif it.kind == "module" and not ran(check, tests):
+        found.append(f"The command does not name every test file of {it.id}, also when its script runs them: give them to it as arguments, such as "
+                     f"--command={' --command='.join(tests[:2])}. Or leave --command out: `work.py check --id {it.id}` chooses them itself. {some}")
+    if problem := _shrunk(rm, _log(checks), it, check):
+        found.append(problem)
+    return found
+
+
 def ran(check, tests):
     """Whether a check ran all these tests: Overlord chose them, or its command names them. Before v0.20 the files that it lists were enough."""
     return all(t in (check.get("files") or {}) for t in tests) and bool(
@@ -602,19 +635,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         raise GateError(f"{item_id} has no {'tasks' if it.kind == 'feature' else 'features'}")
     if unticked:
         raise GateError(f"{item_id} has unticked items: {', '.join(unticked)}")
-    if problem := _no_flow_test(rm, it):
-        raise GateError(problem)
-    bad = verify(rm, checks, desc)
-    if bad:
-        raise GateError(f"{item_id} refused, {bad[0]}")
-    if it.kind == "feature":
-        _unanswered(rm, it, mod)
-    if it.kind == "module":
-        deps = [d.strip() for d in it.fields.get("depends", "none").split(",")]
-        unsigned = [d for d in deps if d not in ("", "none")
-                    and not (d in rm.items and rm.items[d].done and "signoff" in rm.items[d].fields)]
-        if unsigned:
-            raise GateError(f"module {item_id} depends on modules not signed off: {', '.join(unsigned)}")
+    if problems := unready(rm, it, checks):
+        raise GateError(" ".join(problems))
     log = _log(checks)  # verify passed, so every child's evidence is in the log
     tests = _task_tests(rm, item_id)
     after = max(log[_evidence(k)][0] for k in kids)

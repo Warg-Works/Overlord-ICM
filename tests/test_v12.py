@@ -496,11 +496,9 @@ class TamperProof(test_v04.V04):
             self.run_check(item, ["check_x.py", "main.py"])
             self.assertNotIn("error", work.work("gate", path=self.info, item=item))
         self.write("check_x.py", "import main\ndef test_one(): assert main.OK\ntest_one()\n")
-        self.run_check("M1.1", ["check_x.py", "main.py"])
-        self.assertIn("check_x.py has 1 fewer tests than when M1.1.1 passed", work.work("gate", path=self.info, item="M1.1")["error"])
+        self.assertIn("check_x.py has 1 fewer tests than when M1.1.1 passed", self.run_check("M1.1", ["check_x.py", "main.py"])["error"])
         self.write("check_x.py", "import main, unittest\ndef test_one(): assert main.OK\n@unittest.skip('later')\ndef test_two(): assert main.OK\ntest_one()\n")
-        self.run_check("M1.1", ["check_x.py", "main.py"])
-        self.assertIn("check_x.py skips more tests", work.work("gate", path=self.info, item="M1.1")["error"])
+        self.assertIn("check_x.py skips more tests", self.run_check("M1.1", ["check_x.py", "main.py"])["error"])
 
 
 class Guard(test_v04.V04):
@@ -691,6 +689,48 @@ class Citations(SpecifiedModule):
         self.assertEqual(work._uncited(self.info, rm, "M1"), "")  # NFR-1 is checked by tests, not cited in code
         (self.root / "main.py").write_text("# @spec FR-1, FR-9\nprint(1)\n", encoding="utf-8")
         self.assertIn("main.py cites FR-9", work._uncited(self.info, rm, "M1"))
+
+    def test_a_check_that_could_not_pass_the_gate_whatever_it_says_does_not_run(self):
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("M1 Seats", "M1 Payments"), encoding="utf-8")
+        counts = "# @spec FR-1, NFR-1\nopen('ran', 'a').write('x')\n"
+        ran = lambda: len((self.root / "ran").read_text(encoding="utf-8")) if (self.root / "ran").is_file() else 0  # noqa: E731
+        check = lambda item, *command, **more: work.work("check", path=self.info, command=["python3", *(command or ["check_x.py"])],  # noqa: E731
+                                                         files=["check_x.py", "main.py", *command], kind="behavior", item=item, **more)
+        self.write_test(counts)
+        self.assertFalse(check("M1.1.1")["passed"])
+        (self.root / "check_x.py").write_text(counts, encoding="utf-8")
+        with mock.patch.object(work.roadmap, "LOCK_TESTS", False):
+            for item in ("M1.1.1", "M1.1"):
+                if item == "M1.1":
+                    work.work("wait", path=self.info, item=item, markdown="In which currency?")
+                    self.assertIn("M1.1 waits for the user: “In which currency?”", check(item)["error"])
+                    work.work("wait", path=self.info, item=item, outcome="passed", markdown="In euros")
+                self.assertTrue(check(item)["passed"], item)
+                self.assertNotIn("error", work.work("gate", path=self.info, item=item))
+        (self.root / "all.py").write_text("import runpy\nrunpy.run_path('check_x.py')\n", encoding="utf-8")
+        (self.root / "overlord/_config/pipeline.json").write_text(json.dumps({"steps": [{"name": "lint", "command": ["python3", "-c", "raise SystemExit(1)"], "when": "module"}]}), encoding="utf-8")
+        self.assertTrue(check("M1", "all.py")["passed"])  # the hunt has not ended: it runs what it wants
+        for action, outcome in (("hunt", "passed"), ("document", "skipped")):
+            work.work(action, path=self.info, item="M1", outcome=outcome, markdown="Nothing.")
+        before, checks = ran(), work._checks(self.info)
+        said = check("M1", "all.py")["error"]
+        self.assertTrue(said.startswith("Nothing ran: whatever the tests say, M1 could not pass its gate."), said)
+        for part in ("The command does not name every test file of M1, also when its script runs them", "--command=check_x.py", "No code cites FR-1.", "do its security pass first"):
+            self.assertIn(part, said)
+        self.assertNotIn("pipeline", said)  # its steps take time too: they come when nothing else is missing
+        self.assertEqual((ran(), work._checks(self.info)), (before, checks))
+        (self.root / "main.py").write_text("# @spec FR-1\nprint(1)\n", encoding="utf-8")
+        (self.root / "overlord/docs/security").mkdir(exist_ok=True)
+        (self.root / "overlord/docs/security/M1.md").write_text("# Security\n\nNothing.\n", encoding="utf-8")
+        self.assertIn("The pipeline failed at lint", check("M1", "all.py", "check_x.py")["error"])
+        (self.root / "overlord/_config/pipeline.json").unlink()
+        self.assertEqual(ran(), before)
+        self.assertTrue(check("M1", "all.py", "check_x.py")["passed"])
+        self.assertEqual(ran(), before + 1)
+        (self.root / "main.py").write_text("print(2)\n", encoding="utf-8")
+        self.assertTrue(check("M1", "all.py")["passed"])  # the test of a repair, and the gate says what is missing
+        self.assertIn("No code cites FR-1.", work.work("gate", path=self.info, item="M1")["error"])
 
     def test_a_module_under_way_when_the_project_updated_goes_on_as_it_began(self):
         self.write_test("")
