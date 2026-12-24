@@ -106,6 +106,7 @@ class Roadmap:
         self.in_dev = lambda module: "signoff" in self.items[module].fields  # whether dev has a finished module, so that others can build on it
         self.others = dict  # {module: the roadmap of its branch} for the unfinished branches beside this one, where the branches hold roadmaps
         self.merges = dict  # {module: its branch} for finished modules whose merge into dev waits for the user's yes
+        self.lacks = lambda branch: ""  # what git says when dev lacks the work of a branch, "" when it has it or git cannot tell
         self.away = lambda module: ""  # why a module is not for this folder now: `waits` when all of it does, `elsewhere` when somebody has it
         self.approvals = {}  # {section: "user" or "auto"} from assignments.md; what is missing needs the user
         self.limits = dict(limits.DEFAULTS)  # from overlord/_config/limits.json
@@ -535,6 +536,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"module {item_id} needs a review by fresh eyes before signoff: {_inspect(item_id)}")
             if _rehunt(rm, it):
                 raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
+            if delegated:
+                _unanswered(rm, it)
             answered(it)
             it.fields["signoff"] = today
             rm.count_module(it)
@@ -543,7 +546,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             if delegated:
                 it.fields["review"] = "pending"
             return None
-        answered(it)
+        if it.done:  # their feedback
+            answered(it)
         # with nothing new unticked only the module reopens, so its check can rerun after files change
         _reopen(it, *(f for f in rm.children(item_id) if f.id in bare))
         return None
@@ -563,6 +567,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         if not approved:
             raise GateError(f"evaluation {item_id} needs the user's approval of the decision in {report}: "
                             f"approve decision {item_id}")
+        _unanswered(rm, rm.items[it.parent], mod)
         it.done = True
         answered(it)
         it.fields.update(green=checks[g].get("id"), decided=today)
@@ -582,6 +587,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"no failing check for {item_id} that ran {test} before the passing one")
         if problem := _tampered(rm, checks, item_id, test, g, it.fields.get("retest")):
             raise GateError(problem)
+        _unanswered(rm, it, rm.items[it.parent], mod)
         it.done = True
         answered(it)
         it.fields.update(red=checks[r].get("id"), green=checks[g].get("id"))
@@ -597,6 +603,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     bad = verify(rm, checks, desc)
     if bad:
         raise GateError(f"{item_id} refused, {bad[0]}")
+    if it.kind == "feature":
+        _unanswered(rm, it, mod)
     if it.kind == "module":
         deps = [d.strip() for d in it.fields.get("depends", "none").split(",")]
         unsigned = [d for d in deps if d not in ("", "none")
@@ -628,7 +636,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     if problem := _shrunk(rm, _log(checks), it, checks[g]):
         raise GateError(problem)
     it.done = True
-    answered(it)
+    if it.kind == "feature":
+        answered(it)
     it.fields["gate"] = checks[g].get("id")
     it.fields.pop("counted", None)  # written before v0.13
     if it.kind == "feature" and "signoff" in mod.fields and "version" not in it.fields:
@@ -904,7 +913,8 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False):
     if capped and asks(rm, "3.6-hunt", it):
         raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     choice = f"went on after {_failed(it)} failed hunts, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
-    answered(it)
+    if approved:  # their answer to this very question
+        answered(it)
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "passed" and approved and _at_last(rm, it) and _no_fixes(rm, it):  # the user chose the follow-up module
@@ -1189,20 +1199,39 @@ def _below(ids, item):
     return any(item.id == i or item.id.startswith(i + ".") for i in ids)
 
 
+def _entries(it):
+    """[(what an item waits for, since when, why)] as the roadmap has them, also what is over."""
+    return [found.groups() for one in it.fields.get("waits", "").split(" // ") if (found := WAITS.match(one))]
+
+
+def _keep(it, entries):
+    it.fields.pop("waits", None)
+    if entries:
+        it.fields["waits"] = " // ".join(f"{until} since {since}: {why}" for until, since, why in entries)
+
+
+def _there(rm, until):
+    """Whether what somebody waits for is there: an item is done, a module is in dev, or it is no item any more."""
+    other = rm.items.get(until)
+    return until not in ("user", "outside") if not other else other.done if other.kind != "module" else rm.in_dev(until)
+
+
+def open_waits(rm, it):
+    """[(what an item waits for, since when, why)] without what is over, a question to the user first."""
+    if it.done and it.kind != "module" or "signoff" in it.fields and rm.in_dev(it.id):
+        return []
+    return sorted((one for one in _entries(it) if not _there(rm, one[0])), key=lambda one: one[0] != "user")
+
+
 def waits(rm, it):
-    """(what an item waits for, since when, why), or None when it waits for nothing any more: another item is done, or a module is in dev."""
-    found, signed = WAITS.match(it.fields.get("waits", "")), "signoff" in it.fields
-    if not found or it.done and it.kind != "module" or signed and rm.in_dev(it.id):
-        return None
-    other = rm.items.get(found[1])
-    there = found[1] not in ("user", "outside") if not other else other.done if other.kind != "module" else rm.in_dev(other.id)
-    return None if there else found.groups()
+    """The first of them, or None when the item waits for nothing any more."""
+    return next(iter(open_waits(rm, it)), None)
 
 
 def arrived(rm, item_id):
     """The module that an item, or what it is a part of, waited for and that is in dev now, or ""."""
-    held = [i for i in rm.items.values() if _below([i.id], rm.items[item_id]) and i.fields.get("waits", "").startswith("M") and not waits(rm, i)]
-    return next((name for i in held if "." not in (name := i.fields["waits"].partition(" ")[0])), "")
+    held = [i for i in rm.items.values() if _below([i.id], rm.items[item_id]) and not waits(rm, i)]
+    return next((until for i in held for until, *_ in _entries(i) if re.fullmatch(r"M\d+", until)), "")
 
 
 def _over(rm, it):
@@ -1210,47 +1239,86 @@ def _over(rm, it):
     return bool({"waits", "answer"} & it.fields.keys()) and "signoff" not in it.fields and (it.kind == "module" or not it.done) and not waits(rm, it)
 
 
+def _unanswered(rm, *items):
+    """Nothing is finished while a question about it is open."""
+    for it in items:
+        if asked := next((why for until, _, why in open_waits(rm, it) if until == "user"), ""):
+            raise GateError(f"{it.id} waits for the user: “{asked}”. When they answered: work.py wait --id {it.id} --outcome passed --markdown \"<their answer>\"")
+
+
+def _needed(rm, item_id):
+    """What has to come before an item can be finished: what it, its parts and what it is a part of wait for, and the modules that its module builds on."""
+    it, mod = rm.items[item_id], rm.items[rm.module_of(item_id)]
+    near = [i for i in rm.items.values() if _below([it.id], i) or _below([i.id], it)]
+    return {until for i in near for until, *_ in open_waits(rm, i) if until in rm.items} | {d for d in _needs(mod) if d in rm.items and not rm.in_dev(d)}
+
+
 def wait(rm, item_id, until, why, *, today, outcome=None):
-    """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered."""
-    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split())[:300]
+    """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered.
+    `merged`: their word that a finished module is in dev, where git cannot tell."""
+    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")[:300]
     if it is None or it.done and it.kind != "module":
         raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")
-    if outcome == "passed" and "signoff" in it.fields and ("waits" in it.fields or item_id in rm.merges()):  # their word that it is in dev, where git cannot tell
-        it.fields.pop("waits", None)
+    entries, branch = _entries(it), rm.merges().get(item_id) if "signoff" in it.fields else None
+    if outcome == "merged":
+        if not branch:
+            raise GateError(f"no merge of {item_id} waits for the user")
+        if lacks := rm.lacks(branch):
+            raise GateError(lacks)
+        _keep(it, [])
+        it.fields.pop("answer", None)
         it.fields["merged"] = today
         return
     if outcome:
-        kind = it.fields.get("waits", "").partition(" ")[0]
-        if outcome != "passed" or not kind:
-            raise GateError(f"{item_id} waits for nothing" if not kind else "a wait ends with --outcome passed")
-        if kind == "user" and not why:
+        now = [one for one in entries if one in open_waits(rm, it)]
+        if branch and not any(one[0] == "user" for one in now):
+            now.append(("user", today, f"Merge {branch} into dev"))
+        asked = [one for one in now if one[0] in ("user", "outside")]
+        chosen = [one for one in now if one[0] == until] if until else asked if len(asked) == 1 else [] if asked else [one for one in entries if one not in now] or now
+        if outcome != "passed" or not chosen:
+            raise GateError(f"{item_id} waits for {' and '.join(one[0] for one in asked)}: say with --for which of them is over" if len(asked) > 1 and not until
+                            else f"{item_id} waits for nothing" + f" from {until}" * bool(until) if outcome == "passed" else "a wait ends with --outcome passed")
+        if chosen[0][0] == "user" and not why:
             raise GateError("say with --markdown what the user answered")
-        del it.fields["waits"]
-        if kind in ("user", "outside"):
-            it.fields["answer"] = why or "it is there"
+        _keep(it, [one for one in entries if one not in chosen])
+        if chosen[0][0] in ("user", "outside"):
+            it.fields["answer"] = " // ".join(filter(None, (it.fields.get("answer"), f"{chosen[0][2]} “{why or 'it is there'}”")))
         return
     if not why:
         raise GateError("say with --markdown what it waits for, as a question when it is for the user")
-    name, seen = until, []
-    while name not in ("user", "outside"):  # what it waits for must not wait for it
-        other = rm.items.get(name)
-        if other is None or name in seen:
-            raise GateError(f"--for takes user, outside, or a module, feature or task of the roadmap, and {name} is none" if other is None else f"{name} waits for itself")
-        if _below([item_id], other) or _below([name], it):
-            raise GateError(f"{item_id} cannot wait for {until}, which " + ("is a part of it or holds it" if name == until else "waits for it"))
-        seen.append(name)
-        name = next((found[0] for i in rm.items.values() if _below([i.id], other) and (found := waits(rm, i))), "user")
-    if until in rm.items and not waits(rm, Item(item_id, False, "", {"waits": f"{until} since {today}: {why}"}, 0, "task")):
-        raise GateError(f"{item_id} need not wait: {until} is {'in dev' if rm.items[until].kind == 'module' else 'done'}")
-    it.fields.pop("answer", None)
-    it.fields["waits"] = f"{until} since {today}: {why}"
+    until = until or "user"
+    if until not in ("user", "outside"):
+        if until not in rm.items:
+            raise GateError(f"--for takes user, outside, or a module, feature or task of the roadmap, and {until} is none")
+        if _below([item_id], rm.items[until]) or _below([until], it):
+            raise GateError(f"{item_id} cannot wait for {until}, which is a part of it or holds it")
+        if _there(rm, until):
+            raise GateError(f"{item_id} need not wait: {until} is {'in dev' if rm.items[until].kind == 'module' else 'done'}")
+        seen, following = set(), {until}
+        while following:  # what it waits for must not wait for it
+            seen |= following
+            following = {one for name in following for one in _needed(rm, name)} - seen
+        if any(_below([item_id], rm.items[name]) or _below([name], it) for name in seen):
+            raise GateError(f"{item_id} cannot wait for {until}, which waits for it")
+    if "signoff" in it.fields:
+        it.fields.pop("answer", None)  # it was no yes to the merge
+    before = next((one for one in entries if one[0] == until), None)
+    if before and why not in before[2]:
+        entries[entries.index(before)] = until, before[1], f"{before[2]} {why}"  # one answer has to say both
+    elif not before:
+        entries.append((until, today, why))
+    _keep(it, entries)
 
 
 def answered(it):
     """The command that a question waited for has run, or the item is done."""
     it.fields.pop("answer", None)
-    if it.done and it.kind != "module" or it.fields.get("waits", "").startswith("user "):
-        it.fields.pop("waits", None)
+    told(it)
+
+
+def told(it):
+    """The user said what was asked. An answer from before stays."""
+    _keep(it, [] if it.done and it.kind != "module" else [one for one in _entries(it) if one[0] != "user"])
 
 
 def title(it):
@@ -1267,7 +1335,7 @@ def _all_waiting(rm):
     """[(the roadmap that says so, the item, what it waits for, since when, why)] on this branch and on those of other unfinished modules."""
     there = rm.others()
     items = [(rm, i) for i in rm.items.values() if rm.module_of(i.id) not in there] + [(one, i) for module, one in there.items() for i in (one.items[module], *one.descendants(module))]
-    return [(one, i, *found) for one, i in items if (found := waits(one, i))]
+    return [(one, i, *found) for one, i in items for found in open_waits(one, i)]
 
 
 def waiting(rm):
@@ -1275,7 +1343,7 @@ def waiting(rm):
     found = _all_waiting(rm)
     for module, branch in rm.merges().items():
         one = rm.others().get(module, rm)
-        if module not in {i.id for _, i, *_ in found}:
+        if module not in {i.id for _, i, *_ in found} and "answer" not in one.items[module].fields:
             found.append((one, one.items[module], "user", one.items[module].fields["signoff"], f"Merge {branch} into dev"))
     return [{"item": i.id, "title": title(i), "for": until, "since": since, "why": why, **({"branch": one.branch} if one is not rm else {})}
             for one, i, until, since, why in found]
@@ -1321,8 +1389,9 @@ def lacking(rm, mod):
 
 def _look_again(rm, mod):
     """The step for a module that waited for another one, which is there now."""
-    until, _, why = WAITS.match(mod.fields["waits"]).groups()
-    return "3.1", mod.id, (f"{until} is {'done' if '.' in until else 'in dev'} now. Look at module {mod.id} again: {why.rstrip('.')}. "
+    over = [one for one in _entries(mod) if one not in open_waits(rm, mod)]
+    return "3.1", mod.id, (f"{' and '.join(one[0] for one in over)} {'is' if len(over) == 1 else 'are'} {'done' if '.' in over[0][0] else 'in dev'} now. "
+                           f"Look at module {mod.id} again: {'. '.join(one[2].rstrip('.') for one in over)}. "
                            f"Correct its plan where it no longer fits, then run work.py wait --id {mod.id} --outcome passed.")
 
 
@@ -1339,10 +1408,10 @@ def _plan_ahead(rm, mod, lacks):
 
 
 def plans_ahead(rm, held=()):
-    """[(module, the modules it lacks)] whose plan can be made now, because what they build on is being built."""
+    """[(module, the modules it lacks)] whose plan can be made now, because what they build on is being built and lacks nothing itself."""
     begun = lambda d: rm.items[d].done or d in rm.others() or any(i.done for i in rm.descendants(d))  # noqa: E731
     return [(m, lacks) for m in rm.modules() if "signoff" not in m.fields and not _below(held, m) and not any(i.done for i in rm.descendants(m.id))
-            and not _depends(rm, m) and (lacks := lacking(rm, m)) and all(begun(d) for d in lacks)]
+            and not _depends(rm, m) and (lacks := lacking(rm, m)) and all(begun(d) and not lacking(rm, rm.items[d]) for d in lacks)]
 
 
 def _design(mid):
@@ -1439,8 +1508,8 @@ def _develop(rm, checks, log, mod, held=()):
 def _asked(rm, step, item, action):
     """A step, with the answer that came for it, or how the work goes on while a question is open."""
     it = rm.items.get(item)
-    if held := next((i for i in (it, rm.items.get(it.parent), rm.items[rm.module_of(item)]) if i and "answer" in i.fields), None) if it else None:
-        return step, item, f"{action} What {held.id} waited for is there: “{held.fields['answer']}”."
+    if held := next((i for i in (it, rm.items.get(it.parent), rm.items[rm.module_of(item)]) if i and "answer" in i.fields and "signoff" not in i.fields), None) if it else None:
+        return step, item, f"{action} What {held.id} waited for is there: {held.fields['answer']}."
     if it and ASKING.search(action):
         action += f" Then run work.py wait --id {item} --markdown \"<the question>\": it names what can be done until they answer."
     return step, item, action
@@ -1454,17 +1523,23 @@ def _stuck(rm, checks, log, scope):
     if listed and listed[0][2] == "user":
         there, it, _, since, why = listed[0]
         mod = there.items[there.module_of(it.id)]
-        step, item, action = (_repair if "signoff" in mod.fields else _develop)(rm, checks, log, mod) or ("3.4", "", "") if there is rm else ("3.1", "", "")
+        step, item, action = "3.1", "", ""
+        if there is rm:
+            step, item, action = ("3.7", "", "") if it is mod and "signoff" in mod.fields else (_repair if "signoff" in mod.fields else _develop)(rm, checks, log, mod) or ("3.4", "", "")
         if item != it.id or not ASKING.search(action):
             action = f"Ask the user again about {it.id}{'' if there is rm else f', on the branch of {mod.id}'}: {said(why)}"
         return step, it.id if there is rm else mod.id, f"{action} They were asked on {since}, and nothing else can be done until they answer."
     mod = next((m for m in scope if "signoff" not in m.fields), scope[0])
     if merges := rm.merges():
-        return "3.1", mod.id, f"Nothing else can be done until {' and '.join(merges.values())} {'is' if len(merges) == 1 else 'are'} in dev. Ask the user again whether to merge (Branches in overlord/agent.md). When it is done and nothing here shows it: work.py wait --id {next(iter(merges))} --outcome passed."
+        return "3.7" if "signoff" in mod.fields else "3.1", mod.id, (
+            f"Nothing else can be done until {' and '.join(merges.values())} {'is' if len(merges) == 1 else 'are'} in dev. Ask the user whether to merge (Branches in overlord/agent.md). "
+            f"Their answer: work.py wait --id {next(iter(merges))} --outcome passed. When it is merged and git cannot tell: --outcome merged.")
     if listed:
         there, it, until, since, why = listed[0]
         return "3.1", it.id if there is rm else there.module_of(it.id), f"Nothing can be done now: {it.id} waits since {since} for {'something outside' if until == 'outside' else until}: {said(why)}"
-    return "3.1", mod.id, (f"Nothing can be done here now: module {mod.id} depends on {' and '.join(lacking(rm, mod))}, not in dev yet. Finish that on a branch of its own "
+    if not (lacks := lacking(rm, mod)):
+        return "3.1", mod.id, f"Nothing can be done here now: what is left of module {mod.id} is built on another branch."
+    return "3.1", mod.id, (f"Nothing can be done here now: module {mod.id} depends on {' and '.join(lacks)}, not in dev yet. Finish that on a branch of its own "
                            "and merge it into dev. Then run work.py merge here.")
 
 
@@ -1484,10 +1559,10 @@ def position(rm, checks):
     items = [i for m in (*mine, *rest) for i in (m, *rm.descendants(m.id))]
     held, over = [i.id for i in items if "signoff" not in i.fields and waits(rm, i)], [i.id for i in items if _over(rm, i)]
     first = next((m for m in mine if "signoff" not in m.fields), None)
-    if _busy(rm, checks, held + over):
-        held += over  # what can go on again comes back when the task in progress is done
-    else:
-        for mod in rest:
+
+    def look(held, back=False):
+        """What can be built in the modules. `back`: what waited on another branch, or in another module, comes first."""
+        for mod in rest if back else ():
             there = rm.others().get(mod.id, rm)
             parts = [there.items[mod.id], *there.descendants(mod.id)]
             ready = [i for i in parts if _over(there, i)]
@@ -1496,23 +1571,40 @@ def position(rm, checks):
                     return "3.1", mod.id, f"{ready[0].id} can go on, on the branch of {mod.id}: what it waited for is there."
                 if found := _develop(rm, checks, log, mod, held):
                     return _asked(rm, *found)
-    signed = None
-    for mod in (*mine, *rest):
-        if "signoff" in mod.fields:
-            signed, found = mod, _repair(rm, checks, log, mod, held)
-        else:
-            away = rm.away(mod.id) if mod is not focus else ""
-            if _below(held, mod) or away == "waits" or away and mod is not first:
-                continue
-            if signed and not waits(rm, signed) and (wait := rm.unmerged(signed.id)):
-                return "3.1", mod.id, wait
-            found = _develop(rm, checks, log, mod, held) if _depends(rm, mod) or not lacking(rm, mod) else None
-        if found:
-            return _asked(rm, *found)
+        for mod, branch in rm.merges().items() if back else ():
+            if said := rm.others().get(mod, rm).items[mod].fields.get("answer"):
+                return "3.7", mod, (f"What {branch} waited for is there: {said}. When that is a yes to the merge: go to {branch}, run work.py merge and bring it into dev now "
+                                    f"(overlord/guides/merging.md). Otherwise let {mod} wait again.")
+        signed = None
+        for mod in (*mine, *rest):
+            if "signoff" in mod.fields:
+                signed, found = mod, _repair(rm, checks, log, mod, held)
+                if found and found[0] == "3.8" and mod.fields["tidy"] == "due":  # not begun, and the whole milestone has to be in dev
+                    found = None if rm.merges() else ("3.7", mod.id, wait) if (wait := rm.unmerged(mod.id)) else found
+            else:
+                away = rm.away(mod.id) if mod is not focus else ""
+                if _below(held, mod) or away == "waits" or away and mod is not first:
+                    continue
+                if signed and not waits(rm, signed) and (wait := rm.unmerged(signed.id)):
+                    return "3.1", mod.id, wait
+                found = _develop(rm, checks, log, mod, held) if _depends(rm, mod) or not lacking(rm, mod) else None
+            if found:
+                return _asked(rm, *found)
+        return None
+
+    # What can go on again comes back when the task in progress is done, or when that waits for it.
+    if found := (look(held + over) if _busy(rm, checks, held + over) else None) or look(held, back=True):
+        return found
     if first is None and not held:
         if alone and any("signoff" not in m.fields or tidying(m) or not all(f.done for f in rm.children(m.id)) for m in mods if m is not focus):
-            return "3.7", focus.id, f"Module {focus.id} is signed off, and this branch builds nothing else. Run work.py merge, then bring the branch into dev with a pull request."
-        return "4.1", None, "All modules signed off: start stage 4."
+            rm.blocked = focus.id in rm.merges()
+            return "3.7", focus.id, f"Module {focus.id} is signed off, and this branch builds nothing else. " + (
+                f"Ask the user whether {rm.merges()[focus.id]} may go into dev (Branches in overlord/agent.md)." if rm.blocked else
+                "Run work.py merge, then bring the branch into dev with a pull request.")
+        if wait := rm.unmerged(mods[-1].id):
+            return "3.7", mods[-1].id, wait
+        if not rm.merges():
+            return "4.1", None, "All modules signed off: start stage 4."
     for mod, lacks in plans_ahead(rm, held):
         if mod is focus or not alone and not rm.away(mod.id):
             return _look_again(rm, mod) if "waits" in mod.fields else _plan_ahead(rm, mod, lacks)

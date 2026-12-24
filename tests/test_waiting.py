@@ -53,7 +53,7 @@ class Walk(unittest.TestCase):
     def setUp(self):
         self.rm, self.checks = Roadmap.parse(BOARD), []
 
-    def wait(self, item, until="user", why="Which way?", **more):
+    def wait(self, item, until="", why="Which way?", **more):
         roadmap.wait(self.rm, item, until, why, today=DAY, **more)
 
     def next(self):
@@ -168,6 +168,56 @@ class Walk(unittest.TestCase):
         self.wait("M1.1.1")
         self.assertEqual(self.next()[1], "M1.2.1")
 
+    def test_an_answer_comes_back_where_only_the_answered_part_is_left(self):
+        self.rm = Roadmap.parse(BOARD.replace("T Reads | test: tests/a.py", "E Compare | report: docs/a.md"))
+        self.checks = [red("M1.1.2", "tests/b.py")]  # it is red already, and it comes after the decision
+        self.done("M1.2.1", "M1.2")
+        self.wait("M1.1.1")
+        self.wait("M2")
+        self.wait("M3")
+        self.assertTrue(self.next() and self.rm.blocked)
+        self.wait("M1.1.1", outcome="passed", why="The left one")
+        step, item, said = self.next()
+        self.assertEqual((item, self.rm.blocked), ("M1.1.1", False), said)
+        self.assertIn("What M1.1.1 waited for is there: Which way? “The left one”.", said)
+
+    def test_an_item_can_wait_for_more_than_one_thing(self):
+        self.wait("M1", why="Which way?")
+        self.wait("M1", "outside", "The account of the provider")
+        self.wait("M1", why="And how far?")
+        self.next()
+        self.assertEqual([(one["for"], one["why"]) for one in roadmap.waiting(self.rm)], [("user", "Which way? And how far?"), ("outside", "The account of the provider")])
+        with self.assertRaisesRegex(GateError, "M1 waits for user and outside: say with --for which of them is over"):
+            self.wait("M1", outcome="passed", why="Left")
+        self.wait("M1", "user", outcome="passed", why="Left, a mile")
+        self.assertEqual(self.next()[1], "M2.1.1")  # the account is still missing
+        self.wait("M1", outcome="passed", why="")
+        step, item, said = self.next()
+        self.assertEqual(item, "M1.1.1")
+        self.assertIn("What M1 waited for is there: Which way? And how far? “Left, a mile” // The account of the provider “it is there”.", said)
+
+    def test_no_command_but_wait_ends_a_question(self):
+        self.done("M1.1.1", "M1.1.2", "M1.1", "M1.2.1", "M1.2")
+        self.wait("M1", why="With tax?")
+        roadmap.hunt(self.rm, "M1", "passed", today=DAY)
+        self.assertEqual([one["why"] for one in roadmap.waiting(self.rm)], ["With tax?"])
+
+    def test_nothing_is_planned_on_what_is_only_planned(self):
+        self.done("M1.1.1")
+        self.wait("M1.1")
+        self.wait("M1.2")
+        self.wait("M2")
+        self.assertEqual(self.next()[1], "M3")
+        self.rm = Roadmap.parse(self.rm.render().replace("| depends: M1\n", "| depends: M1\n- [ ] M3.1 F Third\n  - [x] M3.1.1 T Shows | test: tests/e.py\n"))
+        self.wait("M3", why="Is it needed?")
+        self.assertEqual([m.id for m, _ in roadmap.plans_ahead(self.rm, ["M1", "M2", "M3"])], [])  # not M4, although something of M3 is there
+
+    def test_two_items_cannot_wait_for_each_other_through_others(self):
+        self.wait("M2", "M3")  # M3 depends on M1
+        for item in ("M1", "M1.2", "M1.2.1"):
+            with self.subTest(item=item), self.assertRaisesRegex(GateError, "waits for it"):
+                self.wait(item, "M2")
+
     def test_a_module_in_which_something_waits_is_not_hunted(self):
         self.done("M1.1.1", "M1.1.2", "M1.1")
         self.wait("M1.2.1")
@@ -279,6 +329,20 @@ class Commands(unittest.TestCase):
         r = self.ok("check", item="M1.1.1", command=["python3", "tests/a.py"], files=["tests/a.py"], kind="behavior")
         self.assertEqual((r["passed"], r["item"]), (False, "M2.1.1"))
         self.assertIn("outside the current module", work.work("gate", path=self.info, item="M3")["error"])
+
+    def test_a_question_outlives_every_other_command(self):
+        self.board(BOARD)
+        (self.root / "tests").mkdir()
+        self.ok("wait", item="M1.1", markdown="Which way?")
+        for code in (1, 0):
+            (self.root / "tests/a.py").write_text(f"raise SystemExit({code})\n", encoding="utf-8")
+            self.ok("check", item="M1.1.1", command=["python3", "tests/a.py"], files=["tests/a.py"], kind="behavior")
+        with mock.patch.object(roadmap, "LOCK_TESTS", False):
+            for item in ("M1.1", "M1.1.1"):
+                self.ok("wait", item=item, markdown="Which way?")
+                self.assertIn(f"{item} waits for the user", work.work("gate", path=self.info, item="M1.1.1")["error"])
+                self.ok("wait", item=item, outcome="passed", markdown="Left")
+            self.ok("gate", item="M1.1.1")
 
     def test_the_command_line(self):
         def run(*words):
@@ -432,7 +496,7 @@ class LeftOut(Branches):
             self.assertEqual(self.next()["item"], module)
             r = self.ok("wait", self.dev, item=module, until="M1", markdown="The names of M1")
         self.assertTrue(r["blocked"])
-        self.assertIn("Nothing else can be done until m1-one is in dev. Ask the user again whether to merge", r["next_action"])
+        self.assertIn("Nothing else can be done until m1-one is in dev. Ask the user whether to merge", r["next_action"])
 
     def test_an_answer_that_comes_on_another_branch_is_kept(self):
         self.two_features()
@@ -467,6 +531,17 @@ class Beside(test_merging.PlanOnDev):
         self.assertIn("Other work may be left in ../project: say resume there.", r["next_action"])
         r = self.ok("resume", self.dev)
         self.assertEqual((r["item"], [(one["item"], one["branch"]) for one in r["waiting"]]), ("M2.1.1", [("M1", "m1-one")]))
+
+    def test_the_worktree_of_a_finished_module_is_blocked_while_its_merge_waits(self):
+        root = self.branch("M1")
+        self.build("M1")
+        self.finish("M1")
+        r = self.ok("resume", root)
+        self.assertEqual((r["item"], r.get("blocked"), Path(r["go_on_in"])), ("M1", True, self.dev))
+        self.assertIn("Ask the user whether m1-one may go into dev", r["next_action"])
+        r = self.ok("wait", root, item="M1", outcome="passed", markdown="Yes")
+        self.assertEqual((r.get("blocked"), r.get("go_on_in")), (None, None))
+        self.assertIn("“Yes”. When that is a yes to the merge", r["next_action"])
 
     def test_what_builds_on_it_is_planned_ahead_in_the_project_folder(self):
         for module in ("M1", "M2", "M3"):

@@ -186,9 +186,6 @@ class MergedOnGitHub(test_v09.Fixing):
         signed, after = self.sign(lambda root, *args: self.fail("gh was asked"))
         self.assertIn("Plan module M2 ahead", after["next_action"])
         self.assertEqual([(one["item"], one["for"], one["why"]) for one in after["waiting"]], [("M1", "user", "Merge m1-core into dev")])
-        after = work.work("wait", path=self.info, item="M1", outcome="passed", markdown="It is merged")  # the user's word, where git shows nothing
-        self.assertNotIn("waiting", after)
-        self.assertIn("Plan module M2: add", after["next_action"])
 
     def test_a_module_that_an_older_overlord_began_counts_as_merged(self):
         self.write("overlord/_config/branches.json", '{"merge_into_dev": "user"}')

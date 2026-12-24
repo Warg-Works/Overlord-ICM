@@ -116,10 +116,10 @@ class Specified(Asked, test_v12.SpecifiedModule):
     def test_an_answer_about_a_module_is_said_until_the_module_is_done(self):
         work.work("wait", path=self.info, item="M1", markdown="With tax?")
         work.work("wait", path=self.info, item="M1", outcome="passed", markdown="Yes")
-        self.assertTrue(self.now()["next_action"].endswith("What M1 waited for is there: “Yes”."))
+        self.assertTrue(self.now()["next_action"].endswith("What M1 waited for is there: With tax? “Yes”."))
         said = self.deviate("passed")
         self.assertEqual(said["item"], "M1.1.1")
-        self.assertTrue(said["next_action"].endswith("What M1 waited for is there: “Yes”."), said["next_action"])
+        self.assertTrue(said["next_action"].endswith("What M1 waited for is there: With tax? “Yes”."), said["next_action"])
 
     def test_a_yes_holds_for_what_was_shown_and_survives_being_replaced(self):
         self.decide(entry("D-21", ask="yes"))

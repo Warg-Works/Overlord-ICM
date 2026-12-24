@@ -4188,7 +4188,7 @@ def _work(
                 if asks and shown.get("requirements_accepted"):
                     doc, rm = _roadmap(path)
                     for module in asks:
-                        rm.items[module].fields.pop("waits", None)
+                        roadmap.told(rm.items[module])
                     _atomic_write(doc, rm.render())
             except (OSError, ValueError) as error:
                 return refused(str(error))
@@ -4449,8 +4449,8 @@ def _work(
                 if item in rm.items and rm.module_of(item) in rm.others():
                     return refused(_on_its_branch(root, rm, item))
                 told = not outcome and _news(path, text, saved, rm, item) if saved.get("item") == item else ""
-                roadmap.wait(rm, item, until or "user", markdown, today=str(date.today()), outcome=outcome)
-                _review_log(path, rm.module_of(item), f"{item} " + (f"waits for {until or 'the user'}" if not outcome else "waits no longer"), markdown or "No words.")
+                roadmap.wait(rm, item, until, markdown, today=str(date.today()), outcome=outcome)
+                _review_log(path, rm.module_of(item), f"{item} " + (f"waits for {until or 'the user'}" if not outcome else "is in dev, as the user says" if outcome == "merged" else "waits no longer"), markdown or "No words.")
                 next_step, _, next_action = roadmap.position(rm, _checks(path))
                 updated, records = _move(text, next_step, f"{item} waits{' no longer' if outcome else ''}.", next_action), [(doc, rm.render())]
                 asked = "" if outcome or told or until not in ("", "user") else f"A question waits for you: {roadmap.title(rm.items[item])}."
@@ -4620,7 +4620,7 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[], help="A file, a folder (every project file below it) "
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
-    parser.add_argument("--outcome", choices=("passed", "failed", "skipped"), help="skipped: only for a review, a hunt or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
+    parser.add_argument("--outcome", choices=("passed", "failed", "skipped", "merged"), help="merged: only for wait. skipped: only for a review, a hunt or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
