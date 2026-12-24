@@ -26,7 +26,7 @@ Open every picture itself with your image tool, not only its name or size. Compa
 7. Is anything on it dull or generic, so that it could stand in any other product? In a tool: does it look cared for, and leave the room to the work?
 8. Where section 9 of the style guide names a movement: does the running program do it, and stand still with less motion set?
 
-Let 6 and 7 be answered by somebody who did not make it: a sub-agent that gets the pictures, the style guide and these questions, and nothing else. What they find counts like every other finding. What concerns a later feature goes to that feature in the module's plan, where its builder reads it.
+Let 6 and 7 be answered by somebody who did not make it: a sub-agent that gets the pictures, the style guide and these questions, and nothing else; without sub-agents answer them yourself, last and from the pictures alone. What they find counts like every other finding. What concerns a later feature goes to that feature in the module's plan, where its builder reads it.
 
 Repair what you find and run the check again. Then write in a file what you saw and what you changed, one line for each state, and record it: `python3 overlord/tooling/work.py look --id=<feature> --markdown-file=PATH`. Gate the feature. New pictures after a later change need another look. Equal ones do not.
 

@@ -17,7 +17,7 @@ How it works for the user. For each feature that they see: where they come from,
 
 ### `## User interface`
 
-How it looks. Design each page for itself, from its content and the idea of the style guide: how does this content become a part of the idea? The guide gives values and character, no arrangement, and a picture of a direction is a beginning, not a plan. Before the first screens of a product there are two directions; without them make them now ([2.5](../../../2_architecture_and_planning/5_ui_and_ux/skills.md), 2).
+How it looks. Design each page for itself, from its content and the idea of the style guide: how does this content become a part of the idea? The guide gives values and character, no arrangement, and a picture of a direction is a beginning, not a plan. Before the first screens of a product there are two directions; without them, and without a style guide that the user approved, make them now ([2.5](../../../2_architecture_and_planning/5_ui_and_ux/skills.md), 2).
 
 For each screen: what is most important on it, the arrangement in a wide and a narrow window, its parts and their states (normal, pointed at, focused, selected, disabled, empty, error), what moves, and the exact words on buttons and messages. Something new that another module will need too belongs into the style guide, with a note in the brief.
 
