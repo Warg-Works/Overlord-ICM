@@ -1500,6 +1500,13 @@ def _check_target(command, root, directory, files):
             return
         raise ValueError("Run pytest on tracked test files or a directory containing them. Use ordinary test-run options.")
 
+    named = [word for word in command[1:] if (directory / word).exists()]
+    if (known := batch.known_runner([command[0], *(word for word in command[1:] if word not in named)])) in ("playwright", "vitest", "jest"):
+        places = [(directory / word).resolve() for word in named]
+        if named and all(any(file.is_relative_to(place) for file in tracked) for place in places) or not named and any(
+                re.match(rf"(?:{known}|vite)\.config\.|package\.json$", file.name) and file.parent == directory for file in tracked):
+            return
+        raise ValueError(f"Run {known} on tracked test files or a folder of them, or without any and with its config file in files.")
     if runner == "node" and args[:1] == ["--test"]:
         args = args[1:]
     if python and args[:2] == ["-m", "unittest"]:

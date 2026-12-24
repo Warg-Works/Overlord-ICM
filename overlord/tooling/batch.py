@@ -343,7 +343,7 @@ def split(root, directory, command, listed=(), silent=None, starts=list):
     return (head, files) if len(files) > 1 else None
 
 
-def _single(head):
+def known_runner(head):
     """The runner of a command that runs the files behind it and no others, else "". A script of a package, make or tox can add some of its own, and
     a word that is neither an option nor its value can name more."""
     head = affected.plain(head)
@@ -367,7 +367,7 @@ def each(directory, command, tests):
     while n and (directory / command[n - 1]).is_file():
         n -= 1
     head, files = list(command[:n]), list(dict.fromkeys(command[n:]))
-    if not files or not (runner := _single(head)) or head[-1].startswith("-") and head[-1] != "--" and not FREE.fullmatch(head[-1]):
+    if not files or not (runner := known_runner(head)) or head[-1].startswith("-") and head[-1] != "--" and not FREE.fullmatch(head[-1]):
         return None
     if not all((directory / file).resolve() in tests for file in files):
         return None
@@ -390,7 +390,7 @@ def _picks(command):
 def names_all(command, cwd, tests):
     """Whether a typed command names each of these tests, or gives a runner that is known the folder in which it lies."""
     go = list(command[:2]) == ["go", "test"]
-    known = 2 if go else next((n for n in range(len(command), 0, -1) if _single(command[:n])), 0)
+    known = 2 if go else next((n for n in range(len(command), 0, -1) if known_runner(command[:n])), 0)
     words = [word.replace("\\", "/") for word in command[known:] if not word.startswith("-")]
     place = lambda word: posixpath.normpath(posixpath.join(cwd, word))  # noqa: E731
     files = {place(one) for word in words for one in (word, word.replace(".", "/") + ".py")}
@@ -456,7 +456,7 @@ def ways(root, tests, every, runs, whole, failed=(), taught=None):
         cwd, head = best = max(dict.fromkeys(ways_left), key=lambda way: sum(way in some for some in left.values()))  # as few runs as possible
         files = {posixpath.relpath(test, cwd): test for test, some in left.items() if best in some}
         left = {test: some for test, some in left.items() if best not in some}
-        runner = bool(_single(list(head))) or any(list(head[:len(one)]) == one for one in own.values())
+        runner = bool(known_runner(list(head))) or any(list(head[:len(one)]) == one for one in own.values())
         found += [(cwd, [*head, *files], [*files], runner, [*files.values()])] if runner or best in several else [(cwd, [*head, file], [file], False, [test]) for file, test in files.items()]
     unknown, unnamed = [], {}
     for test in left:

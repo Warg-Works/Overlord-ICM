@@ -140,6 +140,28 @@ class CargoTargets(Base):
                 self.target(command, ".", files)
 
 
+class PageTargets(Base):
+    def target(self, command, files):
+        for f in files:
+            (self.root / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / f).write_text("{}", encoding="utf-8")
+        work._check_target(command, self.root, self.root, files)
+
+    def test_a_runner_of_page_tests_is_a_check_by_its_own_name(self):
+        files = ["e2e/a.spec.ts", "e2e/b.spec.ts", "playwright.config.ts", "package.json"]
+        for head in ("npx playwright test", "npx.cmd playwright test", "npx --no-install playwright test --project=chromium", "node_modules/.bin/playwright test", "pnpm exec vitest run", "npx jest"):
+            for named in (files[:1], files[:2], ["e2e"], []):
+                self.target([*head.split(), *named], files)
+        self.target(["npx", "playwright", "test", "e2e/a.spec.ts", "--config", "playwright.config.ts"], files)
+
+    def test_what_is_no_run_of_these_tests_is_refused(self):
+        self.target(["npx", "playwright", "test"], ["other/c.spec.ts", "playwright.config.ts"])
+        for command, files in ((["npx", "playwright", "test", "other/c.spec.ts"], ["playwright.config.ts"]), (["npx", "playwright", "test"], ["e2e/a.spec.ts"]),
+                               (["npx", "playwright", "install"], ["playwright.config.ts"]), (["npx", "cowsay", "e2e/a.spec.ts"], ["e2e/a.spec.ts"])):
+            with self.assertRaises(ValueError, msg=command):
+                self.target(command, files)
+
+
 class BuildTargets(Base):
     PRESETS = ('{"workflowPresets": [{"name": "dev", "steps": [{"type": "configure"}, {"type": "build"}, {"type": "test"}]},'
                ' {"name": "only", "steps": [{"type": "build"}]}]}')

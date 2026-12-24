@@ -117,7 +117,7 @@ class Python(only(test_v04.V04)):
             with self.subTest(option), self.assertRaises(ValueError):
                 work._check_target(["python3", option, "check_y.py"], self.root, self.root, ["check_y.py"])
         typed = ["python3", "-B", "-m", "unittest", "tests.test_a", "tests/test_b.py"]
-        self.assertEqual((affected.runner(typed), batch._single(typed[:4])), ("unittest", "unittest"))
+        self.assertEqual((affected.runner(typed), batch.known_runner(typed[:4])), ("unittest", "unittest"))
         self.assertTrue(batch.names_all(typed, ".", ["tests/test_a.py", "tests/test_b.py"]))
         self.assertEqual(work._only(typed, ["tests.test_a.A.test_b"]), [*typed[:4], "tests.test_a.A.test_b"])
 
