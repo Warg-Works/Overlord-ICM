@@ -239,7 +239,7 @@ class TwoModules(Worktrees):
 
 
 class OfThisComputer(Worktrees):
-    """Files that change with every command and that Overlord wants out of git, in a project that has had them there since before."""
+    """Files that change with every command and that Overlord wants out of git, in a project that has had them there since before. The time log cannot be made again."""
     OURS = ("time.md", "step-brief.md", "pipeline-state.json")
     HEAD = "# Time\n\nEach line.\n"
 
@@ -264,20 +264,28 @@ class OfThisComputer(Worktrees):
     def tracked(self, root):
         return [name for name in self.OURS if self.git(root, "ls-files", "--", f"overlord/docs/{name}")]
 
-    def test_the_merge_takes_them_out_of_git_and_leaves_them_here(self):
+    def lines(self, root):
+        return [line for line in self.read("overlord/docs/time.md", root).splitlines() if line.startswith("- 2026-12-0")]
+
+    def test_the_merge_takes_out_of_git_what_can_be_made_again_and_joins_the_time_log(self):
         self.both()
+        clone = self.base / "clone"
+        self.git(self.dev, "clone", "-q", str(self.dev), str(clone))
         self.assertEqual(self.tracked(self.places["M2"]), list(self.OURS))
         self.merge("M1")
         root = self.places["M2"]
         with (root / "overlord/docs/time.md").open("a", encoding="utf-8") as log:
             log.write("- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M2.1\n")  # since the last commit
         self.merge("M2")
-        self.assertEqual((self.tracked(root), self.tracked(self.dev)), ([], []))
         self.assertIn("/time.md", self.read("overlord/docs/.gitignore").split())
-        lines = [line for line in self.read("overlord/docs/time.md", root).splitlines() if line.startswith("- 2026-12-0")]
-        self.assertEqual(lines, ["- 2026-12-01T10:00:00 2026-12-01T10:07:00 3.1 M1", "- 2026-12-02T10:00:00 2026-12-02T10:09:00 3.4 M2.1.1",
-                                 "- 2026-12-03T10:00:00 2026-12-03T10:09:00 3.4 M1.1.1", "- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M2.1"])
-        self.assertTrue(self.read("overlord/docs/time.md", root).startswith(self.HEAD))
+        self.git(clone, "pull", "-q")
+        for place in (root, self.dev, clone):
+            self.assertEqual(self.tracked(place), ["time.md"])
+            self.assertEqual(self.lines(place), ["- 2026-12-01T10:00:00 2026-12-01T10:07:00 3.1 M1", "- 2026-12-02T10:00:00 2026-12-02T10:09:00 3.4 M2.1.1",
+                                                 "- 2026-12-03T10:00:00 2026-12-03T10:09:00 3.4 M1.1.1", "- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M2.1"])
+            self.assertTrue(self.read("overlord/docs/time.md", place).startswith(self.HEAD))
+        spent = work._time_spent(clone / "overlord/tooling/info.md", self.items(clone))["modules"]
+        self.assertEqual({module: one["work"] for module, one in spent.items()}, {"M1": 16, "M2": 10})
         self.assertEqual(self.read("overlord/docs/pipeline-state.json", root), '{"M2": 1}\n')
         self.sound("0.0.0.0")
 
@@ -290,17 +298,47 @@ class OfThisComputer(Worktrees):
         log = self.read("overlord/docs/time.md", third)
         self.assertEqual(self.tracked(third), list(self.OURS))
         self.merge("M3")
-        self.assertEqual((self.tracked(third), self.tracked(self.dev)), ([], []))
-        self.assertTrue(set(log.splitlines()) <= set(self.read("overlord/docs/time.md", third).splitlines()))
+        self.assertEqual((self.tracked(third), self.tracked(self.dev)), (["time.md"],) * 2)
+        self.assertTrue({line for line in log.splitlines() if "3.4" in line} <= set(self.read("overlord/docs/time.md").splitlines()))
 
-    def test_a_merge_that_somebody_began_has_them_out_as_well(self):
+    def test_a_merge_that_somebody_began_loses_nothing(self):
         self.both()
         self.merge("M1")
         root = self.places["M2"]
+        self.write(root, "overlord/docs/cleaned.md", "What was removed.\n")
+        self.write(root, "overlord/docs/status.html", "The page.\n")
         self.git(root, "merge", "--no-commit", "dev", fails=True)
+        with (root / "overlord/docs/time.md").open("a", encoding="utf-8") as log:
+            log.write("- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M2.1\n")
         self.assertNotIn("conflicts", self.ok("merge", root))
-        self.assertEqual(self.tracked(root), [])
+        self.assertEqual(self.tracked(root), ["time.md"])
+        self.assertEqual(self.read("overlord/docs/cleaned.md", root), "What was removed.\n")
+        self.assertEqual(self.read("overlord/docs/step-brief.md", root), "The brief of M2.\n")
         self.assertNotIn("<<<<", self.read("overlord/docs/time.md", root))
+        self.assertEqual([line[-6:] for line in self.lines(root)], [" 3.1 M1"[-6:], "M2.1.1", "M1.1.1", "5 M2.1"])
+
+    def test_lines_since_the_last_commit_stay_when_only_dev_has_changed_the_log(self):
+        self.both()
+        self.merge("M1")
+        third = self.branch("M3")
+        with (self.dev / "overlord/docs/time.md").open("a", encoding="utf-8") as log:
+            log.write("- 2026-12-06T10:00:00 2026-12-06T10:01:00 3.5 M1.1\n")
+        self.commit(self.dev, "Worked")
+        with (third / "overlord/docs/time.md").open("a", encoding="utf-8") as log:
+            log.write("- 2026-12-05T10:00:00 2026-12-05T10:01:00 3.5 M3.1\n")
+        self.merge("M3")
+        self.assertEqual([line[-6:] for line in self.lines(third)][-2:], ["5 M3.1", "5 M1.1"])
+
+    def test_who_took_the_time_log_out_of_git_keeps_it_out(self):
+        self.both()
+        self.git(self.dev, "rm", "-q", "--cached", "overlord/docs/time.md")
+        self.write(self.dev, "overlord/docs/.gitignore", "/time.md\n")
+        self.commit(self.dev, "Out of git")
+        self.merge("M2")
+        root = self.places["M2"]
+        self.assertEqual((self.tracked(root), self.tracked(self.dev)), ([], []))
+        self.assertTrue(self.lines(root))
+        self.assertTrue(self.lines(self.dev))
 
     def test_what_the_second_reader_said_on_both_branches_stays(self):
         for module in ("M1", "M2"):
