@@ -73,36 +73,45 @@ def _last_lines(output):
 
 def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1, parts=None, closest=None):
     """Run `command` without a bug, then with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one.
-    `parts`: the command without its test files, and these. With `closest(files)`, {file: its closest tests}, those run first, and the others only when they notice nothing."""
+    `parts`: the command without its test files, and these. With `closest(files)`, {file: its closest tests}, those run first, and all only when they notice nothing."""
     bugs = _bugs(root, source, allowed)
-    caught, survived = [], []
-    started = time.monotonic()
-    with tempfile.TemporaryFile() as output:
-        try:
-            code = run(command, cwd, seconds, output, silent, jobs=jobs)
-        except Silent as stop:
-            raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
-        except subprocess.TimeoutExpired:
-            raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
-        if code:
-            raise ValueError(f"The tests must pass before bugs are planted:\n{_last_lines(output)}")
+    caught, survived, alone = [], [], {}
+
+    def ends(words, most):
+        """(exit code, last lines) of a run that may take so many seconds."""
+        with tempfile.TemporaryFile() as output:
+            try:
+                return run(words, cwd, most, output, jobs=jobs), _last_lines(output)
+            except subprocess.TimeoutExpired:
+                return 1, f"stopped after {most} seconds"
+    for whole in [[*parts[0], *parts[1]], command] if parts else [command]:  # the first can fail where the project's own command passes
+        started = time.monotonic()
+        with tempfile.TemporaryFile() as output:
+            try:
+                code = run(whole, cwd, seconds, output, silent, jobs=jobs)
+            except Silent as stop:
+                raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
+            except subprocess.TimeoutExpired:
+                raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
+            end = _last_lines(output)
+        if not code:
+            break
+    if code:
+        raise ValueError(f"The tests must pass before bugs are planted:\n{end}")
     took = time.monotonic() - started
     near = closest([path.relative_to(root).as_posix() for _, path, *_ in bugs]) if parts and took >= LONG else {}
     limit = int(took * 3) + 30  # a bug can make a program run forever, and write all the time
     limit = min(seconds, limit) if seconds else limit
     for name, path, original, planted in bugs:
         first = {(root / test).resolve() for test in near.get(path.relative_to(root).as_posix(), ())}
-        groups = [[f for f in parts[1] if ((cwd / f).resolve() in first) is one] for one in (True, False)] if parts else []
+        files = tuple(f for f in parts[1] if (cwd / f).resolve() in first) if first else ()
+        if files and files not in alone:  # a file that runs no test, or needs the others, fails without a bug as well
+            alone[files] = len(files) < len(parts[1]) and not ends([*parts[0], *files], limit)[0]
         durable.write(note, json.dumps({"path": path.relative_to(root).as_posix(), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
             _write(path, planted)
-            for part in [[*parts[0], *files] for files in groups if files] or [command]:
-                with tempfile.TemporaryFile() as output:
-                    try:
-                        code = run(part, cwd, limit, output, jobs=jobs)
-                        end = _last_lines(output)
-                    except subprocess.TimeoutExpired:
-                        code, end = 1, f"stopped after {limit} seconds"
+            for words in [*([[*parts[0], *files]] if alone.get(files) else []), whole]:
+                code, end = ends(words, limit)
                 if code:
                     break
         finally:
