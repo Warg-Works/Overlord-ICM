@@ -263,6 +263,7 @@ class Split(unittest.TestCase):
     def test_a_list_of_affected_is_known_to_hold_tests(self):
         two = ["tests/test_a.py", "tests/test_b.py"]
         self.assertEqual(self.split("python3", "run.py", *two, listed=two), (["python3", "run.py"], two))
+        self.assertEqual(self.split("pytest", "-m", "model or not model", *two, listed=two), (["pytest", "-m", "model or not model"], two))  # so it says how far it is
 
     def test_the_settings(self):
         two = ["tests/test_a.py", "tests/test_b.py"]
