@@ -290,6 +290,20 @@ class LightPath(test_v09.Fixing):
         for words in ("Project cards", "Accessibility statement", "Restored colors", "Signs and symbols", "Seven project pages", "A guided tour", "Tickets and prices", "The price list"):
             self.assertFalse(roadmap.RISKY.search(words), words)
 
+    def test_a_server_that_only_hands_files_out_is_no_risk(self):
+        def found(title):
+            rm = roadmap.Roadmap.parse(f"# Roadmap\n\n### [ ] M1 One | depends: none\n- [ ] M1.1 F Two\n  - [ ] M1.1.1 T {title}\n")
+            self.assertEqual(roadmap.weigh(rm, rm.items["M1"])[0], "full" if roadmap.risky(rm, rm.items["M1"]) else "light")
+            return roadmap.risky(rm, rm.items["M1"])
+
+        for title in ("The folder works on any plain server, alone and light", "Plain files on any server, nobody else asked", "The pages run on any static web server",
+                      "Starts the file server of the tests", "Every page is asked from the file server for its tests"):
+            self.assertEqual(found(title), "", title)
+        for title in ("Server", "A file server", "The site runs on any server", "Runs commands on any plain server", "Reads plain files on any server", "Plain files on any server that takes answers",
+                      "Plain files on any server and a second server", "The server of the tests", "A file server for the tests of a school", "Test server", "The pages work on any plain server, the server answers",
+                      "The page works on any plain server, and stores the answers", "The site works on any plain server, and takes orders", "Servers"):
+            self.assertRegex(found(title), "(?i)server|stores", title)
+
     def test_risky_words_take_the_full_path_unless_the_user_says(self):
         (self.docs / "roadmap.md").write_text(self.roadmap().replace("Adds two numbers", "Deletes the saved numbers"), encoding="utf-8")
         r = self.weigh()

@@ -23,6 +23,9 @@ FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the
 RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|(?:log|sign)[ -]?(?:ins?|ups?|outs?)|accounts?|sessions?|roles?|access|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
                    r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay(?!load)\w*|money|billing|invoices?|purchases?|checkout|refund\w*|subscri\w*|"
                    r"sav(?:es?|ed|ing)|stor(?:es?|ed|ing|age)|delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
+# A server that is no part of the product: any one that hands its files out, or the one of its tests. Only in these words, since a missed risk is worse than a long path.
+NO_SERVER = re.compile(r"(?:^(?:[FT] )?(?:(?:plain|static) files on any|(?:the )?(?:folder|files|pages?|site) (?:works?|runs?|opens?) on any (?:plain|static))(?: web| file)? server|"
+                       r"\bfile server (?:of|for) (?:the|its) tests)(?=[,.;:]|$)(?!.*\b(?:takes?|sends?|receives?|accepts?|collects?|keeps?|posts?)\b)", re.I)
 ASK_DEVIATIONS = True  # every module says whether it leaves the design; off only in the tests of older versions
 OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone: all the final checking, and 1.0.0
 OLD_NUMBERS = "This project has the numbers from before v0.7.1. Run work.py renumber, commit, and go on."
@@ -688,7 +691,7 @@ def weigh(rm, mod):
     """("light" or "full", why) from the plan of a module: light when it is small and names nothing risky."""
     items = [mod, *rm.descendants(mod.id)]
     tasks = sum(i.kind == "task" for i in items)
-    if found := next((m[0] for i in items if (m := RISKY.search(i.title))), None):
+    if found := risky(rm, mod):
         return "full", f"its plan names “{found}”"
     if len(rm.children(mod.id)) > 2 or tasks > 6:
         return "full", f"it has {len(rm.children(mod.id))} features and {tasks} tasks, more than 2 and 6"
@@ -697,7 +700,7 @@ def weigh(rm, mod):
 
 def risky(rm, mod):
     """The first risky word in the plan of a module (stored data, security, the network, money, deleting, a public interface), or ""."""
-    return next((m[0] for i in (mod, *rm.descendants(mod.id)) if (m := RISKY.search(i.title))), "")
+    return next((m[0] for i in (mod, *rm.descendants(mod.id)) if (m := RISKY.search(NO_SERVER.sub(",", i.title)))), "")
 
 
 def _approval(rm, key):
