@@ -737,6 +737,17 @@ class DesignInParts(Loop):
         self.assertIn("Add.", self.log("design-record.md"))
         self.assertIn("save_design", self.do("resume")["next_action"])
 
+    def test_each_role_has_a_session_of_its_own_also_with_the_same_model(self):
+        self.do("assign", owners=["preset=standard-chatgpt"])  # planner and designer are the same model there
+        self.do("propose_stack", stack_needs=["script"])
+        for said in (self.do("resume")["next_action"], self.do("save_design", markdown="Flows.", stack_needs=["script"])["error"]):
+            self.assertIn("Step 2.5 belongs to the designer, in a session of its own", said)
+            self.assertNotIn("another model", said)
+            self.assertNotIn("only the models of its own provider", said)
+        self.do("design_step", to_step="2.5", markdown="## User flows\n\nAdd.\n", stack_needs=["script"])
+        r = self.do("handoff", sender="opencode")
+        self.assertEqual((r["handed_to"], r["user_reply"]), ("opencode", "Next: 2.5 → opencode (gpt-6.3-astra, effort high). Say resume there in the session of the designer, or in a new one."))
+
     def test_one_model_does_it_in_one_go(self):
         self.do("propose_stack", stack_needs=["script"])
         self.assertIn("save_design", self.do("resume")["next_action"])

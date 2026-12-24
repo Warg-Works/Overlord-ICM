@@ -223,13 +223,12 @@ def handoff(text, log, sender, receiver, step, next_action, notes, today, stoppi
     if sender and sender not in known:
         raise ValueError(f"--from takes your harness ({', '.join(known)}), or the key of a section that one of them owns, such as 2-arch.")
     row = lookup(rows, key)
-    owner, fresh = row["harness"], ROLES.get(ROLE_OF.get(key, ""), ("", "", ""))[2].startswith("new")
+    owner = row["harness"]
     receiver = receiver or (owner if owner != "any" else sender if stopping else "")
     if not sender or not receiver or "any" in (sender, receiver):
         raise ValueError("Say who hands over and who goes on: --from and --to, each one word such as claude-code or codex.")
-    # The same harness goes on in a new session when the step names the model or effort to use.
-    # The same harness goes on in a new session when the step is its own: for a role that starts fresh, or with its own model or effort.
-    if sender == receiver and not stopping and not (owner == receiver and (fresh or row["model"] or row["effort"])):
+    # The same harness goes on in the session of the role that the step is assigned to.
+    if sender == receiver and not stopping and owner != receiver:
         raise ValueError(f"{receiver} already has this step.")
     if owner not in ("any", receiver):
         # Both halves of building a task move together when they had the same owner, or it would come straight back.
@@ -281,10 +280,15 @@ def fits(model, wanted):
     return wanted.lower() in ("", model.lower(), found[1].lower() if found else "")
 
 
-def goes_on(rows, key, following):
-    """Whether whoever does the section `key` can do `following` too. `any`, a blank model and a blank effort fit everyone."""
+def same_model(rows, key, following):
+    """Whether the harness and the model of the section `key` do for `following` too. `any`, a blank model and a blank effort fit everyone."""
     one, other = ({field: lookup(rows, k)[field] for field in ANY} for k in (key, following))
     return other["harness"] == "any" or other["harness"] == one["harness"] and fits(one["model"], other["model"]) and other["effort"] in ("", one["effort"])
+
+
+def goes_on(rows, key, following):
+    """Whether the session that does the section `key` does `following` too. Where a harness is named, each role has a session of its own, also with the same model."""
+    return lookup(rows, following)["harness"] == "any" or ROLE_OF.get(key) == ROLE_OF.get(following) and same_model(rows, key, following)
 
 
 def approvals(info_path):

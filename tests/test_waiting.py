@@ -353,6 +353,44 @@ class Commands(unittest.TestCase):
         self.assertEqual(run("--for", "M2", "--markdown", "What M2 counts"), ("M2", [("M2", "What M2 counts")]))
         self.assertEqual(run("--outcome", "passed"), ("M1", []))
 
+    def test_a_session_does_the_steps_of_one_role(self):
+        self.ok("assign", owners=["preset=standard-chatgpt", "builder=opencode gpt-6.3-astra high"])
+        (self.root / "tests").mkdir()
+        write = lambda name, code: (self.root / "tests" / name).write_text(f"raise SystemExit({code})\n", encoding="utf-8")  # noqa: E731
+        tests = ["a.py", "b.py", "c.py"]
+        for name in tests:
+            write(name, 1)
+        check = lambda item, name: dict(item=item, command=["python3", f"tests/{name}"], files=[f"tests/{name}"], kind="behavior")  # noqa: E731
+        session = lambda name: mock.patch.dict(work.os.environ, {"OVERLORD_SESSION": name})  # noqa: E731
+        away = "Step 3.4 belongs to the builder, in a session of its own, and this is the session of the planner: run work.py handoff --from <your harness> and end your turn."
+        with session("one"):
+            self.assertEqual(self.ok("resume")["assigned"]["role"], "planner")
+            for item, name in (("M1.1.1", "a.py"), ("M1.1.2", "b.py")):
+                self.assertNotIn("belongs to", self.ok("check", **check(item, name))["next_action"])
+            r = self.ok("check", **check("M1.2.1", "c.py"))
+            self.assertEqual(r["assigned"]["role"], "builder")
+            self.assertTrue(r["next_action"].startswith(away + " There: "), r["next_action"])
+            write("a.py", 0)
+            self.assertEqual(work.work("check", path=self.info, **check("M1.1.1", "a.py"))["error"], away)
+            self.assertEqual(work.work("gate", path=self.info, item="M1.1.1")["error"], away)
+            self.assertIn(away, self.ok("resume")["next_action"])
+            self.ok("wait", item="M2", markdown="Is it needed?")  # what the user says counts in any session
+            self.assertEqual(self.ok("handoff", sender="opencode")["handed_to"], "opencode")
+        with session("two"):
+            self.assertNotIn("belongs to", self.ok("resume")["next_action"])
+            self.ok("check", **check("M1.1.1", "a.py"))
+        self.ok("gate", item="M1.1.1")  # without a name nobody can tell sessions apart
+
+    def test_one_session_does_all_where_no_harness_is_named(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests/a.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        with mock.patch.dict(work.os.environ, {"OVERLORD_SESSION": "one"}):
+            workspace.set_cursor(self.info, "2.7", "overlord/2_architecture_and_planning/7_set_up_project/skills.md", "Set up.")
+            self.assertEqual(self.ok("resume")["assigned"]["role"], "builder")
+            workspace.set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+            self.assertNotIn("belongs to", self.ok("resume")["next_action"])
+            self.ok("check", item="M1.1.1", command=["python3", "tests/a.py"], files=["tests/a.py"], kind="behavior")
+
     def test_the_page_shows_a_card_without_words_to_say(self):
         self.assertIn("Answer it in the chat.", Path(status.__file__).with_name("status_view.html").read_text(encoding="utf-8"))
 

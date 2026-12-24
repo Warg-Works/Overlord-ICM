@@ -95,10 +95,11 @@ export default Plugin.define({
         if (!step || !/^- Status: Active\s*$/m.test(cursor) || !/^- Session type: (?:New Project|Next Release)\s*$/m.test(cursor)) return
         const hasBrief = /^- (?:Project Name|Project Purpose): \S/m.test(profile)
         const question = finishPlan && hasBrief ? text.replace(/what are you trying to build today\?\s*$/i, "") : text
+        const ran = (command: RegExp) => after.some(message => message.type === "assistant" && message.content.some(part =>
+          part.type === "tool" && part.state.status === "completed" && command.test(JSON.stringify(part.state.input ?? ""))))
+        if (ran(/work\.py\S* handoff/)) return  // the next step belongs to another session
         // A question that this turn recorded with `work.py wait --id` stops only what depends on it.
-        const recorded = after.some(message => message.type === "assistant" && message.content.some(part =>
-          part.type === "tool" && part.state.status === "completed" && /work\.py\S* wait .*--id/.test(JSON.stringify(part.state.input ?? ""))))
-        if (!recorded && waiting.test(question)) return
+        if (!ran(/work\.py\S* wait .*--id/) && waiting.test(question)) return
 
         const reads = [file("docs/test-results.md")]
         if (step === "2.7" || step.startsWith("3.")) reads.push(file("docs/design-record.md"))

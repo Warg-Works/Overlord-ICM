@@ -1305,6 +1305,7 @@ class Plugins(Documents):
         self.assertEqual(told(), "")
         self.assertNotIn("error", work.work("wait", path=self.info, item="M1", markdown="Which address?"))
         self.assertIn("Act: Plan module M2", told(wait))
+        self.assertEqual(told(wait, "python3 overlord/tooling/work.py handoff --from opencode"), "")  # the next step belongs to another session
         self.assertTrue(work.work("wait", path=self.info, item="M2", markdown="Needed?")["blocked"])
         self.assertEqual(told(wait), "")
 

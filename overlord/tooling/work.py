@@ -624,8 +624,8 @@ def _pending(text, path, *, include_context=False):
         result["next_action"] = read if step == "2.1" else goes_on
         if following := _next_owner(path, step):
             result["next_action"] = result["next_action"].rpartition(" Then ")[0].replace(SPEC_STYLE, "" if following <= "2.5" else SPEC_STYLE) + (
-                f" Step {following} belongs to another model: finish what comes before it, save it with "
-                f"`work.py design_step --step {following} --markdown-file PATH`, and hand over. {UNSEEN}")
+                f" {_belongs(path, step, following)}: finish what comes before it, save it with "
+                f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.{_why_not_stay(path, step, following)}")
         if include_context:
             result["project"] = _project_fields(text)
             if not result["project"]["stack"]:
@@ -1212,11 +1212,21 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
     return text, shown
 
 
-UNSEEN = "A session may see only the models of its own provider, so not seeing that model is no reason to stay."
+UNSEEN = " A session may see only the models of its own provider, so not seeing that model is no reason to stay."
+
+
+def _belongs(path, step, following):
+    """Whose step of the design comes next."""
+    own, key = (assignments.key_for(one, "") for one in (step, following))
+    return f"Step {following} belongs to " + (f"the {assignments.ROLE_OF[key]}, in a session of its own" if assignments.same_model(assignments.read(path), own, key) else "another model")
+
+
+def _why_not_stay(path, step, following):
+    return "" if assignments.same_model(assignments.read(path), *(assignments.key_for(one, "") for one in (step, following))) else UNSEEN
 
 
 def _next_owner(path, step, nonvisual=False):
-    """The first later step of the design that another harness, model or effort does, or "" when one session does the rest."""
+    """The first later step of the design that another role, harness, model or effort does, or "" when one session does the rest."""
     try:
         rows = assignments.read(path)
     except ValueError:
@@ -3329,8 +3339,10 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
                                                       saved["next_action"], notes, date.today().isoformat(), stopping)
         new = assignments.lookup(assignments.parse(changed), assignments.key_for(saved["step"], saved["next_action"]))
         how = ", ".join(filter(None, (new["model"], new["effort"] and f"effort {new['effort']}"))) if new["harness"] == receiver else ""
+        _sessions(path, {name: whose for name, whose in _sessions(path).items() if name != os.environ.get("OVERLORD_SESSION", "")})
         reply = {"handed_to": receiver, "user_reply": ("Stopped at a safe point. " if stopping else "") +
-                 f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. Open it and say resume."}
+                 f"Next: {saved['step']} → {receiver}{f' ({how})' if how else ''}. "
+                 + (f"Say resume there in the session of the {assignments.ROLE_OF[new['key']]}, or in a new one." if receiver == sender else "Open it and say resume.")}
     if changed != text:
         _atomic_write(table, changed)
     if reply and (brief := _brief(path, saved, notes)):  # what the next one needs, before the row that starts it
@@ -3362,6 +3374,42 @@ def _note_session(path, action):
         pass  # it never stops a command
 
 
+# What a role does itself. Not in it: what the user says in any session, and what only looks.
+OF_A_ROLE = {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "propose_stack", "save_design", "design_step", "approve_plan", "weigh", "dispute", "deviate"}
+_doer = {}  # whose step it was when the command began, or whose session this is
+
+
+def _session_of(path, assigned, begin):
+    """Whose session this is: that of the role whose step it did first, until it hands over. Without OVERLORD_SESSION nobody can tell sessions apart,
+    and it counts as that of the step."""
+    name, whose = os.environ.get("OVERLORD_SESSION", ""), {key: assigned.get(key, "") for key in ("role", "harness", "model")}
+    known = _sessions(path) if name else {}
+    if name and begin and name not in known:
+        _sessions(path, {**known, name: whose})
+    return known.get(name, whose)
+
+
+def _sessions(path, new=None):
+    """{session: whose it is}. Not part of the project: it only matters on this computer. `new` replaces it."""
+    kept = _lock_path(path).with_suffix(".roles.json")
+    try:
+        if new is not None:
+            durable.write(kept, json.dumps(dict([*new.items()][-50:])))
+        known = json.loads(kept.read_text(encoding="utf-8"))
+        return known if isinstance(known, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _not_yours(step, assigned, doer):
+    """What a session hears when a step belongs to another role, or "". Where assignments.md names no harness, one session may do all."""
+    if not doer or assigned.get("harness", "any") == "any" or assigned.get("role", "") in ("", doer["role"]):
+        return ""
+    other = assigned["harness"] != doer["harness"] or not assignments.fits(doer["model"], assigned["model"])
+    return (f"Step {step} belongs to the {assigned['role']}, in a session of its own, and this is the session of the {doer['role']}: "
+            f"run work.py handoff --from <your harness> and end your turn.{UNSEEN if other else ''}")
+
+
 def _last_command(path):
     try:
         return {"last_command": json.loads(_last_path(path).read_text(encoding="utf-8"))}
@@ -3390,6 +3438,7 @@ def work(action, **options):
     """One command. A check with `gate` also ticks its item, as a second command would."""
     path = Path(options.get("path", INFO_PATH)).resolve()
     _forget()
+    _doer.clear()
     if action == "stop":
         return _stop(path, options.get("cancel", False))
     own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues, "wait": None if options.get("item") else _await_check}.get(action)
@@ -3399,6 +3448,8 @@ def work(action, **options):
         gated = _work("gate", **{k: v for k, v in options.items() if k in {"path", "item", "commit", "trailers", "approved"}})
         result = {**gated, **{k: checked[k] for k in ("check_id", "passed", "exit_code")}, **({} if "error" in gated else {"gated": options["item"]})}
         action = "gate"
+    if not {"error", "blocked", "built_in"} & result.keys() and action not in ("assign", "handoff") and (said := _not_yours(result.get("step"), result.get("assigned") or {}, _doer)):
+        result["next_action"] = f"{said} There: {result.get('next_action') or 'resume.'}"
     if action in SENDS and "error" not in result and not (options.get("verify") or options.get("dry")) and (sent := _sent(path)):
         result["issues"] = sent
     flag = _stop_path(path)
@@ -3970,6 +4021,8 @@ def _work(
                 _clock(path, step, item, saved.get("next_action"))
             except (OSError, ValueError):
                 pass  # the time log is no record that work depends on
+        if (who := saved.get("assigned")) and who.get("role"):
+            _doer.update(_session_of(path, who, action == "resume" or action in OF_A_ROLE))
         if action in ("resume", "status"):
             saved.update(_in_git(root), **_team(text, path))
         if action == "resume":
@@ -4164,6 +4217,8 @@ def _work(
         due = due if due and due[1].id == item else None  # for the merge of a finished module, at any step
         if saved["status"] != "Active" and not due:
             return refused("An active workflow is required.")
+        if action in OF_A_ROLE and not (approved or signoff or reopen or due) and (why := _not_yours(step, saved.get("assigned") or {}, _doer)):
+            return refused(why)
         waits = assignments.approvals(path)
         if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh", "dispute", "deviate"}:
             try:
@@ -4298,7 +4353,7 @@ def _work(
                 return refused(conflict)
             nonvisual = bool(re.search(r"^Interface:[ \t]*nonvisual[ \t]*$", body, re.M | re.I))
             if not saved.get("design_file") and (following := _next_owner(path, step, nonvisual)):
-                return refused(f"Step {following} belongs to another model. Save what you have with design_step --step {following} and hand over. {UNSEEN}")
+                return refused(f"{_belongs(path, step, following)}. Save what you have with design_step --step {following} and hand over.{_why_not_stay(path, step, following)}")
             proposed = ""
             if not _project_fields(text)["stack"]:
                 if stack_needs:
