@@ -168,9 +168,9 @@ class PassingOn(unittest.TestCase):
         self.assertEqual(self.run_("assign", owners=["3.4-test=codex"])["assigned"]["model"], "")
 
     def test_the_same_harness_goes_on_with_another_model(self):
-        code = assignments.assign(self.table.read_text(encoding="utf-8"), {"3.4-code": "claude-code"})  # the builder's: one session for the module
-        with self.assertRaisesRegex(ValueError, "already"):
-            assignments.handoff(code, "", "claude-code", "", "3.4", "Write least code to make M1.1.1 pass", ("", "", ""), "2026-12-19")
+        code = assignments.assign(self.table.read_text(encoding="utf-8"), {"3.4-code": "codex"})
+        with self.assertRaisesRegex(ValueError, "already"):  # it is no step of theirs
+            assignments.handoff(code, "", "claude-code", "claude-code", "3.4", "Write least code to make M1.1.1 pass", ("", "", ""), "2026-12-19")
         self.run_("assign", owners=["3.4-test=claude-code sonnet medium"])
         result = self.run_("handoff", sender="claude-code")
         self.assertIn("claude-code (sonnet, effort medium)", result["user_reply"])
@@ -188,9 +188,9 @@ class PassingOn(unittest.TestCase):
         self.assertIn("| `3.5` | 3.5 Test the feature | any | | auto |", text)  # it follows its role
         self.assertEqual(len([a for a, b in zip(before.splitlines(), text.splitlines()) if a != b]), 2)
         self.assertIn("approvals belong to sections", self.run_("assign", approvals=["builder=auto"])["error"])
-        # The tests of 3.4 are the planner's, which goes on in its session. A reviewer starts a new one, also on the same harness.
+        # The tests of 3.4 are the planner's, which goes on in its own session. A reviewer starts a new one, also on the same harness.
         self.run_("assign", owners=["planner=claude-code", "reviewer=claude-code"])
-        self.assertIn("already has this step", self.run_("handoff", sender="claude-code")["error"])
+        self.assertIn("Say resume there in the session of the planner, or in a new one.", self.run_("handoff", sender="claude-code")["user_reply"])
         text = self.table.read_text(encoding="utf-8")
         self.assertEqual(assignments.handoff(text, "", "claude-code", "", "3.6", "Review module M1", ("", "", ""), "2026-12-19")[2], "claude-code")
         self.assertEqual((assignments.ROLE_OF["3.6-review"], assignments.ROLES["reviewer"][2]), ("reviewer", "new for each job"))
@@ -227,9 +227,9 @@ class PassingOn(unittest.TestCase):
                                     ("opus", "claude-opus-5-5", False), ("claude-opus-5-6", "claude-opus-5-5", False), ("claude-sonnet-5-6", "opus", False),
                                     ("gpt-6.2-sol", "opus", False), ("gpt-6.2-sol", "gpt-6.3-astra", False), ("", "opus", False), ("opus", "", True)):
             self.assertEqual(assignments.fits(model, wanted), fits, (model, wanted))
-        rows = assignments.parse(assignments.assign(TABLE, {"3.4-test": "opencode claude-opus-5-6 high", "3.4-code": "opencode opus high"}))
-        self.assertTrue(assignments.goes_on(rows, "3.4-test", "3.4-code"))
-        self.assertFalse(assignments.goes_on(rows, "3.4-code", "3.4-test"))  # that one names its version
+        rows = assignments.parse(assignments.assign(TABLE, {"3.4-code": "opencode claude-opus-5-6 high", "3.5": "opencode opus high"}))
+        self.assertTrue(assignments.goes_on(rows, "3.4-code", "3.5"))
+        self.assertFalse(assignments.goes_on(rows, "3.5", "3.4-code"))  # that one names its version
 
     def test_a_table_from_before_roles_gives_each_role_what_most_of_its_sections_had(self):
         old = "| Key | Section | Harness | Model | Approval |\n|---|---|---|---|---|\n" + "".join(

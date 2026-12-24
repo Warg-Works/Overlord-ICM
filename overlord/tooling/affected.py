@@ -39,8 +39,17 @@ def _tests(component, known):
     return found
 
 
+def plain(command):
+    """The command without options of Python itself that change nothing in what it tests, such as `-B` in `python3 -B -m unittest`. Not `-O`, which skips each assert."""
+    words = list(command)
+    while len(words) > 1 and re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?|py(?:\.exe)?", Path(words[0]).name.lower()) and re.fullmatch(r"-[bBdEIPqRsSuv]+", words[1]):
+        del words[1]
+    return words
+
+
 def runner(command):
     """node, unittest, pytest, or "" for a runner that cannot run single tests by name here."""
+    command = plain(command)
     if not command:
         return ""
     name, args = Path(command[0]).name.lower(), list(command[1:])

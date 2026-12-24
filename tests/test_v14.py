@@ -10,6 +10,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import affected  # noqa: E402
+import batch  # noqa: E402
 import pipeline  # noqa: E402
 import spec  # noqa: E402
 import update  # noqa: E402
@@ -87,13 +89,13 @@ class Texts(unittest.TestCase):
     def test_the_whole_suite_has_one_rule(self):
         self.assertIn("found at the end of the milestone, where the whole suite runs", text("3_development_loop/6_validate_module/skills.md"))
         self.assertIn("Run nothing else, unless the user asks for more.", text("agent.md"))
-        self.assertIn("without waiting for a server", text("agent.md"))
+        self.assertIn("without waiting for a server", text("guides/merging.md"))
         self.assertIn("merged once `merge_check` in `resume` and `status` says `may_merge`, and not before", text("agent.md"))
         self.assertIn("`ruff check --no-cache`", text("2_architecture_and_planning/7_set_up_project/skills.md"))
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 
     def test_work_goes_on_between_tasks(self):
-        self.assertEqual(text("agent.md").count("Do not end your turn between tasks, features or steps"), 1)
+        self.assertEqual(text("agent.md").count("Do not end your turn between tasks, features, steps or modules, nor after a merge"), 1)
 
 
 class Python(only(test_v04.V04)):
@@ -105,6 +107,19 @@ class Python(only(test_v04.V04)):
                     work._check_target([name, *args], self.root, self.root, ["check_y.py"])
         with self.assertRaises(ValueError):
             work._check_target(["pythonx.exe", "check_y.py"], self.root, self.root, ["check_y.py"])
+
+    def test_options_of_python_itself_change_nothing(self):
+        self.write("check_y.py", "pass\n")
+        for args in (["-B", "-m", "unittest", "check_y.py"], ["-B", "-Es", "-m", "unittest", "check_y.py"], ["-B", "check_y.py"]):
+            with self.subTest(args):
+                work._check_target(["python3", *args], self.root, self.root, ["check_y.py"])
+        for option in ("-O", "-c"):  # without the asserts, or no file at all
+            with self.subTest(option), self.assertRaises(ValueError):
+                work._check_target(["python3", option, "check_y.py"], self.root, self.root, ["check_y.py"])
+        typed = ["python3", "-B", "-m", "unittest", "tests.test_a", "tests/test_b.py"]
+        self.assertEqual((affected.runner(typed), batch._single(typed[:4])), ("unittest", "unittest"))
+        self.assertTrue(batch.names_all(typed, ".", ["tests/test_a.py", "tests/test_b.py"]))
+        self.assertEqual(work._only(typed, ["tests.test_a.A.test_b"]), [*typed[:4], "tests.test_a.A.test_b"])
 
 
 GOALS = "| Goal | Today | Target | Measured |\n|---|---|---|---|\n| No phone calls | unknown | 0 a week | Count the calls in the first month |"
@@ -253,11 +268,11 @@ class AskGitHub(only(test_v09.Fixing)):
             self.assertIn("Plan module M2", self.ask(action))
         self.assertEqual(self.calls(), [])
 
-    def test_before_the_merge_reading_asks_once_and_resume_each_time(self):
+    def test_before_the_merge_status_asks_nothing_and_resume_each_time(self):
         self.git("branch", "-f", "dev", "m1-core")  # merged on this computer only
         for _ in range(10):
             self.assertIn("m1-core is not merged into dev on GitHub", self.ask())
-        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.calls(), [])
         self.says(json.dumps([{"headRefOid": self.asked("rev-parse", "m1-core").strip()}]))  # squashed: git cannot see it
         self.assertIn("not merged", self.ask())
         self.assertIn("Plan module M2", self.ask("resume"))

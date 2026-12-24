@@ -1290,6 +1290,25 @@ class Plugins(Documents):
         answer = self.call("overlord-work", "overlord_work", action="next_release")[0]
         self.assertEqual((answer.get("error"), answer["step"]), (None, "1.3"))
 
+    def test_opencode_goes_on_beside_a_question_that_was_recorded(self):
+        self.fill(level="prototype")
+        intake._atomic_write(*intake._accept(self.info))
+        self.modules(" | covers: FR-1, NFR-1")
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("\n## Backlog", "\n### [ ] M2 Print | depends: none\n\n## Backlog"), encoding="utf-8")
+        set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        def told(*commands):
+            said = [{"type": "text", "text": "M1 needs an address. Which one?"}, *({"type": "tool", "name": "shell", "state": {"status": "completed", "input": {"command": one}, "content": []}} for one in commands)]
+            (self.root / "run.mjs").write_text(self.RUN.replace('[{ type: "text", text: "Done." }]', json.dumps(said)).replace("synthetic: async () => {}", "synthetic: async ({ text }) => { asked.push(text) }"), encoding="utf-8")
+            return " ".join(one for one in self.call("overlord-continue", "", "finish the approved plan")[1] if one.startswith("Saved step"))
+        wait = 'python3 overlord/tooling/work.py wait --id M1 --markdown "Which address?"'
+        self.assertEqual(told(), "")
+        self.assertNotIn("error", work.work("wait", path=self.info, item="M1", markdown="Which address?"))
+        self.assertIn("Act: Plan module M2", told(wait))
+        self.assertEqual(told(wait, "python3 overlord/tooling/work.py handoff --from opencode"), "")  # the next step belongs to another session
+        self.assertTrue(work.work("wait", path=self.info, item="M2", markdown="Needed?")["blocked"])
+        self.assertEqual(told(wait), "")
+
     def test_a_picture_goes_where_the_style_guide_is(self):
         (self.root / "look.html").write_text("<p>Seats</p>", encoding="utf-8")
         guide = self.root / "docs/style-guide.md"

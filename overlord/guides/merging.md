@@ -2,6 +2,10 @@
 
 The user decides in [branches.json](../_config/branches.json). Change it only when they say so. Nothing there covers `main`: the user merges into it, or says yes to exactly that merge. Never get around a rule of the server.
 
+## When it may be merged
+
+`merge_check` says `may_merge` when the test files that the module added or changed passed on this computer on the code of exactly the commit in `head`, with all code of `dev` (`into_head`) in it, without waiting for a server. What `why` misses is mostly `work.py check --id MODULE`, after `dev` or a repair brought code in. When that fails, the signoff stays: repair it on the branch, commit, check again, then merge. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
+
 ## Copilot reviews
 
 With `"copilot_review": true`, GitHub's Copilot reviews every pull request, also those into `main`.
@@ -19,10 +23,10 @@ With `"merge_into_dev": "auto"`, the user has agreed to this merge for every mod
 
 1. Run `work.py merge` ([Branches](../agent.md#branches)), push the branch, open its pull request into `dev`, and have it reviewed if that is on.
 2. Merge it with a merge commit as soon as `merge_check` in `resume` says `may_merge`, and exactly that commit: `gh pr merge <number> --merge --match-head-commit <head>`. Where the project has server checks of its own, wait for them after each push, and go through what they found.
-3. Update your `dev` with `git pull --no-rebase`, which also shows Overlord the merge (when it stops at a conflict, `work.py merge` settles the records), run `work.py cleanup`, and tell the user in one line.
+3. Update your `dev` with `git pull --no-rebase`, which also shows Overlord the merge (when it stops at a conflict, `work.py merge` settles the records), run `work.py cleanup`, tell the user in one line, and go on in the same turn: `resume` names the next module.
 
 When another branch goes into `dev` before yours, begin again at 1.
 
-Stop and ask when a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module.
+When a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module, ask, let the module wait (`work.py wait --id M<n>`, with `--for outside` for the review), and go on with what does not build on it.
 
-A merge on your computer alone does not count. On GitHub the next module waits until the pull request of the last one is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge.
+A merge on your computer alone does not count. On GitHub a module is in `dev` when its pull request is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge, which `work.py wait --id M<n> --outcome merged` records, and go on meanwhile.

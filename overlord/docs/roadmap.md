@@ -23,6 +23,8 @@ Omega is 1.0.0. `| release: <version>` is a version that the user chose. Each si
 of the release that it goes into: 0.4.0-1, 0.4.0-2, then 0.4.0. Version is the latest of them, Released the last release. Versions from before v0.13 stay as they are.
 Only `work.py` ticks a box, writes evidence fields and changes the versions.
 Evidence fields: gate: <id> | gate-<platform>: <id> | red: <id> green: <id> | decided: <date> | signoff: <date> | version: <its pre-release>
+Written by `work.py wait`: waits: <user, outside or a name> since <date>: <why> | answer: <the question and what the user said> | merged: <date>. Several are parted by “ // ”.
+A repair in the Backlog that the user agreed to ends with (agreed): it is done when everything else waits.
 Also written by tools: planned: <date> | was: <its number before v0.7.1>
 -->
 

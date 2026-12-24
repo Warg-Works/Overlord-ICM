@@ -119,7 +119,7 @@ class Review(Loop):
                     self.write("tests/check_bad.py", "raise SystemExit(1)\n")
                     self.write("check_x.py", PASS + "# More.\n")
                     refused = self.signoff()["error"]
-                    self.assertRegex(refused, r"check_x\.py.*check --id=M1, .*gate --id=M1 --signoff")
+                    self.assertRegex(refused, r"check_x\.py.*check --id=M1 --file=check_x\.py, then gate --id=M1 --signoff")
                     self.assertNotIn("review", refused)
                     self.assertFalse(self.check("M1", script="tests/check_bad.py", files=["check_x.py"])["passed"])
                     self.assertIn("check --id=M1", self.signoff()["error"])  # a failed one does not count
@@ -166,12 +166,17 @@ class Review(Loop):
         self.check("M1")
         self.assertNotIn("error", self.signoff())
 
-    def test_the_new_check_covers_what_the_old_one_did(self):
+    def test_a_new_check_of_fewer_files_stands_together_with_the_old_one(self):
         self.reviewed(False)
         self.write("check_x.py", PASS + "# More.\n")
         self.assertTrue(self.run_check("M1", ["check_x.py"])["passed"])
-        self.assertRegex(self.signoff()["error"], r"leaves out main\.py")
-        self.assertRegex(self.gate("M1")["error"], r"leaves out main\.py")
+        board = self.roadmap()
+        self.assertNotIn("error", self.gate("M1"))
+        self.assertEqual(self.roadmap(), board)  # its gate names the check that stands for more
+        self.write("main.py", "print(3)\n")
+        self.assertIn("main.py", self.signoff()["error"])
+        self.write("main.py", "print(1 + 1)\n")
+        self.assertNotIn("error", self.signoff())
 
     def test_only_the_user_skips_it(self):
         self.gated()

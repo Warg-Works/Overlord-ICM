@@ -95,7 +95,11 @@ export default Plugin.define({
         if (!step || !/^- Status: Active\s*$/m.test(cursor) || !/^- Session type: (?:New Project|Next Release)\s*$/m.test(cursor)) return
         const hasBrief = /^- (?:Project Name|Project Purpose): \S/m.test(profile)
         const question = finishPlan && hasBrief ? text.replace(/what are you trying to build today\?\s*$/i, "") : text
-        if (waiting.test(question)) return
+        const ran = (command: RegExp) => after.some(message => message.type === "assistant" && message.content.some(part =>
+          part.type === "tool" && part.state.status === "completed" && command.test(JSON.stringify(part.state.input ?? ""))))
+        if (ran(/work\.py\S* handoff/)) return  // the next step belongs to another session
+        // A question that this turn recorded with `work.py wait --id` stops only what depends on it.
+        if (!ran(/work\.py\S* wait .*--id/) && waiting.test(question)) return
 
         const reads = [file("docs/test-results.md")]
         if (step === "2.7" || step.startsWith("3.")) reads.push(file("docs/design-record.md"))
@@ -103,7 +107,7 @@ export default Plugin.define({
         await permit([...reads, ...documents])
         const { stdout } = await python(["-B", file("tooling/work.py"), "resume"], { timeout: 5000 })
         const saved = JSON.parse(stdout)
-        if (saved.step !== step || saved.status !== "Active") return
+        if (saved.step !== step || saved.status !== "Active" || saved.blocked) return
         // A step assigned to another harness is handed off, not continued here.
         if (saved.assigned && !["any", "opencode"].includes(saved.assigned.harness)) return
         const check = saved.latest_check

@@ -91,7 +91,7 @@ class Table(Built):
         self.run_own()
         self.assertIn("Nothing changed since", self.do("check", self.root, item="M1")["error"])
         self.write(self.root, "src/one/it.py", '"""Says one."""\nsaid = "one, repaired"\n')
-        self.assertIn("Name the test of the repair: check --id M1 --file TEST", self.do("check", self.root, item="M1")["error"])
+        self.assertIn("src/one/it.py changed. Run check --id=M1, with --file for the test of the repair.", self.do("check", self.root, item="M1")["error"])
         said, ran = self.run_own(files=["tests/one/test_it.py"])
         self.assertEqual((said["passed"], said["list"]["again"], ran), (True, 1, {"tests/one/test_it.py"}))
         self.ok("gate", self.root, item="M1")
@@ -119,7 +119,7 @@ class Table(Built):
         self.write(self.dev, "README.md", "# Parts\n")
         self.commit(self.dev, "Say what it is")
         self.ok("merge", self.root)
-        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed")
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed", self.ok("status", self.root)["merge_check"])
         self.write(self.dev, "src/shared.py", "A = 1\nB = 2\nC = 4\n")
         self.commit(self.dev, "Another C")
         self.ok("merge", self.root)
@@ -157,6 +157,107 @@ class Table(Built):
         self.end()
         done = self.do("tidy", self.dev, item="M3", outcome="passed", markdown="Nothing is worth it.")
         self.assertIn("The milestone is complete, and no module ran the whole suite", done["error"])
+
+
+class Repaired(Built):
+    """After the run of the module's tests a repair runs its own test, and nothing more until the end of the milestone. A page that a test reads is the usual case."""
+    readers = ["tests/pages/test_links.py", "tests/pages/test_readme.py"]
+
+    def prepare(self):
+        super().prepare()
+        self.write(self.dev, "README.md", "# Parts\n\n[Gone](gone.md)\n")
+        self.write(self.dev, "docs/more.md", "More.\n")
+        self.write(self.dev, "run.py", "import runpy, sys\nfor one in sys.argv[1:]:\n    runpy.run_path(one)\n")
+        for name in self.readers:
+            self.write(self.dev, name, "assert open('README.md').read().startswith('# Parts')\n")
+
+    def by_hand(self, *tests, files=("src", "tests/one", "README.md", "docs"), passed=True):
+        r = self.ok("check", self.root, item="M1", command=["python3", "run.py", *tests], files=["run.py", *files, *tests], kind="behavior")
+        self.assertEqual((r["passed"], r.get("list")), (passed, None), r)
+
+    def stale(self, action="signoff", **more):
+        return self.do("gate", self.root, item="M1", **({"signoff": True, "approved": True} if action == "signoff" else {}), **more).get("error", "")
+
+    def ready(self):
+        """Gated by a command of the agent's own, and reviewed."""
+        self.built()
+        self.by_hand("tests/one/test_it.py")
+        self.ok("gate", self.root, item="M1")
+        self.ok("review", self.root, item="M1", outcome="passed", markdown="No defects.")
+
+    def test_a_page_that_changed_after_the_gate_needs_only_the_tests_that_read_it(self):
+        for by_hand in (True, False):
+            with self.subTest(by_hand=by_hand):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                self.ready()
+                self.write(self.root, "README.md", "# Parts\n")
+                self.assertEqual(self.stale(), "Checked files changed: README.md. Run check --id=M1 --file=tests/pages/test_links.py --file=tests/pages/test_readme.py, then gate --id=M1 --signoff again.")
+                if by_hand:
+                    self.by_hand(self.readers[0], files=["README.md"])
+                else:
+                    self.assertIn("--file=tests/pages/test_links.py --file=tests/pages/test_readme.py", self.do("check", self.root, item="M1")["error"])
+                    said, ran = self.run_own(files=self.readers)
+                    self.assertEqual((said["passed"], said["list"]["again"], ran), (True, 2, {*self.readers}))
+                self.sign("M1")
+                self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed", self.ok("status", self.root)["merge_check"])
+
+    def test_what_changed_after_its_own_test_counts_no_more(self):
+        self.ready()
+        self.write(self.root, "README.md", "# Parts\n")
+        self.by_hand(*self.readers, files=["README.md"])
+        self.write(self.root, "README.md", "# Parts of it\n")
+        self.assertIn("Checked files changed: README.md.", self.stale())
+        self.write(self.root, "README.md", "Parts\n")
+        self.assertIn("Checked files changed: README.md.", self.stale())
+        with self.assertRaises(AssertionError):
+            self.by_hand(*self.readers, files=["README.md"])  # a failed one says nothing for it
+        self.assertIn("Checked files changed: README.md.", self.stale())
+
+    def test_changed_code_needs_its_own_test_and_the_review_again(self):
+        self.ready()
+        self.write(self.root, "src/one/it.py", '"""Says one."""\nsaid = "one, repaired"\n')
+        self.assertRegex(self.stale(), r"^Code that the review of M1 read changed: src/one/it\.py\. Run check --id=M1.*, then gate --id=M1, .*review --id=M1")
+        self.by_hand("tests/one/test_it.py", files=["src/one"])
+        said = self.stale()
+        self.assertIn("read changed: src/one/it.py", said)
+        self.assertNotIn("check --id", said)
+        self.assertIn("src/one/it.py", self.ok("gate", self.root, item="M1")["review_again"])
+        self.ok("review", self.root, item="M1", outcome="passed", markdown="No defects.")
+        self.assertIn("bug hunt", self.stale())
+        self.ok("hunt", self.root, item="M1", outcome="passed", markdown="No bugs.")
+        self.sign("M1")
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed", self.ok("status", self.root)["merge_check"])
+
+    def test_a_repair_before_the_gate_of_the_module(self):
+        self.built()
+        self.by_hand("tests/one/test_it.py")
+        self.write(self.root, "README.md", "# Parts\n")
+        self.assertEqual(self.stale("gate"), "Checked files changed: README.md. Run check --id=M1 --file=tests/pages/test_links.py --file=tests/pages/test_readme.py, then gate --id=M1 again.")
+        self.by_hand(*self.readers, files=["README.md"])
+        self.ok("gate", self.root, item="M1")
+
+    def test_a_file_that_is_gone(self):
+        self.ready()
+        (self.root / "src/one/more.py").unlink(missing_ok=True)
+        (self.root / "tests/pages/test_links.py").unlink()
+        self.write(self.root, "README.md", "# Parts\n")
+        self.by_hand(self.readers[1], files=["README.md"])
+        self.sign("M1")
+
+    def test_a_repair_after_the_signoff_before_the_merge(self):
+        self.ready()
+        self.sign("M1")
+        self.write(self.root, "README.md", "# Parts\n")
+        self.commit(self.root, "No dead link")
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "missing")
+        self.assertIn("Run `work.py check --id=M1 --file=tests/pages/test_links.py --file=tests/pages/test_readme.py`", self.ok("resume", self.root)["next_action"])
+        said, ran = self.run_own(files=self.readers)
+        self.assertEqual((ran, said["merge_check"]["state"]), ({*self.readers}, "passed"))
+        self.write(self.dev, "src/shared.py", "A = 1\nB = 2\nC = 4\n")
+        self.commit(self.dev, "Another C")
+        self.ok("merge", self.root)
+        self.by_hand(self.readers[0], files=["src"])  # what came from dev needs the tests of the module
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "missing")
 
 
 class Pipeline(Built):

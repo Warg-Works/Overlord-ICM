@@ -168,15 +168,32 @@ class MergedOnGitHub(test_v09.Fixing):
             work._unmerged.cache_clear()
             self.assertIn("Plan module M2", work.work("resume", path=self.info)["next_action"])
 
+    def test_what_stops_the_merge_does_not_stop_the_rest(self):
+        gh = lambda root, *args: "[]" if args[:2] == ("pr", "list") else ""  # noqa: E731
+        self.assertIn("m1-core is not merged into dev on GitHub", self.sign(gh)[1]["next_action"])
+        with mock.patch.object(work, "_gh", gh):
+            after = work.work("wait", path=self.info, item="M1", until="outside", markdown="A review on GitHub")
+        self.assertIn("Plan module M2 ahead", after["next_action"])
+
     def test_without_gh_it_says_so_once_and_waits_for_nothing(self):
         signed, after = self.sign(lambda root, *args: None)
         self.assertIn("cannot check that merge here (gh is missing or not logged in)", signed["merge"])
+        self.assertIn("`work.py wait --id M1 --outcome merged` records", signed["merge"])
         self.assertIn("Plan module M2", after["next_action"])
 
     def test_when_the_user_merges_nothing_is_checked(self):
         self.write("overlord/_config/branches.json", '{"merge_into_dev": "user"}')
         signed, after = self.sign(lambda root, *args: self.fail("gh was asked"))
-        self.assertIn("Plan module M2", after["next_action"])
+        self.assertIn("Plan module M2 ahead", after["next_action"])
+        self.assertEqual([(one["item"], one["for"], one["why"]) for one in after["waiting"]], [("M1", "user", "Merge m1-core into dev")])
+
+    def test_a_module_that_an_older_overlord_began_counts_as_merged(self):
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "user"}')
+        for log in (self.root / "overlord/docs/checks").glob("*.md"):
+            log.write_text(re.sub(r'"overlord":"[\d.]+"', '"overlord":"0.20.0"', log.read_text(encoding="utf-8")), encoding="utf-8")
+        after = self.sign(lambda root, *args: self.fail("gh was asked"))[1]
+        self.assertNotIn("waiting", after)
+        self.assertIn("Plan module M2: add", after["next_action"])
 
 
 TESTS = """import os, unittest
@@ -378,7 +395,7 @@ class Wording(unittest.TestCase):
     def test_a_running_check_has_a_status_line_of_its_own(self):
         rules = (REPO / "overlord/agent.md").read_text(encoding="utf-8")
         self.assertIn("<passed|failed|running|blocked>", rules)
-        self.assertIn("`blocked` is only for something the user must do or decide", rules)
+        self.assertIn("In Stage 3 `blocked` is only for a result that says `blocked`", rules)
         self.assertIn("— running: feature check since 14:05", rules)
 
 
@@ -655,10 +672,22 @@ class Citations(SpecifiedModule):
         self.write_test("# @spec FR-1, NFR-1\n")
         self.assertTrue(self.step().startswith("Write least code to make M1.1.1 pass"))
 
+    def test_a_part_that_waits_does_not_stop_the_code_of_the_rest(self):
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("\n## Backlog", "- [ ] M1.2 F Cancel\n  - [ ] M1.2.1 T Cancels a seat | test: check_y.py\n\n## Backlog"), encoding="utf-8")
+        self.write_test("# @spec FR-1\n")
+        work.work("check", path=self.info, command=["python3", "check_x.py"], files=["check_x.py", "main.py"], kind="behavior", item="M1.1.1")
+        self.assertIn("M1.2.1", self.step())
+        said = work.work("wait", path=self.info, item="M1.2", markdown="Until when?")
+        self.assertTrue(said["next_action"].startswith("Write least code to make M1.1.1 pass"), said)
+        self.assertIn("No code cites FR-1", work._uncited(self.info, work._roadmap(self.info)[1], "M1"))
+
     def test_the_module_gate_needs_code_that_cites_its_functional_requirements(self):
         rm = work._roadmap(self.info)[1]
         self.assertIn("No code cites FR-1", work._uncited(self.info, rm, "M1"))
         (self.root / "main.py").write_text("# @spec FR-1\nprint(1)\n", encoding="utf-8")
+        self.assertIn("No test of M1 cites FR-1, NFR-1", work._uncited(self.info, rm, "M1"))
+        self.write_test("# @spec FR-1, NFR-1\n")
         self.assertEqual(work._uncited(self.info, rm, "M1"), "")  # NFR-1 is checked by tests, not cited in code
         (self.root / "main.py").write_text("# @spec FR-1, FR-9\nprint(1)\n", encoding="utf-8")
         self.assertIn("main.py cites FR-9", work._uncited(self.info, rm, "M1"))

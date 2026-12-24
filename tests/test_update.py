@@ -64,7 +64,7 @@ class Update(unittest.TestCase):
 
     def test_new_workflow_and_untouched_project(self):
         own = {
-            "overlord/docs/roadmap.md": "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 Mine | depends: none\n",
+            "overlord/docs/roadmap.md": "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 Mine | depends: none\n\n### [ ] 0.2 M2 Yours | owns: b\n",
             "overlord/_config/checks.json": '{"max_timeout_seconds": 1200}',
             "overlord/_config/assignments.md": self.read("overlord/_config/assignments.md").replace("| any |", "| codex |"),
             "overlord/docs/session-notes.md": "mine",
@@ -81,13 +81,15 @@ class Update(unittest.TestCase):
         self.git(self.project, "add", "-f", "overlord/docs/map/index.html")
         self.save(self.project)
 
-        preview = self.run_update(dry=True)
+        self.assertNotIn("depends", preview := self.run_update(dry=True))
         self.assertEqual((preview["status"], preview["from"], preview["to"]), ("Preview", "v0.5.0", self.version), preview)
         self.assertEqual(self.git(self.project, "status", "--porcelain"), "")
         r = self.run_update()
         self.assertEqual((r["status"], r["problems"]), ("Updated", []), r)
         self.assertIn(self.version, self.read("overlord/agent.md"))
         self.assertIn("standard specification", r["offer"])
+        self.assertTrue(r["depends"].startswith("In the roadmap M2 has no “depends:”, which counts as none"), r["depends"])
+        self.assertTrue(r["roles"].startswith("A step of another role is now for another session, also with the same model"), r["roles"])
         self.assertEqual(r["remove"], ["overlord/tooling/old_tool.py"])
         self.assertFalse((self.project / "overlord/tooling/old_tool.py").exists())
         self.assertEqual(r["own_files"], ["overlord/tooling/agent_helper.py"])
@@ -101,7 +103,7 @@ class Update(unittest.TestCase):
         self.assertEqual(self.git(self.project, "log", "-1", "--format=%h %s"), f"{r['committed']} Update Overlord to {self.version}\n")
         self.assertEqual(self.git(self.project, "status", "--porcelain"), "")  # the update is committed, and nothing else
         again = self.run_update()
-        self.assertEqual((again["status"], again["replaced"], again.get("added")), ("Updated", [], None))
+        self.assertEqual((again["status"], again["replaced"], again.get("added"), again.get("roles")), ("Updated", [], None, None))
 
     def test_the_roadmap_gets_the_new_explanation_and_keeps_the_rest(self):
         old = "<!--\nWork has names: as before v0.13.\n-->"

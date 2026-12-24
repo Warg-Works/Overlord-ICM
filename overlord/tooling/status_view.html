@@ -55,7 +55,7 @@ function waiting({ title, say, about, list, link, pictures }) {
   })))
   if (pictures?.length) card.append(make("div", { className: "pictures" }, ...pictures.map(({ name, src }) => make("a", { href: src, target: "_blank" },
     make("figure", {}, make("img", { src, alt: name, loading: "lazy" }), make("figcaption", { textContent: name }))))))
-  card.append(make("p", {}, "When you are happy with it, say ", make("code", { textContent: say }), "."))
+  card.append(make("p", {}, ...say ? ["When you are happy with it, say ", make("code", { textContent: say }), "."] : ["Answer it in the chat."]))
   if (about) card.append(quiet(about))
   return card
 }

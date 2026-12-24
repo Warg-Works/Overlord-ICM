@@ -155,7 +155,7 @@ class Tries(V04):
         self.assertIn("Fix M1.1.1", self.failing(2))  # red run and one try
         self.assertIn("Fix M1.1.1", self.failing(1))
         said = self.failing(1)  # two patches of one round failed
-        self.assertIn("Ask the user, and stop until they answer: the fixer failed 1 round on M1.1.1", said)  # 3.4-fix waits for the user by default
+        self.assertIn("Ask the user: the fixer failed 1 round on M1.1.1", said)  # 3.4-fix waits for the user by default
         self.assertIn("gate --id M1.1.1 --approved", said)
         self.assertIn("Ask the user", self.gate("M1.1.1")["error"])
         done = self.gate("M1.1.1", approved=True)  # the user lets the fixer go on

@@ -12,6 +12,8 @@ When the project is deployed somewhere, it goes to staging first and to producti
 
 Show the user what is in the release and what is known not to work, and wait for “approve release”, unless this section is on `auto`. Then checkpoint `handoff` with `outcome:"passed"`, `approved:true` and the passing `check_id` to close the cursor. It gives the release its version ([Versions](../../agent.md#versions)) and returns its `tag`. For a failure record `outcome:"failed"` and the exact next action. External delivery requires explicit authorization.
 
+Where a tool wants another form, keep the SemVer in the records and tags and say in the project's docs how it maps: Python (PEP 440) `0.4.0.dev2` for `0.4.0-2`; four numbers, such as a Windows file version, `0.4.0.2` for `0.4.0-2` and `0.4.0.65535` for `0.4.0`. Versions from before v0.13, with four numbers, stay as they are, and so do their tags. They count as their first three numbers, so every new version comes after them.
+
 When the outline has nothing left and Omega is not planned yet, propose it as the next milestone.
 
 Is the project finished, with no next release planned? Then offer once to take Overlord out of it: `python3 OVERLORD/overlord/tooling/update.py --uninstall PROJECT`, run from another copy of Overlord (`git clone https://github.com/Warg-Works/overlord-ICM.git`), first with `--dry-run`. With `--records` the roadmap, reviews and notes go too. What is in git can come back; with `overlord_in_git: false` that is nothing of Overlord, so say so first.

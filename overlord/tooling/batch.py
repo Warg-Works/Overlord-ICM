@@ -346,13 +346,13 @@ def split(root, directory, command, listed=(), silent=None, starts=list):
 def _single(head):
     """The runner of a command that runs the files behind it and no others, else "". A script of a package, make or tox can add some of its own, and
     a word that is neither an option nor its value can name more."""
+    head = affected.plain(head)
     words = [re.sub(r"\.(?:exe|cmd)$", "", Path(word).name.lower()) for word in head[:1]] + list(head[1:])
     if start := next((s for s in (["npx"], ["bunx"], ["pnpm", "exec"], ["uv", "run"], ["poetry", "run"]) if words[:len(s)] == s), None):
         words = list(itertools.dropwhile(lambda word: word.startswith("-"), words[len(start):]))
     name, *rest = words or [""]
     if re.fullmatch(r"python(?:3(?:\.\d+)?)?|py", name):
-        while rest and re.fullmatch(r"-[A-Za-ln-z]", rest[0]):
-            rest.pop(0)
+        rest = affected.plain(["python", *rest])[1:]  # behind `uv run`
         name, rest = (rest[1], rest[2:]) if rest[:1] == ["-m"] and rest[1:2] in (["pytest"], ["unittest"]) else ("", rest)
     elif name in ("vitest", "playwright") and rest[:1] == [{"vitest": "run", "playwright": "test"}[name]]:
         rest = rest[1:]
