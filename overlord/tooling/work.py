@@ -260,8 +260,9 @@ def _look_beside(path, rm):
 
     def lacks(branch):
         dev = _lines(root)[2]
+        # What came into dev since can be this work, squashed, and changed again by a later module: then the user knows better than git.
         return (f"Git shows that {dev} lacks work of {branch}: merge it, or bring {dev} up to date (git fetch). A branch whose work nobody needs can be deleted."
-                if not any(_holds(root, one, branch) is not False for one in _copies_of_dev(root)) else "")
+                if not any(_holds(root, one, branch) is not False or _git(root, "rev-list", "-n1", one, f"^refs/heads/{branch}") for one in _copies_of_dev(root)) else "")
 
     rm.in_dev = lambda module: module in _beside(root)[2] or module in rm.items and "signoff" in rm.items[module].fields and not loose(module)
     rm.others, rm.away, rm.merges, rm.lacks = others, away, merges, lacks

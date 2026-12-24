@@ -567,6 +567,20 @@ class LeftOut(OnTheRightBranch, Branches):
         self.assertEqual(self.next()["item"], "M1")
         self.assertEqual(yes(outcome="merged")["item"], "M2.1.1")
 
+    def test_the_user_is_believed_when_a_later_module_changed_what_was_squashed(self):
+        self.signed()
+        self.squashed("m1-one")
+        self.begin("M2")
+        self.build("M2")
+        self.git(self.dev, "mv", "src/one/it.py", "src/two/one.py")
+        self.commit(self.dev, "M2 moves a file of M1")
+        self.finish("M2")
+        self.squashed("m2-two")
+        r = self.next()
+        self.assertIn("M1", [one["item"] for one in r.get("waiting", [])] + [r["item"]])  # git cannot tell any more
+        r = self.ok("wait", self.dev, item="M1", outcome="merged")
+        self.assertEqual((r["item"], r.get("waiting")), ("M3.1.1", None))
+
     def test_the_release_does_not_begin_without_the_code(self):
         text = self.board
         for module in ("M3", "M4", "M5"):
