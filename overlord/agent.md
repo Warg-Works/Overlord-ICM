@@ -173,15 +173,15 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `affected [--since REF | --file PATH]`: for whoever asks what a change can break: the components, and the tests that reach it in `commands`, those one step away in `closest`. No step asks for it. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed. With test files in the command, those closest to each bug run first, and the others only when they notice nothing.
-- `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
+- `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6.
 - `deviate --id MODULE`: whether a module leaves the design ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). With `--markdown WHAT` it reports a deviation, `--outcome passed` says that all have their decision or that there are none.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.
 - `module_ui --id MODULE`: the UX and UI of a module are planned. `document --id MODULE --file PAGE`: its documentation is written. Both with `--outcome skipped --markdown WHY` when there is nothing to do.
 - `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found. `spec --decisions-to-files [--dry-run]`, only when the user asks: gives each decision of section 11 a file of its own.
-- `lean [--since REF]`: places that are often bloat, in the whole project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
-- `review --id MODULE`: what a reviewer needs, and with `--outcome` the result of the review.
+- `lean [--since REF]`: places that are often bloat, in the project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
+- `review --id MODULE`: what a reviewer needs, and with `--outcome` the result.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
-- `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
+- `first_commit`: makes the repository with its first commit. `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.
 - `issues`: see [issues.md](guides/issues.md). Off until the user asks for it.
 - `merge [--trailer LINE]`: see [Branches](#branches). `tag_after_merge` names the tags that belong on the merge into `dev`; `new_ids` the decisions that got another ID because both branches had used it, and `still_named_in` the files that go on naming the old one.
