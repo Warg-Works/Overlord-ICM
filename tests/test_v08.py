@@ -195,6 +195,14 @@ class Cycles(test_release_cycle.ReleaseCycle):
         for phase, words in (("testing", "ok"), ("validation", "FR-1: ok")):
             self.do("checkpoint", phase=phase, outcome="passed", markdown=words, check_id=self.check()["check_id"], files=["check_ok.py"])
         check = self.check()["check_id"]
+        doc, rm = work._roadmap(self.info)
+        roadmap.wait(rm, "M1", "look", "The menu is gone: look/M1-before.png, look/M1-after.png", today="2026-12-24")
+        doc.write_text(rm.render(), encoding="utf-8")
+        for asks in (False, True):  # also when the user approved the release, or left it to the agent
+            unseen = self.do("checkpoint", phase="handoff", outcome="passed", markdown="Run it", check_id=check, files=["check_ok.py"], approved=asks)
+            self.assertIn("has not seen yet what changed in M1: The menu is gone", unseen["error"])
+        self.assertNotIn("error", self.do("wait", item="M1", until="look", outcome="passed", markdown="Fine"))
+        self.assertEqual(self.do("resume")["step"][0], "5")
         refused = self.do("checkpoint", phase="handoff", outcome="passed", markdown="Run it", check_id=check, files=["check_ok.py"])
         self.assertIn("approve release", refused["error"])
         self.assertIn("release waits", refused["notify"])

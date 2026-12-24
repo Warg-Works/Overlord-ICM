@@ -44,6 +44,9 @@ def _shown(docs, rm, module):
             for feature in rm.children(module.id) for name, state in feature.states.items() if (docs / "pictures" / feature.id / name).is_file()]
 
 
+LOOK = re.compile(r"look/[\w.-]+\.png")  # a picture of the look, below overlord/docs
+
+
 def _waiting(docs, saved, rm):
     """What the user has to decide or look at: [{title, say, about, list, link}]. A question that was put to them has no `say`: they answer it in the chat."""
     step, item = saved.get("step") or "", saved.get("item")
@@ -87,6 +90,10 @@ def _waiting(docs, saved, rm):
             cards.append(decision(it))
         else:
             cards.append({"title": one["why"], "say": "", "about": f"Asked on {one['since']} about {one['item']} {_plain(one['title'])}."})
+    for one in saved.get("waiting") or ():
+        if one["for"] == "look":
+            cards.append({"title": f"See what changed: {_plain(one['title'])}", "say": "", "about": one["why"],
+                          "pictures": [{"name": Path(name).stem.replace("-", " "), "src": name} for name in dict.fromkeys(LOOK.findall(one["why"])) if (docs / name).is_file()]})
     asks = assignments.approvals(docs.parent / "tooling/info.md")["3.7"] == "user"  # on auto nobody has to look at finished modules
     for module in rm.modules() if rm else ():
         if module.review_pending and asks:

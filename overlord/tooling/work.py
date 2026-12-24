@@ -2431,6 +2431,8 @@ def _merges(root, rm, done="signoff", complete=False, bring=False):
     else:
         own = ""
     person = f" Merging into {main} always needs the user." if own and steps else ""
+    if rm and any(one.endswith(", as the milestone is complete") for one in steps) and (look := roadmap.unseen(rm)):
+        person += f" Before {dev} goes into {main}: {look}"
     person += " Ask Copilot for a review of each pull request as soon as it is open (overlord/guides/merging.md)." if copilot else ""
     out = _out_of_git(root)
     said = " ".join(filter(None, (
@@ -4506,6 +4508,8 @@ def _work(
                     note = _handoff_details(path, note, evidence)
                 if check_id:
                     note += f"\n\nCheck: {check_id}"
+                if phase == "handoff" and outcome == "passed" and (look := roadmap.unseen(_roadmap(path)[1])):
+                    raise ValueError(f"The release waits. {look}")
                 section, words = {"validation": ("4.3", "results"), "handoff": ("5", "release")}.get(phase, ("", ""))
                 if section and outcome == "passed" and not approved and waits[section] == "user":
                     ask = f"Ask the user for “approve {words}”: show what was done and what is known not to work. After it, run the same checkpoint with --approved."
@@ -4555,6 +4559,19 @@ def _work(
                 _deviate(path, rm, module, outcome, markdown)
                 next_step, _, next_action = roadmap.position(rm, _checks(path))
                 updated, records = _move(text, next_step, f"Deviation of {module}: {rm.items[module].fields['deviates']}.", next_action), [(doc, rm.render())]
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        elif action == "wait" and until == "look":  # in every step: it holds only the release back
+            try:
+                doc, rm = _roadmap(path)
+                if item in rm.items and rm.module_of(item) in rm.others():
+                    return refused(_on_its_branch(root, rm, item))
+                if item in rm.items and not outcome and markdown.strip() and len({name for name in status.LOOK.findall(markdown) if (root / "overlord/docs" / name).is_file()}) < 2:
+                    module = rm.module_of(item)
+                    return refused(f"Name both pictures in --markdown, before and after, as files of overlord/docs: look/{module}-before.png, look/{module}-after.png.")
+                roadmap.wait(rm, item, until, markdown, today=str(date.today()), outcome=outcome)
+                _review_log(path, rm.module_of(item), "The user saw what changed" if outcome else "What changed for people, and the user has not seen yet", markdown)
+                updated, records, asked = text, [(doc, rm.render())], ""
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "wait":
@@ -4754,7 +4771,7 @@ def main():
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
-                        "or a module, feature or task that comes first. --outcome passed says that it is over, with the user's answer as --markdown.")
+                        "a module, feature or task that comes first, or look: the user has not seen yet what changed for people, and only the release waits. --outcome passed says that it is over, with the user's answer as --markdown.")
     parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
                         f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}). "
                         "With wait: wait no longer than that; the check goes on.")

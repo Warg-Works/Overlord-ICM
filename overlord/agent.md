@@ -19,7 +19,7 @@ When nothing can go on without the answer, ask with the question tool of your ha
 
 - `python3 overlord/tooling/work.py wait --id <item> --markdown "<the question>"`. The item waits. With `blocked`, ask with the tool and stop. Otherwise put the question in the chat, since the tool would hold you, and do what the result names: another task or feature, another module on its own branch, a plan made ahead, or a repair that the user agreed to.
 - The same for something from outside, such as an account (`--for outside`), and for a module or item that comes first (`--for M5`), which ends by itself. An item can wait for several things.
-- `waiting` lists what waits. Never answer it yourself. When the user does, run the command that the question was about, or `wait --id <item> --outcome passed --markdown "<their answer>"`: the item comes back when the task that you are on is done. A yes to a merge is no merge: do it then.
+- `waiting` lists what waits; `look` belongs into every report. Never answer it yourself. When the user does, run the command that the question was about, or `wait --id <item> --outcome passed --markdown "<their answer>"`: the item comes back when the task that you are on is done. A yes to a merge is no merge: do it then.
 - `go_on_in` beside `blocked` names the project's own folder, where other work may be left. Go on there only when no other session works in it.
 - `also_changed` names files that another unfinished branch changed too. Keep your change there small, or let your item wait for that module.
 
@@ -84,7 +84,7 @@ On “resume” or “continue”, use the available resume tool before replying
 **Act on the tool's next instruction in this turn. Do not repeat tool directions in chat.** Pause for missing input or approval. A tool error means the step is unfinished.
 
 - At 2.1 with a blank Tech Stack, call `overlord_work propose_stack` before drafting or loading specialists. Select all applicable `stack_needs` from [2.2](2_architecture_and_planning/2_high_level_architecture/skills.md).
-- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md) and capture the page with `overlord_ui_preview`. In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
+- Work 2.1–2.5 from the Stage 2 skills and graph. For visual interfaces, follow [2.5](2_architecture_and_planning/5_ui_and_ux/skills.md). In [2.6](2_architecture_and_planning/6_roadmap/skills.md) write the modules into [roadmap.md](docs/roadmap.md), then `overlord_work save_design`. Send the links to the specification, the roadmap and the style guide for review and wait.
 - On “approve design”, call `overlord_work approve_design`. In [2.7](2_architecture_and_planning/7_set_up_project/skills.md) call `overlord_setup` if your harness has it, otherwise create the launch files yourself. Run `overlord_check` with `kind:"startup"` to record setup (version `0.0.0`) and enter Stage 3.
 
 ## Development Loop

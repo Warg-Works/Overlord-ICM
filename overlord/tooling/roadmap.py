@@ -1253,10 +1253,38 @@ def _needed(rm, item_id):
     return {until for i in near for until, *_ in open_waits(rm, i) if until in rm.items} | {d for d in _needs(mod) if d in rm.items and not rm.in_dev(d)}
 
 
+def _unseen(it):
+    """[(since when, what)] of the changes that people see in this module and the user has not looked at yet."""
+    return [tuple(one.split(": ", 1)) for one in it.fields.get("unseen", "").split(" // ") if ": " in one]
+
+
+def unseen(rm):
+    """What the release has to wait for, and nothing else does, or ""."""
+    found = [f"what changed in {m.id}: {what.rstrip('.')}" for m in rm.modules() for _, what in _unseen(m)]
+    return (f"The user has not seen yet {'; '.join(found)}. Show them the pictures in overlord/docs/look/, and write what they say with "
+            "work.py wait --id <module> --for look --outcome passed --markdown \"<their words>\".") if found else ""
+
+
+def _look(rm, item_id, what, today, outcome):
+    """Note that a module changes something that people see, or what the user said when they looked."""
+    if item_id not in rm.items:
+        raise GateError(f"{item_id} is not in the roadmap")
+    mod = rm.items[rm.module_of(item_id)]
+    if not what:
+        raise GateError("say with --markdown " + ("what the user said" if outcome else "what changes, and both pictures"))
+    if outcome:
+        if outcome != "passed" or not mod.fields.pop("unseen", ""):
+            raise GateError(f"nothing in {mod.id} waits for a look of the user" if outcome == "passed" else "a wait ends with --outcome passed")
+    elif what not in [one for _, one in _unseen(mod)]:
+        mod.fields["unseen"] = " // ".join(filter(None, (mod.fields.get("unseen"), f"{today}: {what}")))
+
+
 def wait(rm, item_id, until, why, *, today, outcome=None):
     """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered.
-    `merged`: their word that a finished module is in dev, where git cannot tell."""
+    `merged`: their word that a finished module is in dev, where git cannot tell. `look`: only the release waits, until the user saw what changed."""
     it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")[:300]
+    if until == "look":
+        return _look(rm, item_id, why, today, outcome)
     if it is None or it.done and it.kind != "module":
         raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")
     entries, branch = _entries(it), rm.merges().get(item_id) if "signoff" in it.fields else None
@@ -1289,7 +1317,7 @@ def wait(rm, item_id, until, why, *, today, outcome=None):
     until = until or "user"
     if until not in ("user", "outside"):
         if until not in rm.items:
-            raise GateError(f"--for takes user, outside, or a module, feature or task of the roadmap, and {until} is none")
+            raise GateError(f"--for takes user, outside, look, or a module, feature or task of the roadmap, and {until} is none")
         if _below([item_id], rm.items[until]) or _below([until], it):
             raise GateError(f"{item_id} cannot wait for {until}, which is a part of it or holds it")
         if _there(rm, until):
@@ -1331,20 +1359,25 @@ def waited(rm, module):
     return any({"waits", "answer"} & i.fields.keys() for i in (rm.items[module], *rm.descendants(module)))
 
 
-def _all_waiting(rm):
-    """[(the roadmap that says so, the item, what it waits for, since when, why)] on this branch and on those of other unfinished modules."""
+def _everywhere(rm):
+    """[(the roadmap that says so, the item)] on this branch and on those of other unfinished modules."""
     there = rm.others()
-    items = [(rm, i) for i in rm.items.values() if rm.module_of(i.id) not in there] + [(one, i) for module, one in there.items() for i in (one.items[module], *one.descendants(module))]
-    return [(one, i, *found) for one, i in items for found in open_waits(one, i)]
+    return [(rm, i) for i in rm.items.values() if rm.module_of(i.id) not in there] + [(one, i) for module, one in there.items() for i in (one.items[module], *one.descendants(module))]
+
+
+def _all_waiting(rm):
+    """[(the roadmap that says so, the item, what it waits for, since when, why)]"""
+    return [(one, i, *found) for one, i in _everywhere(rm) for found in open_waits(one, i)]
 
 
 def waiting(rm):
-    """What waits, for whoever shows it. A finished module can wait for the user's yes to its merge."""
+    """What waits, for whoever shows it. A finished module can wait for the user's yes to its merge, and a change that people see for their look at it."""
     found = _all_waiting(rm)
     for module, branch in rm.merges().items():
         one = rm.others().get(module, rm)
         if module not in {i.id for _, i, *_ in found} and "answer" not in one.items[module].fields:
             found.append((one, one.items[module], "user", one.items[module].fields["signoff"], f"Merge {branch} into dev"))
+    found += [(one, i, "look", since, what) for one, i in _everywhere(rm) for since, what in _unseen(i)]
     return [{"item": i.id, "title": title(i), "for": until, "since": since, "why": why, **({"branch": one.branch} if one is not rm else {})}
             for one, i, until, since, why in found]
 
