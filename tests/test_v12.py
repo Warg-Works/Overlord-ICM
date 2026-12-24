@@ -178,7 +178,7 @@ class MergedOnGitHub(test_v09.Fixing):
     def test_without_gh_it_says_so_once_and_waits_for_nothing(self):
         signed, after = self.sign(lambda root, *args: None)
         self.assertIn("cannot check that merge here (gh is missing or not logged in)", signed["merge"])
-        self.assertIn("`work.py wait --id M1 --outcome passed` records", signed["merge"])
+        self.assertIn("`work.py wait --id M1 --outcome merged` records", signed["merge"])
         self.assertIn("Plan module M2", after["next_action"])
 
     def test_when_the_user_merges_nothing_is_checked(self):

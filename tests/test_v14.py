@@ -268,11 +268,11 @@ class AskGitHub(only(test_v09.Fixing)):
             self.assertIn("Plan module M2", self.ask(action))
         self.assertEqual(self.calls(), [])
 
-    def test_before_the_merge_reading_asks_once_and_resume_each_time(self):
+    def test_before_the_merge_status_asks_nothing_and_resume_each_time(self):
         self.git("branch", "-f", "dev", "m1-core")  # merged on this computer only
         for _ in range(10):
             self.assertIn("m1-core is not merged into dev on GitHub", self.ask())
-        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.calls(), [])
         self.says(json.dumps([{"headRefOid": self.asked("rev-parse", "m1-core").strip()}]))  # squashed: git cannot see it
         self.assertIn("not merged", self.ask())
         self.assertIn("Plan module M2", self.ask("resume"))

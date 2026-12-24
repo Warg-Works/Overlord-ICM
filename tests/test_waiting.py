@@ -385,12 +385,41 @@ class Branches(test_merging.Worktrees):
         for command in re.findall(r"`(git [^`]+)`", r["branch"]):
             self.git(self.dev, *command.split()[1:])
 
+    def finished(self, *modules):
+        """Modules that are signed off, each on its branch, and not in dev."""
+        for module in modules:
+            self.begin(module)
+            self.build(module)
+            self.finish(module)
+
     def two_features(self):
         self.write(self.dev, "overlord/docs/roadmap.md", self.board.replace("M1.1.1 T Says it | test: tests/one/test_it.py\n", "M1.1.1 T Says it | test: tests/one/test_it.py\n- [ ] M1.2 F Sends\n  - [ ] M1.2.1 T Sends it | test: tests/one/test_send.py\n"))
         self.commit(self.dev, "Two features")
 
 
-class InGit(Branches):
+class OnTheRightBranch:
+    """The same whether git holds Overlord or not."""
+
+    def test_nothing_of_the_next_module_is_built_on_the_branch_of_the_waiting_one(self):
+        self.begin("M1")
+        r = self.ok("wait", self.dev, item="M1", markdown="Go on?")
+        self.assertEqual(r["item"], "M2.1.1")
+        self.assertIn("M2 gets its own branch, made from an up-to-date dev: `git switch --no-track -c m2-two dev`", r["branch"])
+        self.write(self.dev, "tests/two/test_it.py", "raise SystemExit(1)\n")
+        self.assertIn("M2 gets its own branch", self.do("check", self.dev, item="M2.1.1", command=[sys.executable, "tests/two/test_it.py"], files=["tests/two/test_it.py"], kind="behavior")["error"])
+        self.assertIn("M2 gets its own branch", self.do("gate", self.dev, item="M2.1.1")["error"])
+        self.follow(r)
+        self.places["M2"] = self.dev
+        self.write(self.dev, "src/two/it.py", "")
+        self.check("M2", "M2.1.1", passed=False)
+
+    def test_what_a_colleague_builds_is_not_offered_without_a_branch_of_my_own(self):
+        self.git(self.dev, "update-ref", "refs/remotes/origin/dev", "dev")
+        self.git(self.dev, "update-ref", "refs/remotes/origin/m2-two", "dev")
+        self.assertEqual(self.ok("wait", self.dev, item="M1", markdown="Go on?")["item"], "M3.1.1")
+
+
+class InGit(OnTheRightBranch, Branches):
     def test_the_next_module_is_built_on_its_branch_and_the_question_stays_visible(self):
         self.two_features()
         self.begin("M1")
@@ -439,6 +468,14 @@ class InGit(Branches):
         self.ok("merge", self.dev)
         self.assertTrue(self.next()["next_action"].startswith("Write a failing test for M1.2.1"))
 
+    def test_a_finished_module_is_not_given_out_again_on_another_branch(self):
+        self.finished("M1", "M2")
+        self.assertEqual(self.next()["item"], "M3.1.1")
+        self.ok("wait", self.dev, item="M3", markdown="Is it needed?")
+        r = self.ok("wait", self.dev, item="M4", until="M1", markdown="The names of M1")
+        self.assertEqual((r["blocked"], r.get("branch")), (True, None))  # M5 builds on M4, which nobody built yet
+        self.assertEqual(self.next().get("branch"), None)
+
     def test_files_that_two_branches_change_are_named(self):
         self.begin("M1")
         self.write(self.dev, "src/shared.py", "A = 2\n")
@@ -460,14 +497,79 @@ class InGit(Branches):
         self.assertEqual(self.ok("wait", self.dev, item="M1", markdown="Go on?")["item"], "M3.1.1")
 
 
-class LeftOut(Branches):
+class LeftOut(OnTheRightBranch, Branches):
     """Git leaves Overlord out: one roadmap for all branches."""
     out = True
 
     def signed(self):
-        self.begin("M1")
-        self.build("M1")
-        self.finish("M1")
+        self.finished("M1")
+
+    def squashed(self, branch):
+        self.go("dev")
+        self.git(self.dev, "merge", "-q", "--squash", branch)
+        self.commit(self.dev, f"{branch}, squashed")
+
+    def test_a_yes_to_the_merge_is_no_merge(self):
+        self.signed()
+        yes = lambda **more: self.do("wait", self.dev, item="M1", **more)  # noqa: E731
+        self.assertIn("Git shows that dev lacks work of m1-one", yes(outcome="merged")["error"])
+        self.assertIn("what the user answered", yes(outcome="passed")["error"])
+        for again in (False, True):
+            if again:  # also when the question was written down
+                self.assertEqual([one["why"] for one in yes(markdown="May it go into dev?")["waiting"]], ["May it go into dev?"])
+            r = yes(outcome="passed", markdown="Yes, merge it")
+            self.assertIn("“Yes, merge it”. When that is a yes to the merge: go to m1-one, run work.py merge", r["next_action"])
+            self.assertEqual((r["step"], r["item"], r.get("waiting"), r.get("branch")), ("3.7", "M1", None, None))
+        self.go("dev")
+        self.assertEqual(self.next()["item"], "M1")
+        self.squashed("m1-one")
+        self.assertEqual(self.next()["item"], "M2.1.1")
+        self.write(self.dev, "src/one/it.py", "said = 'another word'\n")  # git cannot tell any more
+        self.commit(self.dev, "The same line again")
+        self.assertEqual(self.next()["item"], "M1")
+        self.assertEqual(yes(outcome="merged")["item"], "M2.1.1")
+
+    def test_the_release_does_not_begin_without_the_code(self):
+        text = self.board
+        for module in ("M3", "M4", "M5"):
+            text = re.sub(rf"### \[ \] {module} .*\n(?:[ -].*\n)*\n", "", text)
+        self.write(self.dev, "overlord/docs/roadmap.md", text)
+        self.finished("M1", "M2")
+        r = self.next()
+        self.assertEqual((r["step"], r["blocked"]), ("3.7", True), r["next_action"])  # neither the tidying up of the milestone nor stage 4
+        self.assertIn("until m1-one and m2-two are in dev", r["next_action"])
+        self.go("dev")
+        for branch in ("m1-one", "m2-two"):
+            self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", branch)
+        self.assertEqual(self.next()["step"], "3.8")
+
+    def test_a_module_that_an_older_version_began_is_merged_first(self):
+        self.signed()
+        for log in (self.dev / "overlord/docs/checks").glob("*.md"):
+            log.write_text(re.sub(r'"overlord":"[\d.]+"', '"overlord":"0.20.0"', log.read_text(encoding="utf-8")), encoding="utf-8")
+        r = self.next()
+        self.assertEqual((r["item"], r.get("waiting")), ("M2.1.1", None))
+        self.assertTrue(r["branch"].startswith("m1-one is finished and not in dev here: merge it first, or bring dev up to date. Then: M2 gets"), r["branch"])
+
+    def test_github_is_asked_only_for_what_git_cannot_tell_and_once(self):
+        self.git(self.dev, "remote", "add", "origin", "https://github.com/someone/project.git")
+        self.finished("M1", "M2")
+        for branch in ("m1-one", "m2-two"):
+            self.squashed(branch)
+        asked, tip = [], self.git(self.dev, "rev-parse", "m1-one").strip()
+        def gh(root, *args, **more):
+            asked.append(args[args.index("--head") + 1])
+            return json.dumps([{"headRefOid": tip}])
+        with mock.patch.object(work, "_gh", gh):
+            self.next()
+            self.assertEqual(asked, [])
+            self.write(self.dev, "src/one/it.py", "said = 'another word'\n")
+            self.commit(self.dev, "The same line again")
+            self.ok("status", self.dev)
+            self.assertEqual(asked, [])  # it only looks
+            for _ in range(3):
+                self.assertNotIn("waiting", self.next())
+            self.assertEqual(asked, ["m1-one"])
 
     def test_a_merge_that_waits_for_the_user_stops_only_what_builds_on_it(self):
         self.signed()

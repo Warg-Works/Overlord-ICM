@@ -757,23 +757,29 @@ class LeftOut(Worktrees):
         self.finish("M1")
         tip = self.git(self.dev, "rev-parse", "HEAD").strip()
         self.git(self.dev, "switch", "-q", "dev")
-        merged = []
+        merged, asked = [], []
 
         def state():
             work._on_github.cache_clear()
-            with mock.patch.object(work, "_gh", lambda *args, **more: json.dumps([{"headRefOid": one} for one in merged])):
+            with mock.patch.object(work, "_gh", lambda *args, **more: asked.append(args) or json.dumps([{"headRefOid": one} for one in merged])):
                 said = self.ok("resume", self.dev)
             return (said.get("merge_check") or {}).get("state"), said["next_action"]
         self.assertEqual(state()[0], "passed")
         self.assertIn("m1-one may go into dev", self.ok("resume", self.dev).get("merge", "") + work._to_merge(self.dev, work._merge_check(self.dev / "overlord/tooling/info.md", self.items())))
         self.git(self.dev, "merge", "-q", "--squash", "m1-one")
         self.commit(self.dev, "M1, squashed")
+        self.assertEqual(state()[0], None)  # git sees that a merge would change nothing
+        self.write(self.dev, "src/one/it.py", "said = 'something else'\n")
+        self.commit(self.dev, "The same line again")
         found, action = state()
         self.assertEqual(found, "behind")
         self.assertIn("lacks. Switch to m1-one first. Run `work.py merge`.", action)  # on dev it is refused
         merged.append(tip)
+        self.assertEqual((state()[0], len(asked)), ("behind", 1))  # a no holds until dev moves
+        self.git(self.dev, "commit", "-q", "--allow-empty", "-m", "Moves")
         self.assertEqual(state()[0], None)
         self.assertNotIn("m1-one", state()[1])
+        self.assertEqual(len(asked), 2)  # and a yes for good
 
 
 class OfThisComputer(Worktrees):
