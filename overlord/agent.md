@@ -112,7 +112,7 @@ A file that fails beside others runs once more alone. When it passes then, the c
 In a git repository, `main` is always stable and `dev` collects finished work:
 
 - **Feature**: commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
-- **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge. A fix after the signoff does the same with its own branch and tag.
+- **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge. A fix after the merge does the same with its own tag, on a branch from `dev` in the project's own folder and not in the worktree of the module.
 - **Milestone**: when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, run the tests, `git add`, and run it again. When GitHub reports a conflict in files under `overlord/`, do the same.

@@ -265,6 +265,16 @@ def _whose(rm, name):
     return module if module and re.fullmatch(rf"(?:{re.escape(roadmap.branch_name(module))}|m{number[1]}-(?:fix|tidy))(?:-\d+)?", name) else None
 
 
+def _folder(root, rm, name):
+    """The worktree of this branch's module, when the branch is the module's own and another one is open there, or ""."""
+    module = None if re.match(r"m\d+-(?:fix|tidy)\b", name) else _whose(rm, name)
+    for entry in (git(root, "worktree", "list", "--porcelain") or "").strip().split("\n\n")[1:] if module else ():
+        place, now = entry.splitlines()[0][9:], re.search(r"(?m)^branch refs/heads/(.+)$", entry)
+        if (not now or now[1] != name) and Path(place).is_dir() and module in (now and _whose(rm, now[1]), _whose(rm, Path(place).name.removeprefix(f"{root.name}-"))):
+            return place
+    return ""
+
+
 def _contains(root, ref, commit):
     return git(root, "merge-base", "--is-ancestor", commit, ref) is not None
 
@@ -311,9 +321,9 @@ def _served(root, name, commit, dev, gh, merged):
     return _pull(root, gh, name), 0
 
 
-def _worktree(root, name, place):
+def _worktree(root, rm, name, place):
     """The second value: the bytes of the builds in it."""
-    if place != root.parent / f"{root.name}-{name}":
+    if place.parent != root.parent or not place.name.startswith(f"{root.name}-") or _whose(rm, place.name[len(root.name) + 1:]) is not _whose(rm, name):
         return "Overlord did not make this folder", 0
     if not place.is_dir() or place.is_symlink() or _shared(place) != _shared(root):
         return "git's worktree is not there any more", 0
@@ -373,8 +383,10 @@ def look(root, rm, lines, config, server, gh, merged, busy):
         module = _whose(rm, name)
         early = _unfinished(rm, module) if module else "nothing shows that Overlord made it"
         why, squashed = (early, False) if early else _judge(_branch, root, name, commit, lines, gh, merged)
-        if not why and place:
-            folder = Thing("worktree", _short(root, place), *_judge(_worktree, root, name, Path(place)), Path(place), mode)
+        if not why and (other := _folder(root, rm, name)):
+            why = f"{_short(root, other)}, the folder of {module.id}, is still there"
+        elif not why and place:
+            folder = Thing("worktree", _short(root, place), *_judge(_worktree, root, rm, name, Path(place)), Path(place), mode)
             yield folder
             why = f"it is open in {folder.name}" if folder.why else ""
         branch = Thing("branch", name, why, 0, None, mode, bool(early), commit, bool(squashed))
@@ -487,7 +499,7 @@ def brief(root, rm, lines):
     noted, things = _noted(root), []
     if lines and config["finished_modules"] != "off":
         for name, commit, place in _local(root, f"--merged=refs/heads/{lines[2]}"):
-            if name not in lines[:3] and (module := _whose(rm, name)) and not _unfinished(rm, module) and not _begun(root, lines[2], commit):
+            if name not in lines[:3] and (module := _whose(rm, name)) and not _unfinished(rm, module) and not _begun(root, lines[2], commit) and not _folder(root, rm, name):
                 things += [{"kind": "worktree", "name": _short(root, place)}] * bool(place) + [{"kind": "branch", "name": name}]
         things += [{"kind": "scratch folder", "name": str(one)} for one in _scratches(root) if not _unfinished(rm, rm.items.get(one.name.upper()))]
     kept = noted.get("kept") or {}
