@@ -831,22 +831,28 @@ class Design(Documents):
         self.modules(" | covers: FR-1, NFR-1, NFR-2")
         with_picture = guide.read_text(encoding="utf-8")
         guide.write_text(with_picture.replace(sections[12].body, "Direction A, since it comes from the river."), encoding="utf-8")
-        for line in ("Look: given by the pages that exist", "**Look:** given", "- Look: given", "* **Look**: given"):
+        for line in ("Look: given by the pages that exist", "**Look:** given", "- Look: given", "* **Look**: given", "Look: **Given** by their site", "> look: “given by the logo”"):
             given = self.save(visual.replace("visual\n", f"visual\n{line}\n", 1))
             self.assertEqual((given.get("error"), given.get("look_files")), (None, []), line)  # the guide is text, and a look that exists needs no directions
-        for line in ("Look:", "**Look:**", "- Look: "):
+        for line in ("Look:", "**Look:**", "- Look: ", "- Look: direction A, the river", "Look: free, nothing exists yet", "Look: not given", "Outlook: given"):
             self.assertIn("direction-b.png must be a PNG", self.save(visual.replace("visual\n", f"visual\n{line}\n", 1))["error"], line)
         (self.root / "overlord/docs/look/direction-b.png").write_bytes(png(width=1200))
+        for line in ("", "Look: free\n", "Look: direction c\n"):
+            self.assertIn("which direction was chosen, such as “Look: direction a, since", self.save(visual.replace("visual\n", f"visual\n{line}", 1))["error"], line)
+        visual = visual.replace("visual\n", "visual\n- **Look:** Direction B, the river; direction A was dull\n", 1)
         guide.write_text(with_picture, encoding="utf-8")
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("### [ ] M1", "### [x] M7 Old | depends: none | gate: x | signoff: 2026-12-01\n\n### [ ] M1"), encoding="utf-8")
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
         self.assertEqual(saved["look_files"], ["overlord/docs/look/direction-a.png", "overlord/docs/look/direction-b.png"])
-        board, seen = self.root / "overlord/docs/roadmap.md", "the look, chosen for them: look/direction-a.png, look/direction-b.png"
+        seen = "the look, chosen for them: look/direction-b.png; the other direction: look/direction-a.png"
         kept = {file: file.read_bytes() for file in (self.info, board, self.root / "overlord/_config/assignments.md")}
-        for approval, note in ({"approved": True}, 0), ({}, 1):  # on auto nobody saw it, and the release waits for that
+        for session, approval, note in ("New Project", {"approved": True}, 0), ("New Project", {}, 1), (intake.NEXT_RELEASE, {}, 1), ("Established Project", {}, 1):  # on auto nobody saw it, and the release waits for that
             work.work("assign", path=self.info, approvals=["1=auto", "2.6=auto"])
+            self.info.write_text(self.info.read_text(encoding="utf-8").replace("- Session type: New Project", f"- Session type: {session}"), encoding="utf-8")
             self.assertEqual(work.work("approve_design", path=self.info, **approval)["step"], "2.7")
-            self.assertEqual(board.read_text(encoding="utf-8").count(seen), note)
+            self.assertEqual([seen in line for line in board.read_text(encoding="utf-8").splitlines() if line.startswith("### ")], [False, bool(note)])
             for file, was in kept.items():
                 file.write_bytes(was)
         made = json.loads((self.root / spec.TOKENS).read_text(encoding="utf-8"))

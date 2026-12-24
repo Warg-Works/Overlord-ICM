@@ -53,7 +53,7 @@ import roadmap
 from roadmap import Roadmap, RoadmapError
 import spec
 import status
-from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, check_directions, directions, review_digest, review_link, visual_interface
+from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, check_directions, chosen as _chosen, directions, review_digest, review_link, visual_interface
 import unsaved
 import update
 import versions
@@ -4673,9 +4673,11 @@ def _work(
                 text = _record(text, CHECK_GATE)
             updated = _move(text, SETUP_STEP, f"{'User' if approved else 'Agent, as the user allows,'} approved the design and plan.")
             records = [_accept(path)] if spec.exists(root) else []
-            if stamp and not approved and _session(text) == "New Project" and (drawn := directions(doc.parent, body)):
-                roadmap.wait(rm, rm.modules()[0].id, "look",
-                             "the look, chosen for them: " + ", ".join(f"look/{one.name}" for one in drawn), today=str(date.today()))
+            if stamp and not approved and (drawn := directions(doc.parent, body)):
+                mine, others = (", ".join(f"look/{one.name}" for one in some) for some in _chosen(drawn, body))
+                mine, others = (mine, others) if mine else (others, mine)  # a design record from before the line “Look:”
+                roadmap.wait(rm, next((m.id for m in rm.modules() if "signoff" not in m.fields), rm.modules()[0].id), "look",
+                             f"the look, chosen for them: {mine}" + (f"; the other direction: {others}" if others else ""), today=str(date.today()))
                 records.append((_project_doc(path, "roadmap.md"), rm.render()))
         elif action == "checkpoint":
             if phase not in PHASES:
