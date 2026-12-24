@@ -119,10 +119,12 @@ class Waiting(Project):
         self.assertTrue(self.end(check)["passed"])
 
     def test_with_nothing_to_wait_for_it_names_the_last_check(self):
-        self.assertNotIn("last_check", work.work("wait", path=self.info))
+        said = work.work("wait", path=self.info)
+        self.assertEqual(("last_check" in said, said["next_action"].partition(". ")[0]), (False, f"No check is running in {self.root}"))
         done = self.run_check("M1.1.1", ["check_x.py"])
         said = work.work("wait", path=self.info)
         self.assertEqual((said["last_check"]["check_id"], said["last_check"]["passed"], "passed" in said), (done["check_id"], False, False))
+        self.assertIn(f"No check is running in {self.root}. `last_check` ended before. ", said["next_action"])
 
     def test_a_check_that_was_killed_has_no_result(self):
         check = self.begin()

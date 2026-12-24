@@ -2850,7 +2850,8 @@ def _await_check(path, options):
     if first:
         return {**saved, "error": f"`{first['command']}` ended without a result: it was stopped, or it was no check of an item. Run it again if you need one."}
     logs = [text for log in sorted([_project_doc(path, "test-results.md"), *_module_logs(path)], key=lambda f: f.stat().st_mtime) if (text := _log_checks(log.read_text(encoding="utf-8")))]
-    return {**saved, **({"last_check": said(logs[-1][-1])} if logs else {})}
+    nothing = f"No check is running in {_root(path)}. {'`last_check` ended before. ' if logs else ''}{saved.get('next_action') or ''}"
+    return {**saved, "next_action": nothing.strip(), **({"last_check": said(logs[-1][-1])} if logs else {})}
 
 
 def _building(path, saved, lines):
