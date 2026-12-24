@@ -509,6 +509,8 @@ def update(source, project, *, dry=False, replace=False):
         result["offer"] = ("Nothing of the project's own documents was changed. Ask the user once whether to make the standard specification of v0.10 from "
                            "the outline or specification that they have, and the style guide in the same way when there are screens: "
                            "overlord/guides/specification.md, “A document that the user brought”. Their document stays as it is. Without it everything goes on as before. After a handoff, make them in the next release.")
+    if old < (0, 21, 0) and (free := [f"M{n}" for n in re.findall(r"(?m)^### \[ \] (?:[\d.]+ )?M(\d+)\b(?!.*\bdepends:)", (project / BOARD).read_text(encoding="utf-8", errors="replace") if (project / BOARD).is_file() else "")]):
+        result["depends"] = f"In the roadmap {', '.join(free)} has no “depends:”, which counts as none: it may be built while an earlier module waits. Name there what it builds on."
     if committed:
         return {**result, "status": "Updated", "committed": committed,
                 "next_action": f"Read the new overlord/agent.md. Tell the user what changed. The update is commit {committed}; git revert {committed} undoes it."}
