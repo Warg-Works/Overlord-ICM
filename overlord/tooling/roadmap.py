@@ -19,9 +19,9 @@ GATE_FIELD = re.compile(r"gate(?:-.+)?$")
 WAITS = re.compile(r"(user|outside|M\d+(?:\.\d+){0,2}) since (\S+): (.+)$")  # what an item waits for, since when, and why
 ASKING = re.compile(r"Ask the user|wait for signoff")  # a next action that needs the user
 FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the user signed it off
-# Words of a plan that need the full path: stored data, security, the network, money, deleting, a public interface.
+# Words of a plan that need the full path: stored data, security, the network, money that is taken or moved, deleting, a public interface.
 RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|(?:log|sign)[ -]?(?:ins?|ups?|outs?)|accounts?|sessions?|roles?|access|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
-                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay\w*|money|prices?|billing|invoices?|purchases?|checkout|refund\w*|subscri\w*|"
+                   r"network\w*|https?|servers?|sockets?|requests?|downloads?|uploads?|pay(?!load)\w*|money|billing|invoices?|purchases?|checkout|refund\w*|subscri\w*|"
                    r"sav(?:es?|ed|ing)|stor(?:es?|ed|ing|age)|delet\w*|eras\w*|wipe\w*|public|apis?|sdks?)\b", re.I)
 ASK_DEVIATIONS = True  # every module says whether it leaves the design; off only in the tests of older versions
 OMEGA = re.compile(r"Milestone Omega\b")  # the last milestone: all the final checking, and 1.0.0

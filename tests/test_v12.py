@@ -285,9 +285,9 @@ class LightPath(test_v09.Fixing):
         self.assertIn("already signed off", work.work("weigh", path=self.info, item="M1", chosen="full")["error"])
 
     def test_accounts_stored_things_and_payments_are_risky_and_pages_are_not(self):
-        for words in ("Sign-in", "Sign up", "Log-out", "Accounts and roles", "Access rights", "Save notes", "Stored lists", "Checkout", "Refunds", "Subscriptions"):
+        for words in ("Sign-in", "Sign up", "Log-out", "Accounts and roles", "Access rights", "Save notes", "Stored lists", "Checkout", "Refunds", "Subscriptions", "Payments", "Pay by card", "Billing", "Send money"):
             self.assertTrue(roadmap.RISKY.search(words), words)
-        for words in ("Project cards", "Accessibility statement", "Restored colors", "Signs and symbols", "Seven project pages", "A guided tour"):
+        for words in ("Project cards", "Accessibility statement", "Restored colors", "Signs and symbols", "Seven project pages", "A guided tour", "Tickets and prices", "The price list"):
             self.assertFalse(roadmap.RISKY.search(words), words)
 
     def test_risky_words_take_the_full_path_unless_the_user_says(self):
