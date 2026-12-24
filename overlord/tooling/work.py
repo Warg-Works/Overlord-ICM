@@ -2231,6 +2231,10 @@ def _branch(root, rm, item, step=""):
         return ""
     start = _begins(rm.items[module])
     made = _made_for(start, local, known)
+    before = rm.items.get(f"M{other[1]}") if other else None
+    if not (fix or made) and before and "signoff" in before.fields and ((root / f"overlord/docs/checks/{module}.md").is_file() or any(d.done for d in rm.descendants(module))):
+        return (f"{module} was begun on {now}, the branch of {before.id}, which is finished. Give the branch the name of the module whose work it holds, and go on here: "
+                f"`git branch -m {roadmap.branch_name(rm.items[module])}`. What {dev} lacks of {before.id} goes in with it. See Branches in overlord/agent.md.")
     source = dev if dev in local or dev not in known else f"origin/{dev}"
     name = start if fix else roadmap.branch_name(rm.items[module])
     if not now and not (_git(root, "for-each-ref", "--contains", "HEAD", "refs/heads", "refs/remotes") or "").strip():
