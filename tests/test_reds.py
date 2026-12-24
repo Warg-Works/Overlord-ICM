@@ -1,6 +1,7 @@
 """One check records the failing tests of many tasks: each test file runs by itself, so its own exit says whether it failed."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -69,6 +70,16 @@ class Together(Module):
         self.assertEqual(list(self.together(*"ab", item="M1.1").get("recorded", ())), [])  # both are recorded
         self.assertEqual(list(self.together(*"c", item="M1.2")["recorded"]), ["M1.2.1"])
 
+    def test_the_check_covers_the_tests_that_it_names(self):
+        said = work.work("check", path=self.info, command=[*UNITTEST, "tests/test_a.py", "tests/test_b.py"], files=["tests/test_a.py", "main.py"], kind="behavior", item="M1.1")
+        self.assertEqual((list(said["recorded"]), self.red("M1.1.2")), (["M1.1.1", "M1.1.2"], [said["check_id"]]))
+        self.assertNotIn("M1.1.2 at", said["next_action"])
+
+    def test_a_file_that_ends_before_its_tests_counts_for_nothing(self):  # as where the runner is missing
+        self.write("tests/test_a.py", "import os\nos.write(1, b'cannot start\\n')\nos._exit(1)\n")
+        said = self.together(*"ab")
+        self.assertEqual((list(said["recorded"]), said["not_recorded"]["M1.1.1"]), (["M1.1.2"], "tests/test_a.py ran no test: cannot start"))
+
     @mock.patch.object(roadmap, "LOCK_TESTS", True)
     def test_a_test_must_not_change_after_it_failed(self):
         self.together(*"abc")
@@ -117,6 +128,11 @@ class Unclear(Module):
         self.write("package.json", '{"scripts": {"test": "exit 1"}}')
         self.refused(work.work("check", path=self.info, command=["npm", "test"], files=["package.json", "tests"], kind="behavior", item="M1"))
 
+    def test_a_script_that_runs_more_than_the_named_files(self):
+        self.write("tests/test_b.py", test("B", "pass"))
+        self.write("package.json", '{"scripts": {"test": "python3 -m unittest tests/test_a.py"}}')
+        self.refused(work.work("check", path=self.info, command=["npm", "test", "--", "tests/test_a.py", "tests/test_b.py"], files=["package.json", "tests"], kind="behavior", item="M1"))
+
     def test_a_command_with_a_test_of_something_else(self):
         self.write("tests/test_old.py", test("Old", "pass"))
         self.refused(self.together("a", "b", "old"))
@@ -139,12 +155,25 @@ class Parts(unittest.TestCase):
         folder = Path(__file__).resolve().parents[1]
         ours = {folder / "tests/test_v03.py", folder / "tests/test_v04.py"}
         files = ["tests/test_v03.py", "tests/test_v04.py"]
-        for head in (["pytest"], ["python3", "-m", "pytest", "-q", "--tb=short"], ["npx", "playwright", "test"], ["npx", "vitest", "run"], ["npm", "test", "--"],
-                     ["node", "--test"], ["npx", "jest"]):
-            self.assertEqual(batch.each(folder, [*head, *files], ours), (head, files), head)
-        for command in (["pytest", "tests", *files], ["pytest", "-k", *files], ["pytest", *files, "tests/test_v06.py"], ["go", "test", "./..."],
-                        ["cargo", "test", "--test", "a", "--test", "b"], ["python3", "tests/batch_run.py"], ["pytest", *files, "-q"], ["npx", "jest", "--runInBand", *files]):
+        for head in ("pytest", "python3 -m pytest -q --tb=short", "python3 -B -m pytest -m slow -p x", "uv run --frozen pytest", "poetry run python -m pytest", ".venv/bin/pytest -x", "python3 -m unittest",
+                     "npx playwright test --project chromium", "npx vitest run", "pnpm exec vitest run", "npx --no-install jest --ci --", "node_modules/.bin/jest.cmd", "node --test --import tsx"):
+            self.assertEqual(batch.each(folder, [*head.split(), *files], ours), (head.split(), files), head)
+        for head in ("pytest tests", "pytest -k", "npx jest --runInBand", "npx jest price", "node", "node --test tests/*.test.js", "python3 tests/batch_run.py", "bash", "npm test --", "npm run unit --", "pnpm test",
+                     "yarn test", "yarn jest", "bun test", "make test", "tox --", "nox -s", "poetry run test", "pdm run test", "npx mocha", "./run.sh", "cargo t"):
+            self.assertIsNone(batch.each(folder, [*head.split(), *files], ours), head)
+        for command in (["pytest", *files, "tests/test_v06.py"], ["pytest", *files, "-q"], ["go", "test", "./..."], ["cargo", "test", "--test", "a", "--test", "b"]):
             self.assertIsNone(batch.each(folder, command, ours), command)
+
+    def test_a_runner_that_takes_a_name_as_a_pattern(self):
+        with tempfile.TemporaryDirectory() as folder:
+            place = Path(folder).resolve()
+            for name in ("t/a.test.js", "t/b.test.js", "more/t/a.test.js"):
+                (place / name).parent.mkdir(parents=True, exist_ok=True)
+                (place / name).write_text("")
+            tests = {place / "t/a.test.js", place / "t/b.test.js"}
+            for head, clear in ((["npx", "vitest", "run"], False), (["npx", "jest"], False), (["node", "--test"], True)):
+                self.assertEqual(batch.each(place, [*head, "t/a.test.js", "t/b.test.js"], tests) is not None, clear, head)
+                self.assertIsNotNone(batch.each(place, [*head, "t/b.test.js"], tests), head)
 
     def test_what_runners_say_of_a_failure(self):
         for text, why in (
@@ -155,6 +184,7 @@ class Parts(unittest.TestCase):
                 ("FAIL j/b.spec.js\n  ● b fails\n\n    expect(received).toBe(expected) // Object.is equality\n", "expect(received).toBe(expected) // Object.is equality"),
                 ("  1) [one] › p/b.spec.js:1:53 › b fails ───\n\n    Error: page.goto: net::ERR_CONNECTION_REFUSED\n\n    Error Context: x.md\n", "Error: page.goto: net::ERR_CONNECTION_REFUSED"),
                 ("not ok 2 - b fails\n  ---\n  failureType: 'testCodeFailure'\n  error: '1 == 2'\n", "error: '1 == 2'"),
+                ("not ok 1 - a\n  ---\n  error: |-\n    Expected values to be strictly equal:\n    \n    1 !== 2\n    \n  code: 'ERR_ASSERTION'\n", "Expected values to be strictly equal: 1 !== 2"),
                 ("something else\nthe last line\n", "the last line"), ("", "")):
             self.assertEqual(batch.why(text), why)
 
@@ -162,9 +192,11 @@ class Parts(unittest.TestCase):
         for text in ("Error: No tests found.\nMake sure that arguments are regular expressions matching test files.\n",
                      " FAIL  v/none.test.js [ v/none.test.js ]\nError: No test suite found in file /x/v/none.test.js\n",
                      "FAIL j/none.spec.js\n  ● Test suite failed to run\n\n    Your test suite must contain at least one test.\n",
-                     "No test files found, exiting with code 1\n", "No tests found, exiting with code 1\n"):
+                     "/usr/bin/python3: No module named pytest\n", "npm error code E404\nnpm error 404 Not Found\n", "sh: line 1: vitest: command not found\n",
+                     "error: Failed to spawn: `pytest`\n  Caused by: No such file or directory\n", "", "No test files found, exiting with code 1\n", "No tests found, exiting with code 1\n"):
             self.assertTrue(batch.no_test(text), text)
         self.assertFalse(batch.no_test("Error: Cannot find module '../src/none.js'\nRequire stack:\n- a.spec.js\n\nError: No tests found.\n"))  # Playwright, of a file that it could not load
+        self.assertFalse(batch.no_test("✖ t/a.test.js (40ms)\n"))
         self.assertFalse(batch.no_test("AssertionError: expected 'No tests found' to be ''\n"))
 
 

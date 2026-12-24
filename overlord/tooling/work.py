@@ -1516,6 +1516,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     before = _hash_files(root, files)
     bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun else []
     each = batch.each(directory, command, {(root / t.fields["test"]).resolve() for t in rm.descendants(item) if "test" in t.fields}) if bare else None
+    if each and (named := [n for n in ((directory / f).resolve().relative_to(root).as_posix() for f in each[1]) if n not in files]):
+        files, before = [*files, *named], {**before, **_hash_files(root, named)}  # a recorded failure holds for the test as it is now
     shown = rm.items[item] if step[0] == "3" and rm.items[item].states else None
     earlier = _make_room(path, item) if shown else {}
     exit_code, batches = None, None
@@ -1622,8 +1624,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         updated = _edit_section(text, "## Resume Cursor", _field_changes({"Next action": next_action}))
     _atomic_write(path, updated)
     if bare and not each and not passed and not detail and any(t.fields["test"] in before for t in bare):
-        next_action += (" This check records no failing test for a task: its command does not end with test files of the tasks of "
-                        f"{item} alone, so it cannot say which of them failed. Name those files at its end, or run check with --id of each task.")
+        next_action += (" This check records no failing test for a task: it cannot say which of them failed. Its command has to begin with a runner such as pytest, "
+                        f"unittest or vitest and end with test files of the tasks of {item} alone. Otherwise run check with --id of each task.")
     if failed and not passed and not each and _only(command, failed):
         next_action += " After the fix, `check --rerun` runs only the failed tests; the whole command runs once more before the gate."
     return {
@@ -1643,8 +1645,8 @@ def _without_red(rm, checks, item, now):
 def _recorded(rm, tasks, files, batches, directory, root):
     """({task: why its test failed}, {task: why its failure is not recorded}) after a check that ran each of these test files by itself."""
     red, left = {}, {}
-    came = {(directory / f).resolve(): batches.failed.get(f, "ran no test." if f in batches.none else "passes already.") for f in files}
-    failed = {(directory / f).resolve() for f in batches.failed}
+    came = {(directory / f).resolve(): f"ran no test{': ' * bool(why := batches.whys.get(f, ''))}{why or '.'}" if f in batches.none else batches.whys.get(f, "passes already.") for f in files}
+    failed = {(directory / f).resolve() for f in batches.whys if f not in batches.none}
     for task in tasks:
         test = task.fields["test"]
         file = (root / test).resolve()

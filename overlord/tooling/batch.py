@@ -10,6 +10,7 @@ the user on this computer share it, whatever project they belong to.
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -281,6 +282,7 @@ WHOLE = re.compile(r"--(?:cov|coverage|experimental-test-coverage|junit-?xml|out
                    r"|workers|maxWorkers|runInBand|test-concurrency|(?:no-)?file-?[pP]arallelism)(?![a-z])"
                    r"|-n(?:\d+|auto|logical)?$")
 TAKES = {"-k", "-m", "-c", "-p", "-o", "-W", "-r", "--tb", "--maxfail", "--ignore", "--ignore-glob", "--deselect", "--rootdir", "--confcutdir", "--import-mode", "--durations", "--color"}
+VALUES = TAKES | {"--import", "--require", "--loader", "--project", "--config", "--grep", "--testNamePattern"}
 FLAGS = re.compile(r"-[lqsvx]+|-r\w+|--?[\w-]+=.*|--(?:no|disable|strict)-[\w-]+|--(?:showlocals|exitfirst|quiet|verbose|strict|runxfail)")
 
 
@@ -339,18 +341,39 @@ def split(root, directory, command, listed=(), silent=None, starts=list):
     return (head, files) if len(files) > 1 else None
 
 
+def _single(head):
+    """The runner of a command that runs the files behind it and no others, else "". A script of a package, make or tox can add some of its own, and
+    a word that is neither an option nor its value can name more."""
+    words = [re.sub(r"\.(?:exe|cmd)$", "", Path(word).name.lower()) for word in head[:1]] + list(head[1:])
+    if start := next((s for s in (["npx"], ["bunx"], ["pnpm", "exec"], ["uv", "run"], ["poetry", "run"]) if words[:len(s)] == s), None):
+        words = list(itertools.dropwhile(lambda word: word.startswith("-"), words[len(start):]))
+    name, *rest = words or [""]
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?|py", name):
+        while rest and re.fullmatch(r"-[A-Za-ln-z]", rest[0]):
+            rest.pop(0)
+        name, rest = (rest[1], rest[2:]) if rest[:1] == ["-m"] and rest[1:2] in (["pytest"], ["unittest"]) else ("", rest)
+    elif name in ("vitest", "playwright") and rest[:1] == [{"vitest": "run", "playwright": "test"}[name]]:
+        rest = rest[1:]
+    known = name in ("pytest", "unittest", "vitest", "jest", "playwright") or name == "node" and "--test" in rest
+    return name if known and all(word.startswith("-") or before in VALUES for before, word in zip(["", *rest], rest)) else ""
+
+
 def each(directory, command, tests):
-    """(the command without its test files, those files) when it ends with test files of which all are among `tests`, else None. Each of them can
-    run by itself then, with any runner, and the exit of its own process says whether it failed."""
+    """(the command without its test files, those files) when a known runner runs exactly these, and all are among `tests`, else None. Each of them
+    can run by itself then, and the exit of its own process says whether it failed."""
     n = len(command)
     while n and (directory / command[n - 1]).is_file():
         n -= 1
     head, files = list(command[:n]), list(dict.fromkeys(command[n:]))
-    if not head or any((directory / word).exists() for word in head[1:] if word != "test"):  # a word of many runners, seldom the folder
+    if not files or not (runner := _single(head)) or head[-1].startswith("-") and head[-1] != "--" and not FREE.fullmatch(head[-1]):
         return None
-    if head[-1].startswith("-") and head[-1] != "--" and not FREE.fullmatch(head[-1]):
+    if not all((directory / file).resolve() in tests for file in files):
         return None
-    return (head, files) if files and all((directory / file).resolve() in tests for file in files) else None
+    if runner in ("vitest", "jest", "playwright"):  # for these the name of a file is a pattern
+        named = {Path(file).as_posix(): re.compile(re.escape(Path(file).as_posix()).replace(r"\.", "."), re.I) for file in files}
+        if any(sum(bool(name.search(other)) for name in named.values()) > (other in named) for other in project_files.project_files(directory)):
+            return None
+    return head, files
 
 
 def _of_pytest(command, at, directory, silent, starts):
@@ -406,7 +429,7 @@ class Outcome:
     again: bool = False  # what failed ran once more alone already
     only_beside: bool = False  # nothing failed but these
     at_once: int = 1
-    failed: dict = field(default_factory=dict)  # {file: why} of those that ran each by itself
+    whys: dict = field(default_factory=dict)  # {file: why it failed} of those that ran each by itself
     none: list = field(default_factory=list)  # files in which no test ran
 
 
@@ -445,20 +468,24 @@ def named(text, files):
     return files
 
 
-NO_TEST = re.compile(r"(?:Error: )?No tests? (?:suite |files? )?found|Your test suite must contain at least one test")
+NO_TEST = re.compile(r"error: Failed to spawn|(?:Error: )?No tests? (?:suite |files? )?found|Your test suite must contain at least one test")
 # The line that says why a test failed: pytest's begins with E, the others name an error or what they expected.
 WHY = re.compile(rf"^(?:E[ \t]+(\S.*)|[^\w\n]*((?!ImportError(?:: Failed to import| while importing) test module)(?:[\w.]*(?:Error|Exception)\b|error: |expect\(|Cannot find module|{NO_TEST.pattern}).*))$", re.M)
 
 
 def why(text):
-    """The first line of a runner's output that says why a test failed, or its last line."""
-    found = WHY.search(text)
-    return (found[1] or found[2]).strip()[:200] if found else next((line.strip()[:200] for line in reversed(text.splitlines()) if line.strip()), "")
+    """What a runner's output says first about why a test failed, or its last line."""
+    if not (found := WHY.search(text)):
+        return next((line.strip()[:200] for line in reversed(text.splitlines()) if line.strip()), "")
+    if re.fullmatch(r"error: [|>][-+]?", said := (found[1] or found[2]).strip()):  # node writes YAML: the text stands below, further in
+        margin = re.match(r"\s*", found[0])[0]
+        said = " ".join(re.match(rf"(?:\n(?:{margin}[ \t]+\S.*|[ \t]*$))*", text[found.end():], re.M)[0].split())
+    return said[:200]
 
 
 def no_test(text):
-    """Whether a runner failed only since the file holds no test. Playwright says that of a file too that it could not load, after the reason."""
-    return bool(NO_TEST.match(why(text)))
+    """Whether a runner failed without a test that did: the file holds none, or the runner is missing. Playwright says that a file holds none also when it could not load it, after the reason."""
+    return bool(NO_TEST.match(why(text))) or not WHY.search(text) and not any(map(FAILED.match, text.splitlines()))
 
 
 class Batches:
@@ -547,6 +574,7 @@ class Batches:
         elif self.each and (no_test(text) or batch.code == 4 and self.kind == "pytest"):  # pytest did not get as far as the tests
             self.code = self.code or batch.code
             self.none += batch.files
+            self.whys.update(dict.fromkeys(batch.files, why(text)))
             self.failures.append((batch, text))
         elif batch.again:
             self.failed += batch.files
@@ -656,7 +684,7 @@ class Batches:
             self.code = 5
         if self.whole is not None and self.count == 1:
             self._write(self.whole)
-            return Outcome(self.code, failed=self.whys, none=self.none)
+            return Outcome(self.code, whys=self.whys, none=self.none)
         kinds = (("passed", self.passed), ("failed", self.failed), ("passed only alone", self.beside), ("in a batch with a failure", self.unsure), ("without a test", self.none))
         ran, skipped = self.tests
         self._write(f"{len(self.files)} test files in {self.count} batches, up to {self.at_once} at once, in {project_files.span(seconds)}: "
