@@ -14,6 +14,7 @@ import zlib
 
 from tests.workspace import intake, make_workspace, set_cursor, spec, work
 import roadmap  # noqa: E402
+import ui_preview  # noqa: E402
 
 CALL = """### Interface: book a seat
 
@@ -1060,6 +1061,27 @@ class Templates(unittest.TestCase):
                     self.assertTrue(set(section.notes) <= set(spec.LEVELS[spec.LEVELS.index(section.level):]))
 
 
+@unittest.skipUnless(shutil.which(ui_preview.find_browser() or "none"), "needs Chromium")
+class Pictures(unittest.TestCase):
+    def test_a_picture_is_as_high_as_the_page_seen_in_a_usual_window(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        (root / "overlord/docs").mkdir(parents=True)
+        page = lambda *parts: (root / "a.html").write_text("<!doctype html><meta charset=utf-8><style>body { margin: 0 }</style>" + "".join(  # noqa: E731
+            f'<div style="height: {one}"></div>' for one in parts) + "<script>new IntersectionObserver((seen) => seen.some((one) => one.isIntersecting) && (document.querySelector('div:last-of-type')"
+            ".style.height = '100px')).observe(document.querySelector('div:last-of-type'))</script>", encoding="utf-8")
+        size = lambda **more: [ui_preview.capture(root, "a.html", 500, more.get("height"), False, "look/a.png").get(one) for one in ("width", "height", "hint")]  # noqa: E731
+        page("100vh", "700px", "1px")  # the last one grows when somebody has scrolled there
+        self.assertEqual(size(), [500, 1600, None])
+        self.assertEqual(size(height=900), [500, 900, None])
+        page("20000px", "1px")
+        self.assertEqual(size(), [500, 16384, "The page is 20001 px high, and a picture ends at 16384."])
+        self.assertTrue((root / "overlord/docs/look/a.png").is_file())
+        with self.assertRaises(ValueError):
+            size(height=5000)
+
+
 NODE = shutil.which("node")
 
 
@@ -1367,9 +1389,10 @@ class Plugins(Documents):
             if not narrow:
                 guide.unlink()
                 (self.root / "own.md").rename(guide)
-        asked = self.call("overlord-work", "overlord_ui_preview", path="look.html", output="look/direction-a.png", height=4000)[1]
+        asked = self.call("overlord-work", "overlord_ui_preview", path="look.html", output="look/direction-a.png")[1]
         self.assertIn("edit overlord/docs/look/direction-a.png", asked)
-        self.assertTrue([one for one in asked if "--output=look/direction-a.png" in one])
+        self.assertTrue([one for one in asked if "--output=look/direction-a.png" in one and "--height" not in one])
+        self.assertTrue([one for one in self.call("overlord-work", "overlord_ui_preview", path="look.html", height=900)[1] if "--height=900" in one])
         for wrong in ("../a.png", "/tmp/a.png", "look/a.html", "style-guide.png"):
             self.assertIn("below look/", str(self.call("overlord-work", "overlord_ui_preview", path="look.html", output=wrong)[0]), wrong)
         self.spec(level="prototype")

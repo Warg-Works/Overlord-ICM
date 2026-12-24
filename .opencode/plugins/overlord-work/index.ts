@@ -408,14 +408,14 @@ export default Plugin.define({
           properties: {
             path: { type: "string", description: "Existing workspace-relative .html mockup." },
             width: { type: "integer", minimum: 240, maximum: 4096, description: "Viewport width. Defaults to 1280, or 400 with narrow:true." },
-            height: { type: "integer", minimum: 240, maximum: 16384, description: "Viewport height, default 800. As high as the page shows all of it." },
+            height: { type: "integer", minimum: 240, maximum: 4096, description: "Only what a window of this height shows. Without it the whole page." },
             output: { type: "string", description: "look/direction-a.png or look/direction-b.png, for a direction." },
             narrow: { type: "boolean", description: "Save a second picture for a narrow window." },
           },
           required: ["path"], additionalProperties: false,
         },
         execute: async (input, context) => {
-          const { path, width, height = 800, narrow = false, output: named = "" } = input as {
+          const { path, width, height, narrow = false, output: named = "" } = input as {
             path: string, width?: number, height?: number, narrow?: boolean, output?: string
           }
           if (context.agent !== "overlord" || !path || isAbsolute(path) || path.includes("\\") || path.split("/").includes("..")) {
@@ -438,7 +438,7 @@ export default Plugin.define({
             return fail("Capture a design preview while Step 2 design is active.")
           }
           const output = resolve(workspace, named ? "overlord/docs/" + named : (state.documents?.includes("docs/style-guide.md") ? "docs/style-guide" : "overlord/docs/ui-ux-preview") + (narrow ? "-narrow.png" : ".png"))
-          const args = ["-B", previewScript, `--width=${width ?? (narrow ? 400 : 1280)}`, `--height=${height}`, ...(narrow ? ["--narrow"] : []), ...(named ? ["--output=" + named] : []), "--", path]
+          const args = ["-B", previewScript, `--width=${width ?? (narrow ? 400 : 1280)}`, ...(height ? [`--height=${height}`] : []), ...(narrow ? ["--narrow"] : []), ...(named ? ["--output=" + named] : []), "--", path]
           await permit("edit", [output])
           await permit("shell", [commandResource(["python3", ...args])])
           try {
