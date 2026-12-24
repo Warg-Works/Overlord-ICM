@@ -787,18 +787,31 @@ class Design(Documents):
         guide.write_text(good, encoding="utf-8")
         self.assertIn("text on canvas (Light) has a contrast of 3.14, and needs 4.5", self.save(visual)["error"])
         guide.write_text(guide.read_text(encoding="utf-8").replace("#8A8A8A", "#12101D"), encoding="utf-8")
-        self.assertIn("style-guide.png", self.save(visual)["error"])
+        for made in ("", "direction-a.png"):  # one direction is no choice
+            if made:
+                (self.root / "overlord/docs/look").mkdir()
+                (self.root / "overlord/docs/look" / made).write_bytes(png())
+            self.assertIn("Draw two directions first", self.save(visual)["error"])
+        (self.root / "overlord/docs/look/direction-b.png").write_bytes(b"no picture")
+        self.assertIn("direction-b.png must be a PNG", self.save(visual)["error"])
         (self.root / "assets").mkdir()
         (self.root / "assets" / "my logo.svg").write_text("<svg/>", encoding="utf-8")
         sections[1].body = "The logo: ![Logo](<../assets/my logo.svg>), never `![x](no.png)`."
-        sections[12].body = "![Palette and main screen](/docs/style-guide.png)"
+        sections[12].body = "![Colors and parts](/docs/style-guide.png)"
         sections[2].body = sections[2].body.replace("#8A8A8A", "#12101D")
         guide.write_text(spec._joined(head, sections, rest), encoding="utf-8")
         self.assertIn("leads nowhere", self.save(visual)["error"])
         (self.root / "docs" / "style-guide.png").write_bytes(png())
         self.modules(" | covers: FR-1, NFR-1, NFR-2")
+        with_picture = guide.read_text(encoding="utf-8")
+        guide.write_text(with_picture.replace(sections[12].body, "Direction A, since it comes from the river."), encoding="utf-8")
+        given = self.save(visual.replace("visual\n", "visual\nLook: given by the pages that exist\n", 1))
+        self.assertEqual((given.get("error"), given["look_files"]), (None, []))  # the guide is text, and a look that exists needs no directions
+        (self.root / "overlord/docs/look/direction-b.png").write_bytes(png())
+        guide.write_text(with_picture, encoding="utf-8")
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
+        self.assertEqual(saved["look_files"], ["overlord/docs/look/direction-a.png", "overlord/docs/look/direction-b.png"])
         made = json.loads((self.root / spec.TOKENS).read_text(encoding="utf-8"))
         self.assertEqual(made["color"]["dark"], {"$type": "color", "canvas": {"$value": {"colorSpace": "srgb", "components": [0.0706, 0.0627, 0.1137], "hex": "#12101d"}, "$description": "Window"},
                                                  "text": {"$value": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff"}, "$description": "Words, as on #FFF"}})
@@ -1330,6 +1343,11 @@ class Plugins(Documents):
             if not narrow:
                 guide.unlink()
                 (self.root / "own.md").rename(guide)
+        asked = self.call("overlord-work", "overlord_ui_preview", path="look.html", output="look/direction-a.png", height=4000)[1]
+        self.assertIn("edit overlord/docs/look/direction-a.png", asked)
+        self.assertTrue([one for one in asked if "--output=look/direction-a.png" in one])
+        for wrong in ("../a.png", "/tmp/a.png", "look/a.html", "style-guide.png"):
+            self.assertIn("below look/", str(self.call("overlord-work", "overlord_ui_preview", path="look.html", output=wrong)[0]), wrong)
         self.spec(level="prototype")
         for step in ("2.7", "3.4", "4.3"):
             set_cursor(self.info, step, "overlord/3_development_loop/skills.md", "Go on.")

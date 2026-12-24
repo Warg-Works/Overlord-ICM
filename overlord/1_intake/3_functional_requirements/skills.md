@@ -18,7 +18,10 @@ A functional requirement is one sentence about what can be observed from outside
 ```
 - **FR-1**: A visitor can book a seat for a show that is not sold out.
   - Check: With one seat left, two visitors book at the same moment. One gets the seat, the other reads that the show is sold out.
+  - From: user
 ```
+
+`From` says whose idea it was ([why](../../guides/specification.md#2-the-interview)): `user`, or `proposed` by you.
 
 What the user wants later goes into the list too, and its ID under “3.3 Not in this release”.
 

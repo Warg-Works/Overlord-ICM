@@ -38,8 +38,8 @@ def capture(root, page, width, height, narrow, name=""):
             or source.resolve() != source or not source.is_file()
             or source.suffix.lower() not in {".html", ".htm"}):
         raise ValueError("Choose a regular workspace-relative HTML file for the preview.")
-    if not (240 <= width <= 4096 and 240 <= height <= 4096):
-        raise ValueError("Set the viewport width and height between 240 and 4096 pixels.")
+    if not (240 <= width <= 4096 and 240 <= height <= 16384):
+        raise ValueError("Set the width of the window between 240 and 4096 pixels, and its height between 240 and 16384.")
     browser = os.environ.get("OVERLORD_BROWSER") or next(
         (path for name in ("chromium", "google-chrome", "chromium-browser", "chrome", "msedge")
          if (path := shutil.which(name))), None,
@@ -89,9 +89,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", help="Workspace-relative HTML file")
     parser.add_argument("--width", type=int)
-    parser.add_argument("--height", type=int, default=800)
+    parser.add_argument("--height", type=int, default=800, help="Height of the window, 800 unless given. As high as the page shows all of it; what is sized in vh grows with it")
     parser.add_argument("--narrow", action="store_true", help="Save to the secondary narrow preview file")
-    parser.add_argument("--output", default="", help="Another file below overlord/docs/, such as modules/M1-ui.png")
+    parser.add_argument("--output", default="", help="Another file below overlord/docs/, such as look/direction-a.png or modules/M1-ui.png")
     args = parser.parse_args()
     try:
         width = args.width if args.width is not None else 400 if args.narrow else 1280

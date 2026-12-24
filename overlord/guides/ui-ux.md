@@ -1,6 +1,14 @@
 # UI and UX
 
-For the [style guide](../2_architecture_and_planning/5_ui_and_ux/skills.md) and the [screens of a module](../3_development_loop/2_features/ux_and_ui/skills.md). Base the preview on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
+For the [style guide](../2_architecture_and_planning/5_ui_and_ux/skills.md) and the [screens of a module](../3_development_loop/2_features/ux_and_ui/skills.md), in every kind of interface. Base the picture on priority tasks and realistic content. Review it at the planned sizes. Check that the main action is obvious, controls stay near the area they affect, important help appears when needed, and the user can recover from mistakes.
+
+## A design with character
+
+- **One idea carries it.** It comes from the subject, the place, the name or the users, so that it would fit no other product. A stranger remembers it.
+- **It reaches the end.** Look at the whole page, not only the first screen. Each part gets the form that fits its content: names, prices, a way to somewhere and questions are different things. Where several parts in a row are a heading with rows of text, design them again.
+- **Own pictures.** Without pictures from the user make them: SVG drawings, patterns, large type, or the picture tool of your harness when it has one. Never an empty frame.
+- **A site** has to make somebody want something. It may be large, colorful and surprising.
+- **A tool with many controls** has to help with the work for hours. Its character lies in type, color, density, icons, words and how fast it answers. The work gets the room; drawings fit where there is no work yet, such as an empty screen or the first start.
 
 ## Before you show a screen
 
@@ -11,20 +19,29 @@ Go over every text and every control on it:
 3. **Together and alike.** Settings of one kind stand side by side, with the same kind of control and the same words for the same choices. Two approvals are never a button here and a list there.
 4. **Short.** A label has one to three words, the usual ones: “Agent handoff: Auto, Need approval”, not “Passing the work on: Ask me with one click, By itself”. A sentence only where a word could be misunderstood.
 
-## Do not
+## Firm
 
-- Add tags, pills, or eyebrow labels that give users no information or control.
-- Repeat information, ramble, or explain what the interface already makes clear. Keep UI descriptions and subtitles short. Avoid all-caps subtitles and periods in titles.
-- Invent statistics or copy that presents unverified claims as fact. Avoid filler and hype words such as “quite,” “real,” “epic,” and “awesome.”
-- Overuse italics for emphasis, Instrument Serif, or monospace fonts. Avoid mixing several text shades or opacities within the same message.
-- Add numbering without a meaningful order. Avoid decorating labels with leading numbers such as `1)`, bullet separators, code-style breadcrumbs, or arrows.
-- Use colors, icons, accents, or highlights without a clear meaning. Avoid arbitrary icons and inconsistent color themes.
-- Overuse gradients, especially purple, cyan, or orange backgrounds. Avoid defaulting to cream with orange accents.
-- Overuse dividers, nested bordered containers, rounded borders, squircles, or buttons with two clipped corners.
-- Turn everything into a card. Avoid stacking content in one crowded card or giving every card a colored accent or left border.
-- Add diagrams where text or a list would be clearer. Use dithering or ASCII art only when it fits the interface’s style.
-- Add pulsing dots without a meaningful live status, especially in green, cyan, orange, or red.
-- Overdesign simple interactions or rely on generic, overused UI templates.
+- Everything can be read: [contrast and size](accessibility.md#2-build-it-in), also on a picture.
+- Everything works with the keyboard alone and on a phone, where the product runs there. Less motion in the system's settings is respected.
+- No invented facts, numbers, customers or quotes, and no filler or hype such as “quite”, “real”, “epic” and “awesome”.
+- No control that does nothing, and no sign that something is live, such as a pulsing dot, when it is not.
+
+## Don't overdo
+
+All of this is good in its place. The picture decides, not this list. Leave none of it out only to be safe.
+
+| | Good | Too much |
+|---|---|---|
+| Color gradients | A sky, light, depth, one strong surface | On every surface, or in place of an idea |
+| Shadows | Something lies above the rest, or paper on paper | Under everything |
+| Movement | It shows what happened, or one large moment that belongs to the idea | Everything slides in, or one has to wait for it |
+| Cards, borders, rounded corners | Things of one kind that are compared, picked or moved | Each paragraph in a box, boxes in boxes, a colored edge on every card |
+| Dividers | Long tables and lists | Between things that space separates already |
+| Color pairs that one sees often, such as cream with orange or purple with cyan | They come from the subject or the brand | They are there because nobody chose |
+| Capitals, italics, unusual typefaces | A name, a poster, a short heading | Whole sentences, small text, several at once |
+| Big pictures | They show the thing itself, or make somebody want it | They push away what people came for |
+| Tags, labels above headings, numbers, arrows, icons | They say something that the words don't | Decoration beside words that say it already |
+| Diagrams, dithering, ASCII art | They explain, or belong to the style | A sentence would be clearer |
 
 ## Consider when useful
 

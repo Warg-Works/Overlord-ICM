@@ -4,7 +4,7 @@ For a module with something that a user sees, in a project with an interface. Pl
 
 ## Inputs
 
-- **ref**: the style guide, `docs/style-guide.md` (before v0.10 `overlord/docs/ui-ux-plan.md`): colors, type, components, navigation, words, with the values for the code in `docs/style-guide.tokens.json`. What to avoid: [ui-ux.md](../../../guides/ui-ux.md).
+- **ref**: the style guide, `docs/style-guide.md` (before v0.10 `overlord/docs/ui-ux-plan.md`): the character, colors, type, components, navigation, words, with the values for the code in `docs/style-guide.tokens.json`. How to design: [ui-ux.md](../../../guides/ui-ux.md).
 - **work**: the features in `docs/modules/M<n>.md`, the screens that exist already (`docs/pictures/`).
 
 ## Process
@@ -17,9 +17,11 @@ How it works for the user. For each feature that they see: where they come from,
 
 ### `## User interface`
 
-How it looks. For each screen: what is most important on it, the layout in a wide and a narrow window, its parts and their states (normal, pointed at, focused, selected, disabled, empty, error), and the exact words on buttons and messages. Use the colors, sizes and parts of the style guide. Something new that another module will need too belongs into the style guide, with a note in the brief.
+How it looks. Design each page for itself, from its content and the idea of the style guide: how does this content become a part of the idea? The guide gives values and character, no arrangement, and a picture of a direction is a beginning, not a plan. Before the first screens of a product there are two directions; without them make them now ([2.5](../../../2_architecture_and_planning/5_ui_and_ux/skills.md), 2).
 
-Make a picture of the main screen with real content, not with placeholders: an HTML page through `python3 -B overlord/tooling/ui_preview.py PATH --output modules/M<n>-ui.png`, or the app's own parts. Without `--output` it would replace the picture of the style guide. Open it and look at it as a stranger would: is the next step clear, does everything fit, does it belong to the rest of the app? Go over its texts and controls as [ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen) says. Correct it, save it as `docs/modules/M<n>-ui.png` and link it in the brief.
+For each screen: what is most important on it, the arrangement in a wide and a narrow window, its parts and their states (normal, pointed at, focused, selected, disabled, empty, error), what moves, and the exact words on buttons and messages. Something new that another module will need too belongs into the style guide, with a note in the brief.
+
+Make a picture of the main screen with real content, not with placeholders, and from the top to the end: an HTML page through `python3 -B overlord/tooling/ui_preview.py PATH --height 4000 --output modules/M<n>-ui.png`, or the app's own parts. Without `--output` it would replace the picture of the style guide. Open it and look at it as a stranger would: is the next step clear, does everything fit, does it belong to the rest? Does the idea reach the end, or do the lower parts turn into rows of text? Go over its texts and controls as [ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen) says. Correct it, save it as `docs/modules/M<n>-ui.png` and link it in the brief.
 
 Give every feature that the user sees its `look:` states in the roadmap, from the states above ([3.5](../../5_validate_feature/pictures/skills.md)).
 

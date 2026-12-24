@@ -101,6 +101,17 @@ class Texts(unittest.TestCase):
         for step in ("2_architecture_and_planning/5_ui_and_ux", "3_development_loop/2_features/ux_and_ui", "3_development_loop/5_validate_feature/pictures"):
             self.assertIn("guides/ui-ux.md#before-you-show-a-screen", (REPO / "overlord" / step / "skills.md").read_text(encoding="utf-8"), step)
 
+    def test_the_texts_say_what_a_design_is_before_what_it_is_not(self):
+        read = lambda name: (REPO / "overlord" / name).read_text(encoding="utf-8")  # noqa: E731
+        guide, template = read("guides/ui-ux.md"), read("templates/style-guide.md")
+        self.assertLess(guide.index("## A design with character"), guide.index("## Firm"))
+        self.assertIn("## Don't overdo", guide)
+        self.assertNotIn("## Do not", guide)
+        for gone in ("must never look like", "Nothing moves", "GOV.UK", "main screen with real content"):
+            self.assertNotIn(gone, template)
+        for says in ("the idea that carries it", "Too much would be", "“none” is usual", "What moves and why", "No model for a page"):
+            self.assertIn(says, template)
+
     def test_copilot_is_asked_twice_at_most_and_its_findings_are_checked(self):
         guide = (REPO / "overlord/guides/merging.md").read_text(encoding="utf-8")
         for says in ("Check each finding yourself", "do not ask a third time", "Never get around a rule of the server"):

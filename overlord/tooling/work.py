@@ -53,7 +53,7 @@ import roadmap
 from roadmap import Roadmap, RoadmapError
 import spec
 import status
-from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, review_digest, review_link, visual_interface
+from ui_plan import PLAN, REVIEW_STAMP, STYLE_LINK, check_directions, directions, review_digest, review_link, visual_interface
 import unsaved
 import update
 import versions
@@ -88,7 +88,7 @@ DESIGN_READ = (
     "from confirmed scope. For a visual interface, finish the 2.5 plan and preview first. "
     "Then call overlord_work save_design."
 )
-SPEC_STYLE = " When this release builds screens, finish the style guide and its picture (2.5)."
+SPEC_STYLE = " When this release builds screens, finish the style guide, from one of two directions that you draw first (2.5)."
 SPEC_READ = f"Write the open sections of part 2 in docs/specification.md (work.py spec names them).{SPEC_STYLE} Then call overlord_work save_design."
 SECTION_3 = "Section 3 differs from what the user accepted. The design approval accepts it: show the change with the design."
 PROPOSE_STACK = (
@@ -617,6 +617,8 @@ def _pending(text, path, *, include_context=False):
             body, stack = _design_parts(_design(path).read_text(encoding="utf-8"))
             if REVIEW_STAMP.search(body):
                 result["ui_plan_file"] = "docs/style-guide.md" if STYLE_LINK in body else f"overlord/docs/{PLAN}"
+                if STYLE_LINK in body:
+                    result["look_files"] = [f"overlord/docs/look/{one.name}" for one in directions(_design(path).parent, body)]
             if stack and not _project_fields(text)["stack"]:
                 result["proposed_stack"] = stack
     elif step in DESIGN_STEPS and result["status"] == "Active":
@@ -4376,6 +4378,8 @@ def _work(
             if visual:
                 try:
                     stamp = review_digest(doc.parent)
+                    if spec.exists(root, spec.STYLE):
+                        check_directions(doc.parent, body)
                 except (OSError, ValueError) as error:
                     return refused(str(error))
                 if review_link(doc.parent) not in body:
