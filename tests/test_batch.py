@@ -533,9 +533,11 @@ class Runs(Project):
         self.run_batches(files)
         self.run_batches(files)
         saved, = self.runs.glob("known-*.json")
-        times = json.loads(saved.read_text())["files"]
+        known = json.loads(saved.read_text())
+        times = known["files"]
         self.assertEqual(set(times), set(files))
         self.assertEqual(max(times, key=times.get), "tests/test_5.py")
+        saved.write_text(json.dumps({**known, "files": {name: 3 if name == "tests/test_5.py" else .1 for name in times}}))  # a busy computer takes longer
         with mock.patch.object(batch, "take", wraps=batch.take) as take:
             self.run_batches(files)
         self.assertEqual(take.call_count, 1)  # all of them take a few seconds: one process, as without batches

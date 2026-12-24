@@ -997,7 +997,7 @@ class Stack(unittest.TestCase):
 
 class NoGit(only(test_v15.Folder)):
     def at(self, step, new=True):
-        self.write("overlord/tooling/info.md", re.sub(r"(?m)^- \[.\] New$", f"- [{'x' if new else ' '}] New", self.read("overlord/tooling/info.md")))
+        self.write("overlord/tooling/info.md", re.sub(r"(?m)^- \[.\] New(?=\r?$)", f"- [{'x' if new else ' '}] New", self.read("overlord/tooling/info.md")))
         set_cursor(self.info, step, intake.STEPS[step][0] if step in intake.STEPS else f"overlord/{work.STEPS[step][0]}/skills.md", "Go on.")
         return intake.no_git(self.read("overlord/tooling/info.md"), self.info).get("no_git", "")
 
