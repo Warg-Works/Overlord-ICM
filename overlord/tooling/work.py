@@ -1460,6 +1460,7 @@ def _build_target(runner, args, root, directory, tracked):
 # What a check may tell Playwright, vitest and jest: no option that lists, picks, watches or writes, forgives a failure, or lets a run without tests pass.
 WITH_VALUE = "config|project|reporters?|workers|maxWorkers|max-failures|timeout|testTimeout"
 WHOLE_RUN = re.compile(rf"--|-x|--(?:run|ci|runInBand|runTestsByPath|no-file-parallelism|headed|quiet|silent|verbose|(?:no-)?colors?|coverage|forbid-only|bail(?:=\d+)?|retr(?:ies|y)=0|(?:{WITH_VALUE})=.+)")
+SHORT = {"jest": r"-i|--forceExit|-w[= ]?\d+%?", "playwright": r"-j[= ]?\d+%?"}  # in vitest -w watches
 
 
 def _page_target(command, directory, tracked):
@@ -1474,11 +1475,13 @@ def _page_target(command, directory, tracked):
     named, wrong = [], [word for word in command[1:at - 1] if word.startswith("-") and word not in ("--no-install", "--yes", "-y")]
     while words:
         word = re.sub("^-c$", "--config", words.pop(0))
+        if word in ("-w", "-j") and words and re.fullmatch(r"\d+%?", words[0]):
+            word += f" {words.pop(0)}"
         if words and re.fullmatch(f"--(?:{WITH_VALUE}|retries|retry)", word):
             word += f"={words.pop(0)}"
         if not word.startswith("-") and (directory / word).exists():
             named.append((directory / word).resolve())
-        elif not WHOLE_RUN.fullmatch(word):
+        elif not WHOLE_RUN.fullmatch(word) and not re.fullmatch(SHORT.get(known, "-x"), word):
             wrong.append(word)
     if wrong:
         raise ValueError(f"Leave out {', '.join(wrong)}: a check runs every test of the files that it names. Beside them it may have --config, --project, --reporter, --workers and --retries=0.")

@@ -165,6 +165,13 @@ class PageTargets(Base):
                         self.target([*head.split(), *option.split(), *named], files)
         with self.assertRaisesRegex(ValueError, "Leave out --list"):  # also as a file of the check
             self.target(["node_modules/.bin/playwright", "test", "--list"], [*files, "node_modules/.bin/playwright"])
+        for head, words in (("npx jest", "-i|-w 4|-w=4|-w4|-w 50%|--forceExit"), ("npx playwright test", "-j 4|-j=4|-j4|-j 50%")):
+            for word in words.split("|"):
+                self.target([*head.split(), *word.split(), files[0]], files)
+        for head, words in (("npx jest", "-w|-j 4"), ("npx vitest run", "-w 4|-i|-j 4|--forceExit"), ("npx playwright test", "-j|-w 4|-i|--forceExit")):  # -w watches there, or means nothing
+            for word in words.split("|"):
+                with self.assertRaisesRegex(ValueError, "Leave out -", msg=(head, word)):
+                    self.target([*head.split(), *word.split(), files[0]], files)
         for head in ("npx playwright test --reporter=line --workers=1 --retries=0 --project=chromium --max-failures 1", "npx playwright test --reporter line --config playwright.config.ts --retries 0",
                      "npx vitest --run --reporter verbose -c vitest.config.ts", "npx vitest run --no-file-parallelism --coverage", "npx jest --ci --runInBand --maxWorkers 2 --"):
             for named in ([], files[:1]):
