@@ -27,7 +27,7 @@ class Base(unittest.TestCase):
     module = "### [ ] M1 Core | depends: none"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # on Windows the virus scanner still holds what a test ended
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.info = workspace.make_workspace(self.root)
