@@ -546,7 +546,7 @@ def _pending(text, path, *, include_context=False):
         step, item, action = roadmap.position(rm, _checks(path))
         result.update(step=step, step_file=f"overlord/{STEPS[step][0]}/skills.md",
                       next_action=action if rm.named else roadmap.OLD_NUMBERS, item=item, version=rm.version)
-        if rm.named and (place := _elsewhere(_root(path), rm.items[rm.module_of(item)])):
+        if rm.named and item and (place := _elsewhere(_root(path), rm.items[rm.module_of(item)])):  # no item: every module is signed off
             result.update(_built_elsewhere(_root(path), rm, rm.module_of(item), place))
         if include_context:
             # The current module in full and one line per other module: enough to work from.
