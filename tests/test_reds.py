@@ -102,7 +102,7 @@ class Together(Module):
 
     @unittest.skipIf(os.name == "nt", "a stand-in for npx that Windows does not start")
     def test_a_browser_run_that_has_to_fail_ends_at_the_first_failure_of_each_file(self):
-        self.write("npx", "#!/bin/sh\necho \"$@\" >> ran\necho 'Error: no page\n\n  1 failed\n  45 did not run'\nexit 1\n")
+        self.write("npx", "#!/bin/sh\n[ \"$1\" = playwright ] || exit 0\necho \"$@\" >> ran\necho 'Error: no page\n\n  1 failed\n  45 did not run'\nexit 1\n")
         (self.root / "npx").chmod(0o755)
         for one in "ab":
             self.write(f"e2e/{one}.spec.ts", "")

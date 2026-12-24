@@ -647,6 +647,7 @@ a0cdfb0a65922679eaefb9804657557acecbf32b overlord/_config/principles.md
 1a80a63f55e45113a9a895453c9625cc24d8e278 overlord/agent.md
 1aab6a3dc386311bd30d633b9d8c2d3032f67739 overlord/agent.md
 1bac499054a770e9805fdcb586987739cd8a053a overlord/agent.md
+1c6ac6b94f286f91bec44864f2b14c3d054875d7 overlord/agent.md
 1e457efc485a3d20d594ddfbcc41e8d49c742565 overlord/agent.md
 208cf228579b1e9a91cd347ccfd07c71ec88d0ee overlord/agent.md
 2150c8a4439812f4898f1bff2b1b14093f4a2c6f overlord/agent.md
