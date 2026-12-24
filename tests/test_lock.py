@@ -1,5 +1,6 @@
 """One lock for each project folder: whoever works in it finds the same one, whatever their environment says, and can wait for the check that has it."""
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -197,9 +198,35 @@ class ReadOnly(Project):
 
 
 class NoLocks(Project):
-    def test_a_drive_without_locks_is_named_and_nobody_waits_for_ever(self):
-        system = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
-        with mock.patch(system, side_effect=OSError(95, "Operation not supported")), self.assertRaisesRegex(OSError, "cannot lock files"):
+    """A project on a drive that cannot lock files, as some network drives."""
+
+    def setUp(self):
+        super().setUp()
+        module, name = ("msvcrt", "locking") if os.name == "nt" else ("fcntl", "flock")
+        real, self.home = getattr(__import__(module), name), self.root.parent / f"{self.root.name}-home"
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+        def refuse(handle, *more):
+            if self.nowhere or any(os.path.samestat(os.fstat(handle), file.stat()) for file in (self.root / "overlord/.local").iterdir()):
+                raise OSError(errno.ENOLCK, "No locks available")
+            return real(handle, *more)
+        self.nowhere = False
+        for patch in (mock.patch(f"{module}.{name}", refuse), mock.patch.object(apart, "SHARED", [self.home])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_everything_goes_on_and_two_commands_still_exclude_each_other(self):
+        self.assertEqual(work.work("status", path=self.info)["step"], "3.4")
+        with intake._lock(self.info), mock.patch("tempfile.tempdir", str(self.root / "docs")):
+            intake._running_path(self.info).write_text('{"command": "pytest"}', encoding="utf-8")
+            self.assertEqual(work.work("status", path=self.info)["running_check"]["command"], "pytest")
+            with self.assertRaisesRegex(BlockingIOError, "`pytest`"), intake._lock(self.info, wait=0):
+                pass
+        self.assertNotIn("error", work.work("weigh", path=self.info, item="M1"))
+
+    def test_a_computer_that_cannot_lock_at_all_is_named(self):
+        self.nowhere = True
+        with self.assertRaisesRegex(OSError, "cannot lock files"):
             work.work("resume", path=self.info)
 
 
