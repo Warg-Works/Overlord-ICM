@@ -1024,26 +1024,83 @@ class NoGit(only(test_v15.Folder)):
         key = "api_key = 'k3Jd92Lm" + "x8Qp71Zr55Tt'\n"
         for name, text in (("main.py", "print(1)\n"), ("settings.py", key), (".env", "A=1\n"), (".env.example", "A=\n"), ("certs/server.key", "x"), ("shop.db", "x"), (".gitignore", self.read(".gitignore") + "dist/\n"), ("dist/a.js", "x")):
             self.write(name, text)
-        who = {f"GIT_{role}_{part}": "t@example.com" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")}
-        with mock.patch.dict(os.environ, who):
+        mine = [".aws/credentials", ".env", ".env.local", ".netrc", ".ssh/config", "certs/server.key", "deploy/prod.env", "deploy/tls.PEM", "shop.db", *(f"data/{n}.sqlite" for n in range(9))]
+        for name in mine + ["deploy/.env.sample", "docs/env.md", "src/site.env.js"]:
+            self.write(name, "x")
+        with mock.patch.dict(os.environ, self.WHO):
             self.assertIn("settings.py:1", self.do("first_commit")["error"])
             self.assertEqual(self.git("rev-list", "--all"), "")
+            self.assertIn("run `work.py first_commit`", self.at("2.7"))  # a repository without a commit is none yet
+            self.assertNotIn("Ask", self.at("3.1", new=False) + self.at("3.1"))
+            self.assertIn("run `work.py first_commit`", self.at("3.1"))
+            self.at("2.7")
             self.write("settings.py", "import os\n")
             result = self.ok("first_commit")
-            self.assertEqual(sorted(result["not_committed"]), [".env", "certs/server.key", "shop.db"])
+            self.assertEqual(sorted(result["not_committed"]), sorted(mine))
+            self.assertLessEqual({"deploy/.env.sample", "docs/env.md", "src/site.env.js"}, self.in_commits())
             self.assertEqual((self.git("branch", "--show-current").strip(), len(result["committed"]) > 3), ("main", True))
             self.assertLessEqual({"main.py", "settings.py", ".env.example", ".gitignore"}, self.in_commits())
             self.assertFalse([name for name in self.in_commits() if name.startswith("overlord/") or name in (".env", "dist/a.js")])
             self.assertIn("has commits already", self.do("first_commit")["error"])
+            self.git("checkout", "-q", "--orphan", "pages")  # a branch without a commit in a project that has some
+            self.assertEqual(self.at("2.7"), "")
+            self.assertIn("has commits already", self.do("first_commit")["error"])
+
+    WHO = {f"GIT_{role}_{part}": "t@example.com" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")}
+
+    def test_a_first_commit_after_git_add(self):
+        self.install()
+        self.at("2.7")
+        self.write(".gitignore", "node_modules/\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        with mock.patch.dict(os.environ, self.WHO):
+            self.assertIn("git rm -r --cached overlord", self.do("first_commit")["error"])
+
+    def test_the_first_commit_takes_overlord_along_only_when_somebody_chose_that(self):
+        rules = {"new": "node_modules/\n", "their own": "/overlord/\nnode_modules/\n", "none": None}  # the setup wrote the file anew
+        for chosen, holds, asks in (("", False, False), ("alone", False, False), ("team", True, False), ("on", True, False), ("before v0.17", False, True)):
+            for name, rule in rules.items():
+                with self.subTest(chosen=chosen, rules=name):
+                    self.setUp()
+                    self.install()
+                    self.at("2.7")
+                    if chosen == "before v0.17":
+                        self.write("overlord/tooling/info.md", re.sub(r"(?m)^- Worked on:.*\n", "", self.read("overlord/tooling/info.md")))
+                        update._marks(self.root, {update.ATTRIBUTES: True})[update.ATTRIBUTES]()  # as every update did then
+                    elif chosen:
+                        self.ok("in_git", chosen=chosen)
+                    if chosen == "team":
+                        self.write(".gitattributes", "* text=auto\n")
+                    (self.root / ".gitignore").unlink(missing_ok=True)
+                    if rule and not holds:
+                        self.write(".gitignore", rule)
+                    self.write("main.py", "print(1)\n")
+                    with mock.patch.dict(os.environ, self.WHO):
+                        if asks and name != "their own":
+                            self.assertIn("No: work.py in_git --off", self.do("first_commit")["error"])
+                            self.assertFalse((self.root / ".git").exists())
+                            self.ok("in_git", chosen="team" if name == "none" else "off")
+                        self.ok("first_commit")
+                    self.assertEqual(bool([one for one in self.in_commits() if "overlord" in one]), holds or asks and name == "none", sorted(self.in_commits())[:9])
+                    self.assertIn("main.py", self.in_commits())
+                    if rule and not holds:
+                        self.assertIn("node_modules/", self.read(".gitignore").splitlines())
 
     def test_a_folder_that_git_does_not_trust(self):
         self.install()
-        self.repository()
         self.write("empty", "")
-        with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(self.root / "empty")}):
-            self.assertIn("`git config --global --add safe.directory ", self.at("2.7"))
-            self.assertIn("does not trust", self.do("first_commit")["error"])
-        self.assertEqual(self.at("2.7"), "")
+        strange = {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(self.root / "empty")}
+        for made in (False, True):
+            self.assertEqual("first_commit" in self.at("2.7"), not made)
+            with mock.patch.dict(os.environ, strange):
+                if made:
+                    self.assertIn("`git config --global --add safe.directory ", self.at("2.7"))
+                self.assertIn("does not trust", self.do("first_commit")["error"])  # also when it has just made the repository itself
+                self.assertIn("`git config --global --add safe.directory ", self.at("2.7"))
+            self.assertEqual("first_commit" in self.at("2.7"), not made)
+            if not made:
+                self.repository()
 
     def test_an_established_one_is_asked_about_until_the_user_says_no(self):
         self.install()

@@ -250,6 +250,19 @@ def in_git(project, wanted="", *, dry=False):
     return {**result, "error": why}
 
 
+def said_in(project):
+    """Whether Overlord's lines say that the commits hold it, as `in_git --on` writes them."""
+    return _has_marks(project, ATTRIBUTES) and not left_out(project)
+
+
+def stay_out(project):
+    """Before a first commit: the lines that keep Overlord out of it, also where the project wrote its .gitignore anew."""
+    if why := _held(project, _places(project, IGNORE)):
+        raise ValueError(why)
+    for write in _marks(project, {IGNORE: True}).values():
+        write()
+
+
 def switched(project, names):
     """Which of these open files belong to Overlord's coming into git or staying out of it, when that changed since the last commit."""
     if IGNORE not in names or not own_lines(project, IGNORE):

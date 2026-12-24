@@ -50,6 +50,12 @@ def git(root, *args):
     return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
 
+def begun(root):
+    """Whether the repository of this folder has a commit, on whatever branch. None without a repository, and where git refuses."""
+    found = git(root, "rev-list", "--all", "--max-count=1")
+    return None if found is None else bool(found)
+
+
 def distrusted(root):
     """Why git refuses to work in this folder of another account, with the command that settles it, or ""."""
     try:

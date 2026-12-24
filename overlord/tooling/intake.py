@@ -18,7 +18,7 @@ import assignments
 import decisions
 import durable
 import private
-from project_files import distrusted, left_out, span
+from project_files import begun, distrusted, left_out, span
 import spec
 from requirements_draft import parse_draft, render_draft
 
@@ -199,14 +199,15 @@ def no_place(root):
 
 
 def no_git(text, info_path, step=""):
-    """{"no_git": what to do} for a project in no repository, or in one that git refuses: a new one gets its own at the setup, one that was there before is asked about once.
-    {} after a no, which stands in branches.json, and where another program keeps the versions."""
+    """{"no_git": what to do} for a project in no repository, in one without a commit, or in one that git refuses: a new one gets its own at the setup, one that was there
+    before is asked about once. {} after a no, which stands in branches.json, and where another program keeps the versions."""
     root, step = _root(info_path), step or _read_cursor(text, info_path)["step"] or ""
     new = bool(re.search(r"^- \[[xX]\] New\b", text, re.M))
     if step in ("", "1.1"):
         return {}
-    if any((folder / ".git").is_file() or any((folder / kept).exists() for kept in (".git/HEAD", ".hg", ".svn", ".jj")) for folder in (root, *root.parents)):
-        return {"no_git": why} if (why := distrusted(root)) else {}
+    there = any((folder / ".git").is_file() or (folder / ".git/HEAD").exists() for folder in (root, *root.parents))
+    if there and (has := begun(root)) is not False or any((folder / kept).exists() for kept in (".hg", ".svn", ".jj") for folder in (root, *root.parents)):
+        return {"no_git": why} if there and not has and (why := distrusted(root)) else {}
     if new and step < SETUP_STEP:
         return {}
     try:
@@ -216,7 +217,9 @@ def no_git(text, info_path, step=""):
         pass
     if why := no_place(root):
         return {"no_git": f"{why}. Tell the user in one line that nothing can be undone without a repository, and go on."} if step == SETUP_STEP else {}
-    return {"no_git": f"This project is in no Git repository. As its setup says, {MAKE_GIT}" if new and step == SETUP_STEP else
+    if there or new and step == SETUP_STEP:
+        return {"no_git": f"This project's Git repository has no commit yet: {MAKE_GIT}" if there else f"This project is in no Git repository. As its setup says, {MAKE_GIT}"}
+    return {"no_git":
             "This project is in no Git repository. Ask the user once, with your next question: “May I make a Git repository here? Then every step can be undone, and each module gets a "
             f"branch of its own.” Yes: {MAKE_GIT} No: write \"git\": false into overlord/_config/branches.json, and nobody asks again."}
 

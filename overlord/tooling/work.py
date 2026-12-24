@@ -46,7 +46,7 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, distrusted, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, begun, content_hash as _content_hash, distrusted, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -2985,24 +2985,31 @@ def _commit(path, message, inputs, trailers=()):
     if any((root / place).exists() for place in under_way) or _git(root, "ls-files", "--unmerged", ":/"):
         return {"commit_error": "Nothing was committed: git is in the middle of a merge, a rebase, a cherry-pick or a revert. Finish that first, a merge with `work.py merge`."}
     ours = _for_commit(root, dirty, inputs)
-    return _put(root, ours, sorted(set(dirty) - set(ours)), message, trailers)
+    return _put(root, ours, sorted(set(dirty) - set(ours))[:10], message, trailers)
 
 
 # What a first commit leaves to the user, beside their own data (cleanup.PERSONAL): the files of keys, also those that are no text.
-KEYS = re.compile(r"id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|jks|keystore|kdbx)", re.I)
+KEYS = re.compile(r"(?:.*/)?(?:\.(?:aws|ssh)/.*|[._]netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:env|pem|key|p12|pfx|jks|keystore|kdbx))", re.I)
 
 
-def _first_commit(root, trailers=()):
-    """Give a project its repository, on `main`, and the first commit."""
-    if _git(root, "rev-parse", "--verify", "HEAD") is not None:
+def _first_commit(text, root, trailers=()):
+    """Give a project its repository, on `main`, and the first commit. Overlord goes into it only where somebody chose that."""
+    if begun(root):
         return {"commit_error": "This project has commits already."}
     if why := no_place(root) or distrusted(root):
         return {"commit_error": why}
+    worked = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text, re.M)
+    if not (worked and worked[1] == TEAM["team"]):
+        if not update.said_in(root):
+            update.stay_out(root)
+        elif not worked:  # begun before v0.17: every update wrote those lines, whether somebody wanted Overlord in git or not
+            return {"commit_error": "Ask the user: “Shall the commits of this project hold Overlord's plan and records, as a team needs it?” "
+                                    "Yes: work.py in_git --team. No: work.py in_git --off. Then run first_commit again."}
     if _git(root, "rev-parse", "--git-dir") is None:
         subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     if (dirty := _open(root)) is None:
-        return {"commit_error": "git init failed. Run it by hand and read what it says."}
-    left = [n for n in dirty if any(kind.fullmatch(Path(n).name) for kind in (cleanup.PERSONAL, KEYS))]
+        return {"commit_error": distrusted(root) or "git init failed. Run it by hand and read what it says."}
+    left = [n for n in dirty if cleanup.PERSONAL.fullmatch(Path(n).name) or KEYS.fullmatch(n)]
     made = _put(root, sorted(set(dirty) - set(left)), left, "Start the history of this project", trailers)
     return {**made, **({"next_action": "Add what stands in not_committed to .gitignore. What the project needs of it, commit by its name."} if left and "committed" in made else {})}
 
@@ -3026,7 +3033,7 @@ def _put(root, ours, left, message, trailers=()):
                 return {"commit_error": (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-600:]}
     finally:
         os.unlink(handle.name)
-    return {"committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), **({"not_committed": left[:10]} if left else {})}
+    return {"committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), **({"not_committed": left} if left else {})}
 
 
 def _base(root, module, was=""):
@@ -4282,7 +4289,10 @@ def _work(
             return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}),
                     "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
         if action == "first_commit":
-            made = _first_commit(root, trailers)
+            try:
+                made = _first_commit(text, root, trailers)
+            except (OSError, ValueError) as error:
+                return refused(str(error))
             return refused(made["commit_error"]) if "commit_error" in made else {**saved, **made}
         if action == "in_git":
             try:
