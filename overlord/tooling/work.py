@@ -1453,6 +1453,37 @@ def _build_target(runner, args, root, directory, tracked):
     return None
 
 
+# What a check may tell Playwright, vitest and jest: no option that lists, picks, watches or writes, forgives a failure, or lets a run without tests pass.
+WITH_VALUE = "config|project|reporters?|workers|maxWorkers|max-failures|timeout|testTimeout"
+WHOLE_RUN = re.compile(rf"--|-x|--(?:run|ci|runInBand|runTestsByPath|no-file-parallelism|headed|quiet|silent|verbose|(?:no-)?colors?|coverage|forbid-only|bail(?:=\d+)?|retr(?:ies|y)=0|(?:{WITH_VALUE})=.+)")
+
+
+def _page_target(command, directory, tracked):
+    """Whether Playwright, vitest or jest runs tracked test files here, all tests in them. None for other commands."""
+    at = next((n for n in range(1, len(command) + 1) if batch.known_runner(command[:n]) in ("playwright", "vitest", "jest")), 0)
+    if not at:
+        return None
+    known, words = batch.known_runner(command[:at]), [*command[at:]]
+    if known == "playwright" and words[:1] != ["test"]:
+        raise ValueError("Run playwright test. Nothing else of Playwright is a check.")
+    words = words[1:] if words[:1] == [{"playwright": "test", "vitest": "run"}.get(known)] else words
+    named, wrong = [], [word for word in command[1:at - 1] if word.startswith("-") and word not in ("--no-install", "--yes", "-y")]
+    while words:
+        word = re.sub("^-c$", "--config", words.pop(0))
+        if words and re.fullmatch(f"--(?:{WITH_VALUE}|retries|retry)", word):
+            word += f"={words.pop(0)}"
+        if not word.startswith("-") and (directory / word).exists():
+            named.append((directory / word).resolve())
+        elif not WHOLE_RUN.fullmatch(word):
+            wrong.append(word)
+    if wrong:
+        raise ValueError(f"Leave out {', '.join(wrong)}: a check runs every test of the files that it names. Beside them it may have --config, --project, --reporter, --workers and --retries=0.")
+    if named and all(any(file.is_relative_to(place) for file in tracked) for place in named) or not named and any(
+            re.match(rf"(?:{known}|vite)\.config\.|package\.json$", file.name) and file.parent == directory for file in tracked):
+        return True
+    raise ValueError(f"Run {known} on tracked test files or a folder of them, or without any and with its config file in files.")
+
+
 def _ran_no_test(command, directory, started, output):
     """Why a passing Java, C or C++ run proves nothing: these tools succeed when there is no test at all."""
     tool = re.sub(r"\.(?:cmd|bat|exe)$", "", Path(command[0]).name, flags=re.I)
@@ -1481,7 +1512,7 @@ def _check_target(command, root, directory, files):
     tracked = {(root / file).resolve() for file in files}
     tool = re.sub(r"\.(?:cmd|bat|exe)$", "", runner, flags=re.I)
 
-    if _build_target(tool, args, root, directory, tracked):
+    if _build_target(tool, args, root, directory, tracked) or _page_target(command, directory, tracked):
         return
 
     if ("/" in executable or "\\" in executable) and (directory / executable).resolve() in tracked:
@@ -1510,13 +1541,6 @@ def _check_target(command, root, directory, files):
             return
         raise ValueError("Run pytest on tracked test files or a directory containing them. Use ordinary test-run options.")
 
-    named = [word for word in command[1:] if (directory / word).exists()]
-    if (known := batch.known_runner([command[0], *(word for word in command[1:] if word not in named)])) in ("playwright", "vitest", "jest"):
-        places = [(directory / word).resolve() for word in named]
-        if named and all(any(file.is_relative_to(place) for file in tracked) for place in places) or not named and any(
-                re.match(rf"(?:{known}|vite)\.config\.|package\.json$", file.name) and file.parent == directory for file in tracked):
-            return
-        raise ValueError(f"Run {known} on tracked test files or a folder of them, or without any and with its config file in files.")
     if runner == "node" and args[:1] == ["--test"]:
         args = args[1:]
     if python and args[:2] == ["-m", "unittest"]:
