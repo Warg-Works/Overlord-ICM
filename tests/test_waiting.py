@@ -300,7 +300,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.cards(), [])
 
     def test_a_changed_look_holds_nothing_back_until_the_user_saw_it(self):
-        what = "The home page lost its slider: look/M1-before.png, look/M1-after.png"
+        what = f"The home page lost its slider{', and with it every picture' * 12}: look/M1-before.png, look/M1-after.png"
         see = dict(item="M1.1", until="look")
         look = self.root / "overlord/docs/look"
         look.mkdir()

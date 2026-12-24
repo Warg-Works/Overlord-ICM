@@ -1308,9 +1308,10 @@ def _look(rm, item_id, what, today, outcome):
 def wait(rm, item_id, until, why, *, today, outcome=None):
     """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered.
     `merged`: their word that a finished module is in dev, where git cannot tell. `look`: only the release waits, until the user saw what changed."""
-    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")[:300]
+    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")
     if until == "look":
         return _look(rm, item_id, why, today, outcome)
+    why = why[:300]
     if it is None or it.done and it.kind != "module":
         raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")
     entries, branch = _entries(it), rm.merges().get(item_id) if "signoff" in it.fields else None
