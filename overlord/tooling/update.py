@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 import apart
 import durable
 from intake import LOCAL, _lock
+import planted
 from project_files import CURSOR, IGNORE, git, ignored, left_out
 import spec
 from unsaved import MADE, by_itself, last_commit, unsaved
@@ -423,23 +424,29 @@ def _explained(source, project):
 
 @contextmanager
 def _older(info):
-    """Keep out the commands of an Overlord from before v0.20 too. It has its lock in the temporary folder of its session, so not every one can be found."""
-    name, usual, held = f"overlord-intake-{hashlib.sha256(os.fsencode(info)).hexdigest()}.lock", Path(tempfile.gettempdir()), []
+    """Keep out the commands of an Overlord from before v0.20 too. It has its lock in the temporary folder of its session, so not every one can be found.
+    Yields where it noted the bugs that it planted."""
+    name, usual, held = f"overlord-intake-{hashlib.sha256(os.fsencode(info)).hexdigest()}.lock", Path(tempfile.gettempdir()), {}
     disk = Path(apart.DISK or usual)
+    places = list(dict.fromkeys([usual / name, Path("/tmp") / name, disk / name, *disk.glob(f"*/{name}")]))
     try:
-        for lock in {usual / name, Path("/tmp") / name, disk / name, *disk.glob(f"*/{name}")}:
-            if lock.parent != usual and not lock.is_file():
+        for lock in places:
+            real = lock.resolve()  # an app can link the lock of its session to the one that all others use
+            if real in held or lock != places[0] and not real.is_file():
                 continue
-            held.append(lock.open("a+b" if lock.parent == usual else "rb"))
-            if not apart.try_lock(held[-1]):
-                try:
-                    what = f"runs `{json.loads(lock.with_suffix('.running.json').read_text(encoding='utf-8'))['command']}`"
-                except (OSError, ValueError, KeyError):
-                    what = "works"
+            held[real] = real.open("a+b" if lock == places[0] else "rb")
+            if not apart.try_lock(held[real]):
+                what = "works"
+                for file in (place.with_suffix(".running.json") for place in places if place.resolve() == real):
+                    try:
+                        what = f"runs `{json.loads(file.read_text(encoding='utf-8'))['command']}`"
+                    except (OSError, ValueError, KeyError):
+                        pass
                 raise BlockingIOError(f"Overlord from before this update still {what} in this project. Update when that has ended.")
-        yield
+        notes = [place.with_suffix(".planted.json") for place in places]
+        yield [note for note in notes if note.is_file() and (os.name == "nt" or note.stat().st_uid == os.getuid())]
     finally:
-        for handle in held:
+        for handle in held.values():
             handle.close()
 
 
@@ -452,7 +459,7 @@ def update(source, project, *, dry=False, replace=False):
     new, old = version(source), version(project)
     if new < old:
         raise ValueError(f"The project has {_name(old)}, which is newer than {_name(new)}.")
-    with _lock(info), _older(info) if old < (0, 20, 0) else nullcontext():
+    with _lock(info), _older(info) if old < (0, 20, 0) else nullcontext([]) as notes:
         found, out, writes = plan(source, project), left_out(project), _marks(project, _wanted(project))
         if (board := _explained(source, project)) and not unsaved(project, BOARD, new=False):
             found["write"][BOARD] = board
@@ -472,6 +479,8 @@ def update(source, project, *, dry=False, replace=False):
                              + (" Git has no copy of them: keep one of what the user still wants." if out else "")}
         if dry:
             return {**result, "status": "Preview"}
+        if restored := [name for note in notes for name in planted.restore(note, project)]:
+            result["restored"] = restored  # a run with planted bugs was killed, and the new version looks elsewhere
         left = [name for name in unsaved(project, *PLACES, *MARKS) if _by_overlord(source, project, name)]
         if mine := [name for name in (unsaved(project, *touched, new=False) if touched and not out else []) if name not in left]:
             raise ValueError("Commit these changes first, so that the update can be undone:\n" + "\n".join(mine))

@@ -4,6 +4,7 @@ The original files are kept beside the project lock. Should a run be killed, the
 """
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -60,7 +61,7 @@ def restore(note, root):
     if found:
         _write(path, original)
     note.unlink()
-    return [left["path"]] if found else []
+    return [Path(os.path.relpath(path, root)).as_posix()] if found else []  # before v0.20 the note had the whole path
 
 
 def _last_lines(output):

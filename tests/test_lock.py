@@ -1,4 +1,5 @@
 """One lock for each project folder: whoever works in it finds the same one, whatever their environment says, and can wait for the check that has it."""
+import base64
 import hashlib
 import json
 import os
@@ -217,10 +218,8 @@ class Shared(unittest.TestCase):
 
 class Updated(test_update.Update):
     def test_the_check_of_an_older_overlord_stops_the_update(self):
-        info = self.project / "overlord/tooling/info.md"
         for place in (self.project.parent, self.project.parent / "session"):
-            place.mkdir(exist_ok=True)
-            old = place / f"overlord-intake-{hashlib.sha256(os.fsencode(info)).hexdigest()}.lock"
+            old = self.older(place)
             with self.subTest(place=place), mock.patch.object(apart, "DISK", str(self.project.parent)), old.open("a+b") as handle:
                 self.assertTrue(apart.try_lock(handle))
                 old.with_suffix(".running.json").write_text('{"command": "pytest", "item": "M7", "started": "14:05:00"}', encoding="utf-8")
@@ -228,6 +227,40 @@ class Updated(test_update.Update):
                     self.run_update()
             self.assertIn("v0.5.0", self.read("overlord/agent.md"))
         self.assertEqual(self.run_update()["status"], "Updated")
+
+    def older(self, place):
+        """The lock of an Overlord from before v0.20 in this temporary folder."""
+        place.mkdir(exist_ok=True)
+        return place / f"overlord-intake-{hashlib.sha256(os.fsencode(self.project / 'overlord/tooling/info.md')).hexdigest()}.lock"
+
+    @unittest.skipIf(os.name == "nt", "links need a right there")
+    def test_a_session_whose_old_lock_is_a_link_can_update(self):
+        real, link = self.older(self.project.parent / "all"), self.older(self.project.parent / "session")
+        real.touch()
+        link.symlink_to(real)
+        with mock.patch.object(tempfile, "gettempdir", return_value=str(link.parent)), mock.patch.object(apart, "DISK", str(self.project.parent)):
+            with real.open("a+b") as handle:
+                self.assertTrue(apart.try_lock(handle))
+                link.with_suffix(".running.json").write_text('{"command": "pytest"}', encoding="utf-8")
+                with self.assertRaisesRegex(BlockingIOError, "before this update still runs `pytest`"):
+                    self.run_update()
+            self.assertEqual(self.run_update()["status"], "Updated")
+
+    def test_a_bug_that_a_killed_run_of_an_older_overlord_left_is_taken_out(self):
+        for name, place in (("one.py", self.project.parent), ("two.py", self.project.parent / "session")):
+            source = self.project / name
+            source.write_bytes(b"limit = 2\n")
+            texts = {key: base64.b64encode(text).decode("ascii") for key, text in (("original", b"limit = 1\n"), ("planted", b"limit = 2\n"))}
+            lock = self.older(place)
+            lock.touch()
+            lock.with_suffix(".planted.json").write_text(json.dumps({"path": str(source), **texts}), encoding="utf-8")
+        with mock.patch.object(apart, "DISK", str(self.project.parent)):
+            self.assertEqual(self.run_update(dry=True)["status"], "Preview")
+            self.assertEqual((self.read("one.py"), self.read("two.py")), ("limit = 2\n",) * 2)
+            done = self.run_update()
+        self.assertEqual((done["status"], sorted(done["restored"])), ("Updated", ["one.py", "two.py"]))
+        self.assertEqual((self.read("one.py"), self.read("two.py")), ("limit = 1\n",) * 2)
+        self.assertEqual(list(self.project.parent.rglob("*.planted.json")), [])
 
     def test_an_update_and_an_installation_leave_it_behind(self):
         (self.new / "overlord/.local").mkdir()
