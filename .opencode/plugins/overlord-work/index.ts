@@ -241,7 +241,7 @@ export default Plugin.define({
         }
         if (action === "resume") await assertDoc(phaseDocs.testing)
         const writes = action === "save_design" ? ["docs/style-guide.tokens.json"]
-          : action === "approve_design" ? ["overlord/docs/" + scope]
+          : action === "approve_design" ? ["overlord/docs/" + scope, ...(designApproved ? [] : ["overlord/docs/roadmap.md"])]
           : action === "next_release" ? ["docs/specification.md", "docs/specification", "overlord/docs/specification-reviews.md", "overlord/docs/specification-sources.md"] : []
         for (const name of writes) await assert("edit", resolve(root, name))
         if (action === "save_design" || action === "approve_design") {

@@ -317,6 +317,13 @@ class Commands(unittest.TestCase):
         self.ok("wait", item="M1", markdown="Go on?")
         self.assertEqual([one["for"] for one in self.ok("wait", item="M1", outcome="passed", markdown="Yes")["waiting"]], ["look", "look"])  # an answer is no look
         self.assertIn("what the user said", work.work("wait", path=self.info, outcome="passed", **see)["error"])
+        kept = self.info.read_bytes()
+        for step in ("4.1", "4.3", "5.1"):
+            workspace.set_cursor(self.info, step, f"overlord/{work.STEPS[step][0]}/skills.md", "Go on.")
+            r = self.ok("resume")
+            self.assertEqual((r["step"], [one["for"] for one in r["waiting"]], len(self.cards())), (step, ["look", "look"], 2))
+            self.assertEqual("The user has not seen yet what changed in M1" in r["next_action"], step[0] == "5", step)
+        self.info.write_bytes(kept)
         r = self.ok("wait", outcome="passed", markdown="The slider comes back", **see)
         self.assertNotIn("waiting", r)
         self.assertIn("The slider comes back", (self.root / "overlord/docs/reviews/M1.md").read_text(encoding="utf-8"))

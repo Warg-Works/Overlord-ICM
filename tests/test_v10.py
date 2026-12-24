@@ -837,6 +837,14 @@ class Design(Documents):
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
         self.assertEqual(saved["look_files"], ["overlord/docs/look/direction-a.png", "overlord/docs/look/direction-b.png"])
+        board, seen = self.root / "overlord/docs/roadmap.md", "the look, chosen for them: look/direction-a.png, look/direction-b.png"
+        kept = {file: file.read_bytes() for file in (self.info, board, self.root / "overlord/_config/assignments.md")}
+        for approval, note in ({"approved": True}, 0), ({}, 1):  # on auto nobody saw it, and the release waits for that
+            work.work("assign", path=self.info, approvals=["1=auto", "2.6=auto"])
+            self.assertEqual(work.work("approve_design", path=self.info, **approval)["step"], "2.7")
+            self.assertEqual(board.read_text(encoding="utf-8").count(seen), note)
+            for file, was in kept.items():
+                file.write_bytes(was)
         made = json.loads((self.root / spec.TOKENS).read_text(encoding="utf-8"))
         self.assertEqual(made["color"]["dark"], {"$type": "color", "canvas": {"$value": {"colorSpace": "srgb", "components": [0.0706, 0.0627, 0.1137], "hex": "#12101d"}, "$description": "Window"},
                                                  "text": {"$value": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff"}, "$description": "Words, as on #FFF"}})
@@ -1323,7 +1331,9 @@ class Plugins(Documents):
             work.work("assign", path=self.info, approvals=[f"2.6={approval}"])
             self.assertEqual(work_tool("save it again", action="save_design", markdown=design)["step"], "2.6")
             before = self.info.read_bytes()
-            self.assertIn("approve design", work_tool("Go on", action="approve_design")["error"])
+            answer, asked = self.call("overlord-work", "overlord_work", "Go on", action="approve_design")
+            self.assertIn("approve design", answer["error"])
+            self.assertEqual("edit overlord/docs/roadmap.md" in asked, approval == "auto")  # it notes there that the user has not seen the look
             self.assertEqual(work_tool("approve design", action="approve_design")["step"], "2.7")
             accepted = self.root / "overlord/docs/scope-and-acceptance.md"
             accepted.write_text(accepted.read_text(encoding="utf-8").replace("FR-1=", "FR-1=0"), encoding="utf-8")

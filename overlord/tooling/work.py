@@ -654,6 +654,10 @@ def _pending(text, path, *, include_context=False):
         try:
             rm = _roadmap(path)[1]
             found, item, _ = roadmap.position(rm, _checks(path))
+            if looks := [one for one in roadmap.waiting(rm) if one["for"] == "look"]:
+                result["waiting"] = looks
+                if step[0] == "5":
+                    result["next_action"] = f"{result['next_action'] or ''} Before anything goes live: {roadmap.unseen(rm)}"
             step = found if rm.named and item and "signoff" in rm.items[rm.module_of(item)].fields else step
         except (OSError, ValueError):
             pass  # the step itself reports a broken roadmap
@@ -4643,6 +4647,10 @@ def _work(
                 text = _record(text, CHECK_GATE)
             updated = _move(text, SETUP_STEP, f"{'User' if approved else 'Agent, as the user allows,'} approved the design and plan.")
             records = [_accept(path)] if spec.exists(root) else []
+            if stamp and not approved and _session(text) == "New Project" and (drawn := directions(doc.parent, body)):
+                roadmap.wait(rm, rm.modules()[0].id, "look",
+                             "the look, chosen for them: " + ", ".join(f"look/{one.name}" for one in drawn), today=str(date.today()))
+                records.append((_project_doc(path, "roadmap.md"), rm.render()))
         elif action == "checkpoint":
             if phase not in PHASES:
                 return refused("Choose testing, validation, or handoff.")
