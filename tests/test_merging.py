@@ -486,9 +486,10 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         self.assertEqual(self.state(), ("passed", ""))
 
     def test_whatever_changes_after_the_signoff_the_named_command_gets_there(self):
+        self.write(self.root, "src/old.py", "C = 3\n")
         self.finish("M2")
         for n, change in enumerate((lambda: self.write(self.root, "src/new.py", "D = 4\n"), lambda: self.write(self.root, ".gitignore", "__pycache__/\n*.log\n"),
-                                    lambda: self.git(self.root, "rm", "-q", "src/new.py"),
+                                    lambda: self.git(self.root, "rm", "-q", "src/old.py"),
                                     lambda: (self.dev_gets("src/other.py", "E = 5\n"), self.git(self.root, "cherry-pick", "dev")))):
             with self.subTest(n=n):
                 change()
@@ -498,8 +499,8 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
                     self.assertEqual(self.state()[0], "behind")
                     self.ok("merge", self.root)
                 self.assertEqual(self.state()[0], "missing")
-                self.assertIn("Run `work.py check --id M2`.", self.ok("resume", self.root)["next_action"])
-                self.again()
+                self.assertIn("Run `work.py check --id=M2`, with --file for the test of the repair.", self.ok("resume", self.root)["next_action"])  # no test uses it, and both get there
+                self.again(**({"files": ["tests/two/test_it.py"]} if n % 2 else {}))
                 self.assertEqual(self.state(), ("passed", ""))
         self.assertIn("passed on exactly this code", self.do("check", self.root, item="M2")["error"])
 

@@ -91,7 +91,7 @@ class Table(Built):
         self.run_own()
         self.assertIn("Nothing changed since", self.do("check", self.root, item="M1")["error"])
         self.write(self.root, "src/one/it.py", '"""Says one."""\nsaid = "one, repaired"\n')
-        self.assertIn("Name the test of the repair: check --id M1 --file TEST", self.do("check", self.root, item="M1")["error"])
+        self.assertIn("src/one/it.py changed. Run check --id=M1, with --file for the test of the repair.", self.do("check", self.root, item="M1")["error"])
         said, ran = self.run_own(files=["tests/one/test_it.py"])
         self.assertEqual((said["passed"], said["list"]["again"], ran), (True, 1, {"tests/one/test_it.py"}))
         self.ok("gate", self.root, item="M1")
