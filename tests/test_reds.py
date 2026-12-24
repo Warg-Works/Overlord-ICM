@@ -57,6 +57,13 @@ class Together(Module):
         self.assertEqual((said["passed"], list(said["recorded"]), said.get("not_recorded")), (False, ["M1.1.1", "M1.1.2", "M1.2.1"], None))
         self.assertEqual([len(self.red(t)) for t in said["recorded"]], [1, 1, 1])
 
+    def test_after_a_mistake_in_one_test_only_that_one_runs_again(self):
+        self.write("overlord/_config/affected.json", '{"runners": {".py": ["python3", "-m", "unittest"]}}')
+        work.work("check", path=self.info, item="M1")
+        self.write("tests/test_b.py", test("B", "import shop\n        self.assertEqual(shop.price(), 4)"))
+        said = work.work("check", path=self.info, item="M1")
+        self.assertEqual((list(said["recorded"]), said["list"]["own"], [len(self.red(t)) for t in ("M1.1.1", "M1.1.2", "M1.2.1")]), (["M1.1.2"], 1, [1, 2, 1]))
+
     def test_a_test_that_passes_already_or_did_not_run_counts_for_nothing(self):
         self.write("tests/test_a.py", test("A", "pass"))
         self.write("tests/test_b.py", "import unittest\n")
@@ -85,6 +92,20 @@ class Together(Module):
         self.write("tests/test_a.py", "import os\nos.write(1, b'cannot start\\n')\nos._exit(1)\n")
         said = self.together(*"ab")
         self.assertEqual((list(said["recorded"]), said["not_recorded"]["M1.1.1"]), (["M1.1.2"], "tests/test_a.py ran no test: cannot start"))
+
+    def test_a_run_that_has_to_fail_ends_at_the_first_failure_of_each_file(self):
+        body = "\n\n    ".join(f"def test_{n}(self):\n        open('ran', 'a').write('{{one}}')\n        import shop\n        self.assertEqual(shop.price(), {n % 2 + 3})" for n in range(3))
+        for one in "ab":
+            self.write(f"tests/test_{one}.py", f"import unittest\n\n\nclass T(unittest.TestCase):\n    {body.replace('{one}', one)}\n")
+        ran = lambda: ((self.root / "ran").read_text(), (self.root / "ran").unlink())[0]  # noqa: E731
+        self.assertEqual((list(self.together("a", "b")["recorded"]), ran()), (["M1.1.1", "M1.1.2"], "ab"))
+        self.write("tests/test_b.py", (self.root / "tests/test_b.py").read_text() + "\n# A mistake in this one alone\n")
+        said = self.together("b", item="M1.1.2")
+        self.assertEqual((said["passed"], said["command"], ran()), (False, [*UNITTEST, "tests/test_b.py"], "b"))
+        self.assertEqual([len(self.red(t)) for t in ("M1.1.1", "M1.1.2")], [1, 2])
+        self.write("shop.py", "def price(): return 3\n")
+        said = self.together("a", item="M1.1.1")  # from now on all that fails is of use
+        self.assertEqual((len(said["failed_tests"]), ran()), (1, "aaa"))
 
     @mock.patch.object(roadmap, "LOCK_TESTS", True)
     def test_a_test_must_not_change_after_it_failed(self):
@@ -169,6 +190,14 @@ class Parts(unittest.TestCase):
             self.assertIsNone(batch.each(folder, [*head.split(), *files], ours), head)
         for command in (["pytest", *files, "tests/test_v06.py"], ["pytest", *files, "-q"], ["go", "test", "./..."], ["cargo", "test", "--test", "a", "--test", "b"]):
             self.assertIsNone(batch.each(folder, command, ours), command)
+
+    def test_what_ends_a_run_at_its_first_failure(self):
+        folder = Path(__file__).resolve().parents[1]
+        file = "tests/test_v03.py"
+        for head, more in (("pytest", " -x"), ("uv run pytest -q", " -x"), ("python3 -B -m unittest", " -f"), ("npx playwright test", " --max-failures=1"), ("npx vitest run", " --bail=1"),
+                           ("pytest --maxfail=3", ""), ("node --test", ""), ("npm test --", ""), ("python3", ""), ("cargo test", "")):
+            self.assertEqual(batch.to_first(folder, [*head.split(), file]), [*(head + more).split(), file])
+        self.assertEqual(batch.to_first(folder, ["npx", "jest", "--ci", "--", file]), ["npx", "jest", "--ci", "--bail=1", "--", file])
 
     def test_a_runner_that_takes_a_name_as_a_pattern(self):
         with tempfile.TemporaryDirectory() as folder:

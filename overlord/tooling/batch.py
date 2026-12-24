@@ -378,6 +378,22 @@ def each(directory, command, tests):
     return head, files
 
 
+# What makes a runner end at the first failure.
+FIRST = {"pytest": "-x", "unittest": "-f", "playwright": "--max-failures=1", "vitest": "--bail=1", "jest": "--bail=1"}
+
+
+def to_first(directory, command):
+    """The command of a test that has to fail, so that it ends at its first failure: that one shows what the code lacks, and the others would wait for the same.
+    With test files at its end, or without. Unchanged for a runner that nobody knows, and where the command says itself when to stop."""
+    n = len(command)
+    while n and (directory / command[n - 1]).is_file():
+        n -= 1
+    if not (option := FIRST.get(known_runner(command[:n]))) or any(STOPS.fullmatch(word) for word in command[:n]):
+        return list(command)
+    n -= command[n - 1] == "--"
+    return [*command[:n], option, *command[n:]]
+
+
 # Options that choose among the tests of a file.
 PICKS = re.compile(r"-(?:[kgt]|run(?:=.*)?)|--(?:grep|deselect|test-?name-?pattern|lf|last-failed|only-changed|shard)(?:=.*)?", re.I)
 

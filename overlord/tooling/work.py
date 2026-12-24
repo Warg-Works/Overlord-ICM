@@ -1683,7 +1683,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             if not _is_proof(path, module, command, directory, files):
                 raise
     before = _hash_files(root, files)
-    bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun else []
+    bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun and rm.items[item].kind != "task" else []
+    first = step[0] == "3" and not rerun and rm.items[item].kind == "task" and bool(_without_red(rm, earlier_checks, item, before))  # it has to fail now
     ours, parts = bool(parts), [(_check_directory(root, place), *more) for place, *more in parts or [(cwd, command, listed, True, ())]]
     tests = {(root / t.fields["test"]).resolve() for t in rm.descendants(item) if "test" in t.fields} if bare else set()
     eachs = [(batch.each(place, words, tests) or (ours and len(names) == 1 and (words[:-1], names))) if bare else None for place, words, names, *_ in parts]
@@ -1714,11 +1715,11 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
                     output.write("\n".join(": ".join(filter(None, (one["name"], one["result"], one.get("error")))) + (f"\n{one['output']}" if one.get("output") else "") for one in done["steps"]).encode())
                     result = int(not done["passed"])
                 elif not rerun and (split := each or (able or not names) and batch.split(root, place, words, names, silent, starts)):
-                    batches = batch.run(root, place, starts(split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
+                    batches = batch.run(root, place, starts(batch.to_first(place, split[0]) if each else split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
                     result = batches.code
                 else:
                     with batch.room() as jobs:
-                        result = _run(starts(words), place, limit, output, silent, jobs=jobs)
+                        result = _run(starts(batch.to_first(place, words) if first else words), place, limit, output, silent, jobs=jobs)
                 output.flush()
                 output.seek(begun)
                 text_ = output.read().decode("utf-8", errors="replace") if result or own and not batches else ""
@@ -1846,8 +1847,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
 
 
 def _without_red(rm, checks, item, now):
-    """The open tasks below a feature or a module whose test, as it is `now`, was not seen to fail."""
-    return [t for t in rm.descendants(item) if not t.done and "test" in t.fields and not any(
+    """The open tasks of an item whose test, as it is `now`, was not seen to fail."""
+    return [t for t in (rm.items[item], *rm.descendants(item)) if t.kind == "task" and not t.done and "test" in t.fields and not any(
         roadmap.is_red(c, t.id, t.fields["test"]) and c["files"][t.fields["test"]] == now.get(t.fields["test"], c["files"][t.fields["test"]]) for c in checks)]
 
 
@@ -2587,6 +2588,10 @@ def _own_list(path, text, rm, item, step, due, given):
     mine = [it, *rm.descendants(item)] if it else []
     asked, own, given = given, there(dict.fromkeys(t.fields["test"] for t in mine if t.kind == "task" and "test" in t.fields)), _files(path, given) if given else []
     named = {t.fields["test"]: t.id for t in rm.items.values() if "test" in t.fields}
+    if not suite and not due and (bare := there(dict.fromkeys(t.fields["test"] for t in _without_red(rm, checks, item, _hash_files(root, own))))):
+        own = bare  # they have to fail first, and those that did need not again
+    else:
+        bare = []
     if not suite and it.kind != "module":
         tests, every = own, {*named, *(n for n in _project_files(root) if links.NAMED.search(n))}
         files, says = [*given, *there(n for c in checks if c.get("item") in {t.id for t in mine} for n in c.get("files") or {})], {"own": len(own)}
@@ -2595,11 +2600,12 @@ def _own_list(path, text, rm, item, step, due, given):
         changed = _names(root, "diff", "--name-only", "--relative", begun[2]) if len(begun) > 2 else [] if suite else _module_files(path, rm, it, due)
         new, direct, every = affected.of_module(root, _project_fields(text)["name"], changed, {posixpath.splitext(t)[1] for t in named} - {""})
         every |= {*named} & {*there(named)}
+        new, direct = ([], []) if bare else (new, direct)
         chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if project_files._is_code(n))]
         if suite and pipeline.whole(root):
             return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if project_files._is_code(n)], {"pipeline": len(pipeline.steps(root))}
         files += [n for n in _project_files(root) if project_files._is_code(n)] if suite and not begun else []  # stage 4 speaks for the code as it is now
-        last = None if due and not {*given} & every else _last_list(rm, it, checks, step if suite else "", begun)
+        last = None if bare or due and not {*given} & every else _last_list(rm, it, checks, step if suite else "", begun)
         failed = there(last.get("failed_files", [])) if last else []
         if last and not last.get("passed") and not failed:
             last = None  # nobody can say what failed
