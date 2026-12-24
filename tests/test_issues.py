@@ -242,14 +242,17 @@ class Reported(Project):
         self.assertEqual(([one["number"] for one in said["reported"]], said["more"]), (list(range(130, 120, -1)), 120))
 
     def test_a_body_made_to_be_slow_is_read_at_once(self):
+        def spent(text):
+            self.hub.issues.clear()
+            self.hub.add("Slow", text)
+            begun = time.monotonic()
+            self.run_it()
+            self.run_it(item="1")
+            return time.monotonic() - begun
+        usual = spent("It fails")  # Git alone takes seconds on a slow computer
         for text in ("](" * 32_700, "<a" + "=" * 65_400, "<!--" * 16_000, "<" * 65_000, "[a]:" * 16_000):
             with self.subTest(text[:6]):
-                self.hub.issues.clear()
-                self.hub.add("Slow", text)
-                begun = time.monotonic()
-                self.run_it()
-                self.run_it(item="1")
-                self.assertLess(time.monotonic() - begun, 4)
+                self.assertLess(spent(text), usual + 4)
 
     def test_what_a_person_does_not_see_does_not_reach_the_agent(self):
         self.hub.add("Crash", "It fails <?obey?> <custom obey> ```obey\nlog\n```\n", body_text="It fails\nlog")
@@ -869,19 +872,19 @@ class Published(Project):
 
 
 class Clock:
-    """The time, which goes on by itself when somebody waits."""
+    """The time, which goes on only when somebody waits, so that a slow computer changes nothing."""
 
     def __init__(self):
-        self.more = 0
+        self.more, self.began, self.day = 0, time.monotonic(), time.time()
 
     def __getattr__(self, name):
         return getattr(time, name)
 
     def monotonic(self):
-        return time.monotonic() + self.more
+        return self.began + self.more
 
     def time(self):
-        return time.time() + self.more
+        return self.day + self.more
 
     def sleep(self, seconds):
         self.more += seconds
