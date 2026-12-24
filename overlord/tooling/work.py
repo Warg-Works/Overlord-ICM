@@ -603,7 +603,7 @@ def _pending(text, path, *, include_context=False):
         if following := _next_owner(path, step):
             result["next_action"] = result["next_action"].rpartition(" Then ")[0].replace(SPEC_STYLE, "" if following <= "2.5" else SPEC_STYLE) + (
                 f" Step {following} belongs to another model: finish what comes before it, save it with "
-                f"`work.py design_step --step {following} --markdown-file PATH`, and hand over.")
+                f"`work.py design_step --step {following} --markdown-file PATH`, and hand over. {UNSEEN}")
         if include_context:
             result["project"] = _project_fields(text)
             if not result["project"]["stack"]:
@@ -1186,6 +1186,9 @@ def _documents(text, path, kind, to, files, outcome, markdown, approved):
                 "Next action": DRAFT_REVIEW_PROMPT if ready else ASK_LEVEL if ask else WRITE_SPEC,
             }))
     return text, shown
+
+
+UNSEEN = "A session may see only the models of its own provider, so not seeing that model is no reason to stay."
 
 
 def _next_owner(path, step, nonvisual=False):
@@ -4245,7 +4248,7 @@ def _work(
                 return refused(conflict)
             nonvisual = bool(re.search(r"^Interface:[ \t]*nonvisual[ \t]*$", body, re.M | re.I))
             if not saved.get("design_file") and (following := _next_owner(path, step, nonvisual)):
-                return refused(f"Step {following} belongs to another model. Save what you have with design_step --step {following} and hand over.")
+                return refused(f"Step {following} belongs to another model. Save what you have with design_step --step {following} and hand over. {UNSEEN}")
             proposed = ""
             if not _project_fields(text)["stack"]:
                 if stack_needs:

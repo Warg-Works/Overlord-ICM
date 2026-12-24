@@ -723,7 +723,10 @@ class DesignInParts(Loop):
         r = self.do("resume")
         self.assertEqual(r["assigned"]["key"], "2-arch")
         self.assertNotIn("save_design", r["next_action"])
-        self.assertIn("Step 2.5 belongs to another model", self.do("save_design", markdown="Flows.", stack_needs=["script"])["error"])
+        self.do("propose_stack", stack_needs=["script"])
+        for said in (self.do("resume")["next_action"], self.do("status")["next_action"], self.do("save_design", markdown="Flows.", stack_needs=["script"])["error"]):
+            self.assertIn("Step 2.5 belongs to another model", said)
+            self.assertIn("hand over. A session may see only the models of its own provider, so not seeing that model is no reason to stay.", said)
         r = self.do("design_step", to_step="2.5", markdown="## User flows\n\nAdd.\n", stack_needs=["script"])
         self.assertEqual((r.get("error"), r["step"], r["assigned"]["key"]), (None, "2.5", "2.5"))
         self.assertIn("5_ui_and_ux", r["step_file"])

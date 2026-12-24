@@ -154,8 +154,8 @@ class Words(unittest.TestCase):
         agent = (Path(__file__).resolve().parents[1] / "overlord/agent.md").read_text(encoding="utf-8")
         stops = agent.partition("Some stops are no approval and wait under any setting:")[2].partition("\n")[0]
         self.assertIn("the tool and model of a role", stops)
-        self.assertIn("a session may see only its own provider, so that is no proof that the model is missing", agent)
-        self.assertIn("change one only when the user asked for it. Hand over as assigned", agent)
+        self.assertIn("change one only when the user asked for it, and never do a step yourself that is assigned to another. Hand it over as assigned and end your turn", agent)
+        self.assertIn("a session may see only the models of its own provider, so that is no proof that it is missing", agent)
         for old in ("cannot start the assigned model. `user`: ask", "hand the step to another harness or model"):
             self.assertNotIn(old, agent)
 
