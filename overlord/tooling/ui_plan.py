@@ -46,15 +46,19 @@ def preview_size(preview, name=PREVIEW):
     return width, height
 
 
+GIVEN = re.compile(r"^(?:[-*][ \t]+)?(?:\*\*)?Look(?::\*\*|\*\*:|:)[ \t]*[^\s*]", re.M)  # “Look: given by the pages that exist”, in any dress
+
+
 def directions(docs, markdown):
     """The pictures of the directions from which the look was chosen (2.5). None where the design record says by what it is given."""
-    return [] if re.search(r"^Look:[ \t]*\S", markdown, re.M) else sorted((docs / "look").glob("direction-*.png"))
+    return [] if GIVEN.search(markdown) else sorted((docs / "look").glob("direction-*.png"))
 
 
 def check_directions(docs, markdown):
     """A look without a second one to compare is mostly the first thought of whoever drew it."""
     drawn = directions(docs, markdown)
-    if len(drawn) < 2 and not re.search(r"^Look:[ \t]*\S", markdown, re.M):
+    first = {re.split("[-.]", one.name)[1]: one.read_bytes() for one in sorted(drawn, key=lambda one: -len(one.name))}  # direction-a-rest.png is no other one than direction-a.png
+    if len({*first.values()}) < 2 and not GIVEN.search(markdown):
         raise ValueError("Draw two directions first, as pictures of the real main page: overlord/docs/look/direction-a.png and direction-b.png (step 2.5 says how). "
                          "Where the look is given, write below the line “Interface:” by what, such as “Look: given by the pages that exist”.")
     for picture in drawn:

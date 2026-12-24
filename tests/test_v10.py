@@ -812,11 +812,12 @@ class Design(Documents):
         guide.write_text(good, encoding="utf-8")
         self.assertIn("text on canvas (Light) has a contrast of 3.14, and needs 4.5", self.save(visual)["error"])
         guide.write_text(guide.read_text(encoding="utf-8").replace("#8A8A8A", "#12101D"), encoding="utf-8")
-        for made in ("", "direction-a.png"):  # one direction is no choice
+        (self.root / "overlord/docs/look").mkdir()
+        for made in ("", "direction-a.png", "direction-a-rest.png", "direction-b.png"):  # one direction is no choice, nor is the same picture twice
             if made:
-                (self.root / "overlord/docs/look").mkdir()
-                (self.root / "overlord/docs/look" / made).write_bytes(png())
+                (self.root / "overlord/docs/look" / made).write_bytes(png(width=1200 if "rest" in made else 1280))
             self.assertIn("Draw two directions first", self.save(visual)["error"])
+        (self.root / "overlord/docs/look/direction-a-rest.png").unlink()
         (self.root / "overlord/docs/look/direction-b.png").write_bytes(b"no picture")
         self.assertIn("direction-b.png must be a PNG", self.save(visual)["error"])
         (self.root / "assets").mkdir()
@@ -830,9 +831,12 @@ class Design(Documents):
         self.modules(" | covers: FR-1, NFR-1, NFR-2")
         with_picture = guide.read_text(encoding="utf-8")
         guide.write_text(with_picture.replace(sections[12].body, "Direction A, since it comes from the river."), encoding="utf-8")
-        given = self.save(visual.replace("visual\n", "visual\nLook: given by the pages that exist\n", 1))
-        self.assertEqual((given.get("error"), given["look_files"]), (None, []))  # the guide is text, and a look that exists needs no directions
-        (self.root / "overlord/docs/look/direction-b.png").write_bytes(png())
+        for line in ("Look: given by the pages that exist", "**Look:** given", "- Look: given", "* **Look**: given"):
+            given = self.save(visual.replace("visual\n", f"visual\n{line}\n", 1))
+            self.assertEqual((given.get("error"), given.get("look_files")), (None, []), line)  # the guide is text, and a look that exists needs no directions
+        for line in ("Look:", "**Look:**", "- Look: "):
+            self.assertIn("direction-b.png must be a PNG", self.save(visual.replace("visual\n", f"visual\n{line}\n", 1))["error"], line)
+        (self.root / "overlord/docs/look/direction-b.png").write_bytes(png(width=1200))
         guide.write_text(with_picture, encoding="utf-8")
         saved = self.save(visual)
         self.assertEqual((saved.get("error"), saved.get("ui_plan_file")), (None, "docs/style-guide.md"))
