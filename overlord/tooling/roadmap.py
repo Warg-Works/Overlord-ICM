@@ -3,6 +3,7 @@ import itertools
 import re
 from dataclasses import dataclass
 
+import batch
 import limits
 import versions
 
@@ -423,9 +424,15 @@ def _shrunk(rm, log, it, gate):
     return ""
 
 
+def ran(check, tests):
+    """Whether a check ran all these tests: Overlord chose them, or its command names them. Before v0.20 the files that it lists were enough."""
+    return all(t in (check.get("files") or {}) for t in tests) and bool(
+        check.get("list") or [*map(int, check.get("overlord", "0").split("."))] < [0, 20] or batch.names_all(check["command"], check["cwd"], tests))
+
+
 def _passed(check, item_id, tests=(), platform=None):
     return (check.get("item") == item_id and check.get("passed") is True and not check.get("partial")
-            and all(t in (check.get("files") or {}) for t in tests)
+            and (ran(check, tests) if re.fullmatch(r"M\d+", item_id) else all(t in (check.get("files") or {}) for t in tests))
             and (platform is None or check.get("platform") == platform))
 
 
@@ -587,12 +594,13 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     log = _log(checks)  # verify passed, so every child's evidence is in the log
     tests = _task_tests(rm, item_id)
     after = max(log[_evidence(k)][0] for k in kids)
-    ran = f"that ran all its task tests: {', '.join(tests)}" if tests else "(its tasks are all evaluations)"
+    own = f"that ran all its task tests: {', '.join(tests)}" if tests else "(its tasks are all evaluations)"
+    own += f". `work.py check --id {item_id}` runs them" if tests else ""
     if it.kind == "module" and it.platforms:
         missing = _missing_platforms(it, checks, after, tests)
         if missing:
             raise GateError(f"no passing check for {item_id} on {', '.join(missing)} after its children "
-                            f"were gated {ran}")
+                            f"were gated {own}")
         found = {p: _last_pass(checks, item_id, after, tests, p) for p in it.platforms}
         if problem := next(filter(None, (_shrunk(rm, _log(checks), it, checks[n]) for n in found.values())), ""):
             raise GateError(problem)
@@ -604,7 +612,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     if g is None and _shared(rm, it, checks[after], tests):
         g = after  # the check of its last task ran all its tests
     if g is None:
-        raise GateError(f"no passing check for {item_id} after its children were gated {ran}")
+        raise GateError(f"no passing check for {item_id} after its children were gated {own}")
     if problem := _shrunk(rm, _log(checks), it, checks[g]):
         raise GateError(problem)
     it.done = True

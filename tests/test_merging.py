@@ -1,4 +1,5 @@
 """Branches of modules that were built at the same time come together in dev without a hand on Overlord's records."""
+import json
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -295,7 +297,8 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
     def test_nothing_came_in(self):
         self.finish("M2")
         last = work._checks(self.root / "overlord/tooling/info.md")[-1]["id"]
-        self.assertEqual(self.found(), {"module": "M2", "branch": "m2-two", "into": "dev", "head": self.head(), "may_merge": True, "state": "passed", "check_id": last})
+        self.assertEqual(self.found(), {"module": "M2", "branch": "m2-two", "into": "dev", "into_head": self.git(self.dev, "rev-parse", "dev").strip(), "head": self.head(),
+                                        "may_merge": True, "state": "passed", "check_id": last})
         merged = self.ok("merge", self.root)
         self.assertEqual((merged["merged"], merged["merge_check"]), ("", self.found()))
         self.assertIn("Nothing to do", merged["next_action"])
@@ -413,9 +416,11 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         self.again()
         self.assertEqual(self.state(), ("passed", ""))
 
-    def fix(self):
-        """A repair of the finished module on a branch of its own, with its test."""
-        self.git(self.root, "switch", "-q", "-c", "m2-fix", "dev")
+    def fix(self, branch="m2-fix"):
+        """A repair of the finished module, with its test."""
+        if branch == "m2-fix":
+            self.git(self.root, "switch", "-q", "-c", branch, "dev")
+        self.write(self.root, "src/two/again.py", "again = 2\n")
         board = self.root / "overlord/docs/roadmap.md"
         board.write_text(board.read_text(encoding="utf-8").replace("\n### [ ] M3", "- [ ] M2.2 F Fix: says it twice\n  - [ ] M2.2.1 T Once | test: tests/two/test_once.py\n\n### [ ] M3"), encoding="utf-8")
         for text, passed, items in (("raise SystemExit(1)\n", False, ["M2.2.1"]), ("pass\n", True, ["M2.2.1", "M2.2"])):
@@ -441,6 +446,135 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         self.assertEqual(checked["list"], {"own": 2})
         self.assertEqual(self.state(), ("passed", ""))
 
+    def test_a_repair_after_a_squashed_pull_request_is_enough_too(self):
+        self.finish("M2")
+        self.git(self.dev, "merge", "-q", "--squash", "m2-two")
+        self.dev_gets("src/new.py", "D = 4\n", "M2, squashed")
+        self.fix()
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_a_repair_before_the_merge_proves_nothing_about_what_a_rebase_brings(self):
+        self.finish("M2")
+        self.dev_gets("src/shared.py", "A = 1\nB = 3\nC = 3\n")  # breaks the test of M2, not that of the repair
+        self.git(self.root, "rebase", "-q", "dev")
+        self.fix("m2-two")
+        self.assertEqual(self.state(), ("missing", "src/shared.py, src/two/again.py, tests/two/test_once.py are not what the module's check passed on."))
+        self.again(passed=False)
+        self.assertEqual(self.state()[0], "failed")
+
+    def test_a_rebase_brings_code_in(self):
+        self.write(self.root, "tests/two/test_more.py", "pass\n")
+        self.commit(self.root, "M2.1: one more test")
+        self.check = lambda module, item: self.ok("check", self.root, item=item)  # the tests that Overlord chooses
+        self.finish("M2")
+        self.dev_gets("src/shared.py", "A = 1\nB = 3\nC = 3\n")
+        self.git(self.root, "rebase", "-q", "dev")
+        self.assertEqual(self.state(), ("missing", "src/shared.py is not what the module's check passed on."))
+        self.assertEqual(self.again(passed=False, files=["tests/two/test_more.py"])["list"], {"own": 2})  # one more file, never fewer
+        self.write(self.root, "src/shared.py", "A = 1\nB = 4\nC = 3\n")
+        self.commit(self.root, "M2: fits the new B")
+        self.again()
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_other_commits_with_the_same_code_are_the_same(self):
+        self.finish("M2")
+        self.git(self.root, "commit", "-q", "--amend", "-m", "M2: signed off, in other words")
+        self.assertEqual(self.state(), ("passed", ""))
+        self.git(self.root, "reset", "-q", "--soft", "dev")
+        self.commit(self.root, "M2 in one commit")
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_whatever_changes_after_the_signoff_the_named_command_gets_there(self):
+        self.finish("M2")
+        for n, change in enumerate((lambda: self.write(self.root, "src/new.py", "D = 4\n"), lambda: self.write(self.root, ".gitignore", "__pycache__/\n*.log\n"),
+                                    lambda: self.git(self.root, "rm", "-q", "src/new.py"),
+                                    lambda: (self.dev_gets("src/other.py", "E = 5\n"), self.git(self.root, "cherry-pick", "dev")))):
+            with self.subTest(n=n):
+                change()
+                self.git(self.root, "add", "-A")
+                self.git(self.root, "commit", "-q", *(["--amend"] if n % 2 else []), "--allow-empty", "-m", "One more thing")
+                if n == 3:
+                    self.assertEqual(self.state()[0], "behind")
+                    self.ok("merge", self.root)
+                self.assertEqual(self.state()[0], "missing")
+                self.assertIn("Run `work.py check --id M2`.", self.ok("resume", self.root)["next_action"])
+                self.again()
+                self.assertEqual(self.state(), ("passed", ""))
+        self.assertIn("passed on exactly this code", self.do("check", self.root, item="M2")["error"])
+
+    def test_a_check_on_another_branch_counts_only_for_the_same_code(self):
+        self.finish("M2")
+        self.write(self.root, "src/new.py", "D = 4\n")
+        self.commit(self.root, "One more thing")
+        self.git(self.root, "switch", "-q", "-c", "m2-other", "HEAD~1")
+        self.assertIn("passed on exactly this code", self.do("check", self.root, item="M2")["error"])
+        self.git(self.root, "switch", "-q", "m2-two")
+        self.assertEqual(self.state()[0], "missing")
+        self.again()
+        self.git(self.root, "switch", "-q", "m2-other")
+        self.git(self.root, "checkout", "-q", "m2-two", "--", ".")
+        self.commit(self.root, "The same, by hand")
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_a_typed_command_counts_only_when_it_names_the_tests(self):
+        self.write(self.root, "tests/two/other.py", "pass\n")
+        self.commit(self.root, "M2.1: a helper")
+        other = {"command": ["python3", "tests/two/other.py"], "files": ["tests", "src"], "kind": "behavior"}
+        for action in ("hunt", "document"):
+            self.ok(action, self.root, item="M2", outcome="passed" if action == "hunt" else "skipped", markdown="Nothing.")
+        self.assertTrue(self.ok("check", self.root, item="M2", **other)["passed"])
+        self.assertIn("`work.py check --id M2` runs them", self.do("gate", self.root, item="M2")["error"])
+        self.finish("M2")
+        self.dev_gets("src/shared.py", "A = 1\nB = 3\nC = 3\n")
+        self.ok("merge", self.root)
+        self.again(**other)
+        self.assertEqual(self.state()[0], "missing")
+        self.again(passed=False, command=["python3", "tests/two/test_it.py"], files=["src", "tests"])
+        self.assertEqual(self.state()[0], "failed")
+
+    def test_a_typed_command_names_also_the_tests_that_the_module_wrote_beside_its_tasks(self):
+        self.write(self.root, "tests/two/test_more.py", "pass\n")
+        self.commit(self.root, "M2.1: one more test")
+        self.finish("M2")
+        self.assertEqual(self.state(), ("missing", "The module's check did not run tests/two/test_more.py."))
+        self.again()
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_a_test_that_is_gone_did_not_pass(self):
+        self.write(self.root, "tests/two/test_more.py", "pass\n")
+        self.commit(self.root, "M2.1: one more test")
+        self.finish("M2")
+        self.git(self.root, "rm", "-q", "tests/two/test_it.py")
+        self.commit(self.root, "Away with it")
+        gone = "tests/two/test_it.py, a test of the module, is not in it."
+        self.assertEqual(self.state(), ("missing", gone))
+        self.assertIn(f"{gone} Bring it back, commit, and run `work.py check --id M2`.", self.ok("resume", self.root)["next_action"])
+        self.again(command=["python3", "tests/two/test_more.py"], files=["tests"])
+        self.assertEqual(self.state(), ("missing", gone))
+        self.git(self.root, "revert", "--no-edit", "HEAD~1")
+        self.again()
+        self.assertEqual(self.state(), ("passed", ""))
+
+    def test_it_says_against_which_commit_of_dev(self):
+        tip = lambda name="dev": self.git(self.dev, "rev-parse", name).strip()  # noqa: E731
+        self.finish("M2")
+        self.assertEqual(self.found()["into_head"], tip())
+        self.dev_gets("src/new.py", "D = 4\n")
+        self.assertEqual((self.state()[0], self.found()["into_head"]), ("behind", tip()))
+        server = self.base / "server.git"
+        self.git(self.dev, "clone", "-q", "--bare", str(self.dev), str(server))
+        self.git(self.dev, "remote", "add", "origin", str(server))
+        self.git(self.dev, "push", "-q", "origin", "dev")
+        self.ok("merge", self.root)
+        self.again()
+        before = self.found()
+        self.assertEqual((before["may_merge"], before["into_head"]), (True, tip("origin/dev")))
+        self.git(self.dev, "push", "-q", "origin", "m2-two~1:dev")  # somebody else was faster
+        self.git(self.dev, "update-ref", "refs/remotes/origin/dev", before["into_head"])
+        self.assertEqual(self.found(), before)  # nobody asked the server
+        self.git(self.dev, "fetch", "-q")
+        self.assertNotEqual(self.found()["into_head"], before["into_head"])
+
     def test_the_same_without_a_worktree(self):
         self.root = self.places["M1"] = self.dev
         self.git(self.dev, "switch", "-q", "-c", "m1-one")
@@ -451,6 +585,38 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         self.commit(self.dev, "One more thing")
         self.assertEqual(self.state()[0], "missing")
         self.assertTrue(self.ok("check", self.dev, item="M1")["merge_check"]["may_merge"])
+
+
+class LeftOut(Worktrees):
+    """Git leaves Overlord out, so that dev knows of a finished module before its code is there."""
+    def test_a_squashed_pull_request_is_merged(self):
+        self.git(self.dev, "rm", "-rq", "--cached", "overlord")
+        self.write(self.dev, ".gitignore", "/overlord/\n__pycache__/\n")
+        self.commit(self.dev, "Out")
+        self.git(self.dev, "remote", "add", "origin", "https://github.com/someone/project.git")
+        self.git(self.dev, "switch", "-qc", "m1-one")
+        self.places["M1"] = self.dev
+        self.build("M1")
+        self.finish("M1")
+        tip = self.git(self.dev, "rev-parse", "HEAD").strip()
+        self.git(self.dev, "switch", "-q", "dev")
+        merged = []
+
+        def state():
+            work._on_github.cache_clear()
+            with mock.patch.object(work, "_gh", lambda *args, **more: json.dumps([{"headRefOid": one} for one in merged])):
+                said = self.ok("resume", self.dev)
+            return (said.get("merge_check") or {}).get("state"), said["next_action"]
+        self.assertEqual(state()[0], "passed")
+        self.assertIn("m1-one may go into dev", self.ok("resume", self.dev).get("merge", "") + work._to_merge(self.dev, work._merge_check(self.dev / "overlord/tooling/info.md", self.items())))
+        self.git(self.dev, "merge", "-q", "--squash", "m1-one")
+        self.commit(self.dev, "M1, squashed")
+        found, action = state()
+        self.assertEqual(found, "behind")
+        self.assertIn("lacks. Switch to m1-one first. Run `work.py merge`.", action)  # on dev it is refused
+        merged.append(tip)
+        self.assertEqual(state()[0], None)
+        self.assertNotIn("m1-one", state()[1])
 
 
 class OfThisComputer(Worktrees):

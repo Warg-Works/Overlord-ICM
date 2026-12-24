@@ -640,7 +640,7 @@ def _unsecured(path, module):
 
 def _pipeline_problem(path, when=None, again=""):
     """Why the work may not pass: a step of the project's pipeline fails. "" when it passes or there is none. A module gate runs only the
-    quick module steps; the tidying up and Stage 4 run all. Steps whose inputs did not change since they passed are not run again, and with the same `again` only the
+    quick module steps; Stage 4 and a tidying up that the user skips run all. Steps whose inputs did not change since they passed are not run again, and with the same `again` only the
     test files that failed."""
     try:
         if not pipeline.steps(_root(path)):
@@ -1482,7 +1482,7 @@ OWN = ["work.py", "check"]  # the command of a check whose tests Overlord chose,
 
 
 def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=(), parts=(), says=None, merging=False):
-    """`parts`: what `batch.ways` chose, and `says` what it chose. `merging`: for the merge of a signed-off module,
+    """`parts`: what `_own_list` chose, and `says` what it chose. `merging`: for the merge of a signed-off module,
     whatever step the project is at. The cursor then stays where it is."""
     step = "3.6" if merging else saved["step"]
     module = None
@@ -1524,9 +1524,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
                 raise
     before = _hash_files(root, files)
     bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun else []
-    ours, parts = bool(parts), [(_check_directory(root, place), *more) for place, *more in parts or [(cwd, command, listed, True)]]
+    ours, parts = bool(parts), [(_check_directory(root, place), *more) for place, *more in parts or [(cwd, command, listed, True, ())]]
     tests = {(root / t.fields["test"]).resolve() for t in rm.descendants(item) if "test" in t.fields} if bare else set()
-    eachs = [(batch.each(place, words, tests) or (ours and len(names) == 1 and (words[:-1], names))) if bare else None for place, words, names, _ in parts]
+    eachs = [(batch.each(place, words, tests) or (ours and len(names) == 1 and (words[:-1], names))) if bare else None for place, words, names, *_ in parts]
     for each, (place, *_) in zip(eachs, parts):
         if each and (named := [n for n in ((place / f).resolve().relative_to(root).as_posix() for f in each[1]) if n not in files]):
             files, before = [*files, *named], {**before, **_hash_files(root, named)}  # a recorded failure holds for the test as it is now
@@ -1537,7 +1537,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     beside = _not_committed(root) if head and wide else None
     code = lambda: beside is not None and _git(root, "diff", "--full-index", head, "--", ".", ":!*.md", *(f":!{one}" for one in WORKFLOW_ROOTS))  # noqa: E731
     was = code()
-    exit_code, ended, failed, broken = None, [], [], []
+    exit_code, ended, failed, broken, untaken = None, [], [], [], []
     detail = error = ""
     # Those that came to their end: one that was stopped does not say how long it takes.
     runs = [c for c in earlier_checks if "seconds" in c and c.get("exit_code") is not None and private.same(c.get("command"), command)
@@ -1546,20 +1546,29 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         _show_status(path, text, running)
         started = time.time()
         try:
-            for (place, words, names, able), each in zip(parts, eachs):
+            for (place, words, names, able, stands), each in zip(parts, eachs):
                 starts, begun, batches = lambda words, place=place: _executable(words, place), output.tell(), None  # noqa: E731
-                if not rerun and (split := each or (able or not names) and batch.split(root, place, words, names, silent, starts)):
+                own = names or [word for word in words if links.NAMED.search(word) and (place / word).is_file()]
+                if says and "pipeline" in says:
+                    done = pipeline.run(root, again=item or f"stage 4 {_roadmap(path)[1].version}", say=lambda text: _progress(path, running, text))
+                    output.write("\n".join(": ".join(filter(None, (one["name"], one["result"], one.get("error")))) + (f"\n{one['output']}" if one.get("output") else "") for one in done["steps"]).encode())
+                    result = int(not done["passed"])
+                elif not rerun and (split := each or (able or not names) and batch.split(root, place, words, names, silent, starts)):
                     batches = batch.run(root, place, starts(split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
                     result = batches.code
                 else:
                     with batch.room() as jobs:
                         result = _run(starts(words), place, limit, output, silent, jobs=jobs)
                 output.flush()
-                if result:
-                    output.seek(begun)
-                    text_ = output.read().decode("utf-8", errors="replace")
+                output.seek(begun)
+                text_ = output.read().decode("utf-8", errors="replace") if result or own and not batches else ""
+                output.seek(0, os.SEEK_END)
+                left = (batches.none if result else []) if batches else own if result and batch.NO_TEST.match(batch.why(text_)) else [] if result else batch.passed_over(text_, own)
+                here = lambda some, place=place: [(place / f).resolve().relative_to(root).as_posix() for f in some]  # noqa: E731
+                untaken += here(left)
+                if result or left:
                     failed += [one for one in _failed_tests(text_, words) if one not in failed]
-                    broken += [(place / f).resolve().relative_to(root).as_posix() for f in (batches.failed if batches else batch.unproven(words, text_, names) if names else ())]
+                    broken += here(left if not result else batches.failed if batches else batch.unproven(words, text_, names) if names else ()) or stands
                 ended.append((result, batches))
             exit_code = next((result for result, _ in ended if result), 0)
         except project_files.Silent as stop:
@@ -1577,6 +1586,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         detail, error = "Checked files changed during execution. Rerun with stable source and test files.", "changed"
     if (moved := code() != was) and merging:
         detail, error = "The code changed while the check ran. Commit it, then run the check again.", "changed"
+    if untaken and not detail and not any(eachs) and {*broken} <= {*untaken}:
+        detail, error = f"No test ran in {_few(untaken)}: its runner does not take it. Run it once with the right --command and --file, and Overlord knows it from then on.", "no-tests"
     if (bad := [batches for result, batches in ended if result]) and all(one and one.only_beside for one in bad):
         error = "beside"  # a failure, but no proof that a new test fails without its code
     if exit_code == 0 and not detail and (detail := next(filter(None, (_ran_no_test(words, place, started, tail) for place, words, *_ in parts)), "")):
@@ -1660,7 +1671,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     if bare and not any(eachs) and not passed and not detail and any(t.fields["test"] in before for t in bare):
         next_action += (" This check records no failing test for a task: it cannot say which of them failed. Its command has to begin with a runner such as pytest, "
                         f"unittest or vitest and end with test files of the tasks of {item} alone. Otherwise run check with --id of each task.")
-    if says and not passed and not detail and not merging and (item is None or rm.items[item].kind == "module") and not red:
+    if untaken and error == "no-tests":
+        next_action = detail
+    elif says and not passed and not detail and not merging and (item is None or rm.items[item].kind == "module") and not red:
         next_action += f" After the repair run `work.py check{f' --id {item}' if item else ''}` again: it runs only what failed."
     elif failed and not passed and not any(eachs) and _only(command, failed):
         next_action += " After the fix, `check --rerun` runs only the failed tests; the whole command runs once more before the gate."
@@ -1913,7 +1926,7 @@ def _merge(path, trailers=()):
             rm = _roadmap(path)[1]
             due = _merge_check(path, rm)
             return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), **due,
-                    "next_action": f"Nothing to do: {now} has everything that is in {dev}." + (f" {_to_merge(due)}" if due else "")}
+                    "next_action": f"Nothing to do: {now} has everything that is in {dev}." + (f" {_to_merge(root, due)}" if due else "")}
         kept = merging.of_this_computer(root)
         if listed:
             run("checkout", "--quiet", "HEAD", "--", ".")  # only what Overlord makes again
@@ -1925,7 +1938,7 @@ def _merge(path, trailers=()):
     made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main), kept=kept))
     result.update({key: value for key, value in made.items() if key != "faults"})
     if left := merging.conflicts(root, made.get("faults", ())):
-        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, and run their tests. Then `git add` them and run work.py merge again."}
+        return {**result, "conflicts": left, "next_action": "Put these files together by hand, so that both changes hold, `git add` them and run work.py merge again. It then says which tests are due."}
 
     text, (doc, rm) = path.read_text(encoding="utf-8"), _roadmap(path)
     own = rm.items.get(rm.focus)
@@ -1962,7 +1975,7 @@ def _merge(path, trailers=()):
     _show_status(path, text)
     tags, due = _new_tags(root, rm, dev), {} if now in (dev, main) else _merge_check(path, rm)
     return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
-            **due, "next_action": "Commit nothing else." if now in (dev, main) else f"{_to_merge(due) if due else 'Go on with the module.'} When another branch goes into {dev} before it, run work.py merge again."}
+            **due, "next_action": "Commit nothing else." if now in (dev, main) else f"{_to_merge(root, due) if due else 'Go on with the module.'} When another branch goes into {dev} before it, run work.py merge again."}
 
 
 def _new_tags(root, rm, dev):
@@ -2093,6 +2106,11 @@ def _inside(root, one, other):
     return any(_git(root, "merge-base", "--is-ancestor", one, there) is not None for there in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"))
 
 
+def _went_in(root, branch, dev):
+    """Whether a branch is in dev, also when its pull request was squashed: only GitHub knows that, and is asked once dev has something that the branch lacks."""
+    return _inside(root, f"refs/heads/{branch}", dev) or bool(_ahead(root, dev, f"refs/heads/{branch}") and _remote(root) and _on_github(root, branch, _tip(root, branch), dev)[0])
+
+
 def _behind(root, rm, module=""):
     """The branch of a finished module, other than this one, that dev lacks, or "". Only while git leaves Overlord out: the roadmap is then the
     same on every branch, and says that a module is signed off also where its code is missing."""
@@ -2102,7 +2120,7 @@ def _behind(root, rm, module=""):
     for name in sorted(local):
         found = re.match(r"m(\d+)(?!\d)", name, re.I)
         it = rm.items.get(f"M{found[1]}") if found else None
-        if it and it.id != module and "signoff" in it.fields and all(d.done for d in rm.descendants(it.id)) and not _inside(root, f"refs/heads/{name}", dev):
+        if it and it.id != module and "signoff" in it.fields and all(d.done for d in rm.descendants(it.id)) and not _went_in(root, name, dev):
             return name
     return ""
 
@@ -2237,7 +2255,7 @@ def _due(root, rm):
     now, _, dev, *_ = lines
     module = rm.items.get(_own_module(root))
     begun = module and roadmap.tidying(module) and module.fields["tidy"] != "due"
-    if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not _inside(root, "HEAD", dev):
+    if module and "signoff" in module.fields and not begun and all(d.done for d in rm.descendants(module.id)) and not _went_in(root, now, dev):
         return now, module
     if now == dev and (behind := _behind(root, rm)):
         return behind, rm.items[f"M{re.match(r'm([0-9]+)', behind, re.I)[1]}"]
@@ -2296,23 +2314,21 @@ def _read_by_tests(root, rm, commit, pages):
     return [n for n in pages if PurePosixPath(n).name in said or any(_pattern(one).match(n) for one in given)]
 
 
-def _for_merge(path, rm, module, commit):
-    """The checks that say something about this commit of a finished module, the newest first: [(check, whether it ran the test files of all its tasks or
-    failed for the module, else it is the passing one of a repair)]."""
-    there, found = set(_names(_root(path), "ls-tree", "-r", "--name-only", commit)), []
-    own = {f.id: set(roadmap._task_tests(rm, f.id)) & there for f in (module, *(f for f in rm.children(module.id) if roadmap.FIX.match(f.title)))}
+def _for_merge(path, rm, module, tests):
+    """The checks that say something about a finished module, the newest first: (check, those of these tests that it did not run)."""
     for check in reversed(_checks(path)):
-        item, files = check.get("item"), (check.get("files") or {}).keys()
+        item = check.get("item")
         if check.get("partial") or check.get("error") in NO_RESULT or not (_in_module(item, module.id) if item else str(check.get("step"))[:1] in "45"):
             continue
-        if own[module.id] <= files or item == module.id and not check.get("passed"):
-            found.append((check, True))
-        elif check.get("passed") and item in own and own[item] <= files:
-            found.append((check, False))
-    return found
+        # The files of a check that Overlord made for a feature or a task name more tests than it ran.
+        own = {*roadmap._task_tests(rm, item)} if check.get("list") and item not in (None, module.id) else {*tests}
+        if {*tests} <= own and roadmap.ran(check, tests):
+            yield check, []
+        elif item == module.id or item in rm.items and roadmap.FIX.match(rm.items[item].title):
+            yield check, [t for t in tests if t not in own or not roadmap.ran(check, [t])]
 
 
-NO_RESULT = ("silent", "timeout", "changed", "oserror")  # the check did not come to its end, or says nothing about the code
+NO_RESULT = ("silent", "timeout", "changed", "oserror", "no-tests")  # the check did not come to its end, or says nothing about the code
 
 
 def _copies_of_dev(root):
@@ -2321,9 +2337,14 @@ def _copies_of_dev(root):
 
 
 def _came_in(root, check, new, commit):
-    """The merge on this branch since this check that brought some of these files in, or ""."""
-    return next((m for m in (_git(root, "rev-list", "--first-parent", "--merges", f"{check['commit']}..{commit}", *(f"^{one}" for one in _copies_of_dev(root))) or "").split()
-                 if {*new} & {*_names(root, "diff", "--name-only", "--no-renames", "--relative", f"{m}^1", m)}), "")
+    """The merge on this branch since this check that brought some of these files in, any code when they are None, or ""."""
+    return next((m for m in (_git(root, "rev-list", "--first-parent", "--merges", f"{check.get('commit')}..{commit}", *(f"^{one}" for one in _copies_of_dev(root))) or "").split()
+                 if any(project_files._is_code(n) if new is None else n in new for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", f"{m}^1", m))), "")
+
+
+def _kept(root, check, commit):
+    """Whether the commit that a check ran on is still in this branch. After a rebase it is not, and dev may have brought in anything."""
+    return _git(root, "merge-base", "--is-ancestor", check.get("commit") or "none", commit) is not None
 
 
 def _module_files(path, rm, module, due):
@@ -2339,7 +2360,7 @@ def _module_files(path, rm, module, due):
 
 def _own_list(path, text, rm, item, step, due, given):
     """What a check without a command runs, by the table under Test runs in agent.md: (its parts, the files that it stands for, what it says about its choice).
-    After a check that failed, or a repair, only what failed and what is new. `given`: more files, and the test of a repair."""
+    After a check that failed, or a repair, only what failed and what is new; for a merge always all. `given`: more files, and the test of a repair."""
     root, it, checks = _root(path), rm.items.get(item), _checks(path)
     if item and not it:
         raise ValueError(f"{item} is not in the roadmap.")
@@ -2348,11 +2369,9 @@ def _own_list(path, text, rm, item, step, due, given):
         raise ValueError("Pass --id with a roadmap item, or --command and --file.")
     there = lambda names: [n for n in names if (root / n).is_file()]  # noqa: E731
     mine = [it, *rm.descendants(item)] if it else []
-    own, given = there(dict.fromkeys(t.fields["test"] for t in mine if t.kind == "task" and "test" in t.fields)), _files(path, given) if given else []
+    asked, own, given = given, there(dict.fromkeys(t.fields["test"] for t in mine if t.kind == "task" and "test" in t.fields)), _files(path, given) if given else []
     named = {t.fields["test"]: t.id for t in rm.items.values() if "test" in t.fields}
     if not suite and it.kind != "module":
-        if not own:
-            raise ValueError(f"{item} has no test file yet: write {', '.join(t.fields.get('test', 'a test: path') for t in mine if t.kind == 'task') or 'its tasks'} first.")
         tests, every = own, {*named, *(n for n in _project_files(root) if links.NAMED.search(n))}
         files, says = [*given, *there(n for c in checks if c.get("item") in {t.id for t in mine} for n in c.get("files") or {})], {"own": len(own)}
     else:
@@ -2360,13 +2379,19 @@ def _own_list(path, text, rm, item, step, due, given):
         changed = _names(root, "diff", "--name-only", "--relative", begun[2]) if len(begun) > 2 else [] if suite else _module_files(path, rm, it, due)
         new, direct, every = affected.of_module(root, _project_fields(text)["name"], changed, {posixpath.splitext(t)[1] for t in named} - {""})
         every |= {*named} & {*there(named)}
-        tests, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if project_files._is_code(n))]
-        last = _last_list(rm, it, checks, step if suite else "", begun)
+        chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if project_files._is_code(n))]
+        if suite and pipeline.whole(root):
+            return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if project_files._is_code(n)], {"pipeline": len(pipeline.steps(root))}
+        last = None if due else _last_list(rm, it, checks, step if suite else "", begun)
+        failed = there(last.get("failed_files", [])) if last else []
+        if last and not last.get("passed") and not failed:
+            last = None  # nobody can say what failed
+        tests = list(dict.fromkeys([*chosen, *(n for n in asked if n in every)]))
         code = _new_code(root, rm, last, "HEAD") if last and not suite and _lines(root) else []
-        came = last and (_came_in(root, last, code, "HEAD") if code else code is None and due)
+        came = code != [] and bool(not _kept(root, last, "HEAD") or _came_in(root, last, code, "HEAD"))
         if last and not came:
-            old, now = last["files"], _hash_files(root, there(dict.fromkeys([*own, *new, *last["files"]])))
-            tests = there(dict.fromkeys([*last.get("failed_files", []), *(t for t in [*own, *new] if old.get(t) != now[t]), *(n for n in given if n in every)]))
+            old, now = last["files"], _hash_files(root, there(dict.fromkeys([*chosen, *last["files"]])))
+            tests = there(dict.fromkeys([*failed, *(t for t in chosen if old.get(t) != now.get(t)), *(n for n in given if n in every)]))
             if not tests:
                 raise ValueError(f"Check {last['id']} ran the tests of {item or 'the project'}, and they do not run again for each repair. "
                                  + (f"Name the test of the repair: check{f' --id {item}' if item else ''} --file TEST." if any(now.get(n) != value for n, value in old.items()) else "Nothing changed since."))
@@ -2374,21 +2399,30 @@ def _own_list(path, text, rm, item, step, due, given):
         elif suite:
             says = {"all": len(tests)}
         elif due or came:
+            tests = list(dict.fromkeys([*tests, *failed]))
             says = {"own": len(tests)}
         else:
             says = {"own": len(tests), "direct": len(direct)} if len(direct) <= DIRECT else {"own": len(tests), "direct": 0, "left": len(direct)}
             tests += [t for t in direct if t not in tests] if says["direct"] else []
-    built, parts_of = [], lambda c: [(one["cwd"], one["command"]) for one in c.get("parts") or [c]]
-    ran = [c for good in (True, False) for c in reversed(checks) if c.get("passed") is good and not c.get("partial") and c.get("exit_code") is not None]
+        if "after" not in says:
+            files = [n for n in files if n in tests or n not in every]  # the evidence names no test that did not run
+    if not tests:
+        reports = [t.fields["report"] for t in mine if t.evaluation]
+        raise ValueError(f"{item} has no test files, only a decision. Run its comparison: check --id {item} --command python3 --command SCRIPT --file SCRIPT --file {' --file '.join(reports)}." if reports and len(reports) == sum(t.kind == "task" for t in mine) else
+                         "Overlord knows no test file of the project. Run the suite with --command and --file." if suite else
+                         f"{item} has no test file yet: write {', '.join(t.fields.get('test', 'a test: path') for t in mine if t.kind == 'task') or 'its tasks'} first.")
+    built, chosen, parts_of = [], tests, lambda c: [(one["cwd"], one["command"]) for one in c.get("parts") or [c]]
+    ran = [[c for c in reversed(checks) if c.get("passed") is good and not c.get("partial") and c.get("exit_code") is not None] for good in (True, False)]
     whole = {named[test]: test for test in tests if test in named}
-    whole = {whole[c["item"]]: parts_of(c)[0] for c in reversed(ran) if c.get("item") in whole}
-    if suite and "all" in says:  # these build and test everything below their file at once, also tests inside the code
+    whole = {whole[c["item"]]: parts_of(c)[0] for c in reversed(ran[0] + ran[1]) if c.get("item") in whole}
+    if suite:  # these build and test everything below their file at once, also tests inside the code. After a failure that file stands for them
         for manifest, ending, words in (("Cargo.toml", ".rs", ["cargo", "test", "--workspace"]), ("go.mod", ".go", ["go", "test", "./..."])):
             places = sorted({posixpath.dirname(n) for n in _project_files(root) if posixpath.basename(n) == manifest}, key=len)
-            top = [one for one in places if not any(one != other and (not other or one.startswith(other + "/")) for other in places)]
-            built += [(one or ".", words, [], False) for one in top]
-            tests = [t for t in tests if not (top and t.endswith(ending))]
-    return built + batch.ways(root, tests, every, [one for c in ran for one in parts_of(c)], whole), list(dict.fromkeys([*tests, *files])), says
+            top = [one for one in places if not any(one != other and (not other or one.startswith(other + "/")) for other in places) and ("all" in says or posixpath.join(one, manifest) in tests)]
+            built += [(one or ".", words, [], False, [posixpath.join(one, manifest)]) for one in top]
+            tests = [t for t in tests if posixpath.basename(t) != manifest and not (t.endswith(ending) and any(not one or t.startswith(one + "/") for one in top))]
+    passed, others = ([one for c in some for one in parts_of(c)] for some in ran)
+    return built + batch.ways(root, tests, every, passed, whole, others), list(dict.fromkeys([*chosen, *files])), says
 
 
 DIRECT = 20  # test files that use the changed code themselves; more than that say that it is base code, whose users wait for the end of the milestone
@@ -2400,7 +2434,7 @@ def _last_list(rm, it, checks, suite, begun):
     since = at.get(begun[1], -1) if suite and len(begun) > 1 else -1
     phase = lambda c: str(c.get("step")) == "3.8" if suite == "3.8" else str(c.get("step")) in ("4.1", "4.2") if suite else str(c.get("step")) != "3.8"  # noqa: E731
     last = next((c for c in reversed(checks[since + 1:]) if c.get("list") and c.get("item") == (it.id if it else None) and phase(c) and c.get("platform") == _platform()
-                 and c.get("error") in (None, "beside")), None)
+                 and (c.get("error") in (None, "beside") or c["error"] == "no-tests" and c.get("failed_files"))), None)
     if not last or not suite and any(not roadmap.FIX.match(f.title) and at.get(roadmap._evidence(f), -1) > at[last["id"]] for f in rm.children(it.id)):
         return None  # the module got more than repairs
     return last
@@ -2408,49 +2442,65 @@ def _last_list(rm, it, checks, suite, begun):
 
 def _merge_check(path, rm, running=None):
     """{"merge_check": ...}: whether the last commit of a finished module may go into dev, and if not, why. {} when no such merge is due.
-    Its check has to have passed on the code of exactly this commit, with all of dev in it."""
+    The test files that the module added or changed have to have passed on the code of exactly this commit, with all of dev in it."""
     root = _root(path)
     if not (due := _due(root, rm)):
         return {}
-    (branch, module), dev = due, _lines(root)[2]
-    head = _tip(root, branch)
+    (branch, module), dev, why, repair, never = due, _lines(root)[2], "", None, "The module's check has not passed on it yet."
+    head, copies = _tip(root, branch), _copies_of_dev(root)
+    ahead = _ahead(root, dev, head)
 
     def said(state, why="", check=None):
-        return {"merge_check": {"module": module.id, "branch": branch, "into": dev, "head": head, "may_merge": state == "passed", "state": state,
-                                **({"why": why} if why else {}), **({"check_id": check["id"]} if check else {})}}
+        return {"merge_check": {"module": module.id, "branch": branch, "into": dev, "into_head": (_git(root, "rev-parse", "--verify", "--quiet", ahead or copies[0]) or "").strip() if copies else "",
+                                "head": head, "may_merge": state == "passed", "state": state, **({"why": why} if why else {}), **({"check_id": check["id"]} if check else {})}}
     if running and running.get("item") == module.id:
         return said("running", "The check runs.")
-    if ahead := _ahead(root, dev, head):
+    if ahead:
         return said("behind", f"{ahead} has commits that {branch} lacks.")
-    why, repair = "", None
-    for check, whole in _for_merge(path, rm, module, head):
+    there, fork = {*_names(root, "ls-tree", "-r", "--name-only", head)}, (_git(root, "merge-base", head, *copies) or "").strip() if copies else ""
+    own, fixes = {*roadmap._task_tests(rm, module.id)}, {f.id: {*roadmap._task_tests(rm, f.id)} for f in rm.children(module.id) if roadmap.FIX.match(f.title)}
+    code = (*links.SUFFIXES, *{posixpath.splitext(t)[1] for t in own} - {""})
+    changed = {n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", fork, head) if n in there and n.endswith(code) and links.NAMED.search(n)} if fork else set()
+    # What dev has deleted meanwhile is no test of the module any more.
+    if gone := sorted(t for t in own - there if not (copies and (_git(root, "log", "-1", "--format=%H", *copies, "--", t) or "").strip())):
+        return said("missing", f"{_few(gone)}, {'a test' if len(gone) == 1 else 'tests'} of the module, {'is' if len(gone) == 1 else 'are'} not in it.")
+    if not (tests := sorted(own & there | changed)):
+        return said("passed")
+    for check, left in _for_merge(path, rm, module, tests):
+        item, passed = check.get("item"), check["passed"]
+        of_repair = passed and left and item in fixes and not {*left} & (fixes[item] | changed)
+        if left and not of_repair and item != module.id:
+            continue
         new = _new_code(root, rm, check, head)
-        if new == [] and whole:
-            return said("passed", check=check) if check["passed"] else said("failed", "The check failed on it.", check)
+        if new == [] and not passed:
+            return said("failed", "The check failed on it.", check)
+        if new == [] and not left:
+            return said("passed", check=check)
         if new == []:
-            repair = repair or check
-        elif whole and not check["passed"]:
-            repair, why = None, why or ("The module's check failed before the last change, and has not passed since." if new else "")
-        elif whole and new and not why:
+            repair, why = (repair or check, why) if of_repair else (repair, why or f"The module's check did not run {_few(left)}.")
+        elif not passed:
+            repair, why = None, why or ("The module's check failed before the last change, and has not passed since." if new else never)
+        elif not of_repair and not why:
             came = _came_in(root, check, new, head)
             if repair and not came:
-                break  # the test of a repair is enough
-            why = (f"{dev} came in at {came[:7]}, and the module's check has not passed on it yet." if came else
-                   f"{_few(new)} {'is' if len(new) == 1 else 'are'} not what the module's check passed on.")
+                break  # the module is in dev, and the tests of its repair are all that this branch changed
+            repair, why = None, (f"{dev} came in at {came[:7]}, and the module's check has not passed on it yet." if came else
+                                 f"{_few(new)} {'is' if len(new) == 1 else 'are'} not what the module's check passed on." if new else never)
     if repair and not why:
         return said("passed", check=repair)
-    return said("missing", why or "The module's check has not passed on it yet.")
+    return said("missing", why or never)
 
 
-def _to_merge(due):
+def _to_merge(root, due):
     """What to do about the merge that `_merge_check` found."""
     one = due["merge_check"]
     branch, dev, again = one["branch"], one["into"], f"run `work.py check --id {one['module']}`"
     if one["may_merge"]:
         return f"{branch} may go into {dev} at {one['head'][:7]}: push it, and see Branches in overlord/agent.md."
-    todo = {"behind": "Run `work.py merge`.", "running": "Wait for it with `work.py wait`.", "missing": f"R{again[1:]}.",
-            "failed": f"Repair it on {branch}, commit, and {again} again: it runs only what failed. The signoff stays."}[one["state"]]
-    return f"Not into {dev} yet: {re.sub('^The ', 'the ', one['why'])} {todo}"
+    todo = {"behind": "Run `work.py merge`.", "running": "Wait for it with `work.py wait`.", "missing": f"Bring it back, commit, and {again}." if one.get("why", "").endswith(" not in it.") else f"R{again[1:]}.",
+            "failed": f"Repair it on {branch}, commit, and {again} again. The signoff stays."}[one["state"]]
+    here = one["state"] == "running" or (_git(root, "branch", "--show-current") or "").strip() == branch
+    return f"Not into {dev} yet: {re.sub('^The ', 'the ', one['why'])} {'' if here else f'Switch to {branch} first. '}{todo}"
 
 
 def _with_merge(path, saved, running=None):
@@ -2460,13 +2510,13 @@ def _with_merge(path, saved, running=None):
     except (OSError, ValueError):
         return saved  # no roadmap yet, or a broken one that the step itself reports
     if due and not due["merge_check"]["may_merge"] and not running:
-        saved["next_action"] = f"{_to_merge(due)} {saved.get('next_action') or ''}".strip()
+        saved["next_action"] = f"{_to_merge(_root(path), due)} {saved.get('next_action') or ''}".strip()
     saved.update(due)
     return saved
 
 
-def _before_merge(path, due, rerun):
-    """Why the check of a finished module cannot run for its merge into dev yet, or ""."""
+def _before_merge(path, due, rerun, more):
+    """Why the check of a finished module cannot run for its merge into dev yet, or "". `more`: the agent names what else it wants to run."""
     root, rm, (branch, _) = _root(path), _roadmap(path)[1], due
     now, _, dev, *_ = _lines(root)
     if now != branch:
@@ -2478,6 +2528,9 @@ def _before_merge(path, due, rerun):
     head = _tip(root, branch)
     if (left := _new_code(root, rm, {"commit": head, "uncommitted": _not_committed(root), "files": {}}, head)) != []:
         return f"Commit {_few(left or ['your changes'])} first, or let git ignore what is no part of the project: this check is for the commit that goes into {dev}."
+    found = {} if more else _merge_check(path, rm)
+    if found and found["merge_check"]["may_merge"]:
+        return f"The tests of {due[1].id} passed on exactly this code. {_to_merge(root, found)}"
     return ""
 
 
@@ -2487,7 +2540,7 @@ def _after_merge_check(path, due, result, rerun, trailers):
     if result["passed"] and not rerun and not _out_of_git(root):
         result.update(_commit(path, f"{module}: checked for the merge into {dev}", [], trailers))
     found = _merge_check(path, _roadmap(path)[1])
-    result.update(found, next_action=f"{_to_merge(found)}{result['next_action']}")
+    result.update(found, next_action=f"{_to_merge(root, found)} {result['next_action']}".strip())
     return result
 
 
@@ -2777,18 +2830,18 @@ def _tidy(text, path, item, outcome, markdown, approved):
             now, checks = _code_state(root) or _plain_state(root), _checks(path)
             if now != begun[0] and _code_state(root) and roadmap.last_hunted(it)[0] != now:
                 raise ValueError(f"The code changed. Have the changes hunted first: hunt --id {item}.")
-            if ends and all(one.get("when") == "module" for one in pipeline.steps(root)):  # otherwise the pipeline below runs the tests
+            if ends:
                 old = next((n for n, c in enumerate(checks) if c.get("id") == begun[1]), -1) if len(begun) > 1 and now != begun[0] else -1
-                check = next((c for c in reversed(checks[old + 1:]) if c.get("item") == item and c.get("step") == "3.8" and not c.get("partial")), None)
+                check = next((c for c in reversed(checks[old + 1:]) if c.get("item") == item and c.get("step") == "3.8" and not c.get("partial")
+                              and ("pipeline" in (c.get("list") or ()) or not pipeline.whole(root))), None)
                 now_tree = _source_tree(root)
                 names = _names(root, "diff", "--name-only", "--relative", begun[2], now_tree) if len(begun) > 2 and now_tree else []
                 missing = [n for n in names if (root / n).is_file() and n not in (check or {}).get("files", {})]
                 if not check or not check.get("passed") or _changed(path, check) or missing:
                     raise ValueError(f"The milestone is complete, and no module ran the whole suite. Run it once on this code: check --id {item}"
                                      + (f", with --file for {', '.join(missing[:5])} too." if missing and check else "."))
-        if ends:
-            if problem := _pipeline_problem(path, again=item):  # the milestone's whole pipeline
-                raise ValueError(problem)
+        if ends and outcome != "passed" and (problem := _pipeline_problem(path, again=item)):  # the milestone's whole pipeline
+            raise ValueError(problem)
         if markdown.strip():
             _review_log(path, item, "tidied up" if outcome == "passed" else "not tidied up", markdown)
         step, _, action = roadmap.position(rm, _checks(path))
@@ -2796,7 +2849,7 @@ def _tidy(text, path, item, outcome, markdown, approved):
         if step == "4.1":
             text, action = _complete_step(text, 3), None
         due = _merges(root, rm, "tidying up", rm.completes(it))
-        if outcome == "skipped" and ends and "merge" in due and not pipeline.steps(root):
+        if outcome == "skipped" and ends and "merge" in due and not pipeline.whole(root):
             due["merge"] = f"Run the whole suite once, as no module did. {due['merge']}"
         return _move(text, step, f"Tidied up after {item}: {outcome}.", action), due
     if it is None or not roadmap.tidying(it):
@@ -3910,7 +3963,7 @@ def _work(
                 else:
                     listed = ()
                 _keep_out(root)
-                if due and (why := _before_merge(path, due, rerun)):
+                if due and (why := _before_merge(path, due, rerun, command or files)):
                     raise ValueError(why)
                 parts, says = (), None
                 if not rerun and (not command or list(command[:2]) == OWN) and step != SETUP_STEP and kind != "startup":

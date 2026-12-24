@@ -1,15 +1,20 @@
 """Overlord computes which tests a task, a feature, a module, a repair, a merge and the end of a milestone run: a check without a command runs exactly these."""
+import json
+import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affected  # noqa: E402
 import batch  # noqa: E402
+import pipeline  # noqa: E402
 import work  # noqa: E402
-from test_merging import Worktrees  # noqa: E402
+from test_merging import BOARD, Worktrees  # noqa: E402
 
 USE = 'import sys\nsys.path.insert(0, ".")\nfrom src.{} import A\nassert A\n'
 
@@ -69,6 +74,17 @@ class Table(Built):
         said, ran = self.run_own()
         self.assertEqual(said["list"], {"own": 3, "direct": 2})
         self.assertIn("tests/one/test_more.py", ran)
+
+    def test_a_folder_of_tests_among_the_files_runs_none_of_them(self):
+        self.built()
+        said, ran = self.run_own(files=["src", "tests"])
+        self.assertEqual((said["list"], len(ran)), ({"own": 1, "direct": 3}, 4))
+        self.assertNotIn("tests/far/test_far.py", work._checks(self.root / "overlord/tooling/info.md")[-1]["files"])  # it did not run
+
+    def test_a_test_that_is_named_runs_too(self):
+        self.built()
+        said, ran = self.run_own(files=["tests/far/test_far.py"])
+        self.assertEqual((said["list"], "tests/far/test_far.py" in ran), ({"own": 2, "direct": 3}, True))
 
     def test_after_a_repair_only_its_test_runs(self):
         self.built()
@@ -130,8 +146,10 @@ class Table(Built):
         said, ran = self.run_own("M3", self.dev)
         self.assertEqual((said["passed"], said["list"], len(ran)), (False, {"all": 7}, 7))
         self.write(self.dev, "tests/far/test_far.py", USE.format("far"))
+        self.write(self.dev, "tests/uses/test_1.py", USE.format("shared") + "assert A\n")
         said, ran = self.run_own("M3", self.dev)
-        self.assertEqual((said["passed"], ran), (True, {"tests/far/test_far.py"}))
+        self.assertEqual((said["passed"], ran), (True, {"tests/far/test_far.py", "tests/uses/test_1.py"}))  # what failed, and a test that changed
+        self.ok("hunt", self.dev, item="M3", outcome="passed", markdown="No bugs.")
         self.ok("tidy", self.dev, item="M3", outcome="passed", markdown="Nothing is worth it.")
 
     def test_the_end_of_a_milestone_waits_for_its_whole_suite(self):
@@ -139,6 +157,161 @@ class Table(Built):
         self.end()
         done = self.do("tidy", self.dev, item="M3", outcome="passed", markdown="Nothing is worth it.")
         self.assertIn("The milestone is complete, and no module ran the whole suite", done["error"])
+
+
+class Pipeline(Built):
+    """The project has a pipeline with its tests. It is the whole suite, and runs once."""
+    def prepare(self):
+        super().prepare()
+        self.write(self.dev, "suite.py", "import pathlib\nwith open(pathlib.Path(__file__).parent.parent / 'log', 'a') as log:\n    log.write('x')\nraise SystemExit('A = 0' in open('src/shared.py').read())\n")
+        self.write(self.dev, "overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": "lint", "command": ["python3", "-c", "pass"], "when": "module"}, {"name": "unit", "command": ["python3", "suite.py"]}]}))
+
+    def ran(self):
+        log = self.base / "log"
+        n = len(log.read_text()) if log.exists() else 0
+        log.unlink(missing_ok=True)
+        return n
+
+    def test_at_the_end_of_a_milestone(self):
+        self.signed()
+        Table.end(self)
+        self.assertEqual(self.ran(), 0)
+        self.assertIn("Run it once on this code: check --id M3", self.do("tidy", self.dev, item="M3", outcome="passed", markdown="Nothing.")["error"])
+        self.write(self.dev, "src/shared.py", "A = 0\n")
+        said = self.ok("check", self.dev, item="M3")
+        self.assertEqual((said["passed"], said["list"], said["command"], self.ran()), (False, {"pipeline": 2}, ["python3", "overlord/tooling/pipeline.py"], 1))
+        self.assertIn("unit: failed", said["output"])
+        self.assertIn("run `work.py check --id M3` again", said["next_action"])
+        self.write(self.dev, "src/shared.py", "A = 100\n")
+        self.assertTrue(self.ok("check", self.dev, item="M3")["passed"])
+        self.assertEqual(self.ran(), 1)
+        self.ok("hunt", self.dev, item="M3", outcome="passed", markdown="No bugs.")
+        self.ok("tidy", self.dev, item="M3", outcome="passed", markdown="Another A.")
+        self.commit(self.dev, "Tidied up")
+        self.assertEqual((self.ran(), self.ok("status", self.dev)["merge_check"]["state"]), (0, "passed"))
+        self.write(self.dev, "src/new.py", "D = 4\n")
+        self.commit(self.dev, "One more thing")
+        self.assertEqual(self.ok("status", self.dev)["merge_check"]["state"], "missing")
+
+    def test_after_a_repair_the_steps_that_passed_do_not_run_again(self):
+        self.write(self.dev, "overlord/_config/pipeline.json", json.dumps({"steps": [
+            {"name": "unit", "command": ["python3", "suite.py"]}, {"name": "e2e", "command": ["python3", "-c", "raise SystemExit('A = 1' in open('src/shared.py').read())"]}]}))
+        run = lambda again="M3": [step["result"] for step in pipeline.run(self.dev, again=again)["steps"]]  # noqa: E731
+        self.assertEqual((run(), self.ran()), (["passed", "failed"], 1))
+        self.write(self.dev, "src/shared.py", "A = 200\n")
+        self.assertEqual((run(), self.ran()), (["unchanged", "passed"], 0))
+        self.write(self.dev, "src/shared.py", "A = 3000\n")  # the next time all of it
+        self.assertEqual((run(), self.ran()), (["passed", "passed"], 1))
+
+
+class PipelineAtTheEnd(Pipeline):
+    board = re.sub(r"(?s)## Milestone B.*?(?=## Backlog)", "", BOARD)
+    for name in dir(Pipeline):
+        if name.startswith("test"):
+            locals()[name] = None
+    del name
+
+    def test_stage_4_runs_the_check_or_the_pipeline_and_not_both(self):
+        self.signed()
+        Table.end(self)
+        self.assertEqual(self.ok("tidy", self.dev, item="M3", outcome="skipped", approved=True)["step"], "4.1")
+        said = self.ok("check", self.dev)
+        self.assertEqual((said["passed"], said["list"], self.ran()), (True, {"pipeline": 2}, 1))
+        self.assertEqual(self.ok("checkpoint", self.dev, phase="testing", outcome="passed", markdown="All of it.", check_id=said["check_id"])["step"], "4.3")
+        self.assertEqual(self.ran(), 0)
+
+
+class Unnamed(Built):
+    """Two tests that a script runs by a name of its own: no output says which file failed."""
+    board = BOARD.replace("  - [ ] M1.1.1 T Says it | test: tests/one/test_it.py\n", "  - [ ] M1.1.1 T Aa | test: tests/one/aa.rb\n  - [ ] M1.1.2 T Bb | test: tests/one/bb.rb\n")
+    tasks = {"M1.1.1": "aa", "M1.1.2": "bb"}
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.branch("M1")
+        self.write(self.root, "run.py", "import sys\nprint('ran', *sys.argv[1:])\nraise SystemExit(any(name in open('src/one/it.py').read() for name in sys.argv[1:]))\n")
+        for name in ("aa", "bb"):
+            self.write(self.root, f"tests/one/{name}.rb", f"# {name}\n")
+        for text, passed in (("aa bb", False), ("fine", True)):
+            self.write(self.root, "src/one/it.py", f'"""Says one."""\nsaid = "{text}"\n')
+            for item, name in self.tasks.items():
+                said = self.ok("check", self.root, item=item, command=["python3", "run.py", name], files=["run.py", "src/one", f"tests/one/{name}.rb"], kind="behavior")
+                self.assertEqual(said["passed"], passed)
+                if passed:
+                    self.ok("gate", self.root, item=item)
+        self.assertTrue(self.ok("check", self.root, item="M1.1")["passed"])
+        self.ok("gate", self.root, item="M1.1")
+        self.commit(self.root, "M1.1: built")
+        for action in ("hunt", "document"):
+            self.ok(action, self.root, item="M1", outcome="passed" if action == "hunt" else "skipped", markdown="Nothing.")
+
+    def says(self, text, **more):
+        self.write(self.root, "src/one/it.py", f'"""Says one."""\nsaid = "{text}"\n')
+        said = self.ok("check", self.root, item="M1", **more)
+        return said["passed"], sorted(re.findall(r"(?m)^ran (\w+)", said["output"]))
+
+    def test_all_files_of_a_part_that_failed_run_again(self):
+        self.assertEqual(self.says("aa bb"), (False, ["aa", "bb"]))
+        self.assertEqual(self.says("bb", files=["tests/one/aa.rb"]), (False, ["aa", "bb"]))
+        self.assertEqual(self.says("fine"), (True, ["bb"]))
+        self.ok("gate", self.root, item="M1")
+
+    def test_a_failure_that_names_no_file_is_followed_by_the_whole_list(self):
+        self.assertEqual(self.says("aa bb"), (False, ["aa", "bb"]))
+        log = self.root / "overlord/docs/checks/M1.md"
+        text = re.sub(r', ?"failed_files": ?\[[^]]*\]', "", log.read_text(encoding="utf-8"))
+        self.assertNotIn("failed_files", text)
+        log.write_text(text, encoding="utf-8")
+        self.assertEqual(self.says("bb", files=["tests/one/aa.rb"]), (False, ["aa", "bb"]))
+
+
+class Crates(Built):
+    board = BOARD.replace("### [ ] M4 Four | depends: M1\n", "### [ ] M4 Four | depends: M1\n- [ ] M4.1 F Sums\n  - [ ] M4.1.1 T Adds | test: tests/sums.rs\n")
+
+    @unittest.skipIf(os.name == "nt", "the stand-in for cargo is a script")
+    def test_a_workspace_that_failed_runs_again_as_a_whole(self):
+        """The test that failed may lie in the code itself, where no test file names it."""
+        for name in ("Cargo.toml", "tests/sums.rs"):
+            self.write(self.dev, name, "")
+        self.write(self.base, "bin/cargo", "#!/bin/sh\necho \"ran $*\"\n! grep -q 'A = 0' src/shared.py\n")
+        (self.base / "bin/cargo").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.base / 'bin'}{os.pathsep}{os.environ['PATH']}"}):
+            self.signed()
+            Table.end(self)
+            self.write(self.dev, "src/shared.py", "A = 0\n")
+            for text, passed in (("A = 0\n", False), ("A = 0\nB = 2\n", False), ("A = 100\n", True)):
+                self.write(self.dev, "src/shared.py", text)
+                said = self.ok("check", self.dev, item="M3")
+                self.assertEqual((said["passed"], "ran test --workspace" in said["output"]), (passed, True), said["output"])
+            self.assertIn("tests/sums.rs", work._checks(self.dev / "overlord/tooling/info.md")[-1]["files"])
+
+
+class PassedOver(Built):
+    def test_a_test_whose_runner_does_not_take_it_is_asked_for_once(self):
+        self.built()
+        self.write(self.root, "runner.py", "import sys\nif sys.argv[1] != 'flows':\n    sys.exit('No test files found, exiting with code 1')\n")
+        self.write(self.root, "overlord/_config/affected.json", json.dumps({"runners": {".ts": ["python3", "runner.py"]}}))
+        self.write(self.root, "e2e/pay.spec.ts", "")
+        said, _ = self.run_own()
+        self.assertFalse(said["passed"])
+        self.assertIn("No test ran in e2e/pay.spec.ts: its runner does not take it. Run it once with the right --command and --file", said["next_action"])
+        self.assertTrue(self.ok("check", self.root, item="M1", command=["python3", "runner.py", "flows", "e2e/pay.spec.ts"], files=["runner.py", "e2e"], kind="behavior")["passed"])
+        self.assertTrue(self.run_own()[0]["passed"])
+        self.ok("gate", self.root, item="M1")
+
+
+class Reports(Built):
+    board = BOARD.replace("  - [ ] M1.1.1 T Says it | test: tests/one/test_it.py\n", "  - [ ] M1.1.1 T Which one | report: docs/one.md\n")
+
+    def test_a_module_that_only_decides_has_no_test_files(self):
+        root = self.branch("M1")
+        self.write(root, "compare.py", "print('one')\n")
+        self.write(root, "docs/one.md", "# Which one\n\nThe first.\n")
+        for item in ("M1", "M1.1", "M1.1.1"):
+            with self.subTest(item=item):
+                self.assertEqual(self.do("check", root, item=item)["error"], f"{item} has no test files, only a decision. Run its comparison: check --id {item} --command python3 --command SCRIPT --file SCRIPT --file docs/one.md.")
+        self.assertTrue(self.ok("check", root, item="M1", command=["python3", "compare.py"], files=["compare.py", "docs/one.md"], kind="behavior")["passed"])
 
 
 class Many(Built):
@@ -196,6 +369,31 @@ class Lists(unittest.TestCase):
     def test_a_test_that_never_ran_runs_as_its_ending_says(self):
         self.write("package.json", '{"devDependencies": {"vitest": "1"}}')
         self.assertEqual(self.ways(["tests/test_a.py", "web/a.test.ts"]), [(".", "pytest tests/test_a.py"), (".", "npx vitest run web/a.test.ts")])
+
+    def test_a_test_of_the_browser_runs_in_playwright(self):
+        self.write("package.json", '{"devDependencies": {"vitest": "1", "@playwright/test": "1"}}')
+        self.write("web/playwright.config.ts", "export default { testDir: './flows' }\n")
+        tests = ["web/a.test.ts", "web/flows/buy.spec.ts", "e2e/pay.spec.ts"]
+        found = [(".", "npx vitest run web/a.test.ts"), ("web", "npx playwright test flows/buy.spec.ts"), (".", "npx playwright test e2e/pay.spec.ts")]
+        for runs in ([], [(".", ["npx", "vitest", "run", "web/a.test.ts", "web/b.test.ts"])], [("web", ["npx", "playwright", "test", "flows/other.spec.ts"])]):
+            with self.subTest(runs=runs):
+                for name in tests:
+                    self.write(name)
+                self.write("e2e/pay.spec.ts", "import { test } from '@playwright/test';\n")
+                every = {*tests, "web/b.test.ts", "web/flows/other.spec.ts"}
+                self.write("web/b.test.ts")
+                self.write("web/flows/other.spec.ts")
+                self.assertEqual(sorted((cwd, " ".join(command)) for cwd, command, *_ in batch.ways(self.root, tests, every, runs, {})), sorted(found))
+
+    def test_a_way_that_worked_goes_before_one_that_failed(self):
+        self.write("package.json", '{"devDependencies": {"vitest": "1"}}')
+        worked, failed = (".", ["bash", "flows.sh", "e2e/x.cy.ts"]), (".", ["npx", "vitest", "run", "a.test.ts", "e2e/x.cy.ts"])
+        self.write("flows.sh")
+        self.write("a.test.ts")
+        self.write("e2e/x.cy.ts")
+        tests = ["a.test.ts", "e2e/x.cy.ts"]
+        found = batch.ways(self.root, tests, {*tests}, [worked], {}, [failed])
+        self.assertEqual(sorted(" ".join(command) for _, command, *_ in found), ["bash flows.sh e2e/x.cy.ts", "npx vitest run a.test.ts"])
 
     def test_go_and_rust_run_by_folder_and_crate(self):
         self.write("crates/a/Cargo.toml")

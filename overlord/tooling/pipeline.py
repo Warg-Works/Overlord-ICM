@@ -47,6 +47,11 @@ def steps(root):
     return found
 
 
+def whole(root):
+    """Whether the pipeline has steps for the end of a milestone. Then it is the whole suite."""
+    return any(step.get("when") != "module" for step in steps(root))
+
+
 def _argv(command):
     """On Windows a bare python3 can be the Store stub, and npm starts only by its .cmd: run what is meant."""
     if os.name != "nt":
@@ -58,9 +63,9 @@ def _argv(command):
 
 
 def _digest(root, inputs):
-    """One hash over the input files of a step, with CRLF read as LF."""
+    """One hash over the input files of a step, with CRLF read as LF. Without inputs these are all files of the project."""
     total = hashlib.sha256()
-    for name in sorted(inputs or ["."]):
+    for name in sorted(inputs or project_files.project_files(root, project_files.is_overlord(root))):
         place = Path(root) / name
         files = [place] if place.is_file() else sorted(p for p in place.rglob("*") if p.is_file() and not SKIP & set(p.relative_to(root).parts)) \
             if place.is_dir() else []
@@ -80,7 +85,7 @@ def _tail(output):
 def run(root, ci=False, when=None, say=None, again=""):
     """Run the steps in order, with `when="module"` only the module steps. Each result is passed, failed (with the end of its output)
     or unchanged (it passed with these inputs before). Stops at the first failure. `say` hears how far a step is that runs in batches.
-    `again` names the milestone that ends: after a repair a step then runs only the test files that failed in its last run for it."""
+    `again` names the milestone that ends: after a repair a step then runs only the test files that failed in its last run for it, and one that passed before the failure does not run again."""
     root = Path(root)
     state_file = root / STATE
     state = {} if ci or not state_file.is_file() else json.loads(state_file.read_text(encoding="utf-8"))
@@ -90,8 +95,9 @@ def run(root, ci=False, when=None, say=None, again=""):
             continue
         name = private.clean(step["name"])
         digest = _digest(root, step.get("inputs")) + " " + hashlib.sha256(json.dumps(step["command"]).encode()).hexdigest()[:16]  # a new command runs again
-        if not ci and state.get(name) == digest:
+        if not ci and (state.get(name) == digest or again and state.get(f"{name} passed") == again and step.get("when") != "module"):
             done.append({"name": step["name"], "result": "unchanged"})
+            state.update({f"{name} passed": again} if again else {})
             continue
         started, failed = time.time(), []
         with tempfile.TemporaryFile(dir=apart.parent()) as output:
@@ -118,12 +124,14 @@ def run(root, ci=False, when=None, say=None, again=""):
                      **({"error": why} if why else {}), **({"output": tail} if tail else {})})
         state.pop(f"{name} failed", None)
         if ok:
-            state[name] = digest
+            state.update({name: digest, **({f"{name} passed": again} if again else {})})
         else:
             state.pop(name, None)
             state.update({f"{name} failed": {"again": again, "files": failed}} if again and failed else {})
             passed = False
             break
+    if passed and not when:  # the next change needs all of them again
+        state = {key: value for key, value in state.items() if not key.endswith(" passed")}
     if not ci and (state_file.parent.is_dir()):
         durable.write(state_file, json.dumps(state, indent=1))
     return {"passed": passed, "steps": done}

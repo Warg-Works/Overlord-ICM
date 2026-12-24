@@ -386,6 +386,37 @@ class Project(unittest.TestCase):
         return [json.loads(line) for line in (self.root / "log").read_text().splitlines()]
 
 
+class PassedOver(Project):
+    """vitest and jest run only the files that their settings include, and say nothing about the others."""
+    def setUp(self):
+        super().setUp()
+        for name in ("a.test.ts", "b.test.ts", "e2e/x.spec.ts"):
+            self.write(name, "")
+        self.write("runner.py", "import sys\nran = [f for f in sys.argv[1:] if not f.startswith(('-', 'e2e'))]\nif not ran:\n    sys.exit('No test files found, exiting with code 1\\n\\nfilter: ' + ' '.join(sys.argv[1:]))\n"
+                                "for f in ran:\n    print(f' \u2713 {f} (1 test) 2ms')\nprint(f'\\n Test Files  {len(ran)} passed ({len(ran)})\\n      Tests  {len(ran)} passed ({len(ran)})')\n")
+
+    def test_a_file_that_the_runner_does_not_take_did_not_pass(self):
+        head = [sys.executable, "-X", "utf8", "runner.py"]
+        done = self.run_batches(["a.test.ts", "b.test.ts"], head)
+        self.assertEqual((done.code, done.failed, done.none), (0, [], []))
+        done = self.run_batches(["a.test.ts", "b.test.ts", "e2e/x.spec.ts"], head)
+        self.assertNotEqual(done.code, 0)
+        self.assertEqual((done.failed, done.none), (["e2e/x.spec.ts"], ["e2e/x.spec.ts"]))
+        self.assertIn("No test ran in: e2e/x.spec.ts", self.output)
+        self.assertNotIn("Failed: ", self.output)
+
+    def test_what_they_sum_up(self):
+        files = ["a.test.ts", "e2e/x.spec.ts"]
+        for text, past in ((" \u2713 a.test.ts (1 test)\n\x1b[2m Test Files \x1b[22m \x1b[32m1 passed\x1b[39m\x1b[90m (1)\x1b[39m\n", files[1:]), ("PASS a.test.ts\n\nTest Suites: 1 passed, 1 total\nTests:       3 passed, 3 total\n", files[1:]),
+                           ("..\n Test Files  1 passed (1)\n", files), (" Test Files  1 passed | 1 skipped (2)\n", []), ("2 passed in 0.02s\n", [])):
+            self.assertEqual(batch.passed_over(text, files), past, text)
+
+    def test_a_file_without_tests_is_not_what_failed(self):
+        files = [self.case("test_a", "self.fail()"), self.case("test_b")]
+        self.write("tests/test_help.py", "")
+        self.assertEqual(self.run_batches([*files, "tests/test_help.py"]).failed, ["tests/test_a.py"])
+
+
 class Runs(Project):
     def test_every_file_runs_once_and_several_at_a_time(self):
         files = [self.case(f"test_{n}", "time.sleep(.2)") for n in range(12)]

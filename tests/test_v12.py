@@ -925,7 +925,7 @@ class Invariants(SpecifiedModule):
 
 
 class TidyPipeline(test_v09.Tidy):
-    """Recording the tidying up (3.8) as passed runs the whole pipeline first."""
+    """The whole suite of the tidying up (3.8) is the pipeline."""
     for name in dir(test_v09.Tidy):
         if name.startswith("test"):
             locals()[name] = None  # only the test below, not the tidy tests again
@@ -936,9 +936,13 @@ class TidyPipeline(test_v09.Tidy):
         self.tidy()
         self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
             {"name": "unit", "command": ["python3", "-c", "raise SystemExit(1)"], "inputs": ["main.py"]}]}))
-        self.assertIn("The pipeline failed at unit", self.tidy("passed", "Nothing.")["error"])
+        self.assertIn("Run it once on this code: check --id M1", self.tidy("passed", "Nothing.")["error"])
+        self.assertIn("The pipeline failed at unit", work.work("tidy", path=self.info, item="M1", outcome="skipped", approved=True)["error"])
+        self.assertIn("unit: failed", work.work("check", path=self.info, item="M1")["output"])
+        self.assertIn("Run it once on this code: check --id M1", self.tidy("passed", "Nothing.")["error"])
         self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
             {"name": "unit", "command": ["python3", "-c", "pass"], "inputs": ["main.py"]}]}))
+        self.assertTrue(work.work("check", path=self.info, item="M1")["passed"])
         self.assertEqual(self.tidy("passed", "Nothing.")["step"], "3.1")
 
     def test_after_the_last_module_stage_4_runs_it(self):

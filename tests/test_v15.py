@@ -244,7 +244,8 @@ class Built(Folder):
         return said
 
     def check(self, item, *scripts, **more):
-        return self.ok("check", command=["python3", scripts[0]], files=[*scripts, "main.py"], kind="behavior", item=item, **more)
+        typed = {} if "." not in item else {"command": ["python3", scripts[0]], "files": [*scripts, "main.py"], "kind": "behavior"}  # Overlord knows what a module runs
+        return self.ok("check", item=item, **typed, **more)
 
     def task(self, item, script, **more):
         self.write(script, FAIL)
