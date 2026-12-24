@@ -23,4 +23,4 @@ Run every command and example that you write down. Use plain words and short sen
 
 ## Outputs
 
-`python3 overlord/tooling/work.py document --id=<module> --file=README.md --file=docs/PAGE.md` with each page that you wrote or checked. When the module changes nothing that anybody has to know: `--outcome=skipped --markdown="why"`. Next: run everything ([3.6](../skills.md)).
+`python3 overlord/tooling/work.py document --id=<module> --file=README.md --file=docs/PAGE.md` with each page that you wrote or checked. When the module changes nothing that anybody has to know: `--outcome=skipped --markdown="why"`. Next: [run the tests](../skills.md#run-the-tests).

@@ -257,10 +257,11 @@ def switched(project, names):
     return [name for name in names if name == IGNORE or name.startswith(begins) or name == ATTRIBUTES and own_lines(project, name)]
 
 
-def own_lines(project, name, before=None):
-    """Whether .gitattributes or .gitignore differs from an earlier text, or the one of the last commit, only in Overlord's lines."""
+def own_lines(project, name, before=None, now=None):
+    """Whether .gitattributes or .gitignore differs from an earlier text, or the one of the last commit, only in Overlord's lines. `now`: instead of the file."""
     before, file = last_commit(project, name) if before is None else before, project / name
-    return _rest(name, _text(file.read_bytes() if file.is_file() else b"")) == _rest(name, _text((before or "").encode("utf-8")))
+    data = now.encode("utf-8") if now is not None else file.read_bytes() if file.is_file() else b""
+    return _rest(name, _text(data)) == _rest(name, _text((before or "").encode("utf-8")))
 
 
 def _blob(data):

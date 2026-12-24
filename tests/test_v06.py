@@ -119,7 +119,7 @@ class Review(Loop):
                     self.write("tests/check_bad.py", "raise SystemExit(1)\n")
                     self.write("check_x.py", PASS + "# More.\n")
                     refused = self.signoff()["error"]
-                    self.assertRegex(refused, r"check_x\.py.*check --id=M1 .*gate --id=M1 --signoff")
+                    self.assertRegex(refused, r"check_x\.py.*check --id=M1, .*gate --id=M1 --signoff")
                     self.assertNotIn("review", refused)
                     self.assertFalse(self.check("M1", script="tests/check_bad.py", files=["check_x.py"])["passed"])
                     self.assertIn("check --id=M1", self.signoff()["error"])  # a failed one does not count
@@ -137,7 +137,7 @@ class Review(Loop):
             with self.subTest(git=git):
                 self.reviewed(git)
                 self.write("main.py", "print(3)\n")
-                self.assertRegex(self.signoff()["error"], r"main\.py.*check --id=M1 .*gate --id=M1, .*review")
+                self.assertRegex(self.signoff()["error"], r"main\.py.*check --id=M1, .*gate --id=M1, .*review")
                 self.assertTrue(self.check("M1")["passed"])
                 refused = self.signoff()["error"]
                 self.assertRegex(refused, r"review.* read changed: main\.py.*gate --id=M1")

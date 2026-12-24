@@ -77,9 +77,10 @@ def _tail(output):
     return "\n".join(text.strip().split("\n")[-15:])[-1500:]
 
 
-def run(root, ci=False, when=None, say=None):
+def run(root, ci=False, when=None, say=None, again=""):
     """Run the steps in order, with `when="module"` only the module steps. Each result is passed, failed (with the end of its output)
-    or unchanged (it passed with these inputs before). Stops at the first failure. `say` hears how far a step is that runs in batches."""
+    or unchanged (it passed with these inputs before). Stops at the first failure. `say` hears how far a step is that runs in batches.
+    `again` names the milestone that ends: after a repair a step then runs only the test files that failed in its last run for it."""
     root = Path(root)
     state_file = root / STATE
     state = {} if ci or not state_file.is_file() else json.loads(state_file.read_text(encoding="utf-8"))
@@ -92,13 +93,16 @@ def run(root, ci=False, when=None, say=None):
         if not ci and state.get(name) == digest:
             done.append({"name": step["name"], "result": "unchanged"})
             continue
-        started = time.time()
+        started, failed = time.time(), []
         with tempfile.TemporaryFile(dir=apart.parent()) as output:
             try:
                 own, why = step.get("timeout"), ""
                 silent = project_files.silence(root) if own is None else None
                 if parts := batch.split(root, root, step["command"], silent=silent, starts=_argv):
-                    code = batch.run(root, root, _argv(parts[0]), parts[1], output, own, silent, say=say and (lambda text, name=name: say(f"{name}: {text}"))).code
+                    last = state.get(f"{name} failed", {})
+                    left = [f for f in last.get("files", []) if (root / f).is_file()] if again and last.get("again") == again else []
+                    done_ = batch.run(root, root, _argv(parts[0]), left or parts[1], output, own, silent, say=say and (lambda text, name=name: say(f"{name}: {text}")))
+                    code, failed = done_.code, done_.failed
                 else:
                     with batch.room() as jobs:
                         code = project_files.run(_argv(step["command"]), root, own, output, silent, jobs=jobs)
@@ -112,10 +116,12 @@ def run(root, ci=False, when=None, say=None):
             tail = "" if ok else _tail(output)
         done.append({"name": step["name"], "result": "passed" if ok else "failed", "seconds": round(time.time() - started),
                      **({"error": why} if why else {}), **({"output": tail} if tail else {})})
+        state.pop(f"{name} failed", None)
         if ok:
             state[name] = digest
         else:
             state.pop(name, None)
+            state.update({f"{name} failed": {"again": again, "files": failed}} if again and failed else {})
             passed = False
             break
     if not ci and (state_file.parent.is_dir()):

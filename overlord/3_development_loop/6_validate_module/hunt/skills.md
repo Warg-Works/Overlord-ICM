@@ -6,6 +6,8 @@ Hold the code against the brief's invariants and protocols first: each one that 
 
 Everything here tests the project's own code, as regression tests do. Describe each finding as a defect: what the code does wrong, and the test that shows it. Keep each finding about this code: no steps to misuse it, no harmful input meant for other systems. Model providers filter such words and may stop the session.
 
+Run only the test of what you examine, never those of the whole module or more.
+
 ## Inputs
 
 - **ref**: [principles.md](../../../_config/principles.md), the kinds under `## Missed so far` in [session-notes.md](../../../docs/session-notes.md).

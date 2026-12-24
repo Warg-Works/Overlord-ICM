@@ -323,6 +323,28 @@ class Named(unittest.TestCase):
         self.assertEqual(batch.named(" ✓ test/a.test.js (2 tests)\n FAIL  test/errors.test.js > breaks", files), ["test/errors.test.js"])
 
 
+class Unproven(unittest.TestCase):
+    """What runs again after a failure: the others of its run came to their turn only when the runner sums up and was not told to stop."""
+
+    def test_each_runner(self):
+        files = ["tests/test_a.py", "tests/test_b.py"]
+        failed = "FAILED tests/test_b.py::test_it - assert 0\n"
+        for command, text, again in (
+                (["pytest"], failed + "=== 1 failed, 1 passed in 0.02s ===\n", ["tests/test_b.py"]),
+                (["bash", "run.sh"], failed + "1 failed, 1 passed in 0.02s\n", ["tests/test_b.py"]),
+                (["pytest"], failed + "!!!! stopping after 1 failures !!!!\n=== 1 failed in 0.02s ===\n", files),
+                (["pytest", "-x"], failed + "=== 1 failed in 0.02s ===\n", files),
+                (["pytest"], failed + "Fatal Python error: Segmentation fault\n", files),
+                (["python3", "-m", "unittest"], "FAIL: test_it (tests.test_b.B.test_it)\nRan 2 tests in 0.1s\n\nFAILED (failures=1)\n", ["tests/test_b.py"]),
+                (["python3", "-m", "unittest", "-f"], "FAIL: test_it (tests.test_b.B.test_it)\nRan 2 tests in 0.1s\n\nFAILED (failures=1)\n", files),
+                (["bash", "run.sh"], "FAIL: test_it (tests.test_b.B.test_it)\nRan 2 tests in 0.1s\n\nFAILED (failures=1)\n", files)):
+            self.assertEqual(batch.unproven(command, text, files), again, (command, text))
+        specs = ["tests/a.spec.ts", "tests/b.spec.ts"]
+        text = "  1) [chromium] › tests/b.spec.ts:3:1 › opens\n\n    Error: no\n\n  1 failed\n    [chromium] › tests/b.spec.ts:3:1 › opens\n  4 passed (3.1s)\n"
+        self.assertEqual(batch.unproven(["npx", "playwright", "test"], text, specs), specs[1:])
+        self.assertEqual(batch.unproven(["npx", "playwright", "test"], text + "Testing stopped early after 1 maximum allowed failures.\n", specs), specs)
+
+
 class Project(unittest.TestCase):
     """A small project with real test files. The computer always has room, and is looked at often."""
 

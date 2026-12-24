@@ -51,6 +51,12 @@ class Together(Module):
             self.assertNotIn("error", self.gate(task))
         self.assertEqual(work.work("gate", path=self.info, verify=True)["problems"], [])
 
+    def test_without_a_command_it_takes_all_tests_of_the_module(self):
+        self.write("overlord/_config/affected.json", '{"runners": {".py": ["python3", "-m", "unittest"]}}')
+        said = work.work("check", path=self.info, item="M1")
+        self.assertEqual((said["passed"], list(said["recorded"]), said.get("not_recorded")), (False, ["M1.1.1", "M1.1.2", "M1.2.1"], None))
+        self.assertEqual([len(self.red(t)) for t in said["recorded"]], [1, 1, 1])
+
     def test_a_test_that_passes_already_or_did_not_run_counts_for_nothing(self):
         self.write("tests/test_a.py", test("A", "pass"))
         self.write("tests/test_b.py", "import unittest\n")

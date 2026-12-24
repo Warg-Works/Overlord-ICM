@@ -233,16 +233,19 @@ class Reruns(test_v04.V04):
         self.assertEqual(work.work("status", path=self.info)["flaky_tests"], ["test_t.T.test_f"])
         self.assertFalse(self.check()["passed"])
 
-    def test_the_steps_run_the_whole_suite_once_for_the_module(self):
+    def test_the_steps_run_what_the_table_says(self):
         build = " ".join((REPO / "overlord/3_development_loop/4_build_task/skills.md").read_text(encoding="utf-8").split())
-        self.assertIn("tests that `python3 overlord/tooling/work.py affected` names as `closest`", build)
+        self.assertIn("Run only the task's test ([Test runs](../../agent.md#test-runs)).", build)
         feature = (REPO / "overlord/3_development_loop/5_validate_feature/skills.md").read_text(encoding="utf-8")
-        self.assertRegex(feature, r"affected --since <commit before the feature>` names as `closest`.*once, at the end of the module.*schema, shared base code, dependencies or settings.*in one line")
-        self.assertIn("When the whole suite runs, [3.6]", build)
+        self.assertIn("and nothing else: `overlord_check` with `id:\"<feature>\"` alone, or `python3 overlord/tooling/work.py check --id=<feature>`", feature)
         self.assertIn("`check --rerun`", build)
         module = (STEP / "skills.md").read_text(encoding="utf-8")
-        self.assertIn("work.py affected --since", module)
-        self.assertIn("The whole suite runs when a milestone ends (3.8) and in Stage 4, and earlier only when", module)
+        self.assertIn("work.py check --id=<module>`, runs the test files that the module added or changed", module)
+        rules = (REPO / "overlord/agent.md").read_text(encoding="utf-8")
+        for when in ("Task", "End of a feature", "End of a module", "Repair after", "Merge into `dev`", "End of a milestone"):
+            self.assertEqual(rules.count(f"\n| {when}"), 1, when)
+        for words in ("closest", "affected --since", "shared base code"):  # an agent can stretch these until they mean everything
+            self.assertNotIn(words, build + feature + module)
 
 
 class LightPath(test_v09.Fixing):
@@ -567,9 +570,19 @@ class GuardPlugin(test_v04.V04):
         await (await import("./.opencode/plugins/overlord-work/index.ts")).default.setup({
           permission: { assert }, session: { context: async () => [], hook: async () => {} }, tool: { transform: async (run) => run({ add }) } })
         const context = { sessionID: "s", messageID: "m", id: "i", agent: "overlord", signal: new AbortController().signal }
-        const said = await tools.overlord_check.execute({ id: "M1.1.1", command: [process.argv[2], "check_x.py"], files: ["check_x.py", "main.py"] }, context)
+        const said = await tools.overlord_check.execute(process.argv[2] ? { id: "M1.1.1", command: [process.argv[2], "check_x.py"], files: ["check_x.py", "main.py"] } : { id: "M1.1.1" }, context)
           .catch((error) => ({ content: String(error.message) }))
         console.log(JSON.stringify({ said: said.content, asked }))"""
+
+    def test_the_check_tool_with_an_id_alone_runs_the_tests_of_the_item(self):
+        self.green()
+        (self.root / "check.mjs").write_text(self.CHECK, encoding="utf-8")
+        done = subprocess.run([test_v10.NODE, "check.mjs"], cwd=self.root, capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        told = json.loads(done.stdout)
+        said = json.loads(told["said"])
+        self.assertEqual((said["passed"], said["list"], said["command"]), (True, {"own": 1}, ["python3", "check_x.py"]))
+        self.assertIn(["shell", "python3 overlord/tooling/work.py check --id=M1.1.1", "allow"], told["asked"])
 
     def test_the_check_tool_of_overlord_may_write_its_evidence(self):
         """@fault: the guard refused the evidence file to overlord_check itself, so each check needed work.py in the shell."""
@@ -770,8 +783,8 @@ class SecurityAndRisk(unittest.TestCase):
         self.assertEqual((step, item), ("3.6", "M1"))
         self.assertTrue(action.startswith("Do the security pass of module M1, which names “Passwords”"), action)
         self.assertEqual(assignments.key_for(step, action), "3.6-hunt")
-        self.assertTrue(self.position("Passwords", unsecured=False)[2].startswith("Run the module's tests"))
-        self.assertTrue(self.position("Colors")[2].startswith("Run the module's tests"))  # nothing risky
+        self.assertTrue(self.position("Passwords", unsecured=False)[2].startswith("Run `work.py check --id M1`"))
+        self.assertTrue(self.position("Colors")[2].startswith("Run `work.py check --id M1`"))  # nothing risky
 
     def test_risky_approval_asks_the_user_only_for_a_risky_module(self):
         done = " | gate: g1 | inspected: 2026-12-19"
@@ -859,6 +872,28 @@ class Pipeline(test_v04.V04):
         self.assertTrue(record["tools"]["python3"].startswith("Python 3"), record["tools"])
 
 
+class PipelineAgain(test_v04.V04):
+    def test_at_the_end_of_a_milestone_only_the_failed_files_run_again(self):
+        test = "import pathlib, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        with open('log', 'a') as f: f.write('{0} ')\n        self.assertTrue(pathlib.Path('{0}.ok').exists())\n"
+        for name in "abc":
+            self.write(f"tests/test_{name}.py", test.format(name))
+        for name in "ac":
+            self.write(f"{name}.ok")
+        self.write("src/x.py", "A = 1\n")
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [{"name": "unit", "command": ["python3", "-m", "unittest", *(f"tests/test_{n}.py" for n in "abc")], "inputs": ["src", "tests"]}]}))
+
+        def ran(again):
+            (self.root / "log").unlink(missing_ok=True)
+            passed = pipeline.run(self.root, again=again)["steps"][0]["result"] == "passed"
+            return passed, sorted(set((self.root / "log").read_text().split()))
+        self.assertEqual(ran("M1"), (False, ["a", "b", "c"]))
+        self.write("src/x.py", "A = 2\n")
+        self.assertEqual(ran("M1"), (False, ["b"]))
+        self.assertEqual(ran("M2"), (False, ["a", "b", "c"]))  # the next milestone begins anew
+        self.write("b.ok")
+        self.assertEqual(ran("M2"), (True, ["b"]))
+
+
 class MilestonePipeline(test_release_cycle.ReleaseCycle):
     """Stage 4 runs the whole pipeline before the test results count."""
     for name in dir(test_release_cycle.ReleaseCycle):
@@ -897,13 +932,19 @@ class TidyPipeline(test_v09.Tidy):
     del name
 
     def test_the_tidying_up_runs_the_whole_pipeline(self):
-        self.complete()
+        self.complete(last=False)
         self.tidy()
         self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
             {"name": "unit", "command": ["python3", "-c", "raise SystemExit(1)"], "inputs": ["main.py"]}]}))
         self.assertIn("The pipeline failed at unit", self.tidy("passed", "Nothing.")["error"])
         self.write("overlord/_config/pipeline.json", json.dumps({"steps": [
             {"name": "unit", "command": ["python3", "-c", "pass"], "inputs": ["main.py"]}]}))
+        self.assertEqual(self.tidy("passed", "Nothing.")["step"], "3.1")
+
+    def test_after_the_last_module_stage_4_runs_it(self):
+        self.complete()
+        self.tidy()
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [{"name": "unit", "command": ["python3", "-c", "raise SystemExit(1)"], "inputs": ["main.py"]}]}))
         self.assertEqual(self.tidy("passed", "Nothing.")["step"], "4.1")
 
 

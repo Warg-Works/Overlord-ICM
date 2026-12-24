@@ -132,7 +132,7 @@ class RoadmapTests(unittest.TestCase):
         rm.items["M2"].fields["hunted"] = TODAY
         self.assertIn("Document module M2", position(rm, [])[2])
         rm.items["M2"].fields["docs"] = TODAY
-        self.assertIn("work.py affected", position(rm, [])[2])
+        self.assertIn("Run `work.py check --id M2`", position(rm, [])[2])
         rm.items["M2"].done = True
         rm.items["M2"].fields["gate"] = "ff"
         step, item, action = position(rm, [])

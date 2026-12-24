@@ -156,6 +156,8 @@ def record(evidence):
     if isinstance(given, list):
         home = sorted({*(evidence.get("home") or []), *(n for n, word in enumerate(given) if made["command"][n] != word)})
         made.update({"home": home} if home else {})
+    if evidence.get("parts"):
+        made["parts"] = [record(part) for part in evidence["parts"]]
     return made
 
 
@@ -163,6 +165,8 @@ def restore(evidence):
     """The evidence with the command as it runs on this computer."""
     if evidence.get("home") and isinstance(evidence.get("command"), list):
         evidence["command"] = [_full(word) if n in evidence["home"] else word for n, word in enumerate(evidence["command"])]
+    for part in evidence.get("parts") or []:
+        restore(part)
     return evidence
 
 

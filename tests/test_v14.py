@@ -85,9 +85,10 @@ class Texts(unittest.TestCase):
                     self.assertNotIn(words, said, file.name)
 
     def test_the_whole_suite_has_one_rule(self):
-        self.assertIn("earlier only when the change calls for it: shared base code, the database schema, dependencies, settings, the build or containers", text("3_development_loop/6_validate_module/skills.md"))
+        self.assertIn("found at the end of the milestone, where the whole suite runs", text("3_development_loop/6_validate_module/skills.md"))
+        self.assertIn("Run nothing else, unless the user asks for more.", text("agent.md"))
         self.assertIn("without waiting for a server", text("agent.md"))
-        self.assertIn("run the command of that check again from a shell, behind `python3 overlord/tooling/batch.py`", text("agent.md"))  # a check of a signed-off module is refused
+        self.assertIn("merged once `merge_check` in `resume` and `status` says `may_merge`, and not before", text("agent.md"))
         self.assertIn("`ruff check --no-cache`", text("2_architecture_and_planning/7_set_up_project/skills.md"))
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 

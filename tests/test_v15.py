@@ -325,7 +325,7 @@ class WholeWay(Built):
         self.bring("m2-print", merged["tag_after_merge"])
         self.assertEqual(self.ok("resume")["step"], "3.8")  # the milestone is tidied up
         done = self.ok("tidy", item="M2", outcome="skipped", approved=True)
-        self.assertEqual(done["merge"], "Ask the user, and open a pull request for dev into main, as the milestone is complete.")
+        self.assertEqual(done["merge"], "Run the whole suite once, as no module did. Ask the user, and open a pull request for dev into main, as the milestone is complete.")
         self.go("main")
         self.git("merge", "-q", "--no-ff", "--no-edit", "dev")
         self.assertEqual(self.ok("gate", verify=True)["problems"], [])

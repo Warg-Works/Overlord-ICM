@@ -30,4 +30,4 @@ For an existing project that has few tests, first write a test that holds what t
 
 ## 4. Prove it
 
-The whole suite, the same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it. Then run the suite again and have the rest hunted.
+The same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it, and have the rest hunted. Then the whole suite, once.

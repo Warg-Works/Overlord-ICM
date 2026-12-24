@@ -1118,8 +1118,8 @@ def _build(rm, checks, features):
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
         if light(rm.items[rm.module_of(f.id)]):
-            return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run them, then gate it."
-        return "3.5", f.id, f"Run feature {f.id} tests, then gate it."
+            return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run `work.py check --id {f.id}`, then gate it."
+        return "3.5", f.id, f"Run feature {f.id} tests with `work.py check --id {f.id}`, then gate it."
     return None
 
 
@@ -1228,11 +1228,11 @@ def position(rm, checks):
             if mod.platforms and not missing:
                 return "3.6", mid, f"Gate module {mid}."
             if len(mod.platforms) == 1:
-                return "3.6", mid, f"Run the tests that its changes affect on {missing[0]}, then gate module {mid}."
+                return "3.6", mid, f"Run `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
             if mod.platforms:
                 carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
-                return "3.6", mid, f"Run the tests that its changes affect on {', '.join(missing)} ({carry}), then gate module {mid}."
-            return "3.6", mid, f"Run the module's tests and those that work.py affected names for its changes, then gate module {mid}."
+                return "3.6", mid, f"Run `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
+            return "3.6", mid, f"Run `work.py check --id {mid}`, then gate module {mid}."
         if "inspected" not in mod.fields and not light(mod):
             return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
         if _rehunt(rm, mod):

@@ -95,6 +95,19 @@ When the user said to go on without them, sign a module off with `signoff:true, 
 
 ## Test runs
 
+Overlord chooses the tests: `overlord_check` with `id` alone, or `work.py check --id ITEM` without a command, runs exactly these. For a task add its source files, with `files` or `--file`.
+
+| When | What runs, once |
+|---|---|
+| Task | its test file |
+| End of a feature | the test files of its tasks |
+| End of a module, after the last repair of its hunt | the test files that the module added or changed, and the up to 20 that import or name a source file it changed; when there are more of those, none of them |
+| Repair after a hunt, a review or a failed check | the test of the repair, named with `--file`, and what failed |
+| Merge into `dev` | nothing when no code came in, otherwise the test files that the module added or changed |
+| End of a milestone ([3.8](3_development_loop/8_tidy_up/skills.md)) | every test of the project; after a repair only what failed |
+
+Run nothing else, unless the user asks for more. The price: a break far from the change is found at the end of the milestone. When Overlord does not know how a test runs, it asks for one check with `--command` and `--file`, and knows it from then on.
+
 A check or a step of the pipeline that names several test files, or runs pytest on a folder, runs them in batches: several processes, as many at once as the computer has room for beside the user and their other sessions. `running_check` says how far it is. From a shell `python3 overlord/tooling/batch.py COMMAND...` does the same. Any other command runs as one, and `OVERLORD_JOBS` tells it how many workers it may start ([setup](2_architecture_and_planning/7_set_up_project/skills.md)). To end a run, interrupt it or `kill` its process, never with `-9`: the tests then get 20 seconds to take down what they started, such as containers.
 
 A file that fails beside others runs once more alone. When it passes then, the check fails all the same: the test shares a database, a port, a folder or a name with others. Repair that. `OVERLORD_BATCH` is a number that no other run on this computer has at that time, and `TMPDIR` a folder of its own. Only what cannot run beside others, such as a test that measures time, goes into [checks.json](_config/checks.json) with its reason: `"batch": {"alone": {"tests/timing/*": "measures time"}}`. When most tests of a project are not ready for it, `"batch": false` turns it off: tell the user, and put the repair into the Backlog.
@@ -117,7 +130,7 @@ In a git repository, `main` is always stable and `dev` collects finished work:
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, run the tests, `git add`, and run it again. When GitHub reports a conflict in files under `overlord/`, do the same.
 
-A pull request into `dev` is merged after the module's check ([3.6](3_development_loop/6_validate_module/skills.md#run-the-affected-tests)) passed on this computer on the code of its last commit, without waiting for a server. When `dev` was brought in or the code changed since, run the command of that check again from a shell, behind `python3 overlord/tooling/batch.py`: after the signoff Overlord records no more checks of the module. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
+A pull request into `dev` is merged once `merge_check` in `resume` and `status` says `may_merge`, and not before: the module's tests passed on this computer on the code of exactly the commit in `head`, with all of `dev` in it, without waiting for a server. Otherwise `why` says what is missing, mostly `work.py check --id MODULE` after `dev` brought code in. When that fails, the signoff stays: repair it on the branch, commit, check again, then merge. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
 
 Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names, such as `master` or `develop`, use those. A repair that cannot wait starts from `main`, goes into `main`, and then `main` into `dev`.
 
@@ -153,7 +166,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 
 - `check ... --gate --commit`: check, gate and commit in one step. It commits only the checked files, the specification, the style guide and, where they are in git, Overlord's records. `--trailer 'Co-Authored-By: ...'` adds a last line.
 - `handoff` and `assign`: see [Handoff](#handoff).
-- `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run: `closest` after a task or feature, `commands` at the end of the module. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
+- `affected [--since REF | --file PATH]`: for whoever asks what a change can break: the components, and the tests that reach it in `commands`, those one step away in `closest`. No step asks for it. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
 - `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed. With test files in the command, those closest to each bug run first, and the others only when they notice nothing.
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
