@@ -3,6 +3,7 @@ and the question whether the user works alone or in a team."""
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -991,6 +992,42 @@ class Stack(unittest.TestCase):
         words = (REPO / "overlord/2_architecture_and_planning/2_high_level_architecture/skills.md").read_text(encoding="utf-8")
         for need in work._stack_defaults(path):
             self.assertIn(f"`{need}`", words)
+
+
+class NoGit(only(test_v15.Folder)):
+    def at(self, step, new=True):
+        self.write("overlord/tooling/info.md", re.sub(r"(?m)^- \[.\] New$", f"- [{'x' if new else ' '}] New", self.read("overlord/tooling/info.md")))
+        set_cursor(self.info, step, intake.STEPS[step][0] if step in intake.STEPS else f"overlord/{work.STEPS[step][0]}/skills.md", "Go on.")
+        return intake.no_git(self.read("overlord/tooling/info.md"), self.info).get("no_git", "")
+
+    def test_a_new_project_gets_a_repository_with_its_setup(self):
+        self.install()
+        self.assertEqual([self.at(step) for step in ("1.1", "1.3", "2.1", "2.6")], [""] * 4)
+        self.assertIn("run `git init -b main`", self.at("2.7"))
+        self.assertNotIn("Ask", self.at("2.7"))
+        self.assertIn("Ask the user once", self.at("3.1"))  # one that goes on without: it may be meant
+        with mock.patch.object(shutil, "which", return_value=None):
+            self.assertIn("not installed", self.at("2.7"))
+            self.assertEqual(self.at("3.1"), "")
+        self.repository()
+        self.assertEqual(self.at("2.7") + self.at("3.1"), "")
+
+    def test_an_established_one_is_asked_about_until_the_user_says_no(self):
+        self.install()
+        self.assertEqual(self.at("1.1", new=False), "")
+        self.assertIn("Ask the user once", self.at("1.2", new=False))
+        self.assertIn("Ask the user once", self.do("resume")["no_git"])
+        self.write("overlord/_config/branches.json", '{"merge_into_dev": "user", "git": false}')
+        self.assertEqual(self.at("1.2", new=False), "")
+        self.assertNotIn("no_git", self.do("resume"))
+
+    def test_the_versions_of_another_program_count(self):
+        self.install()
+        (self.root / ".hg").mkdir()
+        self.assertEqual(self.at("2.7"), "")
+        (self.root / ".hg").rmdir()
+        (self.root.parent / ".git").mkdir()  # empty: no repository
+        self.assertIn("git init", self.at("2.7"))
 
 
 class Team(only(test_v15.Folder)):

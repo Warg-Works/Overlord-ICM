@@ -22,9 +22,9 @@ import webbrowser
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
-    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, TEAM, WORKED_ON, WRITE_SPEC,
+    AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, SETUP_STEP, TEAM, WORKED_ON, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, team as _team,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, no_git as _no_git, team as _team,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -60,7 +60,6 @@ import versions
 
 
 DESIGN_REVIEW_STEP = "2.6"
-SETUP_STEP = "2.7"
 CHECK_GATE = "<!-- overlord:require-checks -->"
 CHECK_EVIDENCE = r"^<!-- overlord-check (.+) -->$"
 BRANCH_CONFIG = "overlord/_config/branches.json"
@@ -1804,7 +1803,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         text = _complete_substeps(_complete_step(text, 2), *(f"2.{i}" for i in range(1, 8)))
         updated = _move(text, loop_step, f"Startup check {evidence['id']} passed; project set up.", action)
         _atomic_write(path, updated)
-        return {**_pending(updated, path, include_context=True), **_refresh_map(path, updated),
+        return {**_pending(updated, path, include_context=True), **_refresh_map(path, updated), **_no_git(text, path, SETUP_STEP),
                 "check_id": evidence["id"], "passed": True, "exit_code": exit_code, "cwd": evidence["cwd"], "command": command, "output": output_text}
     if merging:
         updated, next_action = text, ""
@@ -4106,6 +4105,7 @@ def _work(
         if action in ("resume", "status"):
             saved.update(_in_git(root), **_team(text, path))
         if action == "resume":
+            saved.update(_no_git(text, path))
             if broken:
                 saved.update(damaged=broken, next_action=f"{durable.advice(broken)} Then: {saved.get('next_action') or 'resume again.'}")
             try:
