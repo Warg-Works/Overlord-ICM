@@ -524,7 +524,7 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         other = {"command": ["python3", "tests/two/other.py"], "files": ["tests", "src"], "kind": "behavior"}
         for action in ("hunt", "document"):
             self.ok(action, self.root, item="M2", outcome="passed" if action == "hunt" else "skipped", markdown="Nothing.")
-        self.assertTrue(self.ok("check", self.root, item="M2", **other)["passed"])
+        self.assertIn("The command does not name every test file of M2", self.do("check", self.root, item="M2", **other)["error"])  # and does not run
         self.assertIn("`work.py check --id M2` runs them", self.do("gate", self.root, item="M2")["error"])
         self.finish("M2")
         self.dev_gets("src/shared.py", "A = 1\nB = 3\nC = 3\n")

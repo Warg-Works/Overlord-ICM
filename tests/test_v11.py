@@ -109,7 +109,7 @@ class Texts(unittest.TestCase):
         self.assertNotIn("## Do not", guide)
         for gone in ("must never look like", "Nothing moves", "GOV.UK", "main screen with real content"):
             self.assertNotIn(gone, template)
-        for says in ("the idea that carries it", "Too much would be", "“none” is usual", "What moves and why", "No model for a page"):
+        for says in ("the idea that carries it", "Too much would be", "“none” is usual", "What changes on the screen over time, and why", "No model for a page"):
             self.assertIn(says, template)
 
     def test_copilot_is_asked_twice_at_most_and_its_findings_are_checked(self):
