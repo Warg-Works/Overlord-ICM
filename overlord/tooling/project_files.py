@@ -29,7 +29,7 @@ CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
 # Comments that a tool may read, languages with "// ", and folders whose files may be the text that a test compares with.
 FOR_TOOLS = re.compile(r"(?i)^\W|\w:\S|^[\w-]+:|[\\@]|/\*|\*/|ignore|disable|enable|pragma|expect|format|output|region|coding|global|cover|\bno(?:qa|lint|sec|inspection)|\b(?:type|fmt|lint)\b")
 SLASHES, MARKUP = (".ts", ".mts", ".cts", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift"), (".js", ".mjs", ".cjs", ".jsx", ".tsx")
-AS_TEXT = re.compile(r"(?i)fixture|testdata|snapshot|golden|sample|example|resource|(?:^|/)data/")
+AS_TEXT = re.compile(r"(?i)fixture|testdata|snapshot|golden|sample|example|expected|template|resource|(?:^|/)data/")
 LITERAL = re.compile(r"""(["'`])(?:(?!\1)[^\\]|\\.)*\1""")
 
 
@@ -97,7 +97,7 @@ def content_hash(path):
 
 def same_code(name, old, new):
     """Whether two texts of a file differ in comments and blank lines alone. Where that is not sure, they differ in more."""
-    if name.endswith(".py") and not AS_TEXT.search(name):
+    if name.endswith(".py") and not AS_TEXT.search(name) and not re.search("^# /// ", old + new, re.M):  # what a script needs is a comment
         try:
             return _python(old) == _python(new)
         except (SyntaxError, tokenize.TokenError):

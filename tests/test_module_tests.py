@@ -516,7 +516,10 @@ class Comments(unittest.TestCase):
                     old.replace("(a):", "(a):  # noqa"), old.replace("def", "#!/bin/python\ndef"), old.replace("def", "# -*- coding: latin-1 -*-\ndef")):
             self.assertFalse(self.same("a.py", old, new), new)
         self.assertFalse(self.same("a.py", "a = 1  # noqa\nb = 2\n", "a = 1\nb = 2  # noqa\n"))
-        self.assertFalse(self.same("tests/fixtures/a.py", old, old + "# More.\n"))
+        for name in ("tests/fixtures/a.py", "app/templates/a.py", "tests/expected/a.py"):
+            self.assertFalse(self.same(name, old, old + "# More.\n"), name)
+        script = "# /// script\n# dependencies = [\n#   \"rich\",\n# ]\n# ///\n" + old
+        self.assertFalse(self.same("a.py", script, script.replace("#   \"rich\",\n", "")))
 
     def test_languages_with_two_slashes(self):
         old = 'import x from "x"\n\nexport function f() {\n  return x("//")\n}\n'
