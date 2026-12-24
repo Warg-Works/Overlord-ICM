@@ -2,7 +2,7 @@
 
 import argparse
 import base64
-from contextlib import closing
+from contextlib import closing, suppress
 from functools import partial
 from http.client import HTTPConnection
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +20,7 @@ from urllib.parse import quote, urlsplit
 
 sys.dont_write_bytecode = True  # no __pycache__ in the project
 
+import durable
 import spec
 from ui_plan import NARROW_PREVIEW, PREVIEW, preview_size
 
@@ -112,12 +113,14 @@ def _draw(browser, address, width, height):
             "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            port, until = Path(profile) / "DevToolsActivePort", time.monotonic() + 25
-            while not port.is_file() or "\n" not in port.read_text(encoding="utf-8"):
+            port, until = "", time.monotonic() + 25
+            while "\n" not in port:
                 if started.poll() is not None or time.monotonic() > until:
                     raise ValueError("Chromium did not start.")
                 time.sleep(0.05)
-            with closing(Tab(int(port.read_text(encoding="utf-8").split()[0]))) as tab:
+                with suppress(OSError):  # not there yet, or Windows is still writing it
+                    port = (Path(profile) / "DevToolsActivePort").read_text(encoding="utf-8")
+            with closing(Tab(int(port.split()[0]))) as tab:
                 tab.ask("Emulation.setDeviceMetricsOverride", width=width, height=height or WINDOW, deviceScaleFactor=1, mobile=False)
                 tab.ask("Page.enable")
                 tab.ask("Page.navigate", url=address)
@@ -171,10 +174,7 @@ def capture(root, page, width, height, narrow, name=""):
         raise ValueError("Chromium did not capture the requested size.")
     if source.read_bytes() != original:
         raise ValueError("The mockup changed during capture. Render the current file again.")
-    with tempfile.TemporaryDirectory(dir=docs) as pending:
-        screenshot = Path(pending) / PREVIEW
-        screenshot.write_bytes(picture)
-        screenshot.replace(output)
+    durable.write(output, picture)
     return {"preview": output.relative_to(root).as_posix(), "source": relative.as_posix(), "width": width, "height": height,
             **({"hint": f"The page is {whole} px high, and a picture ends at {LONGEST}."} if whole > LONGEST == height else {})}
 
