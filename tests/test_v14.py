@@ -95,7 +95,7 @@ class Texts(unittest.TestCase):
         self.assertNotIn("Wait until every check on the server", text("guides/merging.md"))
 
     def test_work_goes_on_between_tasks(self):
-        self.assertEqual(text("agent.md").count("Do not end your turn between tasks, features or steps"), 1)
+        self.assertEqual(text("agent.md").count("Do not end your turn between tasks, features, steps or modules, nor after a merge"), 1)
 
 
 class Python(only(test_v04.V04)):

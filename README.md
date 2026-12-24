@@ -29,7 +29,7 @@ Then say what you want:
 Build a page where visitors reserve seats in a small theatre.
 ```
 
-Overlord asks its questions and shows you each result. You answer:
+Overlord asks its questions, shows you each result, and works on something else while it waits for you. You answer:
 
 | Say | When |
 | --- | --- |

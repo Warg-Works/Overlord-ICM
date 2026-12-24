@@ -170,12 +170,85 @@ def _roadmap(path):
     rm.parallel_on = _wants_parallel(root) and not rm.left_out()
     if (own := _own_module(root)) in rm.items:
         rm.focus = own  # a module's branch builds that module, whatever else is open
+    _look_beside(path, rm)
     try:
         design = _design(path).read_text(encoding="utf-8")
         rm.visual = visual_interface(design, _project_fields(path.read_text(encoding="utf-8"))["stack"] or "")
     except (OSError, ValueError, KeyError):
         pass  # without a design nobody can tell
     return doc, rm
+
+
+OF_MODULE = re.compile(r"m(\d+)(?!\d)(?!-fix|-tidy)", re.I)  # a branch on which a module is built
+
+
+@functools.lru_cache(maxsize=None)
+def _beside(root):
+    """What git knows of the branches of modules, asked once for each command: ({module: (its branch, the other folder that it is open in)},
+    {module: its branch} of those that dev lacks, the modules that dev itself says are signed off, the modules that only the server has a branch of)."""
+    own, there, listed = _own_module(root), {}, _git(root, "for-each-ref", "--format=%(HEAD)%00%(refname:short)%00%(worktreepath)", "refs/heads") or ""
+    for here, name, place in (line.split("\0") for line in listed.splitlines()):
+        if here != "*" and (found := OF_MODULE.match(name)):
+            there[f"M{found[1]}"] = name, place if place and (Path(place) / ".git").exists() else ""
+    if not (there or own) or not (lines := _lines(root)):
+        return there, {}, set(), set()
+    now, _, dev, _, known = lines
+    copies = [one for one in (f"refs/heads/{dev}", f"refs/remotes/origin/{dev}") if _git(root, "rev-parse", "--verify", "--quiet", one) is not None]
+    lacks = [set((_git(root, "for-each-ref", "--format=%(refname:short)", f"--no-merged={one}", "refs/heads") or "").split()) for one in copies]
+    names = {**{module: name for module, (name, _) in there.items()}, **({own: now} if OF_MODULE.match(now) else {})}
+    loose = {module: name for module, name in names.items() if lacks and all(name in one for one in lacks) and not _went_in(root, name, dev)}
+    signed = set() if _out_of_git(root) else {m.id for one in copies for m in _board(root, one).modules() if "signoff" in m.fields}
+    return there, loose, signed, {f"M{found[1]}" for name in known if (found := OF_MODULE.match(name))} - names.keys()
+
+
+def _forget():
+    """Git may say something else now."""
+    for kept in (_beside, _unmerged, _on_github):
+        kept.cache_clear()
+
+
+def _board(root, branch, place=None):
+    """The roadmap of a branch: as it stands in the folder where it is open, or as last committed. An empty one when it has none, or a broken one."""
+    try:
+        return Roadmap.parse((place / merging.BOARD).read_text(encoding="utf-8") if place else (_git(root, "show", f"{branch}:./{merging.BOARD}") or "").replace("\r\n", "\n"))
+    except (OSError, ValueError):
+        return Roadmap.parse("")
+
+
+def _look_beside(path, rm):
+    """Tell a roadmap about the other modules: which are in dev, which wait on a branch of their own, and which somebody else has."""
+    root = _root(path)
+
+    def loose(module):
+        """Whether the branch of a finished module still has to go into dev. One from before v0.21 counts as merged, and so does one of which the user said so."""
+        return module in _beside(root)[1] and "merged" not in rm.items[module].fields and _begun_since(path, module, (0, 21, 0))
+
+    @functools.lru_cache(maxsize=None)
+    def others():
+        there, lacks, signed, _ = _beside(root)
+        found, within = {}, ""
+        for module, (name, place) in {} if not there or _out_of_git(root) else there.items():
+            if module in rm.items and module not in signed and module != rm.focus and (place or lacks.get(module) == name):
+                within = within or (_git(root, "rev-parse", "--show-prefix") or "").strip() or "."
+                one = _board(root, name, Path(place) / within if place else None)
+                if module in one.items:
+                    one.in_dev, one.branch, found[module] = rm.in_dev, name, one
+        return found
+
+    def away(module):
+        if module in others() and roadmap.idle(others()[module], module):
+            return "waits"
+        there, _, signed, server = _beside(root)
+        return "elsewhere" if module in signed or module in server or there.get(module, ("", ""))[1] else ""
+
+    def merges():
+        """Those that wait for the user: their yes, or their word that it is done when nothing here can tell."""
+        asks = lambda name: not _branch_settings(root)[0] or not _remote(root) or _on_github(root, name, _tip(root, name), _lines(root)[2])[1]  # noqa: E731
+        return {module: name for module, name in _beside(root)[1].items() if module in rm.items
+                and "signoff" in (others()[module] if module in others() else rm).items[module].fields and module not in _beside(root)[2] and loose(module) and asks(name)}
+
+    rm.in_dev = lambda module: module in rm.items and "signoff" in rm.items[module].fields and not loose(module) or module in _beside(root)[2]
+    rm.others, rm.away, rm.merges = others, away, merges
 
 
 def _wants_parallel(root):
@@ -194,6 +267,25 @@ def _in_git(root):
 def _current_module(rm, checks):
     """ID of the module the loop is on, or "" once every module is signed off."""
     return rm.module_of(roadmap.position(rm, checks)[1])
+
+
+def _workable(rm, checks, item):
+    """The module that `item` has to be in to be checked and gated now: the current one, or its own when that is the module of this branch,
+    or waits and no branch says otherwise."""
+    own = rm.module_of(item) if item in rm.items else ""
+    return own if own and (own == rm.focus or not rm.focus and roadmap.waited(rm, own)) else _current_module(rm, checks)
+
+
+def _on_its_branch(root, rm, item):
+    """Where to go for an item whose module waits on a branch of its own, or ""."""
+    own = rm.module_of(item) if item in rm.items else ""
+    if not own or own == rm.focus or not (own in rm.others() or rm.focus and roadmap.waited(rm, own)):
+        return ""
+    there = rm.others()[own].branch if own in rm.others() else _made_for(own.lower(), (_lines(root) or ("",) * 3 + (set(),))[3], set())
+    place = _elsewhere(root, rm.items[own])
+    keep = "" if own in rm.others() else f" `work.py wait --id {item} --outcome passed --markdown \"<their answer>\"` keeps an answer of the user until then."
+    return f"{own} waits on its own branch. Finish the task that you are on and commit it, then " + (
+        f"go on in {cleanup._short(root, Path(place))}." if place else f"`git switch {there or own.lower()}` and run this there.") + keep
 
 
 def _in_module(item, module):
@@ -547,8 +639,17 @@ def _pending(text, path, *, include_context=False):
         step, item, action = roadmap.position(rm, _checks(path))
         result.update(step=step, step_file=f"overlord/{STEPS[step][0]}/skills.md",
                       next_action=action if rm.named else roadmap.OLD_NUMBERS, item=item, version=rm.version)
-        if rm.named and item and (place := _elsewhere(_root(path), rm.items[rm.module_of(item)])):  # no item: every module is signed off
-            result.update(_built_elsewhere(_root(path), rm, rm.module_of(item), place))
+        root, module = _root(path), rm.module_of(item)
+        if rm.named and item and not rm.blocked and (place := _elsewhere(root, rm.items[module])):  # no item: every module is signed off
+            result.update(_built_elsewhere(root, rm, module, place))
+        elif item and module == rm.focus and (there := roadmap.arrived(rm, item)) and _ahead(root, _lines(root)[2]):
+            result["next_action"] = f"Run work.py merge first: {there} is in dev, and this branch lacks it. Then: {result['next_action']}"
+        if rm.blocked:
+            result["blocked"] = True
+            if home := _home(root):
+                result.update(go_on_in=home, next_action=f"{result['next_action']} Other work may be left in {cleanup._short(root, Path(home))}: say resume there.")
+        if listed := roadmap.waiting(rm):
+            result["waiting"] = listed
         if include_context:
             # The current module in full and one line per other module: enough to work from.
             result["roadmap_slice"] = rm.slice(rm.module_of(item))
@@ -721,7 +822,8 @@ def _drift(path, rm, module):
         problems.append(f"{module}.md does not name {', '.join(unnamed)}")
     tests = sorted({t.fields["test"] for t in rm.descendants(module) if t.kind == "task" and t.fields.get("test")})
     cited = _cited(root, tests)
-    if uncited := [i for i in covers if i not in cited]:
+    waits = any(roadmap.waits(rm, i) for i in rm.descendants(module))  # its tests may not be written yet: then the gate of the module asks
+    if (uncited := [i for i in covers if i not in cited]) and not waits:
         problems.append(f"no test of {module} cites {', '.join(uncited)}: put “@spec {uncited[0]}” in the test that checks it")
     if wrong := sorted({f"{name} cites {i}" for i, names in cited.items() if i not in known for name in names}):
         problems.append(f"{', '.join(wrong)}, which the specification does not have")
@@ -910,6 +1012,9 @@ def _uncited(path, rm, module):
     if missing := [i for i in _covers(rm.items[module]) if i.startswith("FR-") and i not in in_code]:
         return (f"No code cites {', '.join(missing)}. Put “@spec {missing[0]}” in a comment beside the code that builds it, "
                 f"so that a search for {missing[0]} finds it.")
+    in_tests = _cited(root, [t.fields["test"] for t in rm.descendants(module) if t.fields.get("test")])
+    if (missing := [i for i in _covers(rm.items[module]) if i not in in_tests]) and _begun_since(path, module, (0, 21, 0)):
+        return f"No test of {module} cites {', '.join(missing)}: put “@spec {missing[0]}” in the test that checks it."
     if wrong := sorted({f"{name} cites {i}" for i, names in {**in_code, **_cited(root, [n for n in files if n in tests])}.items()
                         if i not in known for name in names}):
         return f"{', '.join(wrong[:5])}, which the specification does not have. Correct the ID."
@@ -1503,9 +1608,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         raise ValueError("Pass --id only during the development loop (Stage 3).")
     if step[0] == "3":
         rm = _roadmap(path)[1]
-        module = item if merging else _current_module(rm, _checks(path))
+        module = item if merging else _workable(rm, _checks(path), item)
         if not item or item not in rm.items or not _in_module(item, module):
-            raise ValueError(f"Pass --id with a roadmap item of module {module}.")
+            raise ValueError(f"Pass --id with a roadmap item of module {module}. {_on_its_branch(path.parent.parent.parent, rm, item)}".strip())
         if kind != "behavior":
             raise ValueError("Use kind behavior for development loop checks.")
         if roadmap.unplanned(rm, rm.items[module]):
@@ -2029,9 +2134,10 @@ def _built_elsewhere(root, rm, module, place):
     ready, could = ([m for m in mods if not _elsewhere(root, m)] for mods in roadmap.beside(rm, module))
     begin = f" {names(ready)} can begin beside it: `work.py parallel` gives the `start`." if ready else ""
     plan = (f" Plan {names(could)} here, {'each ' * (len(could) > 1)}with files of its own under `owns:`, and commit that on {dev}: then it can be built beside {module}." if could else "")
-    return {"item": module, "built_in": place, **({"step_file": f"overlord/{STEPS['3.1'][0]}/skills.md"} if could else {}),
+    ahead = "" if begin + plan or not rm.parallel_on else next((f" {roadmap._plan_ahead(rm, m, lacks)[2]} Commit it on {dev}." for m, lacks in roadmap.plans_ahead(rm) if not rm.children(m.id)), "")
+    return {"item": module, "built_in": place, **({"step_file": f"overlord/{STEPS['3.1'][0]}/skills.md"} if could or ahead else {}),
             "next_action": f"{module} is being built in {cleanup._short(root, Path(place))}: go on with it there, not here."
-                           + (begin + plan or f" Nothing is left to do here until it is merged into {dev}.")}
+                           + (begin + plan + ahead or f" Nothing is left to do here until it is merged into {dev}.")}
 
 
 def _start(root, module):
@@ -2079,8 +2185,8 @@ def _branch(root, rm, item, step=""):
     other = re.match(r"m(\d+)(?!\d)", now, re.I)
     if now and rm.parallel_on and not fix and (said := _plan_on_dev(root, rm, module, step, lines)) is not None:
         return said
-    if _elsewhere(root, rm.items[module]):
-        return ""  # git would refuse, and the next action says where the module is built
+    if _elsewhere(root, rm.items[module]) or not fix and module != rm.focus and _out_of_git(root) and roadmap.lacking(rm, rm.items[module]):
+        return ""  # git would refuse, and the next action says where the module is built; a plan that is made ahead is in no commit
     if now and now not in (main, dev) and (fix or not other or f"M{other[1]}" == module):
         return ""
     start = _begins(rm.items[module])
@@ -2099,7 +2205,8 @@ def _branch(root, rm, item, step=""):
         go = f"git switch --no-track -c {name} {source}"
         if dev not in known:
             go = f"git branch {dev} {main if main in known else now or 'HEAD'}` and then `{go}"
-    behind = f"{behind} is finished and not in {dev} here: merge it first, or bring {dev} up to date. Then: " if (behind := _behind(root, rm, module)) else ""
+    behind = f"{behind} is finished and not in {dev} here: merge it first, or bring {dev} up to date. Then: " if fix and (behind := _behind(root, rm, module)) else ""
+    behind = behind or (f"Commit what is open on {now} first. Then: " if other and _open(root) else "")
     return f"{behind}{'The tidying up after ' if tidy else 'A fix of ' if fix else ''}{module} gets its own branch, made from an up-to-date {dev}: `{prune}{go}`. You are on {now or 'no branch'}. See Branches in overlord/agent.md."
 
 
@@ -2111,6 +2218,19 @@ def _inside(root, one, other):
 def _went_in(root, branch, dev):
     """Whether a branch is in dev, also when its pull request was squashed: only GitHub knows that, and is asked once dev has something that the branch lacks."""
     return _inside(root, f"refs/heads/{branch}", dev) or bool(_ahead(root, dev, f"refs/heads/{branch}") and _remote(root) and _on_github(root, branch, _tip(root, branch), dev)[0])
+
+
+def _also_changed(root, rm):
+    """{"also_changed": {branch: files}}: what this branch changed and an unfinished or unmerged one of another module changed too, or {}."""
+    lines = _lines(root)
+    beside = {name for module, name in _beside(root)[1].items() if module in rm.items and name != lines[0]}
+    if not beside:
+        return {}
+    base = next((one for one in (f"origin/{lines[2]}", lines[2]) if _git(root, "rev-parse", "--verify", "--quiet", one) is not None), "HEAD")
+    names = lambda name: {n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", f"{base}...{name}") if n.split("/")[0] not in WORKFLOW_ROOTS}  # noqa: E731
+    mine = names("HEAD") | {n for n in _open(root) or [] if n.split("/")[0] not in WORKFLOW_ROOTS}
+    both = {name: sorted(mine & names(name)) for name in sorted(beside)} if mine else {}
+    return {"also_changed": found} if (found := {name: files for name, files in both.items() if files}) else {}
 
 
 def _behind(root, rm, module=""):
@@ -2236,7 +2356,7 @@ def _merges(root, rm, done="signoff", complete=False, bring=False):
     if steps[0].endswith(f" into {dev}") and itself:
         own = f"Then push, open a pull request for {steps.pop(0)} and merge it without asking once merge_check in resume says may_merge, by overlord/guides/merging.md."
         if done == "signoff" and (why := _on_github(root, now, _tip(root, now), dev)[1] if _remote(root) else "the project has no GitHub remote"):
-            own += f" Overlord cannot check that merge here ({why}): let the user confirm it before the next module."
+            own += f" Overlord cannot check that merge here ({why}): let the user confirm it, which `work.py wait --id {_own_module(root)} --outcome passed` records, and go on with what does not need it."
     else:
         own = ""
     person = f" Merging into {main} always needs the user." if own and steps else ""
@@ -3111,19 +3231,28 @@ def _pairs(given, option, example):
     return found
 
 
+def _home(root):
+    """The project's own folder when this one is a worktree, or ""."""
+    own = (_git(root, "worktree", "list", "--porcelain") or "").partition("\n")[0].removeprefix("worktree ")
+    top, within = ((_git(root, "rev-parse", "--show-toplevel", "--show-prefix") or "").splitlines() + ["", ""])[:2]
+    return str(Path(own) / within) if own and top and Path(own).resolve() != Path(top).resolve() else ""
+
+
 def _done_here(root, rm):
-    """What the user hears instead of a handoff on the branch of a merged module, or "": what is written there now would never reach dev.
-    A branch without a commit of its own is the beginning of a repair."""
+    """What is said instead of a handoff on the branch of a merged module, or {}: what is written there now would never reach dev.
+    `go_on_in` is the folder where the next module begins. A branch without a commit of its own is the beginning of a repair."""
     lines, module = _lines(root), rm.items.get(_own_module(root))
     begun = module and roadmap.tidying(module) and module.fields["tidy"] != "due"
     if not lines or _out_of_git(root) or not module or "signoff" not in module.fields or begun or not all(d.done for d in rm.descendants(module.id)):
-        return ""
+        return {}
     now, _, dev, *_ = lines
     if not _went_in(root, now, dev) or cleanup._begun(root, dev, _tip(root, now)):
-        return ""
-    own = Path((_git(root, "worktree", "list", "--porcelain") or "").partition("\n")[0].removeprefix("worktree "))
-    return f"{module.id} is merged into {dev}, and nothing is left to do " + (
-        f"on {now}. Go on with `git switch {dev}` and resume." if own.resolve() == root.resolve() else f"in this folder. Go on in {cleanup._short(root, own)}: say resume there.")
+        return {}
+    done, own = f"{module.id} is merged into {dev}, and nothing is left to do ", _home(root)
+    if own:
+        return {"user_reply": f"{done}in this folder. Go on in {cleanup._short(root, Path(own))}: say resume there.", "go_on_in": own}
+    return {"user_reply": f"{done}on {now}. Go on with `git switch {dev}` and resume.", "go_on_in": str(root),
+            "next_action": f"Do not wait for the user: `git switch {dev}`, then resume and begin the next module."}
 
 
 def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(), trailers=()):
@@ -3141,7 +3270,7 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
             raise ValueError("There is no step to hand over.")
         root, late = _root(path), saved["step"][0] in "345"
         if late and (done := _done_here(root, _roadmap(path)[1])):
-            return {**saved, "handed_to": "", "user_reply": done}
+            return {**saved, "handed_to": "", **done}
         log = _project_doc(path, "handoff-log.md")
         stopping = _stop_path(path).is_file()
         changed, rows, receiver = assignments.handoff(text, log.read_bytes().decode("utf-8"), sender, receiver, saved["step"],
@@ -3208,9 +3337,10 @@ SENDS = {"approve_design", "approve_plan", "gate", "cleanup", "checkpoint", "nex
 def work(action, **options):
     """One command. A check with `gate` also ticks its item, as a second command would."""
     path = Path(options.get("path", INFO_PATH)).resolve()
+    _forget()
     if action == "stop":
         return _stop(path, options.get("cancel", False))
-    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues, "wait": _await_check}.get(action)
+    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues, "wait": None if options.get("item") else _await_check}.get(action)
     result = own(path, options) if own else _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
@@ -3533,7 +3663,7 @@ def _brief(path, saved, notes=("", "", "")):
     if step[:1] not in "345" or saved.get("status") != "Active":
         return None
     rm, checks = _roadmap(path)[1], _checks(path)
-    item = roadmap.position(rm, checks)[1] if step[:1] == "3" and rm.modules() else ""
+    item = step[:1] == "3" and rm.modules() and roadmap.position(rm, checks)[1] or ""
     it, key = rm.items.get(item), assignments.key_for(step, saved.get("next_action")) or step
     head = (_git(root, "rev-parse", "--short", "HEAD") or "").strip()
     lines = [f"<!-- overlord-brief {step} {item or '-'} {key} {head} -->", "# Step brief", "",
@@ -3745,12 +3875,11 @@ def _work(
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
     delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
-    rerun=False, chosen="", cancel=False, tests_from="", seen=False,
+    rerun=False, chosen="", cancel=False, tests_from="", seen=False, until="",
 ):
     global _asks
     _asks = action in ASKS and not verify
-    _unmerged.cache_clear()
-    _on_github.cache_clear()
+    _forget()
     path = Path(path)
     if path.is_symlink():
         raise ValueError("info.md must be a regular file.")
@@ -3799,14 +3928,15 @@ def _work(
                     saved["branch"] = advice
                     root = _root(path)
                     if (own := _own_module(root)) and own != rm.module_of(saved.get("item")):
-                        why = "is not in the roadmap" if own not in rm.items else "is signed off"
-                        saved["next_action"] = (f"This branch fits no open module: {own} {why}. " + ("" if own in rm.items else "Go to the one that `branch` names first. ")
+                        why = "is not in the roadmap" if own not in rm.items else "is signed off" if "signoff" in rm.items[own].fields else ""
+                        saved["next_action"] = (f"This branch fits no open module: {own} {why}. " * bool(why) + ("" if own in rm.items else "Go to the one that `branch` names first. ")
                                                 + (saved["next_action"] or ""))
             except (OSError, ValueError):
                 pass  # no roadmap yet, or a broken one that the step itself reports
             _with_merge(path, saved, running)
             try:
                 rm, lines = _roadmap(path)[1], _lines(root)
+                saved.update(_also_changed(root, rm))
                 if (saved["step"] or "").startswith("3.") and (own := rm.module_of(saved.get("item"))) and (place := cleanup.scratch(root, own)):
                     saved["scratch"] = place
                 if not _building(path, saved, lines) and (left := cleanup.due(root, rm, lines)):
@@ -4050,7 +4180,13 @@ def _work(
                     if not spec.exists(root):
                         raise ValueError("Only the decisions of a docs/specification.md go into files. The design record keeps its own.")
                     return {**saved, **decisions.to_files(root, dry)}
+                asks = [m.id for m in _roadmap(path)[1].modules() if _deviation(path, _roadmap(path)[1], m.id).startswith("Ask the user")] if approved and str(step).startswith("3.") else []
                 updated, shown = _documents(text, path, spec.SPEC if action == "spec" else spec.STYLE, level, files, outcome, markdown, approved)
+                if asks and shown.get("requirements_accepted"):
+                    doc, rm = _roadmap(path)
+                    for module in asks:
+                        roadmap.answered(rm.items[module])
+                    _atomic_write(doc, rm.render())
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if updated != text:
@@ -4298,8 +4434,25 @@ def _work(
                 doc, rm = _roadmap(path)
                 module = rm.module_of(item) if item in rm.items else item
                 _deviate(path, rm, module, outcome, markdown)
+                if outcome:
+                    roadmap.answered(rm.items[module])
                 next_step, _, next_action = roadmap.position(rm, _checks(path))
                 updated, records = _move(text, next_step, f"Deviation of {module}: {rm.items[module].fields['deviates']}.", next_action), [(doc, rm.render())]
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        elif action == "wait":
+            try:
+                if not step.startswith("3."):
+                    return refused("An item waits during the development loop (Stage 3).")
+                doc, rm = _roadmap(path)
+                if item in rm.items and rm.module_of(item) in rm.others():
+                    return refused(_on_its_branch(root, rm, item))
+                told = not outcome and _news(path, text, saved, rm, item) if saved.get("item") == item else ""
+                roadmap.wait(rm, item, until or "user", markdown, today=str(date.today()), outcome=outcome)
+                _review_log(path, rm.module_of(item), f"{item} " + (f"waits for {until or 'the user'}" if not outcome else "waits no longer"), markdown or "No words.")
+                next_step, _, next_action = roadmap.position(rm, _checks(path))
+                updated, records = _move(text, next_step, f"{item} waits{' no longer' if outcome else ''}.", next_action), [(doc, rm.render())]
+                asked = "" if outcome or told or until not in ("", "user") else f"A question waits for you: {roadmap.title(rm.items[item])}."
             except (OSError, ValueError) as error:
                 return refused(str(error))
         elif action == "weigh":
@@ -4322,9 +4475,9 @@ def _work(
                     return refused("Gate roadmap items during the development loop (Stage 3).")
                 if not item:
                     return refused("Pass --id with a roadmap item.")
-                module = _current_module(rm, checks)
+                module = _workable(rm, checks, item)
                 if item in rm.items and not _in_module(item, module):
-                    return refused(f"{item} is outside the current module {module or '(all signed off)'}.")
+                    return refused(f"{item} is outside the current module {module or '(all signed off)'}. {_on_its_branch(root, rm, item)}".strip())
                 if module and roadmap.unplanned(rm, rm.items[module]):
                     return refused(f"The user has to approve the plan of module {module} first: approve plan {module}")
                 if item in rm.items and rm.items[item].kind == "task" and not reopen and (stopped := roadmap.fixes_stopped(rm, rm.items[item], checks)):
@@ -4396,6 +4549,8 @@ def _work(
         result = _pending(updated, path, include_context=action in {"save_design", "approve_design"})
         if action == "weigh":
             result.update(weighed)
+        if action == "wait":
+            result.update(_tell(path, updated, asked))
         if action == "gate":
             covered = green.get("inputs") or list(green["files"]) if not (signoff or reopen) else []
             _keep_out(_root(path))
@@ -4412,7 +4567,7 @@ def _work(
                 result.update({} if later else {"tag": f"v{numbered}"}, **due)
             elif rm.items[item].kind == "feature" and rm.items[item].fields.get("version") == rm.version:
                 result["tag"] = f"v{rm.version}"  # a fix after the signoff: the next pre-release
-            result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(path, rm), **_tell(
+            result.update(version=rm.version, **_refresh_map(path, updated), **_review_pending(path, rm), **_also_changed(root, rm), **_tell(
                 path, updated, _news(path, updated, result, rm, item, signoff=signoff)))
             if commit and not (signoff or reopen) and "commit" in notes:
                 made = _commit(path, notes["commit"], covered, trailers)
@@ -4479,6 +4634,8 @@ def main():
     parser.add_argument("--alone", dest="chosen", action="store_const", const="alone", help="With in_git: the user works alone. Git goes on as before, and nobody asks again.")
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
+    parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
+                        "or a module, feature or task that comes first. --outcome passed says that it is over, with the user's answer as --markdown.")
     parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
                         f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}). "
                         "With wait: wait no longer than that; the check goes on.")
@@ -4524,7 +4681,7 @@ def main():
     if args.action == "update":
         print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
         return
-    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits", "issues", "wait") and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits", "issues") and not (args.action == "wait" and not args.id) and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
         result = work(
@@ -4534,7 +4691,7 @@ def main():
             timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, tests_from=args.tests_from, chosen=args.chosen, cancel=args.cancel, seen=args.open,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
-            since=args.since, bugs=args.bugs, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
+            since=args.since, bugs=args.bugs, until=args.until, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
             **({"settings": args.set, "take": args.take, "decline": args.decline} if args.action in ("limits", "issues") else {}),
             dry=args.dry_run, to_step=args.step, level=args.level,
         )

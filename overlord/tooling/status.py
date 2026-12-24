@@ -12,6 +12,7 @@ import choices
 from intake import _atomic_write
 import limits
 import private
+import roadmap
 
 PAGE = "overlord/docs/status.html"
 DOING = {
@@ -44,35 +45,53 @@ def _shown(docs, rm, module):
 
 
 def _waiting(docs, saved, rm):
-    """What the user has to decide or look at: [{title, say, about, list, link}]."""
+    """What the user has to decide or look at: [{title, say, about, list, link}]. A question that was put to them has no `say`: they answer it in the chat."""
     step, item = saved.get("step") or "", saved.get("item")
-    waiting = []
+    cards = []
     free = (saved.get("assigned") or {}).get("approval") == "auto"  # the agent goes on by itself here
+
+    def look(module, about="Anything else you say about it becomes new tasks.", title="Try"):
+        return {"title": f"{title} module {_plain(module.title)}", "say": f"approve module {module.id}", "about": about, "list": _try_it(docs, module), "pictures": _shown(docs, rm, module)}
+
+    def plan(module):
+        return {"title": f"Read the plan of module {_plain(module.title)}", "say": f"approve plan {module.id}", "link": f"modules/{module.id}.md"}
+
+    def decision(task):
+        return {"title": f"Decide: {_plain(task.title)}", "say": f"approve decision {task.id}", "link": f"../../{task.fields['report']}"}
+
     if saved.get("draft_file") and not free:
-        waiting.append({"title": "Read the requirements", "say": "approve requirements",
-                        "link": "../../" + saved["draft_file"] if saved["draft_file"].startswith("docs/") else "requirements-and-scope.md"})
+        cards.append({"title": "Read the requirements", "say": "approve requirements",
+                      "link": "../../" + saved["draft_file"] if saved["draft_file"].startswith("docs/") else "requirements-and-scope.md"})
     if saved.get("design_file") and not free:
-        waiting.append({"title": "Read the design and the roadmap", "say": "approve design",
-                        "link": "../../" + saved["specification"] if saved.get("specification") else "design-record.md"})
-    if rm and step == "3.3" and item in rm.items and "approve the plan" in (saved.get("next_action") or ""):
-        waiting.append({"title": f"Read the plan of module {_plain(rm.items[item].title)}", "say": f"approve plan {item}", "link": f"modules/{item}.md"})
-    asked = re.match(r"Ask the user for “(approve (?:results|release))”", saved.get("next_action") or "")
-    if asked and not free:
-        waiting.append({"title": "Look at the results" if "results" in asked[1] else "Look at the release", "say": asked[1],
-                        "link": "validation-results.md" if "results" in asked[1] else "handoff.md"})
-    if rm and step == "3.7" and item in rm.items and not free:
-        module = rm.items[item]
-        waiting.append({"title": f"Try module {_plain(module.title)}", "say": f"approve module {item}",
-                        "about": "Anything else you say about it becomes new tasks.", "list": _try_it(docs, module), "pictures": _shown(docs, rm, module)})
-    if rm and step == "3.4" and item in rm.items and rm.items[item].evaluation and "Ask the user" in (saved.get("next_action") or ""):
-        report = rm.items[item].fields["report"]
-        waiting.append({"title": f"Decide: {_plain(rm.items[item].title)}", "say": f"approve decision {item}", "link": f"../../{report}"})
+        cards.append({"title": "Read the design and the roadmap", "say": "approve design",
+                      "link": "../../" + saved["specification"] if saved.get("specification") else "design-record.md"})
+    asked = {one["item"]: one for one in saved.get("waiting") or () if one["for"] == "user"}
+    if rm and item in rm.items and item not in asked:
+        if step == "3.3" and "approve the plan" in (saved.get("next_action") or ""):
+            cards.append(plan(rm.items[item]))
+        if step == "3.7" and not free:
+            cards.append(look(rm.items[item]))
+        if step == "3.4" and rm.items[item].evaluation and "Ask the user" in (saved.get("next_action") or ""):
+            cards.append(decision(rm.items[item]))
+    said = re.match(r"Ask the user for “(approve (?:results|release))”", saved.get("next_action") or "")
+    if said and not free:
+        cards.append({"title": "Look at the results" if "results" in said[1] else "Look at the release", "say": said[1],
+                      "link": "validation-results.md" if "results" in said[1] else "handoff.md"})
+    for one in asked.values():
+        it = rm.items.get(one["item"]) if not one.get("branch") else None
+        if it and it.kind == "module" and it.done and "signoff" not in it.fields:
+            cards.append(look(it))
+        elif it and it.kind == "module" and "signoff" not in it.fields and rm.children(it.id) and roadmap.unplanned(rm, it):
+            cards.append(plan(it))
+        elif it and it.evaluation and (docs.parent.parent / it.fields["report"]).is_file():
+            cards.append(decision(it))
+        else:
+            cards.append({"title": one["why"], "say": "", "about": f"Asked on {one['since']} about {one['item']} {_plain(one['title'])}."})
     asks = assignments.approvals(docs.parent / "tooling/info.md")["3.7"] == "user"  # on auto nobody has to look at finished modules
     for module in rm.modules() if rm else ():
         if module.review_pending and asks:
-            waiting.append({"title": f"Look at module {_plain(module.title)}", "say": f"approve module {module.id}",
-                            "about": "It was finished while you were away.", "list": _try_it(docs, module), "pictures": _shown(docs, rm, module)})
-    return waiting
+            cards.append(look(module, "It was finished while you were away.", "Look at"))
+    return cards
 
 
 def collect(info_path, saved, rm, project, running=None):
@@ -91,7 +110,7 @@ def collect(info_path, saved, rm, project, running=None):
         chosen = {"error": str(error)}
     return {
         "project": project or "This project", "version": rm.version if rm else "", "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "doing": saved.get("stop") or ("Finished" if done else DOING.get(step) or DOING.get(step[:1], "Not started")), "where": chain,
+        "doing": saved.get("stop") or ("Finished" if done else "Waiting" + " for you" * any(one["for"] == "user" for one in saved["waiting"]) if saved.get("blocked") and saved.get("waiting") else DOING.get(step) or DOING.get(step[:1], "Not started")), "where": chain,
         "time": saved.get("time", {}).get("modules", {}),
         "running": running or {}, "waiting": _waiting(docs, saved, rm), "map": (docs / "map" / "index.html").is_file(),
         "milestones": [{"name": heading, "release": releases.get(heading, ""), "modules": [{

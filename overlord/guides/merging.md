@@ -19,10 +19,10 @@ With `"merge_into_dev": "auto"`, the user has agreed to this merge for every mod
 
 1. Run `work.py merge` ([Branches](../agent.md#branches)), push the branch, open its pull request into `dev`, and have it reviewed if that is on.
 2. Merge it with a merge commit as soon as `merge_check` in `resume` says `may_merge`, and exactly that commit: `gh pr merge <number> --merge --match-head-commit <head>`. Where the project has server checks of its own, wait for them after each push, and go through what they found.
-3. Update your `dev` with `git pull --no-rebase`, which also shows Overlord the merge (when it stops at a conflict, `work.py merge` settles the records), run `work.py cleanup`, and tell the user in one line.
+3. Update your `dev` with `git pull --no-rebase`, which also shows Overlord the merge (when it stops at a conflict, `work.py merge` settles the records), run `work.py cleanup`, tell the user in one line, and go on in the same turn: `resume` names the next module.
 
 When another branch goes into `dev` before yours, begin again at 1.
 
-Stop and ask when a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module.
+When a check stays red, code is in conflict, the server wants a review by a person, or the branch holds work that belongs to no signed module, ask, let the module wait (`work.py wait --id M<n>`, with `--for outside` for the review), and go on with what does not build on it.
 
-A merge on your computer alone does not count. On GitHub the next module waits until the pull request of the last one is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge.
+A merge on your computer alone does not count. On GitHub a module is in `dev` when its pull request is merged. Without a GitHub remote or a logged-in `gh`, Overlord cannot check it: let the user confirm the merge, and go on meanwhile.

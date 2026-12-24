@@ -16,6 +16,8 @@ SUSPECT = re.compile(r"^\s*[-*] \[.\]\s*(?:\d|M\d+\.\d)|^#+ \[.\]\s*(?:\d|M\d)|^
 # What a milestone heading may say after its title: the kind of release that it is, and a version that the user chose.
 HEADING = re.compile(r"(?:fixes|breaks: D-\d+|release: \d+\.\d+\.\d+)")
 GATE_FIELD = re.compile(r"gate(?:-.+)?$")
+WAITS = re.compile(r"(user|outside|M\d+(?:\.\d+){0,2}) since (\S+): (.+)$")  # what an item waits for, since when, and why
+ASKING = re.compile(r"Ask the user|wait for signoff")  # a next action that needs the user
 FIX = re.compile(r"(?:F )?Fix\b")  # a feature that repairs its module after the user signed it off
 # Words of a plan that need the full path: stored data, security, the network, money, deleting, a public interface.
 RISKY = re.compile(r"\b(?:data(?:base)?s?|migrat\w*|schema\w*|persist\w*|secur\w*|auth\w*|(?:log|sign)[ -]?(?:ins?|ups?|outs?)|accounts?|sessions?|roles?|access|passwords?|tokens?|secrets?|permissions?|encrypt\w*|"
@@ -99,6 +101,12 @@ class Roadmap:
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
+        self.blocked = False  # set by position(): all that is left waits
+        self.branch = ""  # whose roadmap it is, among `others`
+        self.in_dev = lambda module: "signoff" in self.items[module].fields  # whether dev has a finished module, so that others can build on it
+        self.others = dict  # {module: the roadmap of its branch} for the unfinished branches beside this one, where the branches hold roadmaps
+        self.merges = dict  # {module: its branch} for finished modules whose merge into dev waits for the user's yes
+        self.away = lambda module: ""  # why a module is not for this folder now: `waits` when all of it does, `elsewhere` when somebody has it
         self.approvals = {}  # {section: "user" or "auto"} from assignments.md; what is missing needs the user
         self.limits = dict(limits.DEFAULTS)  # from overlord/_config/limits.json
 
@@ -527,6 +535,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
                 raise GateError(f"module {item_id} needs a review by fresh eyes before signoff: {_inspect(item_id)}")
             if _rehunt(rm, it):
                 raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
+            answered(it)
             it.fields["signoff"] = today
             rm.count_module(it)
             if rm.completes(it):  # the last one of a milestone
@@ -534,6 +543,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             if delegated:
                 it.fields["review"] = "pending"
             return None
+        answered(it)
         # with nothing new unticked only the module reopens, so its check can rerun after files change
         _reopen(it, *(f for f in rm.children(item_id) if f.id in bare))
         return None
@@ -554,6 +564,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             raise GateError(f"evaluation {item_id} needs the user's approval of the decision in {report}: "
                             f"approve decision {item_id}")
         it.done = True
+        answered(it)
         it.fields.update(green=checks[g].get("id"), decided=today)
         return checks[g]
 
@@ -572,6 +583,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         if problem := _tampered(rm, checks, item_id, test, g, it.fields.get("retest")):
             raise GateError(problem)
         it.done = True
+        answered(it)
         it.fields.update(red=checks[r].get("id"), green=checks[g].get("id"))
         return checks[g]
 
@@ -616,6 +628,7 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
     if problem := _shrunk(rm, _log(checks), it, checks[g]):
         raise GateError(problem)
     it.done = True
+    answered(it)
     it.fields["gate"] = checks[g].get("id")
     it.fields.pop("counted", None)  # written before v0.13
     if it.kind == "feature" and "signoff" in mod.fields and "version" not in it.fields:
@@ -767,14 +780,14 @@ def _unfixed(rm, mod):
     if not before or _tasks(rm) > int(before[1]):
         return None
     if _at_last(rm, mod) and asks(rm, "3.6-hunt", mod):
-        return "3.3", mod.id, (f"Module {mod.id} had {_hunts(mod)} hunts, as many as max_hunts in {limits.FILE} allows, and the last failed. Ask the user, and stop until "
-                               f"they answer. Recommended: a follow-up module for what it found (overlord/docs/reviews/{mod.id}.md), and {mod.id} goes on "
+        return "3.3", mod.id, (f"Module {mod.id} had {_hunts(mod)} hunts, as many as max_hunts in {limits.FILE} allows, and the last failed. Ask the user. "
+                               f"Recommended: a follow-up module for what it found (overlord/docs/reviews/{mod.id}.md), and {mod.id} goes on "
                                f"without it: hunt --id {mod.id} --outcome passed --approved --markdown WHY. Or one more hunt: add a task for each bug, best in a new "
                                f"feature 'Fix: ...', and record the next hunt with --approved.")
     if _failed(mod) >= (cap := _cap(rm, mod)):
         limit = f"Hunts of module {mod.id} failed {_failed(mod)} times, and from {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
         if asks(rm, "3.6-hunt", mod):
-            return "3.3", mod.id, (f"{limit}each failed hunt waits for the user, as the approval of 3.6-hunt says. Ask the user, and stop until they answer: fix what the last "
+            return "3.3", mod.id, (f"{limit}each failed hunt waits for the user, as the approval of 3.6-hunt says. Ask the user: fix what the last "
                                    f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
                                    f"(hunt --id {mod.id} --outcome passed --approved).")
         return "3.3", mod.id, (f"{limit}the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}, so go on without the user with the recommended choice, "
@@ -891,6 +904,7 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False):
     if capped and asks(rm, "3.6-hunt", it):
         raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     choice = f"went on after {_failed(it)} failed hunts, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
+    answered(it)
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "passed" and approved and _at_last(rm, it) and _no_fixes(rm, it):  # the user chose the follow-up module
@@ -1032,6 +1046,7 @@ def approve_plan(rm, item_id, *, today, approved=False):
         raise GateError(f"module {item_id} is not planned yet: every feature needs tasks")
     if not approved:
         raise GateError(f"the plan needs the user's approval: approve plan {item_id}")
+    answered(it)
     it.fields["planned"] = today
 
 
@@ -1076,6 +1091,8 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
         if now == "test" and outcome == "passed" and test_hash:
             it.fields["retest"] = test_hash  # the test as changed by the decision
         del it.fields["dispute"]  # the test stands, or it was changed as decided
+    if now == "user":
+        answered(it)
     return choice
 
 
@@ -1088,20 +1105,24 @@ def _write_test(task, note="", *also):
     return "3.4", task.id, f"Write a failing test for {task.id} at {task.fields.get('test') or 'a test: path'} and run check.{note and ' ' + note}{together}"
 
 
-def _build(rm, checks, features):
-    """The step for the first of these features that is not done, or None."""
+def _build(rm, checks, features, held=()):
+    """The step for the first of these features that is not done, or None. What is `held` waits, and with a decision all that comes after it in its feature."""
     for f in features:
-        if f.done:
+        if f.done or _below(held, f):
             continue
         tasks = rm.children(f.id)
         if not tasks:
             return "3.3", f.id, f"Add tasks with test paths for feature {f.id}."
         if rm.apart:  # all tests of the feature first, so that the work passes once for each feature and not twice for each task
             ready = itertools.takewhile(lambda t: t.done or not t.evaluation, tasks)  # a decision comes before the tests that depend on it
-            if bare := [t for t in ready if not t.done and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]:
+            if bare := [t for t in ready if not t.done and not _below(held, t) and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]:
                 return _write_test(bare[0], "", f.id, bare[1:])
         for t in tasks:
             if t.done:
+                continue
+            if _below(held, t):
+                if t.evaluation:
+                    break
                 continue
             if t.evaluation:
                 report = t.fields["report"]
@@ -1125,6 +1146,8 @@ def _build(rm, checks, features):
                                          f"({'a git stash' if rm.left_out() else 'a git stash or worktree'}), run check on each and keep the first that passes. Then gate it.")
                 return "3.4", t.id, f"Write least code to make {t.id} pass, then run check, then gate it."
             return _write_test(t)
+        if any(not t.done for t in tasks):
+            continue  # they wait
         if light(rm.items[rm.module_of(f.id)]):
             return "3.5", f.id, f"Gate feature {f.id}. On the light path the check of its last task counts when it ran all its tests; otherwise run `work.py check --id {f.id}`, then gate it."
         return "3.5", f.id, f"Run feature {f.id} tests with `work.py check --id {f.id}`, then gate it."
@@ -1145,7 +1168,7 @@ def fixes_stopped(rm, task, checks):
     rounds = chosen["fixer_rounds"] if "asked" not in task.fields else 1
     failed = f"the fixer failed {rounds} round{'s' * (rounds != 1)} on {task.id} ({failed} failed checks; fixer_rounds and fixer_patches in {limits.FILE})"
     if asks(rm, "3.4-fix", rm.items[rm.module_of(task.id)]):
-        return (f"Ask the user, and stop until they answer: {failed}, and the approval of 3.4-fix waits for them. They can dispute the test, report a deviation, "
+        return (f"Ask the user: {failed}, and the approval of 3.4-fix waits for them. They can dispute the test, report a deviation, "
                 f"take the task over, or let the fixer try once more: then gate --id {task.id} --approved.")
     return (f"The approval of 3.4-fix is {_approval(rm, '3.4-fix')}, so go on without the user: {failed}. Take the recommended choice, which Overlord records: "
             f"when the test may be wrong and nobody disputed it yet, dispute it (work.py dispute --id {task.id}); otherwise give the fixer another round: gate --id {task.id}.")
@@ -1155,99 +1178,346 @@ def go_on(rm, task, checks):
     """The user lets the fixer try another round on a task whose rounds failed."""
     if not fixes_stopped(rm, task, checks):
         raise GateError(f"the fixer has not used up its rounds on {task.id}")
+    answered(task)
     task.fields["asked"] = str(_failures(task, checks))
 
 
+# Waiting: `| waits: user since 2026-12-24: <the question>` on a module, a feature or a task. The rest goes on meanwhile.
+
+def _below(ids, item):
+    """Whether an item is one of these or a part of one."""
+    return any(item.id == i or item.id.startswith(i + ".") for i in ids)
+
+
+def waits(rm, it):
+    """(what an item waits for, since when, why), or None when it waits for nothing any more: another item is done, or a module is in dev."""
+    found, signed = WAITS.match(it.fields.get("waits", "")), "signoff" in it.fields
+    if not found or it.done and it.kind != "module" or signed and rm.in_dev(it.id):
+        return None
+    other = rm.items.get(found[1])
+    there = found[1] not in ("user", "outside") if not other else other.done if other.kind != "module" else rm.in_dev(other.id)
+    return None if there else found.groups()
+
+
+def arrived(rm, item_id):
+    """The module that an item, or what it is a part of, waited for and that is in dev now, or ""."""
+    held = [i for i in rm.items.values() if _below([i.id], rm.items[item_id]) and i.fields.get("waits", "").startswith("M") and not waits(rm, i)]
+    return next((name for i in held if "." not in (name := i.fields["waits"].partition(" ")[0])), "")
+
+
+def _over(rm, it):
+    """Whether an item can go on after it waited."""
+    return bool({"waits", "answer"} & it.fields.keys()) and "signoff" not in it.fields and (it.kind == "module" or not it.done) and not waits(rm, it)
+
+
+def wait(rm, item_id, until, why, *, today, outcome=None):
+    """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered."""
+    it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split())[:300]
+    if it is None or it.done and it.kind != "module":
+        raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")
+    if outcome == "passed" and "signoff" in it.fields and ("waits" in it.fields or item_id in rm.merges()):  # their word that it is in dev, where git cannot tell
+        it.fields.pop("waits", None)
+        it.fields["merged"] = today
+        return
+    if outcome:
+        kind = it.fields.get("waits", "").partition(" ")[0]
+        if outcome != "passed" or not kind:
+            raise GateError(f"{item_id} waits for nothing" if not kind else "a wait ends with --outcome passed")
+        if kind == "user" and not why:
+            raise GateError("say with --markdown what the user answered")
+        del it.fields["waits"]
+        if kind in ("user", "outside"):
+            it.fields["answer"] = why or "it is there"
+        return
+    if not why:
+        raise GateError("say with --markdown what it waits for, as a question when it is for the user")
+    name, seen = until, []
+    while name not in ("user", "outside"):  # what it waits for must not wait for it
+        other = rm.items.get(name)
+        if other is None or name in seen:
+            raise GateError(f"--for takes user, outside, or a module, feature or task of the roadmap, and {name} is none" if other is None else f"{name} waits for itself")
+        if _below([item_id], other) or _below([name], it):
+            raise GateError(f"{item_id} cannot wait for {until}, which " + ("is a part of it or holds it" if name == until else "waits for it"))
+        seen.append(name)
+        name = next((found[0] for i in rm.items.values() if _below([i.id], other) and (found := waits(rm, i))), "user")
+    if until in rm.items and not waits(rm, Item(item_id, False, "", {"waits": f"{until} since {today}: {why}"}, 0, "task")):
+        raise GateError(f"{item_id} need not wait: {until} is {'in dev' if rm.items[until].kind == 'module' else 'done'}")
+    it.fields.pop("answer", None)
+    it.fields["waits"] = f"{until} since {today}: {why}"
+
+
+def answered(it):
+    """The command that a question waited for has run, or the item is done."""
+    it.fields.pop("answer", None)
+    if it.done and it.kind != "module" or it.fields.get("waits", "").startswith("user "):
+        it.fields.pop("waits", None)
+
+
+def title(it):
+    """The title of an item for people: old roadmaps have its ID in it, and features and tasks a letter."""
+    return re.sub(r"^(?:M\d+|[FTE]) +", "", it.title)
+
+
+def waited(rm, module):
+    """Whether something in a module waits, or can go on after it did."""
+    return any({"waits", "answer"} & i.fields.keys() for i in (rm.items[module], *rm.descendants(module)))
+
+
+def _all_waiting(rm):
+    """[(the roadmap that says so, the item, what it waits for, since when, why)] on this branch and on those of other unfinished modules."""
+    there = rm.others()
+    items = [(rm, i) for i in rm.items.values() if rm.module_of(i.id) not in there] + [(one, i) for module, one in there.items() for i in (one.items[module], *one.descendants(module))]
+    return [(one, i, *found) for one, i in items if (found := waits(one, i))]
+
+
+def waiting(rm):
+    """What waits, for whoever shows it. A finished module can wait for the user's yes to its merge."""
+    found = _all_waiting(rm)
+    for module, branch in rm.merges().items():
+        one = rm.others().get(module, rm)
+        if module not in {i.id for _, i, *_ in found}:
+            found.append((one, one.items[module], "user", one.items[module].fields["signoff"], f"Merge {branch} into dev"))
+    return [{"item": i.id, "title": title(i), "for": until, "since": since, "why": why, **({"branch": one.branch} if one is not rm else {})}
+            for one, i, until, since, why in found]
+
+
+def idle(rm, module):
+    """Whether everything that is left to build of a module waits."""
+    still, mod = [i.id for i in rm.items.values() if waits(rm, i)], rm.items[module]
+    left = [i for i in rm.descendants(module) if not i.done and not (i.kind == "feature" and rm.children(i.id))]
+    return "signoff" not in mod.fields and (_below(still, mod) or bool(left) and all(_below(still, i) for i in left))
+
+
+def _busy(rm, checks, held):
+    """Whether somebody is in the middle of a task: in one of the modules the last check was of an open one that does not wait."""
+    seen = set()
+    for check in reversed(checks):
+        it = rm.items.get(check.get("item"))
+        if it and (module := rm.module_of(it.id)) not in seen:
+            seen.add(module)
+            if it.kind == "task" and not it.done and not _below(held, it):
+                return True
+    return False
+
+
+def agreed(rm):
+    """The first repair in the Backlog that the user agreed to: a reported issue that they took, or a line with “(agreed)”. An issue whose line
+    names a module, `#12 “…” (M8)`, waits for that one."""
+    inside = False
+    for raw in rm._lines:
+        inside = raw.strip() == "## Backlog" if raw.startswith("## ") else inside
+        plain = re.sub("“[^”]*”", "", raw)  # the words of whoever reported it
+        if inside and (found := re.match(r"- (#\d+) (?!.*\bM\d)", plain)):
+            return found[1]
+        if inside and raw.startswith("- ") and "(agreed)" in plain:
+            return f"“{raw[2:].strip()}”"
+    return ""
+
+
+def lacking(rm, mod):
+    """The modules that this one builds on and dev does not have yet. What is signed off on its own branch is there."""
+    return [d for d in _needs(mod) if d in rm.items and not (mod.id == rm.focus and "signoff" in rm.items[d].fields or rm.in_dev(d))]
+
+
+def _look_again(rm, mod):
+    """The step for a module that waited for another one, which is there now."""
+    until, _, why = WAITS.match(mod.fields["waits"]).groups()
+    return "3.1", mod.id, (f"{until} is {'done' if '.' in until else 'in dev'} now. Look at module {mod.id} again: {why.rstrip('.')}. "
+                           f"Correct its plan where it no longer fits, then run work.py wait --id {mod.id} --outcome passed.")
+
+
+def _plan_ahead(rm, mod, lacks):
+    """The step for a module that builds on one which is still being built: its plan, and what has to be looked at again then. No test and no code."""
+    mid, feats = mod.id, rm.children(mod.id)
+    needs = f"{' and '.join(lacks)}, which {'is' if len(lacks) == 1 else 'are'} not in dev yet"
+    mark = f"run work.py wait --id {mid} --for {lacks[0]} --markdown \"<what the plan takes from {lacks[0]}, to look at again then>\"."
+    if feats and all(rm.children(f.id) for f in feats):
+        return "3.1", mid, f"The plan of module {mid} stands, and it depends on {needs}: {mark}"
+    if rm.visual and feats and "ui" not in mod.fields:
+        return "3.2", mid, _design(mid)
+    return "3.1", mid, f"Plan module {mid} ahead: add features{', then its UX and UI, then tasks' if rm.visual and not feats else ' and tasks'}, and no test or code, as it depends on {needs}. Then {mark}"
+
+
+def plans_ahead(rm, held=()):
+    """[(module, the modules it lacks)] whose plan can be made now, because what they build on is being built."""
+    begun = lambda d: rm.items[d].done or d in rm.others() or any(i.done for i in rm.descendants(d))  # noqa: E731
+    return [(m, lacks) for m in rm.modules() if "signoff" not in m.fields and not _below(held, m) and not any(i.done for i in rm.descendants(m.id))
+            and not _depends(rm, m) and (lacks := lacking(rm, m)) and all(begun(d) for d in lacks)]
+
+
+def _design(mid):
+    return (f"Design the UX and UI of module {mid}: follow 2_features/ux_and_ui, then run work.py module_ui --id {mid}. "
+            "Nothing in it that a user sees: the same with --outcome skipped and the reason.")
+
+
+def _repair(rm, checks, log, mod, held=()):
+    """The step in a module that is signed off: its fixes and the tidying up. None when nothing is due, or its fixes wait."""
+    mid = mod.id
+    if fixes := [f for f in later(rm, log, mod) if not f.done]:
+        return _build(rm, checks, fixes, held)
+    if found := _unfixed(rm, mod):
+        return found
+    if mod.fields.get("hunted", "").startswith("failed"):
+        return "3.6", mid, f"Hunt for bugs in module {mid} again, only in its fixes: {_hunt(mid)}"
+    if tidying(mod):
+        return "3.8", mid, f"Tidy up what was built up to {mid}. Begin with tidy --id {mid}, before any change."
+    return None
+
+
+def _develop(rm, checks, log, mod, held=()):
+    """The step in a module that is not signed off, or None when all that is left of it waits."""
+    mid, feats = mod.id, rm.children(mod.id)
+    if mid == rm.focus and (there := [d for d in _needs(mod) if d in rm.items and "signoff" not in rm.items[d].fields and rm.in_dev(d)]):
+        return "3.1", mid, f"Run work.py merge first: {' and '.join(there)}, which module {mid} depends on, {'is' if len(there) == 1 else 'are'} in dev now."
+    wrong = _depends(rm, mod)
+    if wrong:
+        return "3.1", mid, f"Correct the roadmap first: {wrong}."
+    if "waits" in mod.fields and _over(rm, mod):
+        return _look_again(rm, mod)
+    own = [f for f in feats if not FIX.match(f.title)]
+    if rm.visual and own and not mod.done and "ui" not in mod.fields and not any(rm.children(f.id) for f in own):
+        return "3.2", mid, _design(mid)
+    if not feats or not any(rm.children(f.id) for f in feats):
+        found = f" Start from what the last hunt of {mod.fields['depends']} found and left: {mod.fields['findings']}." if "findings" in mod.fields else ""
+        return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + found
+    if why := rm.deviation(mid):
+        return "3.1", mid, why
+    if unplanned(rm, mod):
+        bare = next((f for f in feats if not rm.children(f.id)), None)
+        if bare:
+            return "3.3", bare.id, f"Add tasks with test paths for feature {bare.id}."
+        return "3.3", mid, f"Ask the user to approve the plan of module {mid}. After 'approve plan {mid}', run approve_plan with its name and approval."
+    if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
+        return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
+    if not mod.done and (spent := rm.over_budget(mid)):
+        return "3.3", mid, (f"{spent}. Ask the user whether to go on. If they do, raise “budget:” in the heading of {mid} "
+                            "in the roadmap to the minutes they give, or remove it.")
+    new = next((f for f in feats if grown(rm, log, f)), None)
+    if new:
+        return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
+    if rm.planner_tests and not any(t.done for t in rm.descendants(mid) if t.kind == "task"):
+        bare = [t for f in feats for t in rm.children(f.id) if not t.evaluation and not _below(held, t) and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]
+        if bare:
+            return _write_test(bare[0], PLANNER_TESTS, mid, bare[1:])
+        if drift := rm.drift(mid):
+            return "3.4", mid, f"Make module {mid} agree before any code: {drift}."
+    found = _build(rm, checks, feats, held)
+    if found:
+        return found
+    if any(not f.done for f in feats):
+        return None
+    if found := _unfixed(rm, mod):
+        return found
+    if not hunted(rm, mod):
+        return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
+    if not documented(rm, mod):
+        return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
+    if not mod.done and (word := risky(rm, mod)) and rm.unsecured(mid):
+        return "3.6", mid, f"Do the security pass of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
+    if not mod.done and (why := rm.unproven(mid)):
+        return "3.6", mid, why
+    if not mod.done:
+        after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
+        missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
+        if mod.platforms and not missing:
+            return "3.6", mid, f"Gate module {mid}."
+        if len(mod.platforms) == 1:
+            return "3.6", mid, f"Run `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
+        if mod.platforms:
+            carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
+            return "3.6", mid, f"Run `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
+        return "3.6", mid, f"Run `work.py check --id {mid}`, then gate module {mid}."
+    if "inspected" not in mod.fields and not light(mod):
+        return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
+    if _rehunt(rm, mod):
+        return "3.6", mid, f"Hunt for bugs in module {mid} again, only in what changed since the last hunt: {_hunt(mid)}"
+    if not asks(rm, "3.7", mod):
+        return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
+    return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
+
+
+def _asked(rm, step, item, action):
+    """A step, with the answer that came for it, or how the work goes on while a question is open."""
+    it = rm.items.get(item)
+    if said := next((i.fields["answer"] for i in (it, rm.items.get(it.parent)) if i and "answer" in i.fields and (i is it or i.kind != "module")), "") if it else "":
+        return step, item, f"{action} What {item} waited for is there: “{said}”."
+    if it and ASKING.search(action):
+        action += f" Then run work.py wait --id {item} --markdown \"<the question>\": it names what can be done until they answer."
+    return step, item, action
+
+
+def _stuck(rm, checks, log, scope):
+    """What is said when all that is left waits. A question to the user comes first: they may be there now."""
+    ids = {m.id for m in scope}
+    said = lambda why: why + "." * (why[-1:] not in ".?!")  # noqa: E731
+    listed = sorted((one for one in _all_waiting(rm) if one[0].module_of(one[1].id) in ids), key=lambda one: one[2] != "user")
+    if listed and listed[0][2] == "user":
+        there, it, _, since, why = listed[0]
+        mod = there.items[there.module_of(it.id)]
+        step, item, action = (_repair if "signoff" in mod.fields else _develop)(rm, checks, log, mod) or ("3.4", "", "") if there is rm else ("3.1", "", "")
+        if item != it.id or not ASKING.search(action):
+            action = f"Ask the user again about {it.id}{'' if there is rm else f', on the branch of {mod.id}'}: {said(why)}"
+        return step, it.id if there is rm else mod.id, f"{action} They were asked on {since}, and nothing else can be done until they answer."
+    mod = next((m for m in scope if "signoff" not in m.fields), scope[0])
+    if merges := rm.merges():
+        return "3.1", mod.id, f"Nothing else can be done until {' and '.join(merges.values())} {'is' if len(merges) == 1 else 'are'} in dev. Ask the user again whether to merge (Branches in overlord/agent.md). When it is done and nothing here shows it: work.py wait --id {next(iter(merges))} --outcome passed."
+    if listed:
+        there, it, until, since, why = listed[0]
+        return "3.1", it.id if there is rm else there.module_of(it.id), f"Nothing can be done now: {it.id} waits since {since} for {'something outside' if until == 'outside' else until}: {said(why)}"
+    return "3.1", mod.id, (f"Nothing can be done here now: module {mod.id} depends on {' and '.join(lacking(rm, mod))}, not in dev yet. Finish that on a branch of its own "
+                           "and merge it into dev. Then run work.py merge here.")
+
+
 def position(rm, checks):
-    """Return (step, item_id, next_action) for the first module without signoff."""
+    """(step, item_id, next_action) of the next work that waits for nothing: in the module of this branch, or the first without signoff; then in another
+    whose dependencies are in dev; then the plan of one whose dependencies are being built; then a repair that the user agreed to.
+    With nothing left `rm.blocked` is set, and the result is the first thing that waits."""
     mods = rm.modules()
     if not mods:
         raise RoadmapError("roadmap has no modules")
-    log, signed = _log(checks), None
+    rm.blocked, log = False, _log(checks)
     focus = rm.items.get(rm.focus)
     alone = focus and owns(focus)  # it was planned to be built beside others: their repairs and the tidying up are not for this branch either
-    for mod in mods:
-        mid, feats = mod.id, rm.children(mod.id)
-        if focus and mod is not focus and (alone or "signoff" not in focus.fields and "signoff" not in mod.fields):
-            continue  # it has a branch of its own
-        if signed and "signoff" not in mod.fields and (wait := rm.unmerged(signed)):
-            return "3.1", mid, wait
+    begun = focus and "signoff" not in focus.fields  # the other open modules have branches of their own
+    mine = [m for m in mods if m is focus or not alone and not (begun and "signoff" not in m.fields)]
+    rest = [m for m in mods if begun and not alone and m is not focus and "signoff" not in m.fields]
+    items = [i for m in (*mine, *rest) for i in (m, *rm.descendants(m.id))]
+    held, over = [i.id for i in items if "signoff" not in i.fields and waits(rm, i)], [i.id for i in items if _over(rm, i)]
+    first = next((m for m in mine if "signoff" not in m.fields), None)
+    if _busy(rm, checks, held + over):
+        held += over  # what can go on again comes back when the task in progress is done
+    else:
+        for mod in rest:
+            there = rm.others().get(mod.id, rm)
+            parts = [there.items[mod.id], *there.descendants(mod.id)]
+            ready = [i for i in parts if _over(there, i)]
+            if ready and (any("answer" in i.fields for i in ready) or any(i.done for i in parts)):
+                if there is not rm:
+                    return "3.1", mod.id, f"{ready[0].id} can go on, on the branch of {mod.id}: what it waited for is there."
+                if found := _develop(rm, checks, log, mod, held):
+                    return _asked(rm, *found)
+    signed = None
+    for mod in (*mine, *rest):
         if "signoff" in mod.fields:
-            signed = mod.id
-            found = _build(rm, checks, [f for f in later(rm, log, mod) if not f.done])
-            found = found or _unfixed(rm, mod)
-            if found:
-                return found
-            if mod.fields.get("hunted", "").startswith("failed"):
-                return "3.6", mid, f"Hunt for bugs in module {mid} again, only in its fixes: {_hunt(mid)}"
-            if tidying(mod):
-                return "3.8", mid, f"Tidy up what was built up to {mid}. Begin with tidy --id {mid}, before any change."
-            continue
-        if mod is focus and (waits := [d for d in _needs(mod) if d in rm.items and "signoff" not in rm.items[d].fields]) and not _depends(rm, mod):
-            return "3.1", mid, (f"Module {mid} depends on {', '.join(waits)}, which {'is' if len(waits) == 1 else 'are'} not signed off on this branch. Finish it on a branch of its own "
-                                "and merge it into dev. Then run work.py merge here.")
-        wrong = _depends(rm, mod)
-        if wrong:
-            return "3.1", mid, f"Correct the roadmap first: {wrong}."
-        own = [f for f in feats if not FIX.match(f.title)]
-        if rm.visual and own and not mod.done and "ui" not in mod.fields and not any(rm.children(f.id) for f in own):
-            return "3.2", mid, (f"Design the UX and UI of module {mid}: follow 2_features/ux_and_ui, then run work.py module_ui --id {mid}. "
-                                "Nothing in it that a user sees: the same with --outcome skipped and the reason.")
-        if not feats or not any(rm.children(f.id) for f in feats):
-            found = f" Start from what the last hunt of {mod.fields['depends']} found and left: {mod.fields['findings']}." if "findings" in mod.fields else ""
-            return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + found
-        if why := rm.deviation(mid):
-            return "3.1", mid, why
-        if unplanned(rm, mod):
-            bare = next((f for f in feats if not rm.children(f.id)), None)
-            if bare:
-                return "3.3", bare.id, f"Add tasks with test paths for feature {bare.id}."
-            return "3.3", mid, f"Ask the user to approve the plan of module {mid}. After 'approve plan {mid}', run approve_plan with its name and approval."
-        if all(f.done and FIX.match(f.title) for f in feats) and not mod.done and not re.search(r"\bfix", mod.title, re.I):
-            return "3.1", mid, f"Plan module {mid}. So far it only has fixes of earlier modules: add its own features and tasks."
-        if not mod.done and (spent := rm.over_budget(mid)):
-            return "3.3", mid, (f"{spent}. Ask the user whether to go on. If they do, raise “budget:” in the heading of {mid} "
-                                "in the roadmap to the minutes they give, or remove it.")
-        new = next((f for f in feats if grown(rm, log, f)), None)
-        if new:
-            return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."
-        if rm.planner_tests and not any(t.done for t in rm.descendants(mid) if t.kind == "task"):
-            bare = [t for f in feats for t in rm.children(f.id) if not t.evaluation and not any(is_red(c, t.id, t.fields.get("test", "")) for c in checks)]
-            if bare:
-                return _write_test(bare[0], PLANNER_TESTS, mid, bare[1:])
-            if drift := rm.drift(mid):
-                return "3.4", mid, f"Make module {mid} agree before any code: {drift}."
-        found = _build(rm, checks, feats)
+            signed, found = mod, _repair(rm, checks, log, mod, held)
+        else:
+            away = rm.away(mod.id) if mod is not focus else ""
+            if _below(held, mod) or away == "waits" or away and mod is not first:
+                continue
+            if signed and not waits(rm, signed) and (wait := rm.unmerged(signed.id)):
+                return "3.1", mod.id, wait
+            found = _develop(rm, checks, log, mod, held) if _depends(rm, mod) or not lacking(rm, mod) else None
         if found:
-            return found
-        if found := _unfixed(rm, mod):
-            return found
-        if not hunted(rm, mod):
-            return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
-        if not documented(rm, mod):
-            return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
-        if not mod.done and (word := risky(rm, mod)) and rm.unsecured(mid):
-            return "3.6", mid, f"Do the security pass of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
-        if not mod.done and (why := rm.unproven(mid)):
-            return "3.6", mid, why
-        if not mod.done:
-            after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
-            missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
-            if mod.platforms and not missing:
-                return "3.6", mid, f"Gate module {mid}."
-            if len(mod.platforms) == 1:
-                return "3.6", mid, f"Run `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
-            if mod.platforms:
-                carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
-                return "3.6", mid, f"Run `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
-            return "3.6", mid, f"Run `work.py check --id {mid}`, then gate module {mid}."
-        if "inspected" not in mod.fields and not light(mod):
-            return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
-        if _rehunt(rm, mod):
-            return "3.6", mid, f"Hunt for bugs in module {mid} again, only in what changed since the last hunt: {_hunt(mid)}"
-        if not asks(rm, "3.7", mod):
-            return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
-        return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
-    if alone and any("signoff" not in m.fields or tidying(m) or not all(f.done for f in rm.children(m.id)) for m in mods if m is not focus):
-        return "3.7", focus.id, f"Module {focus.id} is signed off, and this branch builds nothing else. Run work.py merge, then bring the branch into dev with a pull request."
-    return "4.1", None, "All modules signed off: start stage 4."
+            return _asked(rm, *found)
+    if first is None and not held:
+        if alone and any("signoff" not in m.fields or tidying(m) or not all(f.done for f in rm.children(m.id)) for m in mods if m is not focus):
+            return "3.7", focus.id, f"Module {focus.id} is signed off, and this branch builds nothing else. Run work.py merge, then bring the branch into dev with a pull request."
+        return "4.1", None, "All modules signed off: start stage 4."
+    for mod, lacks in plans_ahead(rm, held):
+        if mod is focus or not alone and not rm.away(mod.id):
+            return _look_again(rm, mod) if "waits" in mod.fields else _plan_ahead(rm, mod, lacks)
+    if not alone and (line := agreed(rm)):
+        return "3.1", None, (f"The user agreed to a repair in the Backlog: {line}. Add it as a feature “F Fix: <problem>” with its tasks to the module that it repairs, "
+                             "and take its line out. An issue that is no repair gets the module that will do it at the end of its line, such as (M8).")
+    rm.blocked = True
+    return _stuck(rm, checks, log, [*mine, *rest])

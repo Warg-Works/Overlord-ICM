@@ -104,6 +104,15 @@ class Specified(Asked, test_v12.SpecifiedModule):
                 self.assertTrue(self.now()["next_action"].startswith("Write a failing test"))
                 self.assertIn("Agreed by the user on ", self.doc.read_text(encoding="utf-8"))
 
+    def test_a_module_that_waits_for_the_yes_goes_on_with_it(self):
+        self.decide(entry("D-21", ask="yes"))
+        self.assertIn("Ask the user about D-21", self.deviate("passed")["next_action"])
+        self.assertTrue(work.work("wait", path=self.info, item="M1", markdown="One file?")["blocked"])
+        work.work("spec", path=self.info)
+        said = work.work("spec", path=self.info, approved=True)
+        self.assertEqual((said.get("requirements_accepted"), said.get("waiting")), (True, None))
+        self.assertTrue(self.now()["next_action"].startswith("Write a failing test"))
+
     def test_a_yes_holds_for_what_was_shown_and_survives_being_replaced(self):
         self.decide(entry("D-21", ask="yes"))
         self.deviate("passed")

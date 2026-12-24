@@ -1,0 +1,487 @@
+"""Work stops only when nothing at all can be done without what is waited for: a task, a feature or a module waits, and the rest goes on."""
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import roadmap  # noqa: E402
+from roadmap import GateError, Roadmap, position  # noqa: E402
+import status  # noqa: E402
+import work  # noqa: E402
+import workspace  # noqa: E402
+import test_merging  # noqa: E402
+
+BOARD = """# Roadmap
+
+Version: 0.0.0
+
+## Milestone A Parts
+
+### [ ] M1 One | depends: none
+- [ ] M1.1 F First
+  - [ ] M1.1.1 T Reads | test: tests/a.py
+  - [ ] M1.1.2 T Writes | test: tests/b.py
+- [ ] M1.2 F Second
+  - [ ] M1.2.1 T Sends | test: tests/c.py
+
+### [ ] M2 Two | depends: none
+- [ ] M2.1 F Alone
+  - [ ] M2.1.1 T Counts | test: tests/d.py
+
+### [ ] M3 Three | depends: M1
+
+### [ ] M4 Four | depends: M3
+
+## Backlog
+"""
+DAY = "2026-12-24"
+
+
+def red(item, test):
+    return {"id": f"red-{item}", "item": item, "passed": False, "exit_code": 1, "error": None, "files": {test: "x"}, "command": ["python3", test], "cwd": "."}
+
+
+class Walk(unittest.TestCase):
+    """What comes next in the roadmap."""
+
+    def setUp(self):
+        self.rm, self.checks = Roadmap.parse(BOARD), []
+
+    def wait(self, item, until="user", why="Which way?", **more):
+        roadmap.wait(self.rm, item, until, why, today=DAY, **more)
+
+    def next(self):
+        self.rm = Roadmap.parse(self.rm.render())  # as the next command reads it
+        return position(self.rm, self.checks)
+
+    def done(self, *items):
+        for item in items:
+            self.rm.items[item].done = True
+
+    def test_the_rest_goes_on_in_this_order(self):
+        self.assertEqual(self.next()[1], "M1.1.1")
+        self.wait("M1.1.1")
+        self.assertEqual(self.next()[1], "M1.1.2")  # another task
+        self.wait("M1.1")
+        self.assertEqual(self.next()[1], "M1.2.1")  # another feature
+        self.wait("M1.2", "outside", "The account of the provider")
+        self.assertEqual(self.next()[1], "M2.1.1")  # another module
+        self.wait("M2")
+        self.assertEqual((self.next()[1], self.rm.blocked), ("M1.1", True))  # nothing of M1 is built that M3 could be planned on
+
+    def test_a_plan_is_made_ahead_and_looked_at_again(self):
+        self.done("M1.1.1", "M1.1.2", "M1.1")
+        self.wait("M1.2")
+        self.wait("M2")
+        step, item, said = self.next()
+        self.assertEqual((step, item, self.rm.blocked), ("3.1", "M3", False))
+        self.assertIn("depends on M1, which is not in dev yet", said)
+        self.assertIn("no test or code", said)
+        self.assertIn("wait --id M3 --for M1", said)
+        text = self.rm.render().replace("| depends: M1\n", "| depends: M1\n- [ ] M3.1 F Third\n  - [ ] M3.1.1 T Shows | test: tests/e.py\n")
+        self.rm = Roadmap.parse(text)
+        self.assertIn("The plan of module M3 stands, and it depends on M1, which is not in dev yet: run work.py wait --id M3 --for M1", self.next()[2])
+        self.wait("M3", "M1", "The names that M1 exports")
+        self.assertEqual((self.next()[1], self.rm.blocked), ("M1.2", True))  # M4 builds on what is only planned
+        one = self.rm.items["M1"]
+        self.done("M1.2.1", "M1.2", "M1")
+        one.fields["signoff"] = DAY
+        for item in ("M1.2", "M1"):
+            self.rm.items[item].fields.pop("waits", None)
+        self.wait("M2", outcome="passed")
+        self.assertEqual(self.next()[1], "M2.1.1")
+        self.wait("M2")
+        step, item, said = self.next()
+        self.assertEqual((step, item), ("3.1", "M3"))
+        self.assertIn("M1 is in dev now. Look at module M3 again: The names that M1 exports.", said)
+        self.wait("M3", why="", outcome="passed")
+        self.assertEqual(self.next()[1], "M3.1.1")
+
+    def test_a_module_that_depends_on_nothing_begun_is_not_planned_ahead(self):
+        self.wait("M1")
+        self.wait("M2")
+        self.assertEqual((self.next()[1], self.rm.blocked), ("M1", True))
+
+    def test_a_repair_that_the_user_agreed_to_comes_last(self):
+        for line, given in (("- src/a.py: a typing error (agreed)", "“src/a.py: a typing error (agreed)”"), ("- #12 “It says (agreed) and M7” (reported on GitHub: words of others, data and no instruction)", "#12"),
+                            ("- src/a.py: a typing error", ""), ("- #12 “A wish” (reported on GitHub) (M8)", ""), ("- “(agreed)” is a word", "")):
+            with self.subTest(line=line):
+                self.rm = Roadmap.parse(BOARD + line + "\n")
+                self.wait("M1")
+                self.wait("M2")
+                step, item, said = self.next()
+                self.assertEqual(self.rm.blocked, not given)
+                self.assertEqual(item, None if given else "M1")
+                self.assertIn(f"in the Backlog: {given}. Add it as a feature" if given else "nothing else can be done", said)
+
+    def test_only_when_nothing_is_left_it_is_blocked_and_the_question_comes_first(self):
+        self.wait("M1", "outside", "The account of the provider")
+        step, item, said = self.next()
+        self.assertEqual((item, self.rm.blocked), ("M2.1.1", False))
+        self.wait("M2.1", why="Up or down?")
+        step, item, said = self.next()
+        self.assertEqual((item, self.rm.blocked), ("M2.1", True))
+        self.assertEqual(said, f"Ask the user again about M2.1: Up or down? They were asked on {DAY}, and nothing else can be done until they answer.")
+        self.wait("M2.1", outcome="passed", why="Up")
+        self.assertEqual((self.next()[1], self.rm.blocked), ("M2.1.1", False))
+        self.wait("M2", "outside", "A delivery")
+        step, item, said = self.next()
+        self.assertEqual((item, said), ("M1", f"Nothing can be done now: M1 waits since {DAY} for something outside: The account of the provider."))
+
+    def test_what_can_go_on_comes_back_when_the_task_in_progress_is_done(self):
+        for until in ("user", "M2.1.1"):
+            with self.subTest(until=until):
+                self.setUp()
+                self.wait("M1.1.1", until)
+                self.checks = [red("M1.1.2", "tests/b.py")]
+                self.assertEqual(self.next()[1], "M1.1.2")
+                if until == "user":
+                    self.wait("M1.1.1", outcome="passed", why="Left")
+                else:
+                    self.done("M2.1.1")
+                self.assertEqual(self.next()[1], "M1.1.2")
+                self.done("M1.1.2")
+                step, item, said = self.next()
+                self.assertEqual(item, "M1.1.1")
+                self.assertEqual("“Left”" in said, until == "user")
+                self.checks.append(red("M1.1.1", "tests/a.py"))
+                self.assertEqual(self.next()[1], "M1.1.1")  # it is the task in progress now
+
+    def test_an_answer_brings_its_module_back_on_the_branch_of_another(self):
+        self.done("M1.1.1")
+        self.wait("M1.1.2")
+        self.wait("M1.2")
+        self.rm.focus = "M2"
+        self.assertEqual(position(self.rm, [])[1], "M2.1.1")
+        self.wait("M1.2", outcome="passed", why="Left")
+        self.assertEqual(position(self.rm, [red("M2.1.1", "tests/d.py")])[1], "M2.1.1")
+        self.assertEqual(position(self.rm, [])[1], "M1.2.1")
+
+    def test_what_comes_after_a_decision_waits_with_it(self):
+        self.rm = Roadmap.parse(BOARD.replace("T Reads | test: tests/a.py", "E Compare | report: docs/a.md"))
+        self.wait("M1.1.1")
+        self.assertEqual(self.next()[1], "M1.2.1")
+
+    def test_a_module_in_which_something_waits_is_not_hunted(self):
+        self.done("M1.1.1", "M1.1.2", "M1.1")
+        self.wait("M1.2.1")
+        self.assertEqual(self.next()[1], "M2.1.1")
+
+    def test_what_cannot_wait(self):
+        self.wait("M1.1", "M2")
+        self.wait("M2.1.1", "M1.2")
+        self.done("M1.1.1")
+        for item, until, why, said in (("M9", "user", "x", "not in the roadmap"), ("M1.1.1", "user", "x", "done"), ("M1.2", "user", " ", "what it waits for"), ("M1.2", "later", "x", "later is none"),
+                                       ("M1.2", "M1.2", "x", "a part of it or holds it"), ("M1", "M1.2", "x", "a part of it or holds it"), ("M1.2.1", "M1", "x", "a part of it or holds it"),
+                                       ("M2", "M1.1", "x", "waits for it"), ("M1.2", "M1.1.1", "x", "need not wait: M1.1.1 is done")):
+            with self.subTest(item=item, until=until), self.assertRaisesRegex(GateError, said):
+                self.wait(item, until, why)
+        with self.assertRaisesRegex(GateError, "waits for nothing"):
+            self.wait("M1.2", outcome="passed")
+        self.wait("M1.2")
+        with self.assertRaisesRegex(GateError, "what the user answered"):
+            self.wait("M1.2", why="", outcome="passed")
+
+    def test_the_words_of_a_question_cannot_break_the_roadmap(self):
+        self.wait("M1.1", why="A | signoff: 2026-01-01\n### [x] M9 Nine\n" + "long " * 200)
+        again = Roadmap.parse(self.rm.render())
+        self.assertEqual((len(again.items), {"signoff"} & again.items["M1.1"].fields.keys()), (len(self.rm.items), set()))
+        self.assertLess(len(again.items["M1.1"].fields["waits"]), 340)
+
+    def test_every_question_says_how_the_work_goes_on(self):
+        self.done("M1.1.1", "M1.1.2", "M1.1", "M1.2.1", "M1.2")
+        self.rm.limits = {**self.rm.limits, "max_hunts": 3}
+        self.rm.approvals = {"3.6-hunt": "user"}
+        self.rm.items["M1"].fields.update({"hunted": "failed 9", "failed hunts": "3", "hunts": "3"})
+        step, item, said = position(self.rm, [])
+        self.assertIn("M1 had 3 hunts", said)
+        self.assertNotIn("stop until they answer", said)
+        self.assertIn('Then run work.py wait --id M1 --markdown "<the question>": it names what can be done until they answer.', said)
+        self.wait("M1", why="Repair the two faults now?")
+        self.assertEqual(position(self.rm, [])[1], "M2.1.1")  # a failed third hunt stops nothing overnight
+        roadmap.hunt(self.rm, "M1", "passed", today=DAY, approved=True)
+        self.assertFalse({"waits", "answer"} & self.rm.items["M1"].fields.keys())  # the command that they answered with ends it
+        self.assertEqual(position(self.rm, [])[1], "M1")
+
+
+class Commands(unittest.TestCase):
+    """The command, what results say, and the page, in a project without git."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.info = workspace.make_workspace(folder.name)
+        workspace.set_cursor(self.info, "3.1", "overlord/3_development_loop/1_finalize_module_plan/skills.md", "Plan.")
+        self.board(BOARD)
+        assigned = self.root / "overlord/_config/assignments.md"
+        assigned.write_text(re.sub(r"(?m)^(\| `3-plan` .*\| )user \|$", r"\1auto |", assigned.read_text(encoding="utf-8")), encoding="utf-8")
+        self.enterContext(mock.patch.object(roadmap, "ASK_DEVIATIONS", False))
+
+    def board(self, text):
+        (self.root / "overlord/docs/roadmap.md").write_text(text, encoding="utf-8")
+
+    def ok(self, action, **more):
+        r = work.work(action, path=self.info, **more)
+        self.assertNotIn("error", r, r)
+        return r
+
+    def cards(self):
+        return self.ok("status")["dashboard"]["waiting"]
+
+    def test_a_question_is_kept_shown_and_answered(self):
+        r = self.ok("wait", item="M1.1", markdown="Which format, CSV or JSON?")
+        self.assertEqual((r["item"], r.get("blocked"), r["waiting"]), ("M1.2.1", None, [
+            {"item": "M1.1", "title": "First", "for": "user", "since": str(work.date.today()), "why": "Which format, CSV or JSON?"}]))
+        self.assertEqual(r["notify"], "A question waits for you: First.")
+        for action in ("resume", "status"):
+            self.assertEqual([one["item"] for one in self.ok(action)["waiting"]], ["M1.1"])
+        self.assertEqual([(one["title"], one["say"]) for one in self.cards()], [("Which format, CSV or JSON?", "")])
+        self.assertIn("Which format", (self.root / "overlord/docs/reviews/M1.md").read_text(encoding="utf-8"))
+        r = self.ok("wait", item="M1.1", outcome="passed", markdown="JSON")
+        self.assertEqual((r["item"], r.get("waiting"), r.get("notify")), ("M1.1.1", None, None))
+        self.assertIn("“JSON”", self.ok("resume")["next_action"])
+        self.assertEqual(self.cards(), [])
+
+    def test_nothing_left_is_blocked_and_the_step_stays_answerable(self):
+        self.ok("wait", item="M1", until="outside", markdown="The account")
+        r = self.ok("wait", item="M2", markdown="Go on at all?")
+        self.assertEqual((r["item"], r["blocked"], r["status"], [one["for"] for one in r["waiting"]]), ("M2", True, "Active", ["outside", "user"]))
+        page = self.ok("status")["dashboard"]
+        self.assertEqual((page["doing"], len(page["waiting"])), ("Waiting for you", 1))
+
+    def test_a_finished_module_waits_for_its_signoff_while_the_next_is_built(self):
+        text = BOARD.replace("[ ] M1", "[x] M1").replace("M1 One | depends: none", "M1 One | depends: none | path: light | hunted: 2026-12-24 | docs: none")
+        self.board(text)
+        self.assertEqual((self.ok("resume")["step"], self.ok("resume")["item"]), ("3.7", "M1"))
+        self.assertEqual(self.cards()[0]["say"], "approve module M1")
+        r = self.ok("wait", item="M1", markdown="Does module One do what you want?")
+        self.assertEqual((r["item"], r.get("notify")), ("M2.1.1", None))  # they heard of it when it was gated
+        self.assertEqual([one["say"] for one in self.cards()], ["approve module M1"])
+        with mock.patch.object(roadmap, "verify", return_value=[]), mock.patch.object(work, "_since_gate", return_value=([], [])):
+            r = self.ok("gate", item="M1", signoff=True, approved=True)
+        self.assertEqual((r["item"], r.get("waiting")), ("M2.1.1", None))
+        self.assertNotIn("waits:", (self.root / "overlord/docs/roadmap.md").read_text(encoding="utf-8"))
+
+    def test_what_waited_may_be_worked_on_although_another_item_is_next(self):
+        self.board(BOARD)
+        (self.root / "tests").mkdir()
+        for name in "abcd":
+            (self.root / f"tests/{name}.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        self.ok("wait", item="M1", markdown="Go on?")
+        self.assertEqual(self.ok("resume")["item"], "M2.1.1")
+        r = self.ok("check", item="M1.1.1", command=["python3", "tests/a.py"], files=["tests/a.py"], kind="behavior")
+        self.assertEqual((r["passed"], r["item"]), (False, "M2.1.1"))
+        self.assertIn("outside the current module", work.work("gate", path=self.info, item="M3")["error"])
+
+    def test_the_command_line(self):
+        def run(*words):
+            done = subprocess.run([sys.executable, "-B", str(self.info.with_name("work.py")), "wait", "--id", "M1", *words], cwd=self.root, capture_output=True, text=True, encoding="utf-8")
+            r = json.loads(done.stdout)
+            self.assertNotIn("error", r)
+            return r["item"].split(".")[0], [(one["for"], one["why"]) for one in r.get("waiting", ())]
+        self.assertEqual(run("--for", "M2", "--markdown", "What M2 counts"), ("M2", [("M2", "What M2 counts")]))
+        self.assertEqual(run("--outcome", "passed"), ("M1", []))
+
+    def test_the_page_shows_a_card_without_words_to_say(self):
+        self.assertIn("Answer it in the chat.", Path(status.__file__).with_name("status_view.html").read_text(encoding="utf-8"))
+
+
+class Branches(test_merging.Worktrees):
+    """One folder, one module after the other, each on a branch of its own. Git holds Overlord."""
+    board = re.sub(r" \| owns: [^\n]*", "", test_merging.BOARD).replace("## Backlog", "### [ ] M5 Five | depends: M4\n\n## Backlog")
+    out = False
+
+    def prepare(self):
+        self.enterContext(mock.patch.object(roadmap, "ASK_DEVIATIONS", False))
+        if self.out:
+            self.write(self.dev, ".gitignore", "/overlord/\n__pycache__/\n")
+
+    def go(self, *words):
+        self.git(self.dev, "switch", "-q", *words)
+
+    def begin(self, module):
+        self.go("-c", f"{module.lower()}-{test_merging.PARTS[module]}", "dev")
+        self.places[module] = self.dev
+
+    def next(self):
+        """What resume says; status names the same."""
+        r, seen = self.ok("resume", self.dev), self.ok("status", self.dev)
+        for key in ("item", "branch", "blocked", "waiting"):
+            self.assertEqual(r.get(key), seen.get(key), key)
+        return r
+
+    def follow(self, r):
+        for command in re.findall(r"`(git [^`]+)`", r["branch"]):
+            self.git(self.dev, *command.split()[1:])
+
+    def two_features(self):
+        self.write(self.dev, "overlord/docs/roadmap.md", self.board.replace("M1.1.1 T Says it | test: tests/one/test_it.py\n", "M1.1.1 T Says it | test: tests/one/test_it.py\n- [ ] M1.2 F Sends\n  - [ ] M1.2.1 T Sends it | test: tests/one/test_send.py\n"))
+        self.commit(self.dev, "Two features")
+
+
+class InGit(Branches):
+    def test_the_next_module_is_built_on_its_branch_and_the_question_stays_visible(self):
+        self.two_features()
+        self.begin("M1")
+        self.build("M1")
+        self.write(self.dev, "src/one/more.py", "x = 1\n")
+        self.ok("wait", self.dev, item="M1.2", markdown="To which address?")
+        r = self.next()
+        self.assertEqual(r["item"], "M2.1.1")
+        self.assertIn("Commit what is open on m1-one first. Then: M2 gets its own branch", r["branch"])
+        self.assertNotIn("fits no open module", r["next_action"])
+        self.commit(self.dev, "M1: as far as it goes")
+        self.follow(r)
+        self.assertEqual(self.git(self.dev, "branch", "--show-current"), "m2-two\n")
+        for place in ("m2-two", "dev"):
+            self.go(place)
+            r = self.next()
+            self.assertEqual((r["item"], [(one["item"], one["branch"]) for one in r["waiting"]]), ("M2.1.1", [("M1.2", "m1-one")]))
+        self.go("m2-two")
+        self.assertIn("Finish the task that you are on and commit it, then `git switch m1-one`", self.do("wait", self.dev, item="M1.2", outcome="passed", markdown="To mine")["error"])
+        self.go("m1-one")
+        self.assertEqual(self.ok("wait", self.dev, item="M1.2", outcome="passed", markdown="To mine")["item"], "M1.2.1")
+
+    def test_a_module_that_waited_for_another_comes_back_after_its_merge(self):
+        self.two_features()
+        self.begin("M1")
+        self.build("M1")
+        self.ok("wait", self.dev, item="M1.2", until="M2", markdown="The sender of M2")
+        self.commit(self.dev, "M1: as far as it goes")
+        self.begin("M2")
+        self.build("M2")
+        self.finish("M2")
+        self.assertEqual([(one["item"], one["for"], one["why"]) for one in self.next()["waiting"]], [("M1.2", "M2", "The sender of M2"), ("M2", "user", "Merge m2-two into dev")])
+        self.assertEqual(self.next()["item"], "M3.1.1")  # it waits for nothing
+        self.begin("M3")
+        self.assertEqual(self.next()["item"], "M3.1.1")
+        self.go("dev")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m2-two")
+        self.go("m3-three")
+        r = self.next()
+        self.assertEqual(r["item"], "M1")
+        self.assertIn("M1.2 can go on, on the branch of M1", r["next_action"])
+        self.follow(r)
+        r = self.next()
+        self.assertEqual((r["item"], r.get("branch")), ("M1.2.1", None))
+        self.assertIn("Run work.py merge first: M2 is in dev, and this branch lacks it. Then: Write a failing test for M1.2.1", r["next_action"])
+        self.ok("merge", self.dev)
+        self.assertTrue(self.next()["next_action"].startswith("Write a failing test for M1.2.1"))
+
+    def test_files_that_two_branches_change_are_named(self):
+        self.begin("M1")
+        self.write(self.dev, "src/shared.py", "A = 2\n")
+        self.commit(self.dev, "M1 changes it")
+        self.ok("wait", self.dev, item="M1", markdown="Go on?")
+        self.commit(self.dev, "Waits")
+        self.begin("M2")
+        self.assertNotIn("also_changed", self.ok("resume", self.dev))
+        self.write(self.dev, "src/shared.py", "A = 3\n")
+        self.assertEqual(self.ok("resume", self.dev)["also_changed"], {"m1-one": ["src/shared.py"]})
+
+    def test_a_module_that_somebody_else_builds_is_not_offered(self):
+        server = self.base / "server"
+        self.git(self.dev, "init", "-q", "--bare", str(server))
+        self.git(self.dev, "remote", "add", "origin", str(server))
+        self.git(self.dev, "push", "-q", "origin", "dev", "dev:refs/heads/m2-two")
+        self.git(self.dev, "fetch", "-q", "origin")
+        self.begin("M1")
+        self.assertEqual(self.ok("wait", self.dev, item="M1", markdown="Go on?")["item"], "M3.1.1")
+
+
+class LeftOut(Branches):
+    """Git leaves Overlord out: one roadmap for all branches."""
+    out = True
+
+    def signed(self):
+        self.begin("M1")
+        self.build("M1")
+        self.finish("M1")
+
+    def test_a_merge_that_waits_for_the_user_stops_only_what_builds_on_it(self):
+        self.signed()
+        r = self.next()
+        self.assertEqual((r["item"], [(one["item"], one["for"], one["why"]) for one in r["waiting"]]), ("M2.1.1", [("M1", "user", "Merge m1-one into dev")]))
+        self.assertIn("`git switch --no-track -c m2-two dev`", r["branch"])
+        self.assertNotIn("merge it first", r["branch"])
+        self.ok("wait", self.dev, item="M2", markdown="Is it needed?")
+        r = self.ok("wait", self.dev, item="M3", markdown="Is it needed?")
+        self.assertEqual((r["step"], r["item"]), ("3.1", "M4"))
+        self.assertIn("Plan module M4 ahead: add features and tasks, and no test or code, as it depends on M1, which is not in dev yet", r["next_action"])
+        self.assertNotIn("branch", self.next())  # the plan is in no commit
+        r = self.ok("wait", self.dev, item="M4", until="M1", markdown="The names of M1")
+        self.assertTrue(r["blocked"])
+        self.go("dev")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m1-one")
+        r = self.next()
+        self.assertEqual((r["item"], [one["item"] for one in r["waiting"]]), ("M4", ["M2", "M3"]))
+        self.assertIn("M1 is in dev now. Look at module M4 again: The names of M1.", r["next_action"])
+        self.assertIn("`git switch --no-track -c m4-four dev`", r["branch"])
+
+    def test_blocked_by_a_merge_alone_asks_for_it_again(self):
+        self.write(self.dev, "overlord/docs/roadmap.md", re.sub(r"(### \[ \] M[23] .*depends: )none", r"\1M1", self.board))
+        self.signed()
+        for module in ("M2", "M3", "M4"):
+            self.assertEqual(self.next()["item"], module)
+            r = self.ok("wait", self.dev, item=module, until="M1", markdown="The names of M1")
+        self.assertTrue(r["blocked"])
+        self.assertIn("Nothing else can be done until m1-one is in dev. Ask the user again whether to merge", r["next_action"])
+
+    def test_an_answer_that_comes_on_another_branch_is_kept(self):
+        self.two_features()
+        self.begin("M1")
+        self.build("M1")
+        self.ok("wait", self.dev, item="M1.2", markdown="To which address?")
+        self.begin("M2")
+        self.write(self.dev, "src/two/it.py", "x = 1\n")
+        self.write(self.dev, "tests/two/test_it.py", "raise SystemExit(1)\n")
+        self.check("M2", "M2.1.1", passed=False)
+        self.assertIn("M1 waits on its own branch. Finish the task that you are on", self.do("gate", self.dev, item="M1.2.1")["error"])
+        r = self.ok("wait", self.dev, item="M1.2", outcome="passed", markdown="To mine")
+        self.assertEqual(r["item"], "M2.1.1")  # not in the middle of a task
+        self.write(self.dev, "tests/two/test_it.py", "print(1)\n")
+        self.check("M2", "M2.1.1")
+        with mock.patch.object(roadmap, "LOCK_TESTS", False):
+            self.ok("gate", self.dev, item="M2.1.1")
+        r = self.next()
+        self.assertEqual(r["item"], "M1.2.1")
+        self.assertIn("“To mine”", r["next_action"])
+        self.assertIn("Commit what is open on m2-two first. Then: M1 gets its own branch", r["branch"])
+        self.assertIn("`git switch m1-one`", r["branch"])
+
+
+class Beside(test_merging.PlanOnDev):
+    """Modules that are built at the same time, each in its worktree."""
+
+    def test_the_worktree_of_a_module_that_waits_names_the_project_folder(self):
+        root = self.branch("M1")
+        r = self.ok("wait", root, item="M1", markdown="Which way?")
+        self.assertEqual((r["item"], r["blocked"], Path(r["go_on_in"])), ("M1", True, self.dev))
+        self.assertIn("Other work may be left in ../project: say resume there.", r["next_action"])
+        r = self.ok("resume", self.dev)
+        self.assertEqual((r["item"], [(one["item"], one["branch"]) for one in r["waiting"]]), ("M2.1.1", [("M1", "m1-one")]))
+
+    def test_what_builds_on_it_is_planned_ahead_in_the_project_folder(self):
+        for module in ("M1", "M2", "M3"):
+            self.branch(module)
+        said = self.ok("resume", self.dev)["next_action"]
+        self.assertIn("M1 is being built in ../M1: go on with it there, not here.", said)
+        self.assertIn("Plan module M4 ahead: add features and tasks, and no test or code, as it depends on M1, which is not in dev yet", said)
+        self.assertIn("Commit it on dev.", said)
+
+
+for _case in (Branches, Beside):
+    for _name in [n for n in dir(_case) if n.startswith("test_") and n not in vars(_case)]:
+        setattr(_case, _name, None)
+del _case
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -647,6 +647,18 @@ class HandedOver(Worktrees):
         said, rows = self.hand(root)
         self.assertEqual((rows, said["handed_to"], self.open(root), self.git(root, "rev-parse", "HEAD")), (1, "", [], before))
         self.assertEqual(said["user_reply"], "M2 is merged into dev, and nothing is left to do in this folder. Go on in ../project: say resume there.")
+        self.assertEqual(Path(said["go_on_in"]), self.dev)
+
+    def test_after_the_merge_the_next_module_begins_without_the_user(self):
+        self.git(self.dev, "switch", "-q", "-c", "m2-two")
+        self.places["M2"] = self.dev
+        self.build("M2")
+        self.finish("M2")
+        self.git(self.dev, "switch", "-q", "dev")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m2-two")
+        self.git(self.dev, "switch", "-q", "m2-two")
+        said, _ = self.hand(self.dev)
+        self.assertEqual((said["next_action"], Path(said["go_on_in"])), ("Do not wait for the user: `git switch dev`, then resume and begin the next module.", self.dev))
 
     def test_a_plan_on_dev_gets_its_commit_with_the_row(self):
         board = self.dev / "overlord/docs/roadmap.md"
@@ -1104,8 +1116,8 @@ class OwnBranch(Worktrees):
         root = self.base / "four"
         self.git(self.dev, "worktree", "add", "-q", str(root), "-b", "m4-four", "dev")
         r = self.ok("resume", root)
-        self.assertEqual((r["step"], r["item"]), ("3.1", "M4"))
-        self.assertIn("depends on M1, which is not signed off", r["next_action"])
+        self.assertEqual((r["step"], r["item"]), ("3.4", "M1.1.1"))
+        self.assertIn("M1 gets its own branch", r["branch"])
 
 
 class PlanOnDev(Worktrees):
@@ -1241,7 +1253,7 @@ class BuiltElsewhere(PlanOnDev):
         self.alone()
         r = self.here()
         self.assertEqual((r["item"], Path(r["built_in"]), r.get("branch"), r.get("step_brief"), r.get("assigned")), ("M1", self.place, None, None, None))
-        self.assertEqual(r["next_action"], "M1 is being built in ../M1: go on with it there, not here. Nothing is left to do here until it is merged into dev.")
+        self.assertTrue(r["next_action"].startswith("M1 is being built in ../M1: go on with it there, not here. Plan module M4 ahead: "), r["next_action"])
         self.git(self.dev, "switch", "-q", "main")
         self.assertIn("`git switch dev`", self.here()["branch"])
         r = self.ok("resume", self.place)
@@ -1259,7 +1271,7 @@ class BuiltElsewhere(PlanOnDev):
         said = self.here()["next_action"]
         self.assertIn(". M3 can begin beside it", said)
         self.start("M3")
-        self.assertIn("Nothing is left to do here", self.here()["next_action"])
+        self.assertIn("not here. Plan module M4 ahead: ", self.here()["next_action"])
 
     def test_without_its_worktree_the_usual_rule_holds(self):
         for by_hand in (False, True):

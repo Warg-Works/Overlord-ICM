@@ -302,7 +302,9 @@ class WholeWay(Built):
         self.assertTrue(signed["merge"].startswith("Ask the user, and open a pull request for m1-core into dev"), signed)
 
         # The roadmap says on every branch that M1 is signed off, so somebody has to say where its code is missing.
-        self.assertIn("m1-core is finished and not in dev here: merge it first", self.ok("resume")["branch"])
+        said = self.ok("resume")
+        self.assertIn("M2 stands, and it depends on M1, which is not in dev yet", said["next_action"])
+        self.assertEqual([one["why"] for one in said["waiting"]], ["Merge m1-core into dev"])
         self.go("dev")
         self.assertEqual(self.ok("status")["merge"], "m1-core into dev")
         self.go("m1-core")

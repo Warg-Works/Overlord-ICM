@@ -2,20 +2,27 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.20.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.21.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
 
 ## Output rules
 
 - Lead with the result or the one blocking question. No preamble, recap, or tool narration.
-- Status line: `v<version> <item> — <passed|failed|running|blocked>: <one line>`. `blocked` is only for something the user must do or decide.
+- Status line: `v<version> <item> — <passed|failed|running|blocked>: <one line>`. In Stage 3 `blocked` is only for a result that says `blocked`, before and after it for something the user must do or decide.
 - Wait for a check or another background job in the same turn when your harness lets you: `overlord_check` does. A shell may end a long check at a time limit of its own: start that check in the background there, and wait with `python3 overlord/tooling/work.py wait`. It returns the result when the check that runs in this project ends. For a shell that cuts long commands off, `--timeout 540` ends the waiting after so many seconds: the check goes on, and you run `wait` again. Never wait by searching the process list (`pgrep`, `ps`): such a loop finds itself and never ends. If your reply ends while one runs, its last line is the `running` line: what runs, since when, how long its last run took (`last_run` in `running_check`), and how it goes on, such as `v1.2 M3.3 — running: feature check since 14:05, last run 2 min; I go on by myself when it ends`. Say that only when your harness wakes this session at the end of the job, as OpenCode and Claude Code do for a background shell that this session started. Otherwise: `say resume when it ends`.
-- Do not end your turn between tasks, features or steps. Go on until a handoff, a question, a real blocker or a step that waits for approval.
+- Do not end your turn between tasks, features, steps or modules, nor after a merge. Go on until a handoff, a result with `blocked`, or, outside of Stage 3, a question or an approval.
 - Reviews (requirements, design, roadmap, module check): ≤10 lines plus file links.
 - Outside of the interview (1.2 to 1.4), ask only questions that block progress, and related ones together.
 
 ## Asking the user
 
-Ask with the question tool of your harness whenever it is there: `AskUserQuestion` in Claude Code, `request_user_input` in Codex. Otherwise ask in the chat and stop.
+Ask with the question tool of your harness whenever it is there: `AskUserQuestion` in Claude Code, `request_user_input` in Codex. Otherwise ask in the chat and stop. In Stage 3 a question stops only what depends on it:
+
+- Put it in the chat, since a question tool holds you until it is answered, and run `python3 overlord/tooling/work.py wait --id <item> --markdown "<the question>"`. The item waits, and the result names what can be done meanwhile: another task or feature, another module on its own branch, a plan made ahead, or a repair that the user agreed to. When it says `blocked`, ask with the tool and stop.
+- The same for something from outside, such as an account (`--for outside`), and for a module or item that comes first (`--for M5`), which ends by itself.
+- `waiting` lists what waits. Never answer it yourself. When the user does, run the command that the question was about, or `wait --id <item> --outcome passed --markdown "<their answer>"`: the item comes back when the task that you are on is done.
+- `also_changed` names files that another unfinished branch changed too. Keep your change there small, or let your item wait for that module.
+
+For every question:
 
 - Send the links and the summary as a normal message first. The question has to make sense without them: name the item and what changes.
 - Offer 2 to 4 short answers, each with what follows from it. Put the one you recommend first and say so. If you have a proposal, it is such a question: offer to accept it. Several questions go into one call.
@@ -82,9 +89,9 @@ On “resume” or “continue”, use the available resume tool before replying
 
 ## Development Loop
 
-Stage 3 builds the roadmap one module at a time, test-first, as [3_development_loop/skills.md](3_development_loop/skills.md) and its steps describe. Run each test with `overlord_check`, passing `id` (the name of the roadmap item, such as `M2.1.3`), `command` as an argument array and `files` with the test and source paths (add `cwd` outside the project root). A folder in `files` stands for every project file below it: pass `crates`, not each file. When a result has `running_check`, another check is still running and nothing is blocked: wait for it, start nothing else ([Output rules](#output-rules)). Tick items only with `overlord_work gate` and `id`. A gated module is reviewed by an agent that did not build it ([3.6](3_development_loop/6_validate_module/skills.md)). Then show the user the module at 3.7 and wait: feedback reopens it, on “approve module” call `gate` with `signoff:true, approved:true` and start the next module.
+Stage 3 builds the roadmap one module at a time, test-first, as [3_development_loop/skills.md](3_development_loop/skills.md) and its steps describe. Run each test with `overlord_check`, passing `id` (the name of the roadmap item, such as `M2.1.3`), `command` as an argument array and `files` with the test and source paths (add `cwd` outside the project root). A folder in `files` stands for every project file below it: pass `crates`, not each file. When a result has `running_check`, another check is still running and nothing is blocked: wait for it, start nothing else ([Output rules](#output-rules)). Tick items only with `overlord_work gate` and `id`. A gated module is reviewed by an agent that did not build it ([3.6](3_development_loop/6_validate_module/skills.md)). Then show the user the module at 3.7 and let it wait ([Asking the user](#asking-the-user)): feedback reopens it, on “approve module” call `gate` with `signoff:true, approved:true`. The next module needs no word of theirs.
 
-A task with `report:` is an evaluation. Run the comparison, write the report, run `overlord_check` with the report in `files`, show the decision and wait. Only on “approve decision <id>” call `gate` with `id` and `approved:true`.
+A task with `report:` is an evaluation. Run the comparison, write the report, run `overlord_check` with the report in `files`, show the decision and let it wait. Only on “approve decision <id>” call `gate` with `id` and `approved:true`.
 
 Work from the `roadmap_slice` in resume results (`overlord_work roadmap` returns it too): the current module in full and one line per other module. Open roadmap.md only to edit it.
 
@@ -126,7 +133,7 @@ A file that fails beside others runs once more alone. When it passes then, the c
 In a git repository, `main` is always stable and `dev` collects finished work:
 
 - **Feature**: commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
-- **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge. A fix after the merge does the same with its own tag, on a branch from `dev` in the project's own folder and not in the worktree of the module.
+- **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge, or before it when it does not build on this one. A fix after the merge does the same with its own tag, on a branch from `dev` in the project's own folder and not in the worktree of the module.
 - **Milestone**: when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records, so that the pull request has no conflict in them; otherwise it changes nothing. `conflicts` names what it leaves to you: put both changes together, `git add`, and run it again, then what the row “Merge into `dev`” [above](#test-runs) says. When GitHub reports a conflict in files under `overlord/`, do the same.
