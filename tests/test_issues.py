@@ -869,19 +869,19 @@ class Published(Project):
 
 
 class Clock:
-    """The time, which goes on by itself when somebody waits."""
+    """The time, which goes on only when somebody waits, so that a slow computer changes nothing."""
 
     def __init__(self):
-        self.more = 0
+        self.more, self.began, self.day = 0, time.monotonic(), time.time()
 
     def __getattr__(self, name):
         return getattr(time, name)
 
     def monotonic(self):
-        return time.monotonic() + self.more
+        return self.began + self.more
 
     def time(self):
-        return time.time() + self.more
+        return self.day + self.more
 
     def sleep(self, seconds):
         self.more += seconds

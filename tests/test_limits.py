@@ -51,10 +51,11 @@ class Set(V04):
         return json.loads((self.root / limits.FILE).read_text(encoding="utf-8"))
 
     def test_each_is_shown_with_all_that_an_app_needs(self):
+        before = (self.root / limits.FILE).read_bytes()
         self.assertEqual(self.limits()["max_hunts"], {"value": 3, "default": 3, "smallest": 1, "largest": 10,
                                                        "meaning": "bug hunts that a module gets; when the last fails, what it found becomes a follow-up module"})
         self.assertEqual({name: one["value"] for name, one in self.limits().items()}, limits.DEFAULTS)
-        self.assertEqual((self.root / limits.FILE).read_bytes(), (REPO / limits.FILE).read_bytes().replace(b"\r\n", b"\n"))  # looking writes nothing
+        self.assertEqual((self.root / limits.FILE).read_bytes(), before)  # looking writes nothing
 
     def test_what_is_set_holds_and_the_rest_stays(self):
         (self.root / limits.FILE).write_text('{"fixer_rounds": 4}', encoding="utf-8")
