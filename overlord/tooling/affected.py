@@ -152,6 +152,15 @@ def affected(root, project, files):
     return {key: value for key, value in found.items() if value or key in {"changed", "untouched"}}
 
 
+def closest(root, project, files):
+    """{file: the tests closest to it}, for files of which each is changed by itself."""
+    read, overlord = {}, is_overlord(root)
+    whole = Project(root, project, overlord)
+    scan(root, project, whole, read)
+    graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [], overlord)
+    return {file: graph.closest([file]) for file in files}
+
+
 def save(root, found):
     """Write each list of tests into a file of its own, which git ignores, and say how to run exactly that list."""
     folder, made = root / FOLDER, []

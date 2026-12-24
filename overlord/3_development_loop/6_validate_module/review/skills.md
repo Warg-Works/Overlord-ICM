@@ -17,7 +17,7 @@ Nobody told you what to expect, on purpose. Read the brief, then every change, a
 2. **Another structure than the one that was chosen.** Hold the code against `## Patterns` in the brief and the Design Record: a pattern that is not in the table, a row that the code does not follow, a new part without a reason.
 3. **Wrong behavior** where you meet it on the way.
 4. **What it breaks elsewhere.** Callers of everything that changed. `python3 overlord/tooling/work.py affected --since <base>` names the components.
-5. **Tests that prove nothing.** A test that would still pass if the code were wrong.
+5. **Tests that prove nothing.** A test that would still pass if the code were wrong. The hunt planted bugs to find these: read its result in `docs/reviews/`, and plant only where it left something open or the code changed since.
 6. **Documentation that is not true.** Follow it as a new user would. Run its commands and examples. What this module wrote into the README against [the rule for it](../document/skills.md), item 1, gets a line `- Repair: README.md: <what to cut>`, not a Backlog line.
 7. **What the user would stumble over.** Unclear messages, dead ends, missing feedback. Open the pictures in `overlord/docs/pictures/<feature>/` and say what looks wrong, cut off, careless, or different from `docs/style-guide.md`. Try two points of `## Accessibility` in the brief yourself.
 

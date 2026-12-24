@@ -14,6 +14,8 @@ from project_files import Silent, run
 
 EXAMPLE = '[{"file": "src/price.py", "old": "total > limit", "new": "total >= limit", "name": "limit included"}]'
 
+LONG = 10  # seconds that the tests take before it pays to find out which of them are closest to a bug
+
 
 def _bugs(root, source, allowed):
     """[(name, path, original bytes, bytes with the bug)] from a JSON list. Refuses the list before anything is changed."""
@@ -68,8 +70,9 @@ def _last_lines(output):
     return "\n".join(line[:200] for line in lines[-3:])
 
 
-def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1):
-    """Run `command` without a bug, then once with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one."""
+def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1, parts=None, closest=None):
+    """Run `command` without a bug, then with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one.
+    `parts`: the command without its test files, and these. With `closest(files)`, {file: its closest tests}, those run first, and the others only when they notice nothing."""
     bugs = _bugs(root, source, allowed)
     caught, survived = [], []
     started = time.monotonic()
@@ -82,18 +85,25 @@ def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=
             raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
         if code:
             raise ValueError(f"The tests must pass before bugs are planted:\n{_last_lines(output)}")
-    limit = int((time.monotonic() - started) * 3) + 30  # a bug can make a program run forever, and write all the time
+    took = time.monotonic() - started
+    near = closest([path.relative_to(root).as_posix() for _, path, *_ in bugs]) if parts and took >= LONG else {}
+    limit = int(took * 3) + 30  # a bug can make a program run forever, and write all the time
     limit = min(seconds, limit) if seconds else limit
     for name, path, original, planted in bugs:
+        first = {(root / test).resolve() for test in near.get(path.relative_to(root).as_posix(), ())}
+        groups = [[f for f in parts[1] if ((cwd / f).resolve() in first) is one] for one in (True, False)] if parts else []
         durable.write(note, json.dumps({"path": path.relative_to(root).as_posix(), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
             _write(path, planted)
-            with tempfile.TemporaryFile() as output:
-                try:
-                    code = run(command, cwd, limit, output, jobs=jobs)
-                    end = _last_lines(output)
-                except subprocess.TimeoutExpired:
-                    code, end = 1, f"stopped after {limit} seconds"
+            for part in [[*parts[0], *files] for files in groups if files] or [command]:
+                with tempfile.TemporaryFile() as output:
+                    try:
+                        code = run(part, cwd, limit, output, jobs=jobs)
+                        end = _last_lines(output)
+                    except subprocess.TimeoutExpired:
+                        code, end = 1, f"stopped after {limit} seconds"
+                if code:
+                    break
         finally:
             _write(path, original)
             note.unlink()

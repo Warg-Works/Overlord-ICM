@@ -155,7 +155,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `handoff` and `assign`: see [Handoff](#handoff).
 - `affected [--since REF | --file PATH]`: which components a change can break, and the tests to run: `closest` after a task or feature, `commands` at the end of the module. `lists` names files with every test, one per line: `check --tests-from=FILE` adds exactly those to its command, as `check` there shows. `shared` counts tests that lead to the change only through a helper that most tests use, `same_component` those of its component without a link to it; both have lists of their own. `broken_tests` cannot run: what they import or name is gone.
 - `look --id FEATURE --markdown-file PATH`: records what you saw in the pictures of a feature ([3.5](3_development_loop/5_validate_feature/pictures/skills.md)).
-- `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed.
+- `plant --bugs FILE --command=...`: plants bugs one at a time and names those that no test noticed. With test files in the command, those closest to each bug run first, and the others only when they notice nothing.
 - `design_step --step STEP --markdown-file PATH`: saves the design so far and goes to another step of 2.1 to 2.6, for a model that does only a part of it.
 - `deviate --id MODULE`: whether a module leaves the design ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). With `--markdown WHAT` it reports a deviation, `--outcome passed` says that all have their decision or that there are none.
 - `hunt --id MODULE`: what a bug hunt needs, and with `--outcome` what it found.

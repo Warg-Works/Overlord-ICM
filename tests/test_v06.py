@@ -363,6 +363,28 @@ class Planted(Loop):
         self.assertIn("must pass", self.plant(self.bug("n > 3", "n >= 3"))["error"])
         self.assertEqual((self.root / "shop.py").read_bytes(), self.source)
 
+    def ran(self, *bugs, long=0):
+        """What planting returns, and the test files of each run after the first, with what stands before them."""
+        case = "import unittest\n\n\nclass Case(unittest.TestCase):\n    def test_it(self):\n        {}\n"
+        self.write("tests/test_far.py", case.format("__import__('subprocess').run(['python3', '-c', 'import shop; assert shop.price(3) == 5'], check=True)"))
+        self.write("tests/test_near.py", "import shop\n" + case.format("self.assertEqual(shop.price(1), 5)"))
+        self.write("tests/test_other.py", case.format("pass"))
+        self.write("bugs.json", json.dumps(bugs))
+        runs, run = [], planted.run
+        with mock.patch.object(planted, "LONG", long), mock.patch.object(planted, "run", lambda command, *a, **more: runs.append(command[1:]) or run(command, *a, **more)):
+            r = work.work("plant", path=self.info, bugs="bugs.json", command=["python3", "-m", "unittest", *(f"tests/test_{one}.py" for one in ("far", "near", "other"))])
+        return r["planted"], [(" ".join(words[:3]), [Path(w).stem[5:] for w in words[3:]]) for words in runs[1:]]
+
+    def test_the_closest_tests_run_first_and_the_others_only_when_they_notice_nothing(self):
+        done, runs = self.ran(self.bug("else 5", "else 6", "amount"), self.bug("n > 3", "n >= 3", "limit"), self.bug("return 0", "return 0.0", "kind"))
+        self.assertEqual(([c["bug"] for c in done["caught"]], done["survived"]), (["amount", "limit"], ["kind"]))
+        head, rest = "-m unittest -f", ["far", "other"]
+        self.assertEqual(runs, [(head, ["near"]), (head, ["near"]), (head, rest), (head, ["near"]), (head, rest)])
+
+    def test_quick_tests_run_together(self):  # looking for the closest ones would take longer
+        done, runs = self.ran(self.bug("else 5", "else 6"), long=60)
+        self.assertEqual((len(done["caught"]), runs), (1, [("-m unittest -f", ["far", "near", "other"])]))
+
     def test_endless_program_is_stopped(self):
         with mock.patch.object(planted, "run", side_effect=[0, subprocess.TimeoutExpired("x", 1)]):
             r = self.plant(self.bug("return 0", "while True: pass"))

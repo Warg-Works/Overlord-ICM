@@ -3493,9 +3493,12 @@ def _work(
                 limit, silent = _limits(path, timeout_seconds)
                 if not command or not bugs:
                     raise ValueError("Pass the test command with --command and the list of bugs with --bugs.")
+                starts = lambda words: _executable(list(words), directory)  # noqa: E731
                 with _announce(path, shlex.join(command), item), batch.room() as jobs:
-                    return {**saved, "planted": planted.plant(root, bugs, _executable(list(command), directory), directory,
-                                                              limit, _planted_path(path), lambda names: _files(path, names), silent, jobs)}
+                    head, tests = batch.split(root, directory, command, silent=silent, starts=starts) or ((), ())
+                    first = {"pytest": ["-x"], "unittest": ["-f"]}.get(affected.runner(head), [])  # the run ends at the first test that notices the bug
+                    return {**saved, "planted": planted.plant(root, bugs, starts(command), directory, limit, _planted_path(path), lambda names: _files(path, names), silent, jobs,
+                                                              (starts([*head, *first]), tests) if head else None, lambda files: affected.closest(root, _project_fields(text)["name"], files))}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "map":
