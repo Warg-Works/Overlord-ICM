@@ -150,6 +150,15 @@ class Words(unittest.TestCase):
         for name in ("overlord/3_development_loop/6_validate_module/skills.md", "overlord/3_development_loop/4_build_task/skills.md"):
             self.assertNotIn("also when approvals are on auto", (Path(__file__).resolve().parents[1] / name).read_text(encoding="utf-8"))
 
+    def test_the_models_of_the_roles_are_never_the_agents_choice(self):
+        agent = (Path(__file__).resolve().parents[1] / "overlord/agent.md").read_text(encoding="utf-8")
+        stops = agent.partition("Some stops are no approval and wait under any setting:")[2].partition("\n")[0]
+        self.assertIn("the tool and model of a role", stops)
+        self.assertIn("a session may see only its own provider, so that is no proof that the model is missing", agent)
+        self.assertIn("change one only when the user asked for it. Hand over as assigned", agent)
+        for old in ("cannot start the assigned model. `user`: ask", "hand the step to another harness or model"):
+            self.assertNotIn(old, agent)
+
 
 if __name__ == "__main__":
     unittest.main()
