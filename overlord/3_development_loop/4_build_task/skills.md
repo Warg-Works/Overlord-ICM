@@ -18,7 +18,7 @@ Each half has its own row in [assignments.md](../../_config/assignments.md): `3.
 ### Test
 
 1. Write the task's test (its `test:` path).
-2. Check with `<item>` = the task ID. It must fail (red). With the tests of several tasks written, one check does it for all: `<item>` = their feature or module, and a command that ends with their test files. Each file runs by itself and ends at its first failure. After a mistake in one test only its file runs again. `recorded` says why each test failed, which has to be the missing code; `not_recorded` names what does not count: a test that passes already or did not run, or a file that two tasks share. The command begins with pytest, unittest, `node --test`, vitest, jest or Playwright itself; any other, such as `cargo test`, `go test`, `make` or `npm test`, needs a check for each task.
+2. Check with `<item>` = the task ID. It must fail (red). With the tests of several tasks written, one check does it for all: `<item>` = their feature or module, and a command that ends with their test files. Each file runs by itself, with Playwright only to its first failure. After a mistake in one test only its file runs again. `recorded` says why each test failed, which has to be the missing code; `not_recorded` names what does not count: a test that passes already or did not run, or a file that two tasks share. The command begins with pytest, unittest, `node --test`, vitest, jest or Playwright itself; any other, such as `cargo test`, `go test`, `make` or `npm test`, needs a check for each task.
 
 ### Code
 

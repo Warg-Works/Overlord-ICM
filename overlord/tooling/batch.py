@@ -378,20 +378,17 @@ def each(directory, command, tests):
     return head, files
 
 
-# What makes a runner end at the first failure.
-FIRST = {"pytest": "-x", "unittest": "-f", "playwright": "--max-failures=1", "vitest": "--bail=1", "jest": "--bail=1"}
+def to_first(command):
+    """The command of tests that have to fail. Playwright's ends at the first failure: each of the others would wait half a minute for the page that is not there.
+    Those of other runners fail at once, and all that they say is of use."""
+    browser = any(known_runner(command[:n]) == "playwright" and command[n] == "test" for n in range(1, len(command)))
+    return [*command, "--max-failures=1"] if browser and not any(STOPS.fullmatch(word) for word in command) else list(command)
 
 
-def to_first(directory, command):
-    """The command of a test that has to fail, so that it ends at its first failure: that one shows what the code lacks, and the others would wait for the same.
-    With test files at its end, or without. Unchanged for a runner that nobody knows, and where the command says itself when to stop."""
-    n = len(command)
-    while n and (directory / command[n - 1]).is_file():
-        n -= 1
-    if not (option := FIRST.get(known_runner(command[:n]))) or any(STOPS.fullmatch(word) for word in command[:n]):
-        return list(command)
-    n -= command[n - 1] == "--"
-    return [*command[:n], option, *command[n:]]
+def cut(text):
+    """What Playwright says of the tests that did not come to their turn, as a sentence, or ""."""
+    found = re.search(r"^\s*(\d+) did not run$", re.sub(r"\x1b\[[\d;]*m", "", text), re.M)
+    return f" The run ended there: {found[1]} more test{'s' * (found[1] != '1')} of the file did not run." if found else ""
 
 
 # Options that choose among the tests of a file.
@@ -717,7 +714,7 @@ class Batches:
         else:
             self.code = self.code or batch.code
             bad = named(text, batch.files)
-            self.whys.update(dict.fromkeys(batch.files, why(text)) if self.each else {})
+            self.whys.update(dict.fromkeys(batch.files, why(text) + cut(text)) if self.each else {})
             self.unsure += [f for f in batch.files if f not in bad]  # it may have stopped at the first failure
             self.proven |= {*batch.files} - {*unproven(self.head, text, batch.files)}
             self.failures.append((batch, text))

@@ -1793,11 +1793,11 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
                     output.write("\n".join(": ".join(filter(None, (one["name"], one["result"], one.get("error")))) + (f"\n{one['output']}" if one.get("output") else "") for one in done["steps"]).encode())
                     result = int(not done["passed"])
                 elif not rerun and (split := each or (able or not names) and batch.split(root, place, words, names, silent, starts)):
-                    batches = batch.run(root, place, starts(batch.to_first(place, split[0]) if each else split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
+                    batches = batch.run(root, place, starts(batch.to_first(split[0]) if each else split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
                     result = batches.code
                 else:
                     with batch.room() as jobs:
-                        result = _run(starts(batch.to_first(place, words) if first else words), place, limit, output, silent, jobs=jobs)
+                        result = _run(starts(batch.to_first(words) if first else words), place, limit, output, silent, jobs=jobs)
                 output.flush()
                 output.seek(begun)
                 text_ = output.read().decode("utf-8", errors="replace") if result or own and not batches else ""
@@ -1910,6 +1910,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     if bare and not any(eachs) and not passed and not detail and any(t.fields["test"] in before for t in bare):
         next_action += (" This check records no failing test for a task: it cannot say which of them failed. Its command has to begin with a runner such as pytest, "
                         f"unittest or vitest and end with test files of the tasks of {item} alone. Otherwise run check with --id of each task.")
+    if first and not passed:
+        next_action += batch.cut(tail)
     if untaken and error == "no-tests":
         next_action = detail
     elif says and not passed and not detail and not merging and (item is None or rm.items[item].kind == "module") and not red:
