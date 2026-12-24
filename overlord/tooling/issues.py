@@ -46,7 +46,7 @@ SHOWN, TITLE, EXCERPT, TEXT = 10, 100, 300, 4000  # issues at once; signs
 PAUSE, QUICK, AGAIN, DAY = 1, 15, 300, 86400
 # What tells about a person. A name in a path can hold spaces, so all that follows goes too. A home folder and the project's own are found by private.py.
 PATHS = re.compile(r"(?<![\w.~/\\])(?:file:/+|~[\\/]|[A-Za-z]:[\\/](?!/)|\\\\\w|/(?:home|Users|root|mnt|media|run/media|Volumes|private|tmp|var/tmp|var/folders)/).*")
-MAIL = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,63}(?:\.[\w-]+)+")
+MAIL = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,63}(?:\.[\w-]+)*\.[^\W\d_]{2,}(?![\w-])")  # not package@1.2.0
 REPAIR = re.compile(r"(?:bug ?)?fix(?:es)?\b", re.I)
 
 OFF = f"GitHub issues are off in this project. When the user asks for them: {COMMAND} --set reported_issues=on, and --set publish_plan=on for the plan."
@@ -57,7 +57,7 @@ ASK = ("Which of these reported issues should become work? What you take goes in
 ASK_PUBLIC = ("{name} is public. May Overlord publish the plan there? Everybody could read the name and the description of each milestone, and for each module an issue with its title, "
               "its features and tasks, and which of them are done. No files, records or notes go there, and no repair before it is merged.")
 OTHERS = ("{name} has a plan already that this project's records do not know (#{number}), and git leaves Overlord out here, so two plans would overwrite each other. Ask the user. Does a team "
-          "work on this: `work.py in_git --team`, so that all share one plan. Is only theirs to be seen: {command} --set publish_plan=off. Is it left from an old copy of this project: delete it on GitHub, then run {command}.")
+          "work on this: `work.py in_git --team`, so that all share one plan. Is only theirs to be seen: {command} --set publish_plan=off. Is it left from an old copy of this project, and the user is sure that nobody needs it: they delete it on GitHub, then run {command}.")
 
 
 @dataclass
@@ -333,9 +333,10 @@ class GitHub:
         return found
 
     def key(self, kind, one):
-        """The key of what Overlord made for this project, also when somebody took its mark out of an issue, or ""."""
-        found = re.search(r"^<!-- overlord:(?:module|milestone) ([\w-]+)(?: of (\w+))? -->[ \t]*$", one.get(KINDS[kind]) or "", re.M)
-        found = found or kind == "issues" and re.match(r"(M\d+)( )", one["title"]) and [0, one["title"].split()[0], ""]
+        """The key of what Overlord made for this project, also when somebody took its mark out of an issue, or "". A person's issue can have the label too."""
+        text = one.get(KINDS[kind]) or ""
+        found = re.search(r"^<!-- overlord:(?:module|milestone) ([\w-]+)(?: of (\w+))? -->[ \t]*$", text, re.M)
+        found = found or kind == "issues" and (INTRO in text or END in text) and re.match(r"M\d+ ", one["title"]) and [0, one["title"].split()[0], ""]
         return found[1] if found and (found[2] or "") == self.of else ""
 
     def find(self, titles, noted, alone):

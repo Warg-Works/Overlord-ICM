@@ -550,6 +550,17 @@ class Published(Project):
             self.assertEqual(self.hub.issues[1]["body"], now.replace("Says that it is saved", "Says it", 1))  # what is left of the old list is theirs
             self.change("Says it", "Says that it is saved")
 
+    def test_the_label_alone_makes_no_issue_of_a_person_overlords(self):
+        theirs = self.hub.add("M3 Macs crash at the start", "Since yesterday.")
+        self.run_it()
+        self.hub.issues[theirs]["labels"] = [{"name": issues.LABEL}]
+        before, there = json.dumps(self.hub.issues[theirs]), len(self.hub.issues)
+        for change in (lambda: self.change("One can send a file to somebody.", "One can send a file."), (self.dev / ".git/overlord-issues.json").unlink):  # the second is another computer
+            change()
+            self.run_it()
+            self.assertEqual((json.dumps(self.hub.issues[theirs]), len(self.hub.issues)), (before, there))
+            self.assertEqual({one["state"] for one in self.hub.issues.values()}, {"open"})
+
     def test_another_computer_finds_what_is_there(self):
         self.run_it()
         (self.dev / ".git/overlord-issues.json").unlink()
@@ -834,7 +845,7 @@ class Published(Project):
         self.assertIn("ask_once", self.run_it())
 
     def test_nothing_of_a_person_is_published(self):
-        for text, shown in (("Read C:\\Users\\Jane Doe\\x", "Read …"), ("Open /home/jane doe/my notes/x now", "Open …"), ("Write to jane.doe+x@mail.example.com soon", "Write to … soon"), ("@sam and a@b", "@\u200bsam and a@\u200bb")):
+        for text, shown in (("Read C:\\Users\\Jane Doe\\x", "Read …"), ("Open /home/jane doe/my notes/x now", "Open …"), ("Update react@18.2.0 and x@2.0.0-beta.1", "Update react@\u200b18.2.0 and x@\u200b2.0.0-beta.1"), ("Write to jane.doe+x@mail.example.com soon", "Write to … soon"), ("@sam and a@b", "@\u200bsam and a@\u200bb")):
             with self.subTest(text):
                 self.assertEqual(issues._line(self.dev, text, 200), shown)
 
