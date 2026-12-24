@@ -639,6 +639,7 @@ a0cdfb0a65922679eaefb9804657557acecbf32b overlord/_config/principles.md
 63a657799a57038f6d20cab2c7e9edbcb559fb98 overlord/agent.md
 65cc5f3a7cdbaf3560444bdfef96fc7e3948ed33 overlord/agent.md
 68db3a4790d20f0abfe3923f9bce90e47e547ded overlord/agent.md
+6e92408c52b8033b21107282b86f4e00034d4770 overlord/agent.md
 70f53e06ea23a2660b2fe97fbd4187444d1d23a0 overlord/agent.md
 729063fa615ceeb2dcedbdef09ba6af144d48b78 overlord/agent.md
 778abc63b2603b3be87060f6fe81d9d15d051cec overlord/agent.md
@@ -731,6 +732,7 @@ f2d60c9483f75a71cf30c56055a0ba9e77f9895b overlord/guides/architecture.md
 e162e915154acd0e43c9db5fedc90bd3013c9c9a overlord/guides/issues.md
 ff493e62521b7d0df6b8caa01e9ff54d0ffa59c2 overlord/guides/issues.md
 67a57af26c46ebb8c7f6968d873cf4b6a79fee6a overlord/guides/merging.md
+7772783cc5e9daa10925d26566fda9f3551fc453 overlord/guides/merging.md
 8b1d177f6e34c4813b9855f771b8e3e2b578bbb6 overlord/guides/merging.md
 9a5dbdb23adfd40b346504f92359ab19db0d848c overlord/guides/merging.md
 c94a9db09b16cc5e9aa3502834d7123916f135b1 overlord/guides/merging.md
@@ -1284,6 +1286,7 @@ edee094ef1d4cf3d0c27401fb7b655dde652a41a overlord/tooling/versions.py
 445646f8c59a04aa439d00015d2246c5adb9920f overlord/tooling/work.py
 4575f43fd089a990681255d6ec2fec7cb9826916 overlord/tooling/work.py
 45c9eb752ad37e0fe9414be975f0ce4aa69e7751 overlord/tooling/work.py
+4779194f26856f79e92b99eb0abf160b1d809a81 overlord/tooling/work.py
 4d0ff5fe675399818a8abd781a829dca89ea9241 overlord/tooling/work.py
 4db5a072bf3c1b37e6ca27efe5f3314780d5b70d overlord/tooling/work.py
 4fcc68149cb9b2c03be723c8e6de9b4256f3d359 overlord/tooling/work.py

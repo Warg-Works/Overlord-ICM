@@ -587,6 +587,69 @@ raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
         self.assertTrue(self.ok("check", self.dev, item="M1")["merge_check"]["may_merge"])
 
 
+class HandedOver(Worktrees):
+    """The row of a handoff has a commit, and a folder whose module is merged gets none any more."""
+    def hand(self, root, **more):
+        said = self.ok("handoff", root, sender="claude-code", receiver="codex", notes=("Done.", "", ""), **more)
+        return said, self.read("overlord/docs/handoff-log.md", root).count("| Done. |")
+
+    def open(self, root):
+        return self.git(root, "status", "--porcelain").split()[1::2]
+
+    def test_before_the_merge_the_row_goes_in_with_the_module(self):
+        root = self.branch("M2")
+        self.build("M2")
+        self.finish("M2")
+        said, rows = self.hand(root, trailers=["Made-by: x"])
+        self.assertEqual((rows, said["handed_to"], self.open(root)), (1, "codex", []))
+        self.assertEqual(self.git(root, "show", "--format=%s%n%(trailers)", "--name-only", "HEAD").split("\n"), ["Overlord: handoff at 3.7", "Made-by: x", "", "", "overlord/docs/handoff-log.md", ""])
+        self.assertTrue(self.ok("status", root)["merge_check"]["may_merge"])
+        self.merge("M2")
+        self.assertIn("| Done. |", self.read("overlord/docs/handoff-log.md"))
+        before = self.git(root, "rev-parse", "HEAD")
+        said, rows = self.hand(root)
+        self.assertEqual((rows, said["handed_to"], self.open(root), self.git(root, "rev-parse", "HEAD")), (1, "", [], before))
+        self.assertEqual(said["user_reply"], "M2 is merged into dev, and nothing is left to do in this folder. Go on in ../project: say resume there.")
+
+    def test_a_plan_on_dev_gets_its_commit_with_the_row(self):
+        board = self.dev / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("### [ ] M4 Four", "### [ ] M4 Fourth"), encoding="utf-8")
+        self.write(self.dev, "src/open.py", "A = 1\n")
+        said, rows = self.hand(self.dev)
+        self.assertEqual((rows, said["handed_to"], self.open(self.dev)), (1, "codex", ["src/open.py"]))
+        self.assertEqual(self.git(self.dev, "show", "--format=", "--name-only", "HEAD").split(), ["overlord/docs/handoff-log.md", "overlord/docs/roadmap.md"])
+
+    def test_while_code_is_open_the_row_waits_for_its_commit(self):
+        root = self.branch("M2")
+        self.write(root, "src/two/it.py", "said = 2\n")
+        before = self.git(root, "rev-parse", "HEAD")
+        self.assertEqual(self.hand(root)[1], 1)
+        self.assertEqual(self.git(root, "rev-parse", "HEAD"), before)
+        self.git(self.dev, "switch", "-q", "main")  # nobody works there, and Overlord commits nothing of its own
+        self.hand(self.dev)
+        self.assertEqual(self.open(self.dev), ["overlord/docs/handoff-log.md"])
+
+    def test_the_last_module_of_a_milestone_is_merged_too(self):
+        for module in PARTS:
+            self.branch(module)
+            self.build(module)
+            self.finish(module)
+            self.merge(module)
+        root = self.places["M3"]
+        self.assertEqual(self.ok("resume", root)["step"], "3.8")  # its tidying up is due, on a branch of its own
+        said, rows = self.hand(root)
+        self.assertEqual((rows, said["handed_to"], self.open(root)), (0, "", []))
+
+    def test_a_repair_that_begins_is_no_merged_branch(self):
+        self.branch("M2")
+        self.build("M2")
+        self.finish("M2")
+        self.merge("M2")
+        self.git(self.dev, "switch", "-q", "-c", "m2-fix")
+        said, rows = self.hand(self.dev)
+        self.assertEqual((rows, said["handed_to"]), (1, "codex"))
+
+
 class LeftOut(Worktrees):
     """Git leaves Overlord out, so that dev knows of a finished module before its code is there."""
     def test_a_squashed_pull_request_is_merged(self):

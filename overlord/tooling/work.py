@@ -2155,7 +2155,7 @@ def _gh(root, *args, said=""):
     raise ConnectionError("its limit of requests is used up" if "rate limit" in done.stderr.lower() else private.clean(done.stderr.strip()[-200:]) or "gh failed")
 
 
-ASKS = {"resume", "gate", "weigh", "deviate"}  # commands that want GitHub's answer of now; the others take one of the last minutes
+ASKS = {"resume", "gate", "weigh", "deviate", "handoff"}  # commands that want GitHub's answer of now; the others take one of the last minutes
 _asks = False  # whether the command that runs is one of them
 
 
@@ -3097,7 +3097,22 @@ def _pairs(given, option, example):
     return found
 
 
-def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=()):
+def _done_here(root, rm):
+    """What the user hears instead of a handoff on the branch of a merged module, or "": what is written there now would never reach dev.
+    A branch without a commit of its own is the beginning of a repair."""
+    lines, module = _lines(root), rm.items.get(_own_module(root))
+    begun = module and roadmap.tidying(module) and module.fields["tidy"] != "due"
+    if not lines or _out_of_git(root) or not module or "signoff" not in module.fields or begun or not all(d.done for d in rm.descendants(module.id)):
+        return ""
+    now, _, dev, *_ = lines
+    if not _went_in(root, now, dev) or cleanup._begun(root, dev, _tip(root, now)):
+        return ""
+    own = Path((_git(root, "worktree", "list", "--porcelain") or "").partition("\n")[0].removeprefix("worktree "))
+    return f"{module.id} is merged into {dev}, and nothing is left to do " + (
+        f"on {now}. Go on with `git switch {dev}` and resume." if own.resolve() == root.resolve() else f"in this folder. Go on in {cleanup._short(root, own)}: say resume there.")
+
+
+def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(), trailers=()):
     """Change who does which steps, or pass the current step on with a note for the next agent."""
     table = path.parent.parent / "_config" / "assignments.md"
     if table.is_symlink() or not table.is_file():
@@ -3110,6 +3125,9 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=())
     else:
         if not saved["step"] or saved["status"] == "Complete":
             raise ValueError("There is no step to hand over.")
+        root, late = _root(path), saved["step"][0] in "345"
+        if late and (done := _done_here(root, _roadmap(path)[1])):
+            return {**saved, "handed_to": "", "user_reply": done}
         log = _project_doc(path, "handoff-log.md")
         stopping = _stop_path(path).is_file()
         changed, rows, receiver = assignments.handoff(text, log.read_bytes().decode("utf-8"), sender, receiver, saved["step"],
@@ -3127,6 +3145,9 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=())
         reply["step_brief"] = BRIEF
     if reply:  # last, since whoever waits for this row goes on right away
         _atomic_write(log, rows)
+        # Nobody else commits it: on dev, or behind the signoff. While code is open, the row goes into the commit of that code.
+        if late and not _out_of_git(root) and (lines := _lines(root)) and (lines[0] == lines[2] or _own_module(root) and set(_open(root)) == set(_for_commit(root, _open(root), []))):
+            reply.update(_commit(path, f"Overlord: handoff at {saved['step']}", [], trailers))
     owned = assignments.parse(changed)
     shown = {k: {**assignments.lookup(owned, k), "name": name, "can_wait": bool(default)} for k, (name, _, default) in assignments.SECTIONS.items()}
     return assignments.attach({**saved, "assignments": shown, **reply}, path)
@@ -3854,7 +3875,7 @@ def _work(
             return {**saved, "page": status.PAGE, "dashboard": data, **_last_command(path)} if data else refused("The status page could not be written.")
         if action in {"assign", "handoff"}:
             try:
-                return _pass_on(path, saved, action, sender, receiver, notes, owners, approvals)
+                return _pass_on(path, saved, action, sender, receiver, notes, owners, approvals, trailers)
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "affected":
