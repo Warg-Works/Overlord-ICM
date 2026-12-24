@@ -154,7 +154,7 @@ Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check
 
 ## Versions
 
-Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, tags `vX.Y.Z`. Only `work.py` changes them, in the roadmap's `Version:` (the latest) and `Released:` (the last release).
+Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, tags `vX.Y.Z`. Only `work.py` changes them, in the roadmap's `Version:` (the latest) and `Released:` (the last release). For Python and Windows files see [5.3](5_handoff_and_deployment/3_hand_over/skills.md).
 
 - Each milestone is a release, given at its handoff. It raises MINOR when it adds something, PATCH when it only repairs (`| fixes` after its title), and MAJOR when it breaks what users have, such as stored data, a public interface or commands (`| breaks: D-<n>`, with the decision; it waits for the user's yes as the approval of 2.6 says). Below 1.0.0 a break raises MINOR. Each milestone knows its version from the plan on; `status` shows it.
 - 1.0.0 is Milestone Omega, which completes the specification, or an earlier milestone when the user says so: `| release: 1.0.0`.
