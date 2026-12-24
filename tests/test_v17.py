@@ -1,6 +1,7 @@
 """What v0.17 adds: chapters and a limit for the main document of a technical specification, decisions in files of their own, proofs, the default stack,
 and the question whether the user works alone or in a team."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -1003,14 +1004,46 @@ class NoGit(only(test_v15.Folder)):
     def test_a_new_project_gets_a_repository_with_its_setup(self):
         self.install()
         self.assertEqual([self.at(step) for step in ("1.1", "1.3", "2.1", "2.6")], [""] * 4)
-        self.assertIn("run `git init -b main`", self.at("2.7"))
+        self.assertIn("run `work.py first_commit`", self.at("2.7"))
         self.assertNotIn("Ask", self.at("2.7"))
         self.assertIn("Ask the user once", self.at("3.1"))  # one that goes on without: it may be meant
         with mock.patch.object(shutil, "which", return_value=None):
             self.assertIn("not installed", self.at("2.7"))
             self.assertEqual(self.at("3.1"), "")
+        with mock.patch.object(Path, "home", return_value=self.root):  # everything private would be in it
+            self.assertEqual(self.at("3.1"), "")
+            self.assertIn("home folder", self.at("2.7"))
+            self.assertIn("home folder", self.do("first_commit")["error"])
+        self.assertFalse((self.root / ".git").exists())
         self.repository()
         self.assertEqual(self.at("2.7") + self.at("3.1"), "")
+
+    def test_the_first_commit_holds_no_key_and_no_data_of_the_user(self):
+        self.install()
+        self.at("2.7")
+        key = "api_key = 'k3Jd92Lm" + "x8Qp71Zr55Tt'\n"
+        for name, text in (("main.py", "print(1)\n"), ("settings.py", key), (".env", "A=1\n"), (".env.example", "A=\n"), ("certs/server.key", "x"), ("shop.db", "x"), (".gitignore", self.read(".gitignore") + "dist/\n"), ("dist/a.js", "x")):
+            self.write(name, text)
+        who = {f"GIT_{role}_{part}": "t@example.com" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")}
+        with mock.patch.dict(os.environ, who):
+            self.assertIn("settings.py:1", self.do("first_commit")["error"])
+            self.assertEqual(self.git("rev-list", "--all"), "")
+            self.write("settings.py", "import os\n")
+            result = self.ok("first_commit")
+            self.assertEqual(sorted(result["not_committed"]), [".env", "certs/server.key", "shop.db"])
+            self.assertEqual((self.git("branch", "--show-current").strip(), len(result["committed"]) > 3), ("main", True))
+            self.assertLessEqual({"main.py", "settings.py", ".env.example", ".gitignore"}, self.in_commits())
+            self.assertFalse([name for name in self.in_commits() if name.startswith("overlord/") or name in (".env", "dist/a.js")])
+            self.assertIn("has commits already", self.do("first_commit")["error"])
+
+    def test_a_folder_that_git_does_not_trust(self):
+        self.install()
+        self.repository()
+        self.write("empty", "")
+        with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(self.root / "empty")}):
+            self.assertIn("`git config --global --add safe.directory ", self.at("2.7"))
+            self.assertIn("does not trust", self.do("first_commit")["error"])
+        self.assertEqual(self.at("2.7"), "")
 
     def test_an_established_one_is_asked_about_until_the_user_says_no(self):
         self.install()
@@ -1027,7 +1060,7 @@ class NoGit(only(test_v15.Folder)):
         self.assertEqual(self.at("2.7"), "")
         (self.root / ".hg").rmdir()
         (self.root.parent / ".git").mkdir()  # empty: no repository
-        self.assertIn("git init", self.at("2.7"))
+        self.assertIn("first_commit", self.at("2.7"))
 
 
 class Team(only(test_v15.Folder)):

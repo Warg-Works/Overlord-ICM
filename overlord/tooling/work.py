@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 from intake import (
     AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, SETUP_STEP, TEAM, WORKED_ON, WRITE_SPEC,
     _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
-    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, no_git as _no_git, team as _team,
+    _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, no_git as _no_git, no_place, team as _team,
 )
 from intake import STEPS as INTAKE_STEPS
 import affected
@@ -46,7 +46,7 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, content_hash as _content_hash, distrusted, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -2985,7 +2985,30 @@ def _commit(path, message, inputs, trailers=()):
     if any((root / place).exists() for place in under_way) or _git(root, "ls-files", "--unmerged", ":/"):
         return {"commit_error": "Nothing was committed: git is in the middle of a merge, a rebase, a cherry-pick or a revert. Finish that first, a merge with `work.py merge`."}
     ours = _for_commit(root, dirty, inputs)
-    left = sorted(set(dirty) - set(ours))
+    return _put(root, ours, sorted(set(dirty) - set(ours)), message, trailers)
+
+
+# What a first commit leaves to the user, beside their own data (cleanup.PERSONAL): the files of keys, also those that are no text.
+KEYS = re.compile(r"id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|jks|keystore|kdbx)", re.I)
+
+
+def _first_commit(root, trailers=()):
+    """Give a project its repository, on `main`, and the first commit."""
+    if _git(root, "rev-parse", "--verify", "HEAD") is not None:
+        return {"commit_error": "This project has commits already."}
+    if why := no_place(root) or distrusted(root):
+        return {"commit_error": why}
+    if _git(root, "rev-parse", "--git-dir") is None:
+        subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+    if (dirty := _open(root)) is None:
+        return {"commit_error": "git init failed. Run it by hand and read what it says."}
+    left = [n for n in dirty if any(kind.fullmatch(Path(n).name) for kind in (cleanup.PERSONAL, KEYS))]
+    made = _put(root, sorted(set(dirty) - set(left)), left, "Start the history of this project", trailers)
+    return {**made, **({"next_action": "Add what stands in not_committed to .gitignore. What the project needs of it, commit by its name."} if left and "committed" in made else {})}
+
+
+def _put(root, ours, left, message, trailers=()):
+    """Commit these files, unless one seems to hold a key. `left`: those that stay open."""
     if not ours:
         return {"commit_error": "Nothing to commit."}
     if secret := _secrets(root, ours):
@@ -3600,7 +3623,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "cleanup", "limits", "issues", "wait")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -4258,6 +4281,9 @@ def _work(
                 return refused(str(error))
             return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}),
                     "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
+        if action == "first_commit":
+            made = _first_commit(root, trailers)
+            return refused(made["commit_error"]) if "commit_error" in made else {**saved, **made}
         if action == "in_git":
             try:
                 begin, end = _section(text, "### Project Info") if chosen in TEAM else (0, 0)  # before anything changes

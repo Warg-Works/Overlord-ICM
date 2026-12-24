@@ -50,6 +50,17 @@ def git(root, *args):
     return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
 
+def distrusted(root):
+    """Why git refuses to work in this folder of another account, with the command that settles it, or ""."""
+    try:
+        said = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=30).stderr.decode("utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    found = re.search(r"git config --global --add safe\.directory .+", said)
+    return (f"Git does not trust this folder, since it belongs to another account, as on a drive of another system, and refuses to work here. Ask the user, and with their yes run `{found[0].strip()}`."
+            if found else "")
+
+
 def ignored(root):
     """Whether a rule of git ignores Overlord's folder, whoever wrote it."""
     return git(root, "check-ignore", "--quiet", CURSOR) is not None
