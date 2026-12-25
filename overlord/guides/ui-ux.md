@@ -19,6 +19,7 @@ Go over every text and every control on it:
 2. **Needed.** Does it change what the user decides or does next? If not, it goes.
 3. **Together and alike.** Settings of one kind stand side by side, with the same kind of control and the same words for the same choices. Two approvals are never a button here and a list there.
 4. **Short.** A label has one to three words, the usual ones: “Agent handoff: Auto, Need approval”, not “Passing the work on: Ask me with one click, By itself”. A sentence only where a word could be misunderstood.
+5. **Set for its place.** A fact of the brief stays true, and its form follows the picture: in “Friday, 9 pm” the comma goes when each has a line of its own.
 
 ## Firm
 

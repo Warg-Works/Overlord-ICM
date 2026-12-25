@@ -7,9 +7,11 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | Command | Does |
 | --- | --- |
 | `status --open` | Opens the status page |
-| `update` | Updates Overlord (`--source PATH`, `--dry-run`) |
+| `update` | Updates Overlord (`--source PATH`, `--dry-run`). While a module is being built it waits and comes before the next one (`--now`, `--cancel`) |
+| `move --to FOLDER` | Takes the project to a new folder, with its open work and module folders. The old folder stays and says where the project is (`--dry-run` previews) |
 | `merge` | Before a branch goes into `dev`: brings `dev` in, so that Overlord's files don't conflict on GitHub |
 | `wait --id M5 --markdown "QUESTION"` | Lets a module, feature or task wait for you, for something outside (`--for outside`) or for another one (`--for M4`), while the rest goes on. `--outcome passed --markdown "ANSWER"` ends it. `--outcome merged`: a finished module is in `dev`, where Git cannot tell |
+| `rule --markdown "Ask before a new library"` | Keeps what you want from now on in front of every agent, in this project or `--everywhere`. `--cancel` takes it back |
 | `cleanup` | Removes what finished modules left behind. `--dry-run` lists what goes, what it asks about and what stays, with sizes and reasons. `--approved --file NAME` removes what it asked about |
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
@@ -32,7 +34,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | [`notifications.json`](../overlord/_config/notifications.json) | Desktop notifications |
 | [`branches.json`](../overlord/_config/branches.json) | `merge_into_dev`: `user` or `auto`. `copilot_review`: `true` asks Copilot to review pull requests (needs `gh`). Merges into `main` always wait for you. `parallel_modules`: `true` lets several modules be built at the same time, each on a branch of its own; needs Overlord in Git. `git`: `false` when the project shall have no Git repository; nobody asks about one again then |
 | [`pipeline.json`](../overlord/_config/pipeline.json) | `steps`: your project's checks in order, such as lint, tests and build, `{"name": "lint", "command": ["npm", "run", "lint"], "inputs": ["src"], "when": "module"}`. `"module"`: before each module is finished; `"milestone"`: when a milestone is |
-| [`cleanup.json`](../overlord/_config/cleanup.json) | `finished_modules`: `auto` removes merged branches, their worktrees and temporary folders on this computer, `ask` asks you first, `off` keeps them. `server_branches`: the same for those branches on the server; `ask` asks you once. `builds`: `ask` offers folders such as `node_modules` and `target` that nobody used for `unused_days`; `off` doesn't |
+| [`cleanup.json`](../overlord/_config/cleanup.json) | `finished_modules`: `auto` removes merged branches, their worktrees, containers and temporary folders on this computer, `ask` asks you first, `off` keeps them. `server_branches`: the same for those branches on the server; `ask` asks you once. `builds`: `ask` offers folders such as `node_modules` and `target` that nobody used for `unused_days`; `off` doesn't |
 | [`issues.json`](../overlord/_config/issues.json) | For projects on GitHub (needs `gh`), both `off` at first. `reported_issues`: `on` offers open issues before each module is planned. You choose which become work, and Overlord answers and closes them after the merge into `dev`. `publish_plan`: `on` shows the plan on GitHub, a milestone for each milestone and an issue for each module with its features and tasks. In a public repository it asks you first. Your yes is `public` and holds for that repository only (`public_repository`); repairs are left out there until they are merged. Teams need Overlord in Git for this |
 
 ## Files

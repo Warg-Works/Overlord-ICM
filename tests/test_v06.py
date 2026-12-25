@@ -229,10 +229,11 @@ class Commits(Loop):
         self.write("check_x.py", PASS)
         self.write("other.py", "x = 2\n")
         self.write("häßlich.txt", "new and not ours")
+        self.write("overlord/kept.pyc", "what Python makes again")
         self.git("add", "other.py")  # the user prepared this for a commit of their own
         r = self.one_step(commit=True, trailers=["Co-Authored-By: A <a@example.com>"])
         self.assertEqual((r.get("error"), r.get("gated"), r["passed"], r["step"]), (None, "M1.1.1", True, "3.5"), r)
-        self.assertEqual(r.get("not_committed"), ["häßlich.txt", "other.py"], r)
+        self.assertEqual(r.get("not_committed"), ["häßlich.txt", "other.py", "overlord/kept.pyc"], r)
         self.assertNotIn("commit", r)
         self.assertEqual(self.asked("log", "-1", "--format=%B").strip(), "M1.1.1: Adds two numbers\n\nCo-Authored-By: A <a@example.com>")
         names = self.asked("show", "--name-only", "--format=", "HEAD").split()
@@ -399,7 +400,7 @@ class Planted(Loop):
 
     def test_endless_program_is_stopped(self):
         with mock.patch.object(planted, "run", side_effect=[0, subprocess.TimeoutExpired("x", 1)]):
-            r = self.plant(self.bug("return 0", "while True: pass"))
+            r = self.plant(self.bug("return 0", "for _ in range(10 ** 10): pass"))
         self.assertIn("stopped after", r["planted"]["caught"][0]["end"])
 
     def test_next_command_restores_after_a_kill(self):

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Test files in batches: each batch a process of its own, and as many at once as the computer has room for at the moment.
 
-    batch.py COMMAND...        runs a test command as a check does, such as: batch.py pytest tests
+    batch.py COMMAND...            runs a test command as a check does, such as: batch.py pytest tests
+    batch.py --aside COMMAND...    runs what somebody tries beside the work, such as a script for all cases: after everything else, and on at
+                                   most a quarter of the processor. On macOS only a program that heeds OVERLORD_JOBS keeps to the quarter.
 
 Every few seconds each run looks at the processor, the memory and the disk. With room it starts one more batch, on a full computer it keeps
 the number, and while something is short it starts none until some have ended. One always runs, and none is stopped to make room. All runs of
@@ -285,6 +287,7 @@ WHOLE = re.compile(r"--(?:cov|coverage|experimental-test-coverage|junit-?xml|out
                    r"|-n(?:\d+|auto|logical)?$")
 TAKES = {"-k", "-m", "-c", "-p", "-o", "-W", "-r", "--tb", "--maxfail", "--ignore", "--ignore-glob", "--deselect", "--rootdir", "--confcutdir", "--import-mode", "--durations", "--color"}
 VALUES = TAKES | {"--import", "--require", "--loader", "--project", "--config", "--grep", "--testNamePattern"}
+MANY = re.compile(r"--(?:projects?|selectProjects|ignoreProjects|reporters|\w+Patterns?)")  # these take all words up to the next option
 FLAGS = re.compile(r"-[lqsvx]+|-r\w+|--?[\w-]+=.*|--(?:no|disable|strict)-[\w-]+|--(?:showlocals|exitfirst|quiet|verbose|strict|runxfail)")
 
 
@@ -864,6 +867,13 @@ def main(argv):
         return 0
     root, here = Path(__file__).resolve().parents[2], Path.cwd()
     project_files.end_with_me()
+    if argv[0] == "--aside":
+        import work  # it imports this file too
+        argv, most = argv[1:], apart.aside()
+        os.environ[apart.JOBS] = str(min(most, _given() or most))
+        if not argv or (why := work.not_now(argv, here)):
+            print(why if argv else __doc__.strip(), file=sys.stderr)
+            return 1
     with tempfile.TemporaryFile(dir=apart.parent()) as output:
         try:
             silent = project_files.silence(root)

@@ -12,6 +12,7 @@ DISK = f"/var/tmp/overlord-{os.getuid()}" if hasattr(os, "getuid") else ""  # sh
 NAMES = ("TMPDIR", "TEMP", "TMP")
 JOBS = "OVERLORD_JOBS"  # the variable that says how many workers a run may start
 SHARED = [Path(f"{place}/overlord-runs-{os.getuid()}") for place in ("/var/tmp", "/tmp")] if hasattr(os, "getuid") else []  # the same for every session
+LAST = 15  # how far side work steps back: behind the checks too
 KEPT = 86400  # seconds that the folder of a run that failed stays
 
 
@@ -130,6 +131,24 @@ def remove(folder):
         for name in folders + (files if os.name == "nt" else []):
             open_up(os.path.join(at, name))
     shutil.rmtree(folder, ignore_errors=True)
+
+
+def aside():
+    """From now on this process and all that it starts come last, and get at most a quarter of the processor. Returns how many threads of it that is."""
+    most = max(1, (os.cpu_count() or 1) // 4)
+    try:
+        if os.name == "nt":  # a check starts what it runs with a low priority there
+            import ctypes
+            kernel, me, mine, every = ctypes.WinDLL("kernel32"), ctypes.c_void_p(-1), ctypes.c_size_t(), ctypes.c_size_t()
+            if kernel.GetProcessAffinityMask(me, ctypes.byref(mine), ctypes.byref(every)):
+                kernel.SetProcessAffinityMask(me, ctypes.c_size_t(sum([1 << n for n in range(64) if mine.value >> n & 1][-most:])))
+        else:
+            os.setpriority(os.PRIO_PROCESS, 0, max(LAST, os.getpriority(os.PRIO_PROCESS, 0)))
+            if hasattr(os, "sched_setaffinity"):
+                os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[-most:])
+    except OSError:
+        pass  # a system that allows less: OVERLORD_JOBS still says how many
+    return most
 
 
 class Place:

@@ -96,10 +96,21 @@ class Texts(unittest.TestCase):
     def test_each_step_that_shows_a_screen_sends_the_agent_to_the_check(self):
         guide = (REPO / "overlord/guides/ui-ux.md").read_text(encoding="utf-8")
         check = guide.partition("## Before you show a screen")[2].partition("\n## ")[0]
-        for point in ("Once.", "Needed.", "Together and alike.", "Short."):
+        for point in ("Once.", "Needed.", "Together and alike.", "Short.", "Set for its place."):
             self.assertIn(point, check)
         for step in ("2_architecture_and_planning/5_ui_and_ux", "3_development_loop/2_features/ux_and_ui", "3_development_loop/5_validate_feature/pictures"):
             self.assertIn("guides/ui-ux.md#before-you-show-a-screen", (REPO / "overlord" / step / "skills.md").read_text(encoding="utf-8"), step)
+
+    def test_the_look_reads_the_words_too(self):
+        self.assertIn("Read every word", (REPO / "overlord/3_development_loop/5_validate_feature/pictures/skills.md").read_text(encoding="utf-8"))
+
+    def test_a_movement_is_one_that_somebody_sees(self):
+        look = (REPO / "overlord/3_development_loop/5_validate_feature/pictures/skills.md").read_text(encoding="utf-8")
+        for says in ("a row of pictures while the page scrolls", "not from the tests"):
+            self.assertIn(says, look)
+        self.assertNotIn("a test that it moves", look)  # such tests held paths to exact places
+        self.assertIn("happens once, ends, and stands still with less motion", look)
+        self.assertIn("when most of it is in the window", (REPO / "overlord/templates/style-guide.md").read_text(encoding="utf-8"))
 
     def test_the_texts_say_what_a_design_is_before_what_it_is_not(self):
         read = lambda name: (REPO / "overlord" / name).read_text(encoding="utf-8")  # noqa: E731

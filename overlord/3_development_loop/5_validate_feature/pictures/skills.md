@@ -11,7 +11,7 @@ A test of the feature opens the real program, brings it into each state and save
 - **Electron**: Playwright's `_electron.launch({ args: ["."] })`, then the same on its first window.
 - **Any other program**: its own way to save a frame, or a picture test that the project has already. A program without any gets a command for it. Do not take a picture of the whole desktop: it can show private things of the user.
 
-Wait for what the state shows, never for a fixed time. Turn animations off for the picture. What moves gets a test that it moves, and one that it stands still with less motion switched on. No other test demands that nothing moves.
+Wait for what the state shows, never for a fixed time. Turn animations off for the picture. What moves gets a test that it happens once, ends, and stands still with less motion switched on; one that repeats, what the style guide says of it. No test holds a movement to exact places or times, which a designer still changes, and no other test demands that nothing moves.
 
 ## Look
 
@@ -21,10 +21,10 @@ Open every picture itself with your image tool, not only its name or size. Compa
 2. Is anything cut off, overlapping, empty, misaligned or crowded? Does long text fit?
 3. Can everything be read, in the light and the dark look?
 4. Does it still work in the small window?
-5. Is every text and control said once, needed, with its like, and short ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
+5. Read every word. Is each text and control said once, needed, with its like, short and set for its place ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
 6. Does it look good? Does it have the character and the idea of the style guide, from the top to the end?
 7. Is anything on it dull or generic, so that it could stand in any other product? In a tool: does it look cared for, and leave the room to the work?
-8. Where section 9 of the style guide names a movement: does the running program do it, and stand still with less motion set?
+8. Where section 9 of the style guide names a movement: does somebody who uses the program see it, from its beginning to its end? Answer from a row of pictures while the page scrolls at the pace of a visitor, or while the program is used, with animations on, and not from the tests. A scene that is nearly done before one looks at it begins too early.
 
 Let 6 and 7 be answered by somebody who did not make it: a sub-agent that gets the pictures, the style guide and these questions, and nothing else; without sub-agents answer them yourself, last and from the pictures alone. What they find counts like every other finding. What concerns a later feature goes to that feature in the module's plan, where its builder reads it.
 

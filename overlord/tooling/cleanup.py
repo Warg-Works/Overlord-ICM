@@ -1,4 +1,4 @@
-"""Removes what finished modules leave behind, where it is sure that nothing is lost: merged branches, their worktrees and old scratch folders.
+"""Removes what finished modules leave behind, where it is sure that nothing is lost: merged branches, their worktrees, their containers and old scratch folders.
 Builds that nobody used for a while go when the user says so.
 
 Git removes branches and worktrees itself, without force, so that it refuses what this file overlooks. Each thing is looked at right before
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,11 @@ PERSONAL = re.compile(r"\.env(?!\.(?:example|sample|template)$)(?:\..+)?|(?!cach
 NOTES, TOOLS = (".md", ".txt", ".rst", ".org", ".adoc"), {"node_modules", ".venv", ".pytest_cache"}  # nobody's own notes are in the last ones
 SMALL, DAY = 10_000_000, 86400  # bytes: a smaller build is not worth a question; seconds
 
-MAY = {"branch": "it is merged into dev, and its module is finished", "worktree": "its branch is merged, and nothing in it is only there", "server branch": "it is merged, and went here already",
+COMPOSE = "com.docker.compose.project.working_dir"  # Compose writes on a container where its file lies
+NAMELESS = re.compile("[0-9a-f]{64}")  # a volume that nobody named goes with its container
+ELSE = "another project"
+
+MAY = {"container": "it was started for a module that is finished", "pod": "it was started for a module that is finished", "branch": "it is merged into dev, and its module is finished", "worktree": "its branch is merged, and nothing in it is only there", "server branch": "it is merged, and went here already",
        "scratch folder": "its module is finished, and it holds no notes, repository or link", "build": "the project makes it again, and nobody used it lately"}
 
 
@@ -55,6 +60,7 @@ class Thing:
     early: bool = False  # nobody expects it to go yet: only a dry run lists it
     commit: str = ""
     squashed: bool = False
+    away: tuple = ()  # the commands that remove a container
 
     def shown(self):
         return {"kind": self.kind, "name": self.name, "why": self.why or MAY[self.kind], **({"size": amount(self.size)} if self.size else {})}
@@ -165,6 +171,110 @@ def _local(root, *which):
 
 def _short(root, place):
     return f"../{Path(place).name}" if Path(place).parent == root.parent else str(place)
+
+
+# What a module started.
+
+def engines():
+    """Podman and Docker, as far as they are on this computer."""
+    return [name for name in ("podman", "docker") if shutil.which(name)]
+
+
+def labels(root, module):
+    """What a container or a pod gets that is started for a module, so that it goes with it. "" where there are none."""
+    return f"--label overlord.project={_name(root)} --label overlord.module={module}" if engines() else ""
+
+
+def _listed(root, *kind):
+    """Each container, or pod, of an engine as it describes it. Nothing where it does not run; one that goes meanwhile is left out."""
+    ids = (_run(root, *kind, "ps", *["-a"] * (len(kind) == 1), "-q", "--no-trunc")[0] or "").split()
+    look = [*kind, "inspect", *["--type", "container"] * (len(kind) == 1)]
+    whole = _run(root, *look, *ids)[0] if ids and len(kind) == 1 else None  # not every podman describes several pods at once
+    for text in [whole] if whole else [_run(root, *look, one)[0] for one in ids]:
+        found = json.loads(text or "[]")
+        yield from found if isinstance(found, list) else [found]
+
+
+def _connected(pid):
+    """Whether somebody is connected to a program, over its network or through a socket file. None when nobody can say."""
+    try:
+        said = {name: [line.split() for line in Path(f"/proc/{pid}/net/{name}").read_text(encoding="utf-8", errors="replace").splitlines()[1:]]
+                for name in ("tcp", "tcp6", "unix") if name == "tcp" or Path(f"/proc/{pid}/net/{name}").exists()}
+    except OSError:
+        return None
+    return any(line[3:4] == ["01"] for name in ("tcp", "tcp6") for line in said.get(name, [])) or any(line[5:6] == ["03"] and len(line) > 7 for line in said.get("unix", []))
+
+
+def _started(root, rm, one):
+    """The module from whose folder or scratch folder a container was started, or "". Compose writes that down, and what looks after a container of podman still works there."""
+    at = ((one.get("Config") or {}).get("Labels") or {}).get(COMPOSE) or sys.platform == "linux" and _quiet(os.readlink, f"/proc/{one['State'].get('ConmonPid') or '-'}/cwd").removesuffix(" (deleted)")
+    for folder in (Path(at), *Path(at).parents) if at else ():
+        if folder.parent.name == f"overlord-scratch-{_name(root)}":
+            return folder.name.upper()
+        if folder.parent == root.parent and folder.name.startswith(f"{root.name}-") and (module := _whose(rm, folder.name[len(root.name) + 1:])):
+            return module.id
+    return ""
+
+
+def _in_use(some, labelled):
+    """Why these containers of one module stay, or "". Without its label only those go that nobody can miss."""
+    if any(one.get("ExecIDs") for one in some):
+        return "a command that somebody started runs in it"
+    if labelled:
+        return ""
+    named = [one["Name"] for box in some for one in box.get("Mounts") or [] if one.get("Type") == "volume" and not NAMELESS.fullmatch(one.get("Name", ""))]
+    talks = [_connected(box["State"].get("Pid")) for box in some if box["State"].get("Running")]
+    why = f"keeps the volume {named[0]}" if named else "somebody is connected to it" if True in talks else "nobody can say here whether somebody is connected to it" if None in talks else ""
+    return why and f"it has no label of its module, and {why}"
+
+
+def _containers(root, rm):
+    """[(container or pod, its name, its module, why it stays or "", the commands that remove it)] of all that was started for a module of this project.
+    A pod goes as a whole, and only when all that is in it belongs to the same module."""
+    project, seen, found = _name(root), set(), []
+
+    def says(labels):
+        """The module on the labels, ELSE when they name another project, or "" without any."""
+        labels = {name: value for name, value in (labels or {}).items() if name in ("overlord.project", "overlord.module")}
+        return (labels.get("overlord.module", "") if labels.get("overlord.project") == project else ELSE) if labels else ""
+    for engine in engines():
+        pods, units = {one["Id"]: one for one in _listed(root, engine, "pod")} if engine == "podman" else {}, {}
+        for one in _listed(root, engine):
+            if one["Id"] not in seen:  # `docker` can be another name of podman
+                seen.add(one["Id"])
+                if not one.get("Pod") or one["Pod"] in pods:  # else nobody can say what is beside it
+                    units.setdefault(one.get("Pod") or one["Id"], []).append(one)
+        for name, some in units.items():
+            pod = pods.get(name)
+            whole, label = (pod or some[0])["Name"].lstrip("/"), says((pod or some[0]["Config"]).get("Labels"))
+            whose = {whole: label} if label else {}
+            for one in some:  # the first container of a pod stands for the pod itself
+                whose.setdefault(whole if one.get("IsInfra") else one["Name"].lstrip("/"), says(one["Config"].get("Labels")) or _started(root, rm, one))
+            if not (ours := sorted(set(whose.values()) - {"", ELSE})):
+                continue
+            module = next((one for one in ours if _unfinished(rm, rm.items.get(one))), whose[whole] if whose.get(whole) in ours else ours[0])
+            other = next((box for box, owner in whose.items() if owner != module), "")
+            why = ("something in it cannot be looked at" if pod and {one["Id"] for one in pod.get("Containers") or []} - {one["Id"] for one in some} else
+                   _in_use(some, bool(label)) if not other else f"{other} belongs to {whose[other]}" if whose[other] else f"nobody knows whose {other} is")
+            found.append(("pod" if pod else "container", whole, module, why, (*((engine, "rm", "--force", "--volumes", one["Id"]) for one in some if not one.get("IsInfra")),
+                                                                               *[(engine, "pod", "rm", "--force", name)] * bool(pod))))
+    return found
+
+
+def _joined(root, engine, pod):
+    """Whether something is in a pod whose own containers are gone, or nobody can say."""
+    try:
+        said = json.loads(_run(root, engine, "pod", "inspect", pod)[0] or "")
+        said = said[0] if isinstance(said, list) else said
+        return any(one["Id"] != said.get("InfraContainerID") for one in said.get("Containers") or [])
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return True
+
+
+def _still(root, module, lines, gh, merged):
+    """A branch on which somebody may still work for this module, such as its repair, or ""."""
+    return next((name for name, commit, place in _local(root) if re.match(rf"{module}(?!\d)", name, re.I)
+                 and (_judge(_branch, root, name, commit, lines, gh, merged)[0] or os.path.isdir(place) and _run(place, "git", "status", "--porcelain")[0] != "")), "")
 
 
 # What a folder holds.
@@ -377,6 +487,16 @@ def look(root, rm, lines, config, server, gh, merged, busy):
     """Each thing that could be cleaned, looked at when it is handed out. Whoever takes it writes into `why` when it stays after all.
     `server`: the last commits of the branches that went here, while the server still had them."""
     dev, mode, left = lines[2], config["finished_modules"], []
+    try:
+        started = _containers(root, rm) if mode != "off" else []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        started = []  # an engine that says something else than expected
+    for kind, name, module, why, away in started:  # first: they hold the folder of their module
+        early = _unfinished(rm, rm.items.get(module))
+        why = early or ("" if rm.in_dev(module) else f"{module} is not in dev yet") or busy or why
+        if not why and (branch := _still(root, module, lines, gh, merged)):
+            why = f"the branch {branch} is still there"
+        yield Thing(kind, name, why, mode=mode, early=bool(early), away=away)
     for name, commit, place in _local(root) if mode != "off" else ():
         if name in lines[1:3]:
             continue
@@ -415,6 +535,14 @@ def look(root, rm, lines, config, server, gh, merged, busy):
 
 def _take(root, one):
     """Remove one thing. The first value: why it stays after all, or ""."""
+    for command in one.away:
+        if command[1] == "pod" and _joined(root, command[0], command[-1]):
+            return "something came into it while it was removed", 0
+        found, why = _run(root, *command, seconds=900)
+        if found is None:
+            return f"{command[0]} refuses: {why}", 0
+    if one.away:
+        return "", 0
     ref = f"refs/heads/{one.name.removeprefix('origin/')}"
     if one.place and one.kind != "worktree":
         apart.remove(one.place)

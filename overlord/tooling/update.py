@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 import apart
 import assignments
 import durable
-from intake import LOCAL, _lock
+from intake import LOCAL, _lock, _lock_path
 import planted
 from project_files import CURSOR, IGNORE, git, ignored, left_out
 import spec
@@ -55,9 +55,10 @@ BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 BOARD, EXPLAINED = "overlord/docs/roadmap.md", re.compile(r"<!--\r?\nWork has names:.*?-->", re.S)
 
 
-def version(root):
-    """(0, 6, 0) from the greeting in agent.md."""
-    found = re.search(r"Overlord v(\d+)\.(\d+)\.(\d+)", (root / "overlord/agent.md").read_text(encoding="utf-8"))
+def version(root, commit=""):
+    """(0, 6, 0) from the greeting in agent.md, as it is now or in a commit."""
+    text = (git(root, "show", f"{commit}:./overlord/agent.md") or "") if commit else (root / "overlord/agent.md").read_text(encoding="utf-8")
+    found = re.search(r"Overlord v(\d+)\.(\d+)\.(\d+)", text)
     return tuple(map(int, found.groups())) if found else (0,)
 
 
@@ -393,12 +394,14 @@ def _run_work(project, *args):
 def _commit(project, names, gone, message):
     """Commit these files as they are now, and take `gone` out of git, through an index of its own: what the user changed
     or staged stays as it was. Returns the commit, or why there is none."""
-    if not names or git(project, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+    if not names and not gone:
+        return None, "nothing changed: the project has this version already"
+    if git(project, "rev-parse", "--verify", "--quiet", "HEAD") is None:
         return None, "the project has no git commit yet"
     with tempfile.TemporaryDirectory(prefix="overlord-") as folder:
         own = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
         run = lambda *args, env=own: subprocess.run(["git", *args], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True)  # noqa: E731
-        steps = [("read-tree", "HEAD"), ("add", "-A", "--", *names), *([("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
+        steps = [("read-tree", "HEAD"), *([("add", "-A", "--", *names)] if names else []), *([("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
         for args in steps:
             if (done := run(*args)).returncode:
                 return None, (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-300:]
@@ -509,12 +512,13 @@ def update(source, project, *, dry=False, replace=False):
             (project / name).unlink()
         for write in writes.values():
             write()
-        # Pages for the browser change with every gate. In git they only cause conflicts between branches.
-        for name in BROWSER:
+        # Pages for the browser change with every gate, and Python makes a .pyc again. In git they only cause conflicts between branches.
+        for name in (*BROWSER, *(n for n in (git(project, "ls-files", "-z", "--", "overlord/tooling") or "").split("\0") if n.endswith(".pyc"))):
             if git(project, "ls-files", "--", name) or last_commit(project, name) is not None:
                 git(project, "rm", "--cached", "--quiet", "--", name)
                 result.setdefault("out_of_git", []).append(name)
         committed, why = (None, "") if out else _commit(project, list(dict.fromkeys([*touched, *left])), result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
+    _lock_path(info).with_suffix(".update.json").unlink(missing_ok=True)  # one that was asked for while a module was built
     made = _run_work(project, "map")
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))
@@ -528,6 +532,8 @@ def update(source, project, *, dry=False, replace=False):
     if old < (0, 21, 0) and _named(project):
         result["roles"] = ("A step of another role is now for another session, also with the same model: the agent hands over where the role changes. "
                            "With `any` as the harness of all roles (assign --owner <role>=any) one session goes on through all of them.")
+    if not (touched or left or "out_of_git" in result):
+        return {**result, "status": "Updated", **({"not_committed": why} if why else {}), "next_action": "Nothing to do: the project has this version already."}
     if committed:
         return {**result, "status": "Updated", "committed": committed,
                 "next_action": f"Read the new overlord/agent.md. Tell the user what changed. The update is commit {committed}; git revert {committed} undoes it."}

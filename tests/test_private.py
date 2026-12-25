@@ -57,6 +57,45 @@ class Forms(unittest.TestCase):
             "/@fs/C:/Users/annexample/x.js": "/@fs/~/x.js",
         })
 
+    def test_a_project_on_another_disk(self):
+        """Its path has the user's name too, beside the home folder of this system."""
+        def expect(tool, cases):
+            private._known.cache_clear()
+            self.addCleanup(private._known.cache_clear)
+            with mock.patch.object(private, "__file__", tool), mock.patch.object(Path, "resolve", lambda self: self):
+                self.expect("/home/annexample", cases)
+        expect("/run/media/annexample/DISK/Users/ann/work/app/overlord/tooling/private.py", {
+            "at /run/media/annexample/DISK/Users/ann/work/app/a.py:3": "at ~/work/app/a.py:3",
+            "/run/media/annexample/OTHER/b.py": "~/OTHER/b.py",
+            "/home/annexample/c.py": "~/c.py",
+            "/run/media/other/d.py": "/run/media/other/d.py"})
+        expect("/Volumes/DISK/home/ann/app/overlord/tooling/private.py", {"/Volumes/DISK/home/ann/app": "~/app", "/Volumes/DISK/x": "/Volumes/DISK/x"})
+        expect("/srv/site/home/app/overlord/tooling/private.py", {"/srv/site/home/app/a.py": "/srv/site/home/app/a.py"})  # the project itself is nobody's home
+
+    def test_a_command_runs_in_the_home_that_holds_the_project(self):
+        """The project moved to another disk, and its old folder is still there."""
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve() / "ann"
+            disk = base.parent / "disk/Users/ann"
+            for place in (base, disk):
+                for name in ("shop/.venv/bin/python", "tools/lint.py"):
+                    (place / name).parent.mkdir(parents=True)
+                    (place / name).write_text("", encoding="utf-8")
+            (base / "tools/mine.py").write_text("", encoding="utf-8")
+            (base / "shop/old.py").write_text("", encoding="utf-8")
+            private._known.cache_clear()
+            self.addCleanup(private._known.cache_clear)
+            with home(str(base)), mock.patch.object(private, "__file__", str(disk / "shop/overlord/tooling/private.py")):
+                found = {word: Path(private._full(f"~/{word}")) for word in ("shop/.venv/bin/python", "tools/lint.py", "tools/mine.py", "shop/old.py", "nowhere")}
+            self.assertEqual(found, {"shop/.venv/bin/python": disk / "shop/.venv/bin/python", "tools/lint.py": disk / "tools/lint.py", "tools/mine.py": base / "tools/mine.py",
+                                     "shop/old.py": disk / "shop/old.py",  # of this project, and missing here: the old folder's is no answer
+                                     "nowhere": base / "nowhere"})
+
+    def test_the_name_in_the_folders_of_pytest(self):
+        self.expect("/home/annexample", {
+            "PosixPath('/tmp/pytest-of-annexample/pytest-3/test_a0/x.log')": "PosixPath('/tmp/pytest-of-~/pytest-3/test_a0/x.log')",
+            "pytest-of-annexample2": "pytest-of-annexample2"})
+
     def test_the_short_name_that_the_temp_folder_uses(self):
         self.expect(r"C:\Users\annexample", {
             r"C:\Users\ANNEXA~1\AppData\Local\Temp\x": r"~\AppData\Local\Temp\x",

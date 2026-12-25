@@ -2,6 +2,7 @@
 import itertools
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 import batch
 import limits
@@ -1291,10 +1292,10 @@ def unseen(rm):
     """What the release has to wait for, and nothing else does, or ""."""
     found = [f"what changed in {m.id}: {what.rstrip('.')}" for m in rm.modules() for _, what in _unseen(m)]
     return (f"The user has not seen yet {'; '.join(found)}. Show them the pictures in overlord/docs/look/, and write what they say with "
-            "work.py wait --id <module> --for look --outcome passed --markdown \"<their words>\".") if found else ""
+            "work.py wait --id <module> --for look --outcome passed --markdown \"<their words>\", with --file and a picture of each change when there are several.") if found else ""
 
 
-def _look(rm, item_id, what, today, outcome):
+def _look(rm, item_id, what, today, outcome, files):
     """Note that a module changes something that people see, or what the user said when they looked."""
     if item_id not in rm.items:
         raise GateError(f"{item_id} is not in the roadmap")
@@ -1302,18 +1303,26 @@ def _look(rm, item_id, what, today, outcome):
     if not what:
         raise GateError("say with --markdown " + ("what the user said" if outcome else "what changes, and both pictures"))
     if outcome:
-        if outcome != "passed" or not mod.fields.pop("unseen", ""):
+        if outcome != "passed" or not (noted := _unseen(mod)):
             raise GateError(f"nothing in {mod.id} waits for a look of the user" if outcome == "passed" else "a wait ends with --outcome passed")
+        names = {"look/" + re.split(r"[\\/]", one)[-1] for one in files}
+        left = [(since, one) for since, one in noted if names and not any(name in one for name in names)]
+        if len(left) == len(noted) if names else len(noted) > 1:
+            raise GateError(f"{'none of them has this picture. ' if names else ''}{mod.id} has {len(noted)} change{'s' * (len(noted) > 1)} that the user has not seen: "
+                            f"{' // '.join(one for _, one in noted)}. Name with --file a picture of each one that they looked at")
+        mod.fields.pop("unseen")
+        if left:
+            mod.fields["unseen"] = " // ".join(map(": ".join, left))
     elif what not in [one for _, one in _unseen(mod)]:
         mod.fields["unseen"] = " // ".join(filter(None, (mod.fields.get("unseen"), f"{today}: {what}")))
 
 
-def wait(rm, item_id, until, why, *, today, outcome=None):
+def wait(rm, item_id, until, why, *, today, outcome=None, files=()):
     """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered.
     `merged`: their word that a finished module is in dev, where git cannot tell. `look`: only the release waits, until the user saw what changed."""
     it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")
     if until == "look":
-        return _look(rm, item_id, why, today, outcome)
+        return _look(rm, item_id, why, today, outcome, files)
     why = why[:300]
     if it is None or it.done and it.kind != "module":
         raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")
@@ -1496,6 +1505,19 @@ def _repair(rm, checks, log, mod, held=()):
     return None
 
 
+def _start_from(rm, mod):
+    """What a follow-up module is planned from, or "". When the module before it was a follow-up too, one more repair for each case would leave the next one."""
+    if "findings" not in mod.fields:
+        return ""
+    last = rm.items.get(PurePosixPath(mod.fields["findings"]).stem)
+    said = f" Start from what the last hunt of {last.id if last else mod.fields['depends']} found and left: {mod.fields['findings']}."
+    if last is None or "findings" not in last.fields:
+        return said
+    return (f"{said} {last.id} was itself made for what a hunt left: {last.fields['findings']}. If both are about the same question, look first for the rule behind them, "
+            f"which is missing or wrong, and plan no repair of single cases: let a fresh sub-agent that has not seen your plan name it from both files, the specification and the code. "
+            f"Write it into {mod.id}.md, and where the specification says something else, deviate --id {mod.id}.")
+
+
 def _develop(rm, checks, log, mod, held=()):
     """The step in a module that is not signed off, or None when all that is left of it waits."""
     mid, feats = mod.id, rm.children(mod.id)
@@ -1510,8 +1532,7 @@ def _develop(rm, checks, log, mod, held=()):
     if rm.visual and own and not mod.done and "ui" not in mod.fields and not any(rm.children(f.id) for f in own):
         return "3.2", mid, _design(mid)
     if not feats or not any(rm.children(f.id) for f in feats):
-        found = f" Start from what the last hunt of {mod.fields['depends']} found and left: {mod.fields['findings']}." if "findings" in mod.fields else ""
-        return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + found
+        return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + _start_from(rm, mod)
     if why := rm.deviation(mid):
         return "3.1", mid, why
     if unplanned(rm, mod):

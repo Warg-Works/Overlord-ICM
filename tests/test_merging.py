@@ -249,7 +249,8 @@ class MayMerge(Worktrees):
 base = pathlib.Path("{base}")
 if (base / "slow").exists():
     (base / "started").touch()
-    while not (base / "stop").exists():
+    until = time.monotonic() + 300  # nobody says stop when the test itself is killed
+    while not (base / "stop").exists() and time.monotonic() < until:
         time.sleep(.02)
 raise SystemExit("B = 3" in pathlib.Path("src/shared.py").read_text())
 """

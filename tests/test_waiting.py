@@ -299,6 +299,21 @@ class Commands(unittest.TestCase):
         self.assertIn("“JSON”", self.ok("resume")["next_action"])
         self.assertEqual(self.cards(), [])
 
+    def test_a_question_comes_with_what_was_said_about_it(self):
+        self.assertNotIn("said_before", self.ok("wait", item="M1.1", markdown="Which format, CSV or JSON?"))
+        filler = "".join(f"- FR-{n}: The page shows part {n} of the list, and the user may print it.\n" for n in range(1, 30))
+        spec = self.root / "docs/specification.md"
+        spec.parent.mkdir(exist_ok=True)
+        spec.write_text(f"# Shop\n\n{filler}- The key of the payment service may be used for tests at any time without asking.\n<!-- When may a test use the key? -->\n", encoding="utf-8")
+        feedback = self.root / "overlord/docs/feedback.md"
+        feedback.write_text(feedback.read_text(encoding="utf-8") + "2026-12-24 | M1 | Exports are CSV files. | -\n", encoding="utf-8")
+        r = self.ok("wait", item="M1.2", markdown="May I use the payment key for a live test?")
+        self.assertEqual(r["said_before"]["lines"], ["docs/specification.md:32: The key of the payment service may be used for tests at any time without asking."])
+        self.assertIn("--outcome passed", r["said_before"]["then"])
+        self.assertIn("Exports are CSV", str(self.ok("wait", item="M2", markdown="Are the exports CSV files or JSON files?")["said_before"]))
+        for more in (dict(item="M2", outcome="passed", markdown="CSV files for the exports"), dict(item="M1", until="outside", markdown="The payment key")):
+            self.assertNotIn("said_before", self.ok("wait", **more))
+
     def test_a_changed_look_holds_nothing_back_until_the_user_saw_it(self):
         what = f"The home page lost its slider{', and with it every picture' * 12}: look/M1-before.png, look/M1-after.png"
         see = dict(item="M1.1", until="look")
@@ -306,14 +321,15 @@ class Commands(unittest.TestCase):
         look.mkdir()
         (look / "M1-before.png").write_bytes(b"x")
         self.assertIn("both pictures", work.work("wait", path=self.info, markdown=what, **see)["error"])
-        (look / "M1-after.png").write_bytes(b"y")
+        for name in ("M1-after.png", "M1-menu.png"):
+            (look / name).write_bytes(b"y")
         before = self.ok("resume")
         r = self.ok("wait", markdown=what, **see)
         self.assertEqual((r["item"], r.get("blocked"), r.get("notify")), (before["item"], None, None))
         self.assertEqual(r["waiting"], [{"item": "M1", "title": "One", "for": "look", "since": str(work.date.today()), "why": what}])
         self.assertEqual([(one["title"], one["say"], one["about"], [p["src"] for p in one["pictures"]]) for one in self.cards()],
                          [("See what changed: One", "", what, ["look/M1-before.png", "look/M1-after.png"])])
-        self.ok("wait", markdown="Also the menu: look/M1-before.png, look/M1-after.png", **see)
+        self.ok("wait", markdown="Also the menu: look/M1-before.png, look/M1-menu.png", **see)
         self.ok("wait", item="M1", markdown="Go on?")
         self.assertEqual([one["for"] for one in self.ok("wait", item="M1", outcome="passed", markdown="Yes")["waiting"]], ["look", "look"])  # an answer is no look
         self.assertIn("what the user said", work.work("wait", path=self.info, outcome="passed", **see)["error"])
@@ -324,8 +340,13 @@ class Commands(unittest.TestCase):
             self.assertEqual((r["step"], [one["for"] for one in r["waiting"]], len(self.cards())), (step, ["look", "look"], 2))
             self.assertEqual("The user has not seen yet what changed in M1" in r["next_action"], step[0] == "5", step)
         self.info.write_bytes(kept)
-        r = self.ok("wait", outcome="passed", markdown="The slider comes back", **see)
-        self.assertNotIn("waiting", r)
+        said = dict(outcome="passed", markdown="The slider comes back", **see)
+        self.assertRegex(work.work("wait", path=self.info, **said)["error"], "2 changes.*slider.*menu.*--file")  # one answer is no word about the other
+        self.assertIn("none of them has this picture", work.work("wait", path=self.info, files=["look/M1-x.png"], **said)["error"])
+        r = self.ok("wait", files=["overlord/docs/look/M1-menu.png"], **said)
+        self.assertEqual([one["why"] for one in r["waiting"]], [what])
+        self.assertIn("1 change that", work.work("wait", path=self.info, files=["look/M1-menu.png"], **said)["error"])
+        self.assertNotIn("waiting", self.ok("wait", **said))
         self.assertIn("The slider comes back", (self.root / "overlord/docs/reviews/M1.md").read_text(encoding="utf-8"))
         self.assertIn("nothing", work.work("wait", path=self.info, outcome="passed", markdown="Yes", **see)["error"])
 

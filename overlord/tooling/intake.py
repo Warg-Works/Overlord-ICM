@@ -18,13 +18,15 @@ import assignments
 import decisions
 import durable
 import private
-from project_files import begun, distrusted, left_out, span
+from project_files import begun, distrusted, left_out, of_home, span
 import spec
 from requirements_draft import parse_draft, render_draft
 
 
 INFO_PATH = Path(__file__).with_name("info.md")
 LOCAL = "overlord/.local"  # what matters only on this computer and for a while
+MOVED = "OVERLORD-MOVED.md"  # in a folder where nobody goes on with the project, since it is in another one: see moving.py
+ELSEWHERE = re.compile(r"\A# .+\n\n(.+)\n\n<!-- overlord:(moved|unfinished) (.+) -->\s*\Z")
 BRIEF_STEP = "1.2"
 FIRST_REQUIREMENTS_STEP = "1.3"
 NEXT_REQUIREMENTS_STEP = "1.4"
@@ -205,7 +207,7 @@ def no_git(text, info_path, step=""):
     new = bool(re.search(r"^- \[[xX]\] New\b", text, re.M))
     if step in ("", "1.1"):
         return {}
-    there = any((folder / ".git").is_file() or (folder / ".git/HEAD").exists() for folder in (root, *root.parents))
+    there = any((folder / ".git").is_file() or (folder / ".git/HEAD").exists() for folder in (root, *root.parents)) and not of_home(root)
     if there and (has := begun(root)) is not False or any((folder / kept).exists() for kept in (".hg", ".svn", ".jj") for folder in (root, *root.parents)):
         return {"no_git": why} if there and not has and (why := distrusted(root)) else {}
     if new and step < SETUP_STEP:
@@ -218,14 +220,42 @@ def no_git(text, info_path, step=""):
     if why := no_place(root):
         return {"no_git": f"{why}. Tell the user in one line that nothing can be undone without a repository, and go on."} if step == SETUP_STEP else {}
     if there or new and step == SETUP_STEP:
-        return {"no_git": f"This project's Git repository has no commit yet: {MAKE_GIT}" if there else f"This project is in no Git repository. As its setup says, {MAKE_GIT}"}
+        return {"no_git": f"This project's Git repository has no commit yet: {MAKE_GIT}" if there else f"This project has no Git repository of its own. As its setup says, {MAKE_GIT}"}
     return {"no_git":
-            "This project is in no Git repository. Ask the user once, with your next question: “May I make a Git repository here? Then every step can be undone, and each module gets a "
+            "This project has no Git repository of its own. Ask the user once, with your next question: “May I make a Git repository here? Then every step can be undone, and each module gets a "
             f"branch of its own.” Yes: {MAKE_GIT} No: write \"git\": false into overlord/_config/branches.json, and nobody asks again."}
 
 
 def _root(info_path):
     return Path(info_path).resolve().parent.parent.parent
+
+
+class Moved(ValueError):
+    """The project is in another folder, `place`. The words are for whoever started here."""
+    def __init__(self, words, place):
+        super().__init__(words)
+        self.place = place
+
+
+def elsewhere(root):
+    """(what OVERLORD-MOVED.md says, whether the project went away or this copy is not finished, the folder where the project is), or None."""
+    try:
+        found = ELSEWHERE.match((Path(root) / MOVED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found and (found[1], found[2], Path(found[3]))
+
+
+def stay(info_path):
+    """Refuse every command in a folder that the project left."""
+    if found := elsewhere(_root(info_path)):
+        raise Moved(found[0], found[2])
+
+
+def failed(error):
+    """What a command answers instead of its result."""
+    status = "Moved" if isinstance(error, Moved) else "Running" if isinstance(error, BlockingIOError) else "Blocked"  # running: it only has to wait
+    return {"status": status, "error": str(error), **({"moved_to": str(error.place)} if status == "Moved" else {})}
 
 
 def _has_spec(text, info_path):
@@ -346,6 +376,7 @@ def _lock(info_path, *, wait=3, read=False):
     Yields None while holding it, otherwise what the holder is running ({} when that is unknown).
     Files are replaced atomically, so reading without the lock sees whole files.
     """
+    stay(info_path)
     handle = _open_lock(_lock_path(info_path), read)
     if handle is None:
         yield None
@@ -365,6 +396,7 @@ def _lock(info_path, *, wait=3, read=False):
                                                                "Retry in a moment.")
             yield running
             return
+        stay(info_path)  # who waited may have waited for the move
         try:
             _running_path(info_path).unlink(missing_ok=True)  # left behind by a check that was killed
         except OSError:
@@ -599,6 +631,7 @@ def _accept(info_path):
 def resume(info_path=INFO_PATH):
     """Read the current intake question or the saved workflow handoff."""
     path = Path(info_path).resolve()
+    stay(path)
     text = path.read_bytes().decode("utf-8")
     documents = [name for name, there in ((SPEC_FILE, _has_spec(text, path)), (f"docs/{spec.STYLE}.md", spec.exists(_root(path), spec.STYLE))) if there]
     return assignments.attach({**_read_cursor(text, path), "documents": documents, **team(text, path), **no_git(text, path)}, path)
@@ -835,8 +868,7 @@ def main():
                 **{field: getattr(args, field) for field in BRIEF_FIELDS},
             )
     except (OSError, ValueError) as error:
-        result = _result(None, None, None, None, "Running" if isinstance(error, BlockingIOError) else "Blocked")  # running: it only has to wait
-        result["error"] = str(error)
+        result = {**_result(None, None, None, None, None), **failed(error)}
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return 1
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
