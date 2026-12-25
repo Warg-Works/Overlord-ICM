@@ -105,6 +105,8 @@ class Texts(unittest.TestCase):
         look = (REPO / "overlord/3_development_loop/5_validate_feature/pictures/skills.md").read_text(encoding="utf-8")
         for says in ("a row of pictures while the page scrolls", "not from the tests"):
             self.assertIn(says, look)
+        self.assertNotIn("a test that it moves", look)  # such tests held paths to exact places
+        self.assertIn("happens once, ends, and stands still with less motion", look)
         self.assertIn("when most of it is in the window", (REPO / "overlord/templates/style-guide.md").read_text(encoding="utf-8"))
 
     def test_the_texts_say_what_a_design_is_before_what_it_is_not(self):

@@ -11,7 +11,7 @@ A test of the feature opens the real program, brings it into each state and save
 - **Electron**: Playwright's `_electron.launch({ args: ["."] })`, then the same on its first window.
 - **Any other program**: its own way to save a frame, or a picture test that the project has already. A program without any gets a command for it. Do not take a picture of the whole desktop: it can show private things of the user.
 
-Wait for what the state shows, never for a fixed time. Turn animations off for the picture. What moves gets a test that it moves, and one that it stands still with less motion switched on. No other test demands that nothing moves.
+Wait for what the state shows, never for a fixed time. Turn animations off for the picture. What moves gets a test that it happens once, ends, and stands still with less motion switched on; one that repeats, what the style guide says of it. No test holds a movement to exact places or times, which a designer still changes, and no other test demands that nothing moves.
 
 ## Look
 
