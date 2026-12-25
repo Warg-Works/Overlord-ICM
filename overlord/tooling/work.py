@@ -5137,6 +5137,8 @@ def _work(
             result.update(weighed)
         if action == "wait":
             result.update(_tell(path, updated, asked))
+            if not outcome and until in ("", "user") and (lines := spec.said_about(root, markdown, path.parent.parent / "docs/feedback.md")):
+                result["said_before"] = {"lines": lines, "then": "When one of these lines is already the user's answer, don't ask: run wait --outcome passed with that line as --markdown, and go on. An approval still needs their word."}
         if action == "gate":
             covered = green.get("inputs") or list(green["files"]) if not (signoff or reopen) else []
             _keep_out(_root(path))

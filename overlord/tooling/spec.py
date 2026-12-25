@@ -7,6 +7,7 @@ from datetime import date
 import hashlib
 from itertools import groupby
 import json
+from math import log
 from collections import Counter
 from pathlib import Path
 import re
@@ -869,6 +870,18 @@ def _statements(text):
             plain = re.sub(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])", r"\1", line)
             for part in re.split(r"(?<=[.!?;])\s+|(?<!\\)\|", plain):
                 yield heading, part.strip(" \t-*>"), set(re.findall(r"[^\W\d_]{4,}|\d+(?:[.,]\d+)*", part.lower()))
+
+
+def said_about(root, question, *more, least=0.3, most=3):
+    """The lines of the specification, its decisions and the files `more` that share the most telling words with a question: one may answer it."""
+    telling = lambda text: {word[:6] for word in re.findall(r"[^\W\d_]{3,}", text.lower())}  # its first letters: “tests” is “test...” too  # noqa: E731
+    lines = [(f"{doc.relative_to(root).as_posix()}:{n}", line, telling(line)) for doc in (file(root), *chapters(root), *more) if doc.is_file()
+             for n, line in enumerate(_hidden(read(doc)).splitlines(), 1) if line.strip()]
+    often, asked = Counter(word for *_, words in lines for word in words), telling(question)
+    worth = {word: log(len(lines) / often[word]) for word in asked if often[word]}
+    found = [(sum(worth[word] for word in asked & words) / (1 + len(words) / 60), place, line) for place, line, words in lines if len(asked & words) > 1]
+    enough = least * sum(sorted(worth.values())[-8:])  # a long question has much that no line answers
+    return [f"{place}: {line.strip(' -*>|')[:300]}" for value, place, line in sorted(found, key=lambda one: -one[0])[:most] if value and value >= enough]
 
 
 def lost(root, kind=SPEC, least=0.7):

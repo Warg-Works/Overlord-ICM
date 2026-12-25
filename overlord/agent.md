@@ -25,6 +25,7 @@ When nothing can go on without the answer, ask with the question tool of your ha
 
 For every question:
 
+- Look first whether the specification, its decisions or `docs/feedback.md` answers it: then don't ask. `wait` shows the nearest lines as `said_before`.
 - Send the links and the summary as a normal message first. The question has to make sense without them: name the item and what changes.
 - Offer 2 to 4 short answers, each with what follows from it. Put the one you recommend first and say so. If you have a proposal, it is such a question: offer to accept it. Several questions go into one call.
 - Only a question without any proposal stays in the chat, such as what the project is for.
