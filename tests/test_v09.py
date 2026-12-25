@@ -61,11 +61,11 @@ class Hunt(Fixing):
         self.assertEqual((r["step"], r["assigned"]["key"]), ("3.6", "3.6-hunt"))
         given = self.hunt()["reviewer"]
         self.assertTrue((self.root / given["read"]).is_file())
-        self.assertIn("/hunt/", given["read"])
+        self.assertIn("/quality/", given["read"])
         r = self.hunt("passed", "No bugs found.")
         self.assertEqual(r["assigned"]["key"], "3.6-docs")
         self.assertEqual(self.document()["assigned"]["key"], "3.6-test")
-        self.assertIn("bug hunt, passed", self.log("reviews/M1.md"))
+        self.assertIn("quality check, passed", self.log("reviews/M1.md"))
         self.check("M1")
         r = self.gate("M1")
         self.assertEqual((r.get("error"), r["assigned"]["key"]), (None, "3.6-review"))
@@ -156,7 +156,7 @@ class BeforePushing(Fixing):
         self.assertEqual(self.review("passed")["step"], "3.7")
         self.write("extra.py", "print('new')\n")  # nobody added it to git yet
         r = work.work("resume", path=self.info)
-        self.assertIn("after the bug hunt", self.gate("M1", signoff=True, approved=True)["error"])
+        self.assertIn("after the quality check", self.gate("M1", signoff=True, approved=True)["error"])
         given = self.hunt()["reviewer"]
         self.assertIn("only", given)
         shown = self.asked(*given["changes"].split()[1:])
@@ -488,7 +488,7 @@ class Tidy(Fixing):
         self.complete(last=False)
         self.tidy()
         self.write("main.py", "print(2)\n")
-        self.assertIn("hunted", self.tidy("passed")["error"])
+        self.assertIn("quality check of the changes", self.tidy("passed")["error"])
         given = self.hunt()["reviewer"]
         self.assertIn("behave as before", given["only"])
         shown = self.asked(*given["changes"].split()[1:])

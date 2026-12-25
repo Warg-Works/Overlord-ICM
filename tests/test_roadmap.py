@@ -128,7 +128,7 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(position(rm, [])[:2], ("3.5", "M2.1"))
         rm.items["M2.1"].done = True
         self.assertEqual(position(rm, [])[:2], ("3.6", "M2"))
-        self.assertIn("hunt --id M2", position(rm, [])[2])
+        self.assertIn("quality --id M2", position(rm, [])[2])
         rm.items["M2"].fields["hunted"] = TODAY
         self.assertIn("Document module M2", position(rm, [])[2])
         rm.items["M2"].fields["docs"] = TODAY
@@ -272,7 +272,7 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError, "approve module"):
             gate(rm, "M2", [], today=TODAY, signoff=True)
         self.assertNotIn("signoff", rm.items["M2"].fields)
-        with self.assertRaisesRegex(GateError, "bug hunt"):
+        with self.assertRaisesRegex(GateError, "quality check"):
             gate(rm, "M2", [], today=TODAY, signoff=True, approved=True)
         rm.items["M2"].fields.update(hunted=TODAY, docs="none")
         with self.assertRaisesRegex(GateError, "fresh eyes"):

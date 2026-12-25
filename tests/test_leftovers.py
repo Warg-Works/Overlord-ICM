@@ -79,7 +79,7 @@ class Auto(unittest.TestCase):
     def test_below_the_last_hunt_it_fixes_and_hunts_again(self):
         rm, _ = hunts(board("auto"), 2)
         self.assertNotIn("M3", rm.items)
-        self.assertIn("add a task for each bug", roadmap._unfixed(rm, rm.items["M1"])[2])
+        self.assertIn("add a task for each defect", roadmap._unfixed(rm, rm.items["M1"])[2])
 
     def test_the_follow_up_module_is_planned_from_the_findings(self):
         rm, _ = hunts(board("auto"), 3)
@@ -167,11 +167,11 @@ class Main(unittest.TestCase):
 
     def test_it_holds_back_the_merge_into_main_in_every_milestone_that_has_begun(self):
         self.assertEqual([m.id for m in roadmap.before_main(Roadmap.parse(self.TEXT))], ["M3"])  # M4: the user moved it to later
-        self.assertEqual(self.merges(self.TEXT), ("", "dev goes into main only after M3 M1 leftovers, which repairs what a last hunt found."))
+        self.assertEqual(self.merges(self.TEXT), ("", "dev goes into main only after M3 M1 leftovers, which repairs what a last quality check found."))
         said = self.merges(self.TEXT, "m2-send")[1]
         self.assertIn("m2-send into dev", said)
         self.assertNotIn("dev into main", said)
-        self.assertTrue(said.endswith("dev goes into main only after M3 M1 leftovers, which repairs what a last hunt found."), said)
+        self.assertTrue(said.endswith("dev goes into main only after M3 M1 leftovers, which repairs what a last quality check found."), said)
 
     def test_when_it_is_done_the_milestone_goes_into_main(self):
         done = self.TEXT.replace("[ ] M3 M1 leftovers | depends: M1", "[x] M3 M1 leftovers | depends: M1 | signoff: 2026-12-22")
@@ -188,7 +188,7 @@ class User(unittest.TestCase):
         self.assertNotIn("M3", rm.items)
         said = roadmap._unfixed(rm, rm.items["M1"])[2]
         self.assertIn("Ask the user", said)
-        self.assertLess(said.index("follow-up module"), said.index("one more hunt"))
+        self.assertLess(said.index("follow-up module"), said.index("one more quality check"))
         self.assertIn("Recommended: a follow-up module", said)
         with self.assertRaises(GateError):
             roadmap.hunt(rm, "M1", "passed", today="2026-12-21")  # not without the user
@@ -226,7 +226,7 @@ class Project(test_v12.Finish):
             work.work("assign", path=self.info, approvals=[f"3.6-hunt={approval}"])
             said = work.work("resume", path=self.info)
             self.assertEqual((said["step"], said["assigned"]["key"]), ("3.6", "3.6-test"))
-            self.assertTrue(said["next_action"].startswith("Repair what the last check of M1 found red, without a question: no limit on hunts counts here. Then run `work.py check --id M1`"), said["next_action"])
+            self.assertTrue(said["next_action"].startswith("Repair what the last check of M1 found red, without a question: no limit on quality checks counts here. Then run `work.py check --id M1`"), said["next_action"])
         self.write("check_x.py", test_v12.test_v09.PASS)
         self.assertTrue(self.check("M1")["next_action"].startswith("Run `work.py check --id M1`"))
         self.assertNotIn("error", self.gate("M1"))
@@ -281,6 +281,8 @@ class Project(test_v12.Finish):
     def test_the_mark_holds_when_the_user_chooses_the_follow_up_module_later(self):
         self.last_hunt("user", "- Urgent: main.py:3 writes the old sum over the new one. Holds up: M2")
         self.assertEqual(self.order(), ["M1", "M2", "M3"])
+        log = self.docs / "reviews/M1.md"
+        log.write_text(log.read_text(encoding="utf-8").replace(": quality check, failed\n", ": bug hunt, failed\n"), encoding="utf-8")  # as before v0.25.0
         self.hunt("passed", "The user wants it so.", approved=True)
         self.assertEqual(self.order(), ["M1", "M4", "M2", "M3"])
 

@@ -769,7 +769,7 @@ def _overlord_version(path):
 
 
 def _unsecured(path, module):
-    """Whether a module still needs its security pass: none written, and the module began on v0.12.16 or later."""
+    """Whether a module still needs its access and data review: none written, and the module began on v0.12.16 or later."""
     report = path.parent.parent / "docs" / "security" / f"{module}.md"
     if report.is_file() and report.read_text(encoding="utf-8").strip():
         return False
@@ -1685,7 +1685,7 @@ def _barred(path, text, rm, module):
     """[why] a module cannot pass its gate that no run of its tests changes."""
     risky = roadmap.risky(rm, rm.items[module]) and _unsecured(path, module)
     return [why for why in (_against_architecture(path, text), _uncited(path, rm, module), rm.unproven(module),
-                            risky and f"Module {module} names something risky: do its security pass first: {roadmap.SECURITY.format(mid=module)}") if why]
+                            risky and f"Module {module} names something risky: do its access and data review first: {roadmap.SECURITY.format(mid=module)}") if why]
 
 
 def _in_vain(path, text, rm, item, checks, check):
@@ -2615,7 +2615,7 @@ def _merges(root, rm, done="signoff", complete=False, bring=False):
     left = _few([f"{m.id} {m.title}" for m in roadmap.before_main(rm)]) if rm else ""
     if handoff or not tidy and not left and complete and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
         steps.append(f"{dev} into {main}, as the milestone is complete")
-    after = f"{dev} goes into {main} only after {left}, which repairs what a last hunt found." if left else ""
+    after = f"{dev} goes into {main} only after {left}, which repairs what a last quality check found." if left else ""
     if not steps:
         return {"merge": after} if left and complete else {}
     itself, copilot = _branch_settings(root)
@@ -3241,14 +3241,19 @@ def _before_signoff(path, rm, module, changed, code, signoff=True):
     return (f"Code that the review of {module} read changed: {_few(code)}. " if code else f"Checked files changed: {_few(changed)}. ") + f"Run {todo}"
 
 
-# Why somebody cannot hunt, as `hunt --outcome` takes it: the name of the hunter and the day complete it.
-NO_HUNT = {"refused": "the provider of {} refused the hunt on {}", "limit": "the usage limit of {} was reached on {}"}
+# Why somebody cannot do the quality check, as `quality --outcome` takes it: the name of the tester and the day complete it.
+NO_HUNT = {"refused": "the provider of {} refused the quality check on {}", "limit": "the usage limit of {} was reached on {}"}
 NOT_BY = "not hunted by"  # the field of a module that names them: "opencode gpt-6.2-sol max (refused 2026-12-25)"
 
 
 def _turned_away(rm, module):
     """[(who cannot hunt in a module, `refused` or `limit`, since when)]"""
     return [(assignments.row_of(name), *more) for name, *more in re.findall(r"(?:^|, )(.+?) \((refused|limit) ([\d-]+)\)", rm.items[module].fields.get(NOT_BY, ""))]
+
+
+def _for_app(why):
+    """The same words as the desktop app looks for them, in `instead` and in the question who does the check: those from before v0.25.0."""
+    return why.replace(" refused the quality check on ", " refused the hunt on ")
 
 
 def _hunter(path, rm, module):
@@ -3265,7 +3270,7 @@ def _hunter(path, rm, module):
 
 
 def _hunting(path, rm, module, action):
-    """The step of a hunt or a security pass, with who does it when the first hunter cannot."""
+    """The step of a quality check or an access and data review, with who does it when the first tester cannot."""
     who, why = _hunter(path, rm, module)
     if not why:
         return action
@@ -3276,9 +3281,9 @@ def _hunting(path, rm, module, action):
     back = lambda row: f"{'hunter' if assignments.alike(row, first) else assignments.SECOND_KEY}={assignments.called(row)}"  # noqa: E731
     named = [*assignments.choices(assignments.said(path), [row for row, *_ in tried]),
              *[f"waiting until the limit of {assignments.called(row)} ends and then work.py assign --owner \"{back(row)}\"" for row, kind, _ in tried if kind == "limit"]]
-    return (f"Ask the user who hunts for bugs in module {module}, as {why}, and assignments.md names nobody else. Offer {', or '.join(named) or 'a model of another provider'}. "
+    return (f"Ask the user who hunts for bugs in module {module}, as {_for_app(why)}, and assignments.md names nobody else. Offer {', or '.join(named) or 'a model of another provider'}. "
             f"Their choice: work.py assign --owner \"{assignments.SECOND_KEY}=<harness> <model> <effort>\" in this folder, which also holds the next time. Then resume. "
-            "Named on dev, a second hunter is known in the folder of a module only after work.py merge there.")
+            "Named on dev, a second tester is known in the folder of a module only after work.py merge there.")
 
 
 def _assigned(path, result):
@@ -3289,7 +3294,7 @@ def _assigned(path, result):
         return result
     rm = _roadmap(path)[1]
     who, why = _hunter(path, rm, rm.module_of(result["item"]))
-    return {**result, "assigned": {**own, **{field: who[field] for field in assignments.ANY}, "instead": why}} if who and why else result
+    return {**result, "assigned": {**own, **{field: who[field] for field in assignments.ANY}, "instead": _for_app(why)}} if who and why else result
 
 
 def _note_away(module, tried):
@@ -3323,10 +3328,10 @@ def _cannot_hunt(path, rm, item, why, words, sender=""):
         return  # that one is noted already
     if (tried or sender) and not (told and left and (left["harness"] == "any" or assignments.alike(told, left))):
         raise ValueError("".join(f"{assignments.called(row)} is noted already. " for row, *_ in tried[-1:]) + (
-            f"{assignments.called(left)} hunts now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who hunts now: resume."))
+            f"{assignments.called(left)} does the quality check now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who does the quality check now: resume."))
     _note_away(rm.items[item], [*tried, (who, why, str(date.today()))])
     said = _hunter(path, rm, item)[1].rpartition(" and ")[2]
-    _review_log(path, item, "bug hunt, not done", f"{said[0].upper()}{said[1:]}." + f" It said: {' '.join(words.split())}" * bool(words.strip()))
+    _review_log(path, item, "quality check, not done", f"{said[0].upper()}{said[1:]}." + f" It said: {' '.join(words.split())}" * bool(words.strip()))
 
 
 def _who_hunted(path, rm, module):
@@ -3338,7 +3343,7 @@ def _who_hunted(path, rm, module):
     if (who := who or assignments.lookup(rows, "3.6-hunt"))["harness"] == "any":
         return ""
     did = [what for key, what in (("3-plan", "planned"), ("3.4-code", "built")) if (one := assignments.lookup(rows, key))["harness"] != "any" and assignments.alike(who, one)]
-    return f"Hunter: {assignments.called(who)}" + f", in a fresh session, as the same model {' and '.join(did)} the module" * bool(did) + "." + f" {why[:1].upper()}{why[1:]}." * bool(why) + "\n\n"
+    return f"Tester: {assignments.called(who)}" + f", in a fresh session, as the same model {' and '.join(did)} the module" * bool(did) + "." + f" {why[:1].upper()}{why[1:]}." * bool(why) + "\n\n"
 
 
 def _review_log(path, item, heading, markdown):
@@ -3435,7 +3440,7 @@ def _tidy(text, path, item, outcome, markdown, approved):
                 raise ValueError(f"Begin with tidy --id {item} and without an outcome, before any change.")
             now, checks = _code_state(root) or _plain_state(root), _checks(path)
             if now != begun[0] and _code_state(root) and roadmap.last_hunted(it)[0] != now:
-                raise ValueError(f"The code changed. Have the changes hunted first: hunt --id {item}.")
+                raise ValueError(f"The code changed. Have a quality check of the changes done first: quality --id {item}.")
             if ends:
                 old = next((n for n, c in enumerate(checks) if c.get("id") == begun[1]), -1) if len(begun) > 1 and now != begun[0] else -1
                 check = next((c for c in reversed(checks[old + 1:]) if c.get("item") == item and c.get("step") == "3.8" and not c.get("partial")
@@ -3532,7 +3537,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
         fixes = [f.id for f in rm.children(item) if "signoff" in rm.items[item].fields and roadmap.FIX.match(f.title)]
         return text, None, {"reviewer": {
             **({"what": f"A quality check of the user's own project, before this work is {'merged' if now else 'finished'}: find what does not work."} if hunting else {}),
-            "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
+            "read": f"overlord/3_development_loop/6_validate_module/{'quality' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **_scratch(root, item),
             **({"changes": changes + ((" -- ." if " -- ." not in changes else "") + others if others else "")} if changes else {}),
@@ -3542,12 +3547,12 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
             **({"decisions": made} if not hunting and (made := _touching(path, rm, item)) else {}),
             **({"evidence": f"overlord/docs/checks/{item}.md"} if {item, *(d.id for d in rm.descendants(item))} & {c.get("item") for c in _checks(path)} else {}),
             **({"mutation": "No mutation testing: the module is on the light path." if roadmap.light(rm.items[item]) else
-                "Full path: plant small deliberate bugs in the module's code (mutation testing), run its tests on each and undo it. "
-                "A bug that no test catches is a finding: name the missing test."} if hunting else {}),
-            **({"security": f"The plan of this module names “{word}”, so it gets a security pass too. Look also at who can see, change or delete what, and at input that comes from outside. "
-                "Describe the defect and the test that shows it, with no steps to misuse it and no input meant for other systems."}
+                "Full path: do mutation testing. Make small temporary changes to the module's code, run its tests on each, and take the change back. "
+                "A change that no test notices means a missing test: name it."} if hunting else {}),
+            **({"security": f"The plan of this module names “{word}”, so please also review access control and input validation: who can read, change or delete what, and how input from outside is checked. "
+                "Report a gap like any other defect, with the test in this project that shows it, and nothing beyond that test: only this project's code on this computer is examined."}
                if hunting and (word := roadmap.risky(rm, rm.items[item])) else {}),
-            **({"later": f"No hunt of {item} is left after this one, so what you find can become a module of its own. End each `- Urgent: ` entry with the modules that use or change what it touches, `Holds up: {later[0].id}` or `Holds up: none`: only they wait "
+            **({"later": f"No quality check of {item} is left after this one, so what you find can become a module of its own. End each `- Urgent: ` entry with the modules that use or change what it touches, `Holds up: {later[0].id}` or `Holds up: none`: only they wait "
                          f"for its repair. They are {', '.join(f'{m.id} {m.title}' for m in later)}."}
                if hunting and roadmap.last_hunt(rm, rm.items[item]) and (later := roadmap.can_wait(rm, rm.items[item])) else {}),
             **({"also": [f"git -C {shlex.quote(name)} diff HEAD, and its new files" for name in inner]} if (inner := _open_submodules(root)) else {}),
@@ -3557,7 +3562,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
             **({"not_in_git_yet": new[:50]} if new and not (hunting and now) else {}),
             **({"only": "Only what the tidying up changed. It must behave as before: compare old and new, line by line."} if tidy else
                {"only": f"Only the fixes {', '.join(fixes)} and what they touch. Other changes belong to other modules."} if fixes else
-               {"only": "These changes came after the last hunt. Look at them and at what they touch."} if again else {}),
+               {"only": "These changes came after the last quality check. Look at them and at what they touch."} if again else {}),
         }}
     if outcome not in ("skipped", *NO_HUNT) and not markdown.strip():
         raise ValueError("Pass what the reviewer found with --markdown-file.")
@@ -3571,25 +3576,25 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
         if seen:
             seen = f"{seen} {_source_tree(root)[:12]}".strip()
         log = path.parent.parent / "docs" / "reviews" / f"{item}.md"  # the follow-up module may also be chosen later, for what the last hunt found
-        found = markdown if outcome == "failed" else spec.read(log).rpartition(": bug hunt, failed\n")[2] if log.is_file() else ""
+        found = markdown if outcome == "failed" else re.split(r": (?:bug hunt|quality check), failed\n", spec.read(log))[-1] if log.is_file() else ""
         urgent = re.findall(r"^- Urgent:.*?(?=^(?:[-*#]|\d+\.) |\Z)", found, re.M | re.S)
         named = [re.match(r"[*_`\s]*(none\b|M\d.*?(?=\bnot\b|[.;]\s|\n\s*\n|\Z))", re.sub(r"\([^)]*\)", "", (re.split(r"\bholds up:", one, maxsplit=1, flags=re.I) + [""])[1]), re.I | re.S) for one in urgent]  # the hunter may write their titles too, as the brief does
         holds = [name for one in named for name in re.findall(r"\bM\d+\b", one[1])] if all(named) else None
         if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen, urgent=bool(urgent), holds=holds):
-            choices.note(_root(path), "3.6-hunt", item, f"{choice}; this hunt {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
+            choices.note(_root(path), "3.6-hunt", item, f"{choice}; this one {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])
     if markdown.strip():
-        _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", (_who_hunted(path, rm, item) if hunting and outcome != "skipped" and not answer else "") + markdown)
+        _review_log(path, item, f"{'quality check, ' if hunting else ''}{outcome}", (_who_hunted(path, rm, item) if hunting and outcome != "skipped" and not answer else "") + markdown)
     if hunting and outcome in ("passed", "failed") and not _hunter(path, rm, item)[0]:
         del rm.items[item].fields[NOT_BY]  # it could after all, such as when its limit had ended
     _atomic_write(doc, _backlog(rm.render(), item, markdown))
-    now = {"next_action": _hunting(path, rm, item, f"Hunt for bugs in module {item}: {roadmap._hunt(item)}")} if outcome in NO_HUNT else {}
+    now = {"next_action": _hunting(path, rm, item, f"Do the quality check of module {item}: {roadmap._hunt(item)}")} if outcome in NO_HUNT else {}
     if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
         return text, rm, now
     step, _, action = roadmap.position(rm, _checks(path))
-    updated = _move(text, step, f"{'Bug hunt in' if hunting else 'Review of'} {item}: {outcome}.", action)
-    if outcome in NO_HUNT:  # the next step names who goes on, also with a security pass, but not after a fix or the tidying up of a signed module
+    updated = _move(text, step, f"{'Quality check' if hunting else 'Review'} of {item}: {outcome}.", action)
+    if outcome in NO_HUNT:  # the next step names who goes on, also with an access and data review, but not after a fix or the tidying up of a signed module
         return updated, rm, now if "signoff" in rm.items[item].fields and now["next_action"] not in action else {}
     if outcome == "failed" and hunting:
         return updated, rm, {}
@@ -3778,9 +3783,9 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
         raise ValueError("overlord/_config/assignments.md is missing.")
     text = table.read_bytes().decode("utf-8")
     if action == "assign":
-        changed, reply = assignments.assign(
-            text, _pairs(owners, "--owner", "KEY=HARNESS, such as 3.4-code=codex, or with model and effort: '3.4-code=codex gpt-5 high'"),
-            _pairs(approvals, "--approval", "KEY=user or KEY=auto, such as 3.7=auto")), {}
+        known = lambda pairs: {assignments.NEW_NAMES.get(key, key): value for key, value in pairs.items()}  # noqa: E731
+        owners = known(_pairs(owners, "--owner", "KEY=HARNESS, such as 3.4-code=codex, or with model and effort: '3.4-code=codex gpt-5 high'"))
+        changed, reply = assignments.assign(text, owners, known(_pairs(approvals, "--approval", "KEY=user or KEY=auto, such as 3.7=auto"))), {}
     else:
         if not saved["step"] or saved["status"] == "Complete":
             raise ValueError("There is no step to hand over.")
@@ -3803,7 +3808,7 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
     if changed != text:
         _atomic_write(table, changed)
     if action == "assign" and owners and "running_check" not in saved:
-        _hunts_again(path, _pairs(owners, "--owner", ""), text)
+        _hunts_again(path, owners, text)
         saved = _pending(path.read_text(encoding="utf-8"), path)  # it can answer who hunts
     if reply and (brief := _brief(path, saved, notes)):  # what the next one needs, before the row that starts it
         made = path.parent.parent / "docs" / "step-brief.md"
@@ -3835,7 +3840,7 @@ def _note_session(path, action):
 
 
 # What a role does itself. Not in it: what the user says in any session, and what only looks.
-OF_A_ROLE = {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "propose_stack", "save_design", "design_step", "approve_plan", "weigh", "dispute", "deviate"}
+OF_A_ROLE = {"check", "gate", "review", "quality", "document", "module_ui", "tidy", "checkpoint", "propose_stack", "save_design", "design_step", "approve_plan", "weigh", "dispute", "deviate"}
 _doer = {}  # whose step it was when the command began, or whose session this is
 
 
@@ -3885,12 +3890,14 @@ def _last_command(path):
 
 
 def _planted_path(path):
-    """Remembers the original of a file while a bug is planted in it."""
+    """Remembers the original of a file while mutation testing changes it."""
     return _lock_path(path).with_suffix(".planted.json")
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait", "rule", "move")
+           "affected", "mutate", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "quality", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait", "rule", "move")
+# What two of them were called before v0.25.0. The old names go on working, with the old --bugs and the old answer.
+OLD_ACTIONS = {"hunt": "quality", "plant": "mutate"}
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "rule", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -4778,14 +4785,15 @@ def _work(
     action, *, path=INFO_PATH, markdown="", stack_needs=(), phase=None, files=(),
     outcome=None, approved=False, command=(), cwd=".", kind=None, check_id=None,
     timeout_seconds=None, pin_evidence=False, item=None, signoff=False, reopen=False, verify=False,
-    delegated=False, gate=False, commit=False, trailers=(), since="", bugs="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
+    delegated=False, gate=False, commit=False, trailers=(), since="", changes="", sender="", receiver="", notes=("", "", ""), owners=(), approvals=(), dry=False, to_step="", level="",
     rerun=False, chosen="", cancel=False, tests_from="", seen=False, until="",
 ):
     global _asks, _looks
+    named, action = action, OLD_ACTIONS.get(action, action)
     if outcome == "merged" and action != "wait":
         raise ValueError("--outcome merged belongs to wait.")
-    if outcome in NO_HUNT and action != "hunt":
-        raise ValueError(f"--outcome {outcome} belongs to hunt.")
+    if outcome in NO_HUNT and action != "quality":
+        raise ValueError(f"--outcome {outcome} belongs to quality.")
     _asks, _looks = action in ASKS and not verify, action == "status"
     _forget()
     path = Path(path)
@@ -4818,7 +4826,7 @@ def _work(
         if running:
             saved.update(running_check=running, next_action=running_note(running))
         elif running is None and (restored := planted.restore(_planted_path(path), root)):
-            saved["restored"] = restored  # a run with planted bugs was killed
+            saved["restored"] = restored  # a run of mutation testing was killed
         if action not in UNTIMED and not verify and not dry:
             try:
                 _clock(path, step, item, saved.get("next_action"))
@@ -4961,19 +4969,19 @@ def _work(
                 return {**saved, "affected": affected.save(root, affected.affected(root, _project_fields(text)["name"], names)), **({"tests_now": now} if now else {})} if names else refused("Nothing has changed.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
-        if action == "plant":
+        if action == "mutate":
             try:
                 root = path.parent.parent.parent
                 directory = _check_directory(root, cwd)
                 limit, silent = _limits(path, timeout_seconds)
-                if not command or not bugs:
-                    raise ValueError("Pass the test command with --command and the list of bugs with --bugs.")
+                if not command or not changes:
+                    raise ValueError("Pass the test command with --command and the list of changes with --changes.")
                 starts = lambda words: _executable(list(words), directory)  # noqa: E731
                 with _announce(path, shlex.join(command), item), _labelled(root, (saved.get("item") or "").partition(".")[0]), batch.room() as jobs:
                     head, tests = batch.split(root, directory, command, silent=silent, starts=starts) or ((), ())
-                    first = {"pytest": ["-x"], "unittest": ["-f"]}.get(affected.runner(head), [])  # the run ends at the first test that notices the bug
-                    return {**saved, "planted": planted.plant(root, bugs, starts(command), directory, limit, _planted_path(path), lambda names: _files(path, names), silent, jobs,
-                                                              (starts([*head, *first]), tests) if head else None, lambda files: affected.closest(root, _project_fields(text)["name"], files))}
+                    first = {"pytest": ["-x"], "unittest": ["-f"]}.get(affected.runner(head), [])  # the run ends at the first test that notices the change
+                    return {**saved, "planted" if named == "plant" else "mutated": planted.plant(root, changes, starts(command), directory, limit, _planted_path(path), lambda names: _files(path, names), silent, jobs,
+                                                              (starts([*head, *first]), tests) if head else None, lambda files: affected.closest(root, _project_fields(text)["name"], files), "bug" if named == "plant" else "change")}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "map":
@@ -5045,7 +5053,7 @@ def _work(
         if action in OF_A_ROLE and not (approved or signoff or reopen or due or outcome in NO_HUNT) and (why := _not_yours(step, saved.get("assigned") or {}, _doer)):
             return refused(why)
         waits = assignments.approvals(path)
-        if action in {"check", "gate", "review", "hunt", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh", "dispute", "deviate"}:
+        if action in {"check", "gate", "review", "quality", "document", "module_ui", "tidy", "checkpoint", "approve_design", "approve_plan", "weigh", "dispute", "deviate"}:
             try:
                 if not _roadmap(path)[1].named:
                     return refused(roadmap.OLD_NUMBERS)
@@ -5084,13 +5092,13 @@ def _work(
                     return None, result  # gated by the caller, once this lock is free
             return result
 
-        if action in ("review", "hunt", "document", "module_ui") and (outcome or action in ("document", "module_ui")) \
-                and not re.match(r"[345]\." if action == "hunt" else r"3\.", step or ""):  # fixes of signed modules are hunted in any later stage
+        if action in ("review", "quality", "document", "module_ui") and (outcome or action in ("document", "module_ui")) \
+                and not re.match(r"[345]\." if action == "quality" else r"3\.", step or ""):  # fixes of signed modules are checked in any later stage
             return refused("Record this during the development loop (Stage 3).")
 
-        if action in ("review", "hunt"):
+        if action in ("review", "quality"):
             try:
-                updated, rm, extra = _review(text, path, item, outcome, markdown, approved, action == "hunt", sender)
+                updated, rm, extra = _review(text, path, item, outcome, markdown, approved, action == "quality", sender)
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if rm:
@@ -5571,7 +5579,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")  # Windows consoles and pipes default to a legacy code page
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=ACTIONS)
+    parser.add_argument("action", choices=(*ACTIONS, *OLD_ACTIONS), metavar="action", help=", ".join(ACTIONS))
     parser.add_argument("--markdown", default="")
     parser.add_argument("--markdown-file", help="Read the text from this file (workspace-relative or absolute). "
                         "Use it for anything longer than a few lines.")
@@ -5583,7 +5591,7 @@ def main():
     parser.add_argument("--phase", choices=PHASES)
     parser.add_argument("--file", action="append", default=[], help="A file, a folder (every project file below it) "
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
-    parser.add_argument("--outcome", choices=("passed", "failed", "skipped", "merged", *NO_HUNT), help="merged: only for wait. refused and limit: only for hunt, when the provider of whoever hunts refused, or its usage limit is reached; its message goes into --markdown. skipped: only for a review, a hunt or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
+    parser.add_argument("--outcome", choices=("passed", "failed", "skipped", "merged", *NO_HUNT), help="merged: only for wait. refused and limit: only for quality, when the tester's provider refused, or its usage limit is reached; its message goes into --markdown. skipped: only for a review, a quality check or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
                         help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
@@ -5601,7 +5609,7 @@ def main():
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
                         "a module, feature or task that comes first, or look: the user has not seen yet what changed for people, and only the release waits. --outcome passed says that it is over, with the user's answer as --markdown.")
-    parser.add_argument("--timeout", type=int, help="With check and plant: stop the run after this many seconds, and only then. Without it there is no "
+    parser.add_argument("--timeout", type=int, help="With check and mutate: stop the run after this many seconds, and only then. Without it there is no "
                         f"time limit, and a run that writes nothing for 30 minutes is stopped ({project_files.SILENT} in {CHECK_CONFIG}). "
                         "With wait: wait no longer than that; the check goes on.")
     parser.add_argument("--check-id")
@@ -5618,7 +5626,8 @@ def main():
     parser.add_argument("--trailer", action="append", default=[], help="With --commit: a last line of the message, such as "
                         "'Co-Authored-By: ...'. Repeat for each.")
     parser.add_argument("--since", default="", help="With affected: compare with this commit, tag or branch.")
-    parser.add_argument("--bugs", default="", help="With plant: a JSON file, " + planted.EXAMPLE)
+    parser.add_argument("--changes", default="", help="With mutate: a JSON file, " + planted.EXAMPLE)
+    parser.add_argument("--bugs", dest="changes", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--owner", action="append", default=[], help="With assign: who does which steps, as KEY=HARNESS or 'KEY=HARNESS MODEL EFFORT' "
                         f"({', '.join(assignments.KEYS)}), or {assignments.SECOND_KEY}=none. Repeat for each. Without it, only shows them.")
     parser.add_argument("--approval", action="append", default=[], help="With assign: who approves a section, as KEY=user or KEY=auto, "
@@ -5627,7 +5636,7 @@ def main():
                         "With issues: a setting as NAME=VALUE, such as reported_issues=on. Repeat for each. Only when the user asks for it.")
     parser.add_argument("--take", type=int, action="append", default=[], metavar="N", help="With issues: the user wants this reported issue as work (needs --approved). Repeat for each.")
     parser.add_argument("--decline", type=int, action="append", default=[], metavar="N", help="With issues: the user does not want it (needs --approved). Repeat for each.")
-    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch. With hunt --outcome refused or limit: who cannot hunt, such as 'opencode opus high'.")
+    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch. With quality --outcome refused or limit: who cannot do the check, such as 'opencode opus high'.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step. With move: the project's new folder.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
@@ -5654,7 +5663,7 @@ def main():
             timeout_seconds=args.timeout, pin_evidence=args.pin_evidence, rerun=args.rerun, tests_from=args.tests_from, chosen=args.chosen, cancel=args.cancel, seen=args.open,
             item=args.id, signoff=args.signoff, reopen=args.reopen, verify=args.verify,
             delegated=args.delegated, gate=args.gate, commit=args.commit, trailers=args.trailer,
-            since=args.since, bugs=args.bugs, until=args.until, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
+            since=args.since, changes=args.changes, until=args.until, sender=args.sender, receiver=args.to, notes=(args.done, args.next, args.watch), owners=args.owner, approvals=args.approval,
             **({"settings": args.set, "take": args.take, "decline": args.decline} if args.action in ("limits", "issues") else {}),
             dry=args.dry_run, to_step=args.step, level=args.level,
         )

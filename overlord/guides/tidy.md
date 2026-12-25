@@ -26,8 +26,8 @@ For an existing project that has few tests, first write a test that holds what t
 - Make one change. Run them again. Commit it alone, so that it can be undone alone.
 - **A test that has to change means the behavior changes.** Undo it and put it into the Backlog. Only names and imports may follow a move.
 - For speed and size measure before and after, the same way, at least three times. Not clearly better: undo it.
-- A bug that you find on the way is no tidying. Add a `Fix: ...` feature to its module.
+- A defect that you find on the way is no tidying. Add a `Fix: ...` feature to its module.
 
 ## 4. Prove it
 
-The same measurements as before, and a bug hunt by somebody else in exactly these changes. What the hunter breaks, undo instead of repairing it, and have the rest hunted. Then the whole suite, once.
+The same measurements as before, and a quality check by somebody else of exactly these changes. Where the tester finds a defect, undo the change instead of repairing it, and have the rest checked. Then the whole suite, once.

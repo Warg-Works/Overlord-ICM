@@ -250,7 +250,7 @@ class Repaired(Built):
         self.assertNotIn("check --id", said)
         self.assertIn("src/one/it.py", self.ok("gate", self.root, item="M1")["review_again"])
         self.ok("review", self.root, item="M1", outcome="passed", markdown="No defects.")
-        self.assertIn("bug hunt", self.stale())
+        self.assertIn("quality check", self.stale())
         self.ok("hunt", self.root, item="M1", outcome="passed", markdown="No bugs.")
         self.sign("M1")
         self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed", self.ok("status", self.root)["merge_check"])

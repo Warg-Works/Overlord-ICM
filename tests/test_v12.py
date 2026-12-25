@@ -31,7 +31,7 @@ STEP = REPO / "overlord/3_development_loop/6_validate_module"
 
 class Serious(unittest.TestCase):
     def test_only_serious_problems_fail_a_hunt_or_a_review(self):
-        for name in ("skills.md", "hunt/skills.md", "review/skills.md"):
+        for name in ("skills.md", "quality/skills.md", "review/skills.md"):
             text = " ".join((STEP / name).read_text(encoding="utf-8").split())
             for words in ("lost data", "a skipped or wrong approval", "a crash", "however rare", "an ordinary user meets", "accessibility", "test code", "rare combination", "- Backlog: "):
                 with self.subTest(name, words=words):
@@ -402,8 +402,8 @@ class Wording(unittest.TestCase):
                  if one.suffix in (".md", ".py", ".ts", ".html", ".jsonc") and "docs" not in one.relative_to(REPO).parts and one.is_file()
                  for m in banned.finditer(one.read_text(encoding="utf-8"))]
         self.assertEqual(found, [])
-        for name in ("hunt", "review"):
-            self.assertIn("as regression tests do", (STEP / name / "skills.md").read_text(encoding="utf-8"))
+        for name, words in (("quality", "as an ordinary defect report"), ("review", "as regression tests do")):
+            self.assertIn(words, (STEP / name / "skills.md").read_text(encoding="utf-8"))
         self.assertIn("filter refuses a request: never reword it", (REPO / "overlord/agent.md").read_text(encoding="utf-8"))
 
     def test_a_running_check_has_a_status_line_of_its_own(self):
@@ -732,7 +732,7 @@ class Citations(SpecifiedModule):
         before, checks = ran(), work._checks(self.info)
         said = check("M1", "all.py")["error"]
         self.assertTrue(said.startswith("Nothing ran: whatever the tests say, M1 could not pass its gate."), said)
-        for part in ("The command does not name every test file of M1, also when its script runs them", "--command=check_x.py", "No code cites FR-1.", "do its security pass first"):
+        for part in ("The command does not name every test file of M1, also when its script runs them", "--command=check_x.py", "No code cites FR-1.", "do its access and data review first"):
             self.assertIn(part, said)
         self.assertNotIn("pipeline", said)  # its steps take time too: they come when nothing else is missing
         self.assertEqual((ran(), work._checks(self.info)), (before, checks))
@@ -839,7 +839,7 @@ class ReviewersAndFixers(SpecifiedModule):
         review = self.brief("review")
         self.assertTrue(review["requirements"] and review["requirements"][0].startswith("FR-1: "), review)
         self.assertIn("checks/M1.md", review["evidence"])
-        self.assertIn("plant small deliberate bugs", self.brief("hunt")["mutation"])
+        self.assertIn("Make small temporary changes", self.brief("hunt")["mutation"])
         board = self.root / "overlord/docs/roadmap.md"
         board.write_text(board.read_text(encoding="utf-8").replace("covers: FR-1, NFR-1", "covers: FR-1, NFR-1 | path: light"), encoding="utf-8")
         self.assertIn("No mutation testing", self.brief("hunt")["mutation"])
@@ -867,7 +867,7 @@ class SecurityAndRisk(unittest.TestCase):
     def test_a_risky_module_gets_a_security_pass_before_its_gate(self):
         step, item, action = self.position("Passwords")
         self.assertEqual((step, item), ("3.6", "M1"))
-        self.assertTrue(action.startswith("Do the security pass of module M1, which names “Passwords”"), action)
+        self.assertTrue(action.startswith("Do the access and data review of module M1, which names “Passwords”"), action)
         self.assertEqual(assignments.key_for(step, action), "3.6-hunt")
         self.assertTrue(self.position("Passwords", unsecured=False)[2].startswith("Run `work.py check --id M1`"))
         self.assertTrue(self.position("Colors")[2].startswith("Run `work.py check --id M1`"))  # nothing risky

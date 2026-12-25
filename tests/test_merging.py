@@ -205,7 +205,7 @@ class TwoModules(Worktrees):
         for module, version in (("M1", "0.1.0-1"), ("M2", "0.1.0-2")):
             self.assertEqual(fields[module]["version"], version)
             self.assertLessEqual({"hunted", "docs", "gate", "inspected", "signoff"}, fields[module].keys())
-            self.assertIn("hunt", self.read(f"overlord/docs/reviews/{module}.md"))
+            self.assertIn("quality check", self.read(f"overlord/docs/reviews/{module}.md"))
 
     def test_one_signs_while_the_other_has_a_feature(self):
         for one, two in (("M1", "M2"), ("M2", "M1")):

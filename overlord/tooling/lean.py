@@ -1,4 +1,4 @@
-"""Names places that are often bloat, in the files a module changed: hints for whoever hunts, never a reason to refuse or to delete."""
+"""Names places that are often bloat, in the files a module changed: hints for whoever does the quality check, never a reason to refuse or to delete."""
 from collections import Counter, defaultdict
 from pathlib import Path
 import re

@@ -92,7 +92,7 @@ class Assignments(unittest.TestCase):
                  ("3.4", "Write a failing test for M1.1.1"): "3.4-test",
                  ("3.4", "Write least code to make M1.1.1 pass"): "3.4-code",
                  ("3.4", "Run the comparison for M1.1.1"): "3.4-decide",
-                 ("3.5", ""): "3.5", ("3.6", "Run the module's tests"): "3.6-test", ("3.6", "Hunt for bugs in module M1"): "3.6-hunt", ("3.6", "Review module M1 with"): "3.6-review", ("3.7", ""): "3.7",
+                 ("3.5", ""): "3.5", ("3.6", "Run the module's tests"): "3.6-test", ("3.6", "Hunt for bugs in module M1"): "3.6-hunt", ("3.6", "Do the quality check of module M1"): "3.6-hunt", ("3.6", "Do the access and data review of module M1"): "3.6-hunt", ("3.6", "Do the security pass of module M1"): "3.6-hunt", ("3.6", "Review module M1 with"): "3.6-review", ("3.7", ""): "3.7",
                  ("4.1", ""): "4.1", ("4.2", ""): "4.2", ("4.3", ""): "4.3", ("5.1", ""): "5-docs", ("5.3", ""): "5"}
         for (step, action), key in cases.items():
             self.assertEqual(assignments.key_for(step, action), key, step)

@@ -1,4 +1,4 @@
-# Bug Hunter
+# Defect Diagnosis
 
 Confirm expected and actual behavior. Run [Established Project Discovery](../discovery/skills.md) as needed and follow [diagnose.md](../../../guides/diagnose.md). Route suspected security defects to [Security Review](../security_review/skills.md).
 

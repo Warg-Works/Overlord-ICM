@@ -53,7 +53,7 @@ class Set(V04):
     def test_each_is_shown_with_all_that_an_app_needs(self):
         before = (self.root / limits.FILE).read_bytes()
         self.assertEqual(self.limits()["max_hunts"], {"value": 3, "default": 3, "smallest": 1, "largest": 10,
-                                                       "meaning": "bug hunts that a module gets; when the last fails, what it found becomes a follow-up module"})
+                                                       "meaning": "quality checks that a module gets; when the last fails, what it found becomes a follow-up module"})
         self.assertEqual({name: one["value"] for name, one in self.limits().items()}, limits.DEFAULTS)
         self.assertEqual((self.root / limits.FILE).read_bytes(), before)  # looking writes nothing
 
@@ -69,7 +69,7 @@ class Set(V04):
 
     def test_a_wrong_name_or_number_changes_nothing_and_says_what_is_right(self):
         before = self.file()
-        for wrong, said in (("retries=2", "There is no limit retries. The limits are builder_tries, fixer_patches"), ("max_hunts=0", "max_hunts cannot be 0. It is the number of bug hunts"),
+        for wrong, said in (("retries=2", "There is no limit retries. The limits are builder_tries, fixer_patches"), ("max_hunts=0", "max_hunts cannot be 0. It is the number of quality checks"),
                             ("max_hunts=11", "a whole number from 1 to 10"), ("max_hunts=-1", "cannot be -1"), ("max_hunts=2.5", "cannot be 2.5"), ("max_hunts=two", "cannot be two"),
                             ("max_hunts=\u0663", "whole number"), ("max_hunts=1_0", "whole number"), ("max_hunts", "Write --set as NAME=NUMBER, such as max_hunts=4"), ("max_hunts=", "Write --set")):
             with self.subTest(wrong), self.assertRaises(ValueError) as caught:
@@ -102,7 +102,7 @@ class Set(V04):
         run = lambda *args: json.loads(subprocess.run([sys.executable, "-B", str(self.root / "overlord/tooling/work.py"), "limits", *args], capture_output=True, text=True, encoding="utf-8").stdout)  # noqa: E731
         self.assertIn("Only the user", run("--set", "max_hunts=6")["error"])
         self.assertEqual(run("--set", "max_hunts=6", "--approved")["limits"]["max_hunts"]["value"], 6)
-        self.assertEqual(run("--set", "max_hunts=60"), {"status": "Blocked", "error": "max_hunts cannot be 60. It is the number of bug hunts that a module gets; when the last fails, "
+        self.assertEqual(run("--set", "max_hunts=60"), {"status": "Blocked", "error": "max_hunts cannot be 60. It is the number of quality checks that a module gets; when the last fails, "
                                                                                       "what it found becomes a follow-up module: a whole number from 1 to 10."})
         self.assertEqual(run()["limits"]["max_hunts"]["value"], 6)
 
@@ -120,11 +120,11 @@ class Hunts(unittest.TestCase):
                 rm = Roadmap.parse(self.BOARD.format(path=path))
                 rm.limits = {**limits.DEFAULTS, "failed_hunts": chosen, "max_hunts": 10}  # the last hunt is test_leftovers
                 self.failing(rm, cap)
-                with self.assertRaisesRegex(GateError, f"hunts of module M1 failed {cap} times: ask the user"):
+                with self.assertRaisesRegex(GateError, f"quality checks of module M1 failed {cap} times: ask the user"):
                     self.failing(rm, 1)
                 said = roadmap._unfixed(rm, rm.items["M1"])[2]
-                self.assertIn(f"Hunts of module M1 failed {cap} times, and from {cap} on (failed_hunts in overlord/_config/limits.json", said)
-                self.assertIn("each failed hunt waits for the user", said)
+                self.assertIn(f"Quality checks of module M1 failed {cap} times, and from {cap} on (failed_hunts in overlord/_config/limits.json", said)
+                self.assertIn("each failed one waits for the user", said)
                 self.failing(rm, 1, approved=True)  # the user's answer: hunt again
                 with self.assertRaises(GateError):
                     self.failing(rm, 1)  # and the next failure waits for them again
