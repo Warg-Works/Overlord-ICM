@@ -57,6 +57,26 @@ class Forms(unittest.TestCase):
             "/@fs/C:/Users/annexample/x.js": "/@fs/~/x.js",
         })
 
+    def test_a_project_on_another_disk(self):
+        """Its path has the user's name too, beside the home folder of this system."""
+        def expect(tool, cases):
+            private._known.cache_clear()
+            self.addCleanup(private._known.cache_clear)
+            with mock.patch.object(private, "__file__", tool), mock.patch.object(Path, "resolve", lambda self: self):
+                self.expect("/home/annexample", cases)
+        expect("/run/media/annexample/DISK/Users/ann/work/app/overlord/tooling/private.py", {
+            "at /run/media/annexample/DISK/Users/ann/work/app/a.py:3": "at ~/work/app/a.py:3",
+            "/run/media/annexample/OTHER/b.py": "~/OTHER/b.py",
+            "/home/annexample/c.py": "~/c.py",
+            "/run/media/other/d.py": "/run/media/other/d.py"})
+        expect("/Volumes/DISK/home/ann/app/overlord/tooling/private.py", {"/Volumes/DISK/home/ann/app": "~/app", "/Volumes/DISK/x": "/Volumes/DISK/x"})
+        expect("/srv/site/home/app/overlord/tooling/private.py", {"/srv/site/home/app/a.py": "/srv/site/home/app/a.py"})  # the project itself is nobody's home
+
+    def test_the_name_in_the_folders_of_pytest(self):
+        self.expect("/home/annexample", {
+            "PosixPath('/tmp/pytest-of-annexample/pytest-3/test_a0/x.log')": "PosixPath('/tmp/pytest-of-~/pytest-3/test_a0/x.log')",
+            "pytest-of-annexample2": "pytest-of-annexample2"})
+
     def test_the_short_name_that_the_temp_folder_uses(self):
         self.expect(r"C:\Users\annexample", {
             r"C:\Users\ANNEXA~1\AppData\Local\Temp\x": r"~\AppData\Local\Temp\x",

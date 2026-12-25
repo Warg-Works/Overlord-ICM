@@ -1,6 +1,6 @@
 """Keeps the user's home folder, and with it their name, out of what Overlord writes into a project: `~` stands for it.
 
-Only the folder is replaced. The bare name is left alone, since a short one would garble ordinary words.
+Only the folder is replaced, and the name in pytest's temporary ones (`pytest-of-NAME`). The bare name is left alone, since a short one would garble ordinary words.
 """
 from functools import lru_cache
 import os
@@ -45,7 +45,7 @@ def _short(drive, folders, temps):
 
 
 def _homes():
-    """The user's home folders: the one of this system, and the one this project is in, which differs in WSL or a sandbox."""
+    """The user's home folders: the one of this system, and the one this project is in, which differs in WSL, a sandbox or on another disk."""
     env = os.environ.get
     return _known((os.path.expanduser("~"), env("USERPROFILE"), env("HOME"), (env("HOMEDRIVE") or "") + (env("HOMEPATH") or "")))
 
@@ -57,6 +57,9 @@ def _known(places):
     found = list(filter(None, map(_parse, places)))
     if (own := _parse(str(Path(__file__).resolve()))) and own[1][0].lower() in ("users", "home") and len(own[1]) > 2 and own[1][1].lower() not in SHARED:
         found.append((own[0], own[1][:2]))
+    drive, above = (own[0], own[1][:-4]) if own else ("", ())  # the folders above this project, which may lie on another disk
+    found += [(drive, above[:n + 2]) for n, name in enumerate(above[:-1]) if above[n + 1].lower() not in SHARED
+              and (n and name.lower() in ("users", "home") or name == "media" and above[:n] in ((), ("run",)))]  # /Volumes/DISK/Users/NAME, /run/media/NAME
     return tuple({(drive, tuple(f.lower() if drive else f for f in folders)): (drive, folders) for drive, folders in reversed(found)}.values())[::-1]
 
 
@@ -97,7 +100,8 @@ def _hints(drive, folders):
 @lru_cache(maxsize=8)
 def _made(homes, _temps):  # the folders for temporary files are in the key, since the short names come from there
     homes = sorted(homes, key=lambda home: -len(home[1]))
-    return re.compile(f"(?:{'|'.join(_pattern(*home) for home in homes)}){RIGHT}") if homes else None, tuple({h for home in homes for h in _hints(*home)})
+    names = "|".join({"".join(map(_sign, folders[-1])) for _, folders in homes})
+    return re.compile(f"(?:{'|'.join(_pattern(*home) for home in homes)}|(?<=pytest-of-)(?:{names})){RIGHT}") if homes else None, tuple({h for home in homes for h in _hints(*home)})
 
 
 def _find(text):
@@ -183,4 +187,4 @@ def _full(word):
             sign = "\\\\" if rest.startswith("\\\\") else "\\" if drive and not rest.startswith("/") else "/"
             made.append((f"{drive.upper()}:" if drive else "") + sign + sign.join(folders))
         return next((one for one in made if len(made) > 1 and os.path.exists(one + rest)), made[0] if made else "~") + rest
-    return re.sub(r"(?:(?<![\w~])|(?<=-[A-Za-z]))~((?:[\\/][^\s\"';,)]*)?)(?![\w~])", spell, word)
+    return re.sub(r"(?:(?<![\w~])(?<!pytest-of-)|(?<=-[A-Za-z]))~((?:[\\/][^\s\"';,)]*)?)(?![\w~])", spell, word)
