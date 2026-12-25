@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 
 from intake import (
     AGAIN, ASK_LEVEL, BRIEF_FIELDS, BRIEF_STEP, DRAFT_REVIEW_PROMPT, FIRST_REQUIREMENTS_STEP, GONE, HANDOFFS, INFO_PATH, NEXT_RELEASE, NEXT_REQUIREMENTS_STEP, SCOPE_STEP, SETUP_STEP, TEAM, WORKED_ON, WRITE_SPEC,
-    _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown,
+    _accept, _accepted, _announce, _atomic_write, _complete_step, _complete_substeps, _scope_rows, _show, _unaccepted, _was_shown, elsewhere, failed, stay,
     _edit_section, _field_changes, _lock, _project_doc, _read_cursor, _read_field, _lock_path, _progress, _root, _section, running_note, no_git as _no_git, no_place, team as _team,
 )
 from intake import STEPS as INTAKE_STEPS
@@ -42,6 +42,7 @@ import lean
 import limits
 import links
 import merging
+import moving
 import notify
 import pipeline
 import planted
@@ -3711,7 +3712,7 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait", "rule")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait", "rule", "move")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
 UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "rule", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
@@ -3727,9 +3728,10 @@ def work(action, **options):
     path = Path(options.get("path", INFO_PATH)).resolve()
     _forget()
     _doer.clear()
+    stay(path)
     if action == "stop":
         return _stop(path, options.get("cancel", False))
-    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues, "wait": None if options.get("item") else _await_check}.get(action)
+    own = {"cleanup": _cleanup, "limits": _set_limits, "issues": _issues, "wait": None if options.get("item") else _await_check, "move": _move_project}.get(action)
     result = own(path, options) if own else _work(action, **options)
     if isinstance(result, tuple):
         checked = result[1]
@@ -3926,6 +3928,12 @@ def _issues_due(path, saved):
         return ""  # no roadmap yet, or a broken one that the step itself reports
 
 
+def _move_project(path, options):
+    if not options.get("receiver"):
+        raise ValueError("Name the project's new folder with --to.")
+    return moving.move(path, options["receiver"], dry=options.get("dry", False))
+
+
 def _set_limits(path, options):
     """The limits of the project, after those that the user chose are set. A file with a wrong number stops the other commands, and this one can repair it."""
     root = _root(path)
@@ -3958,6 +3966,8 @@ def guard(path, harness, files):
             continue  # outside the project: not Overlord's business
     if not names or not path.is_file():
         return ""
+    if found := elsewhere(root):
+        return found[0]
     flag = _stop_path(path)
     if flag.is_file() and flag.read_text(encoding="utf-8").strip() == "stopped":
         return "Overlord stopped at a safe point at the user's request. Change nothing until the next resume."
@@ -5152,7 +5162,7 @@ def main():
     parser.add_argument("--take", type=int, action="append", default=[], metavar="N", help="With issues: the user wants this reported issue as work (needs --approved). Repeat for each.")
     parser.add_argument("--decline", type=int, action="append", default=[], metavar="N", help="With issues: the user does not want it (needs --approved). Repeat for each.")
     parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch.")
-    parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step.")
+    parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step. With move: the project's new folder.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
     parser.add_argument("--watch", default="", help="With handoff: what the next agent has to know.")
@@ -5163,7 +5173,7 @@ def main():
     parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
     parser.add_argument("--decisions-to-files", dest="chosen", action="store_const", const="files", help="With spec, only when the user asks: move the decisions of section 11 into docs/specification/decisions/, "
                         "one file each. Every word, mark and date stays.")
-    parser.add_argument("--dry-run", action="store_true", help="With update, renumber, redact, in_git, cleanup and spec --decisions-to-files: only say what would change.")
+    parser.add_argument("--dry-run", action="store_true", help="With update, move, renumber, redact, in_git, cleanup and spec --decisions-to-files: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     project_files.end_with_me()
@@ -5187,7 +5197,7 @@ def main():
         if args.open and "page" in result:
             webbrowser.open((INFO_PATH.resolve().parent.parent.parent / result["page"]).as_uri())
     except (OSError, ValueError) as error:
-        result = {"status": "Running" if isinstance(error, BlockingIOError) else "Blocked", "error": str(error)}  # running: it only has to wait
+        result = failed(error)
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
 
 

@@ -25,6 +25,8 @@ from requirements_draft import parse_draft, render_draft
 
 INFO_PATH = Path(__file__).with_name("info.md")
 LOCAL = "overlord/.local"  # what matters only on this computer and for a while
+MOVED = "OVERLORD-MOVED.md"  # in a folder where nobody goes on with the project, since it is in another one: see moving.py
+ELSEWHERE = re.compile(r"\A# .+\n\n(.+)\n\n<!-- overlord:(moved|unfinished) (.+) -->\s*\Z")
 BRIEF_STEP = "1.2"
 FIRST_REQUIREMENTS_STEP = "1.3"
 NEXT_REQUIREMENTS_STEP = "1.4"
@@ -228,6 +230,34 @@ def _root(info_path):
     return Path(info_path).resolve().parent.parent.parent
 
 
+class Moved(ValueError):
+    """The project is in another folder, `place`. The words are for whoever started here."""
+    def __init__(self, words, place):
+        super().__init__(words)
+        self.place = place
+
+
+def elsewhere(root):
+    """(what OVERLORD-MOVED.md says, whether the project went away or this copy is not finished, the folder where the project is), or None."""
+    try:
+        found = ELSEWHERE.match((Path(root) / MOVED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found and (found[1], found[2], Path(found[3]))
+
+
+def stay(info_path):
+    """Refuse every command in a folder that the project left."""
+    if found := elsewhere(_root(info_path)):
+        raise Moved(found[0], found[2])
+
+
+def failed(error):
+    """What a command answers instead of its result."""
+    status = "Moved" if isinstance(error, Moved) else "Running" if isinstance(error, BlockingIOError) else "Blocked"  # running: it only has to wait
+    return {"status": status, "error": str(error), **({"moved_to": str(error.place)} if status == "Moved" else {})}
+
+
 def _has_spec(text, info_path):
     """Whether the requirements belong into the specification: it is there, or the mark says that it should be."""
     return spec.exists(_root(info_path)) or spec.REQUIRED in text.splitlines()
@@ -346,6 +376,7 @@ def _lock(info_path, *, wait=3, read=False):
     Yields None while holding it, otherwise what the holder is running ({} when that is unknown).
     Files are replaced atomically, so reading without the lock sees whole files.
     """
+    stay(info_path)
     handle = _open_lock(_lock_path(info_path), read)
     if handle is None:
         yield None
@@ -599,6 +630,7 @@ def _accept(info_path):
 def resume(info_path=INFO_PATH):
     """Read the current intake question or the saved workflow handoff."""
     path = Path(info_path).resolve()
+    stay(path)
     text = path.read_bytes().decode("utf-8")
     documents = [name for name, there in ((SPEC_FILE, _has_spec(text, path)), (f"docs/{spec.STYLE}.md", spec.exists(_root(path), spec.STYLE))) if there]
     return assignments.attach({**_read_cursor(text, path), "documents": documents, **team(text, path), **no_git(text, path)}, path)
@@ -835,8 +867,7 @@ def main():
                 **{field: getattr(args, field) for field in BRIEF_FIELDS},
             )
     except (OSError, ValueError) as error:
-        result = _result(None, None, None, None, "Running" if isinstance(error, BlockingIOError) else "Blocked")  # running: it only has to wait
-        result["error"] = str(error)
+        result = {**_result(None, None, None, None, None), **failed(error)}
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return 1
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

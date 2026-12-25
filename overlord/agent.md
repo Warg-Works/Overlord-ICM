@@ -180,6 +180,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `lean [--since REF]`: places that are often bloat, in the project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
+- `move --to FOLDER [--dry-run]`: takes the project with its module folders and all open work to a new folder, only when the user asks. Write your notes before it: afterwards the old folder only says where the project is. Copy a project in no other way.
 - `first_commit`: makes the repository with its first commit. `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.
 - `issues`: see [issues.md](guides/issues.md). Off until the user asks for it.
