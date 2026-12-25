@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1102,6 +1103,26 @@ class NoGit(only(test_v15.Folder)):
                     self.assertIn("main.py", self.in_commits())
                     if rule and not holds:
                         self.assertIn("node_modules/", self.read(".gitignore").splitlines())
+
+    def test_a_home_folder_whose_settings_are_in_git_is_not_the_projects_repository(self):
+        self.install()
+        home = self.root.parent
+        around = lambda *words: subprocess.run(["git", *words], cwd=home, check=True, capture_output=True, text=True).stdout  # noqa: E731
+        (home / ".gitignore").write_text("*\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, self.WHO), mock.patch.object(Path, "home", return_value=home):
+            around("init", "-q")
+            around("add", "-f", ".gitignore")
+            around("commit", "-qm", "My settings")
+            self.assertIn("Ask the user once", self.at("3.1", new=False))
+            self.assertIn("run `work.py first_commit`", self.at("2.7"))
+            self.write("main.py", "print(1)\n")
+            self.ok("first_commit")
+            self.assertIn("main.py", self.in_commits())
+            self.assertFalse([name for name in self.in_commits() if name.startswith("overlord/")])
+            self.assertEqual((self.at("2.7"), around("log", "--format=%s").split("\n")[0]), ("", "My settings"))
+            shutil.rmtree(self.root / ".git")
+            around("add", "-f", "--", f"{self.root.name}/main.py")
+            self.assertEqual(self.at("2.7"), "")  # this one holds the project too
 
     def test_a_folder_that_git_does_not_trust(self):
         self.install()

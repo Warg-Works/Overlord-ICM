@@ -50,9 +50,15 @@ def git(root, *args):
     return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
 
+def of_home(root):
+    """Whether the repository around this folder is the one of the user's home folder, which keeps their settings, and has nothing of this folder."""
+    top = (git(root, "rev-parse", "--show-toplevel") or "").strip()
+    return bool(top) and Path(root).resolve() != Path(top).resolve() == Path.home().resolve() and not git(root, "ls-files", "--", ".")
+
+
 def begun(root):
     """Whether the repository of this folder has a commit, on whatever branch. None without a repository, and where git refuses."""
-    found = git(root, "rev-list", "--all", "--max-count=1")
+    found = None if of_home(root) else git(root, "rev-list", "--all", "--max-count=1")
     return None if found is None else bool(found)
 
 

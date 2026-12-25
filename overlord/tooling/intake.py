@@ -18,7 +18,7 @@ import assignments
 import decisions
 import durable
 import private
-from project_files import begun, distrusted, left_out, span
+from project_files import begun, distrusted, left_out, of_home, span
 import spec
 from requirements_draft import parse_draft, render_draft
 
@@ -207,7 +207,7 @@ def no_git(text, info_path, step=""):
     new = bool(re.search(r"^- \[[xX]\] New\b", text, re.M))
     if step in ("", "1.1"):
         return {}
-    there = any((folder / ".git").is_file() or (folder / ".git/HEAD").exists() for folder in (root, *root.parents))
+    there = any((folder / ".git").is_file() or (folder / ".git/HEAD").exists() for folder in (root, *root.parents)) and not of_home(root)
     if there and (has := begun(root)) is not False or any((folder / kept).exists() for kept in (".hg", ".svn", ".jj") for folder in (root, *root.parents)):
         return {"no_git": why} if there and not has and (why := distrusted(root)) else {}
     if new and step < SETUP_STEP:
@@ -220,9 +220,9 @@ def no_git(text, info_path, step=""):
     if why := no_place(root):
         return {"no_git": f"{why}. Tell the user in one line that nothing can be undone without a repository, and go on."} if step == SETUP_STEP else {}
     if there or new and step == SETUP_STEP:
-        return {"no_git": f"This project's Git repository has no commit yet: {MAKE_GIT}" if there else f"This project is in no Git repository. As its setup says, {MAKE_GIT}"}
+        return {"no_git": f"This project's Git repository has no commit yet: {MAKE_GIT}" if there else f"This project has no Git repository of its own. As its setup says, {MAKE_GIT}"}
     return {"no_git":
-            "This project is in no Git repository. Ask the user once, with your next question: “May I make a Git repository here? Then every step can be undone, and each module gets a "
+            "This project has no Git repository of its own. Ask the user once, with your next question: “May I make a Git repository here? Then every step can be undone, and each module gets a "
             f"branch of its own.” Yes: {MAKE_GIT} No: write \"git\": false into overlord/_config/branches.json, and nobody asks again."}
 
 

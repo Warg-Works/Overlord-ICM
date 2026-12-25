@@ -48,7 +48,7 @@ import pipeline
 import planted
 import private
 import project_files
-from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, begun, content_hash as _content_hash, distrusted, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
+from project_files import CHECK_CONFIG, CITE, WORKFLOW_ROOTS, code_state as _code_state, begun, content_hash as _content_hash, distrusted, git as _git, is_overlord as _is_overlord, left_out as _out_of_git, of_home, open_submodules as _open_submodules, pattern as _pattern, project_files as _project_files, run as _run, source_tree as _source_tree
 import renumber
 from requirements_draft import _draft_parts
 import roadmap
@@ -3067,6 +3067,9 @@ def _first_commit(text, root, trailers=()):
         return {"commit_error": "This project has commits already."}
     if why := no_place(root) or distrusted(root):
         return {"commit_error": why}
+    make = lambda: subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)  # noqa: E731
+    if of_home(root):
+        make()  # else git would answer below for that repository
     worked = re.search(rf"^- {WORKED_ON}:[ \t]*(.*?)[ \t]*\r?$", text, re.M)
     if not (worked and worked[1] == TEAM["team"]):
         if not update.said_in(root):
@@ -3075,7 +3078,7 @@ def _first_commit(text, root, trailers=()):
             return {"commit_error": "Ask the user: “Shall the commits of this project hold Overlord's plan and records, as a team needs it?” "
                                     "Yes: work.py in_git --team. No: work.py in_git --off. Then run first_commit again."}
     if _git(root, "rev-parse", "--git-dir") is None:
-        subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
+        make()
     if (dirty := _open(root)) is None:
         return {"commit_error": distrusted(root) or "git init failed. Run it by hand and read what it says."}
     left = [n for n in dirty if cleanup.PERSONAL.fullmatch(Path(n).name) or KEYS.fullmatch(n)
