@@ -104,6 +104,7 @@ class Roadmap:
         self.left_out = lambda: False  # whether git leaves Overlord out of the project's commits
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
+        self.hunting = lambda module, action: action  # the step of a hunt with who does it, when that is not the first hunter
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
         self.blocked = False  # set by position(): all that is left waits
         self.branch = ""  # whose roadmap it is, among `others`
@@ -847,20 +848,39 @@ def _no_fixes(rm, mod):
     return bool(before) and _tasks(rm) <= int(before[1])
 
 
-def _leftovers(rm, mod, urgent=False):
-    """The follow-up module for what the last hunt of a module found, at the end of the milestone. With an `urgent` finding it comes before the
-    modules that build on this one, also through others, and have not begun; they depend on it then."""
-    built, waiting = {mod.id}, []
-    for one in rm.modules() if urgent else ():
+def can_wait(rm, mod, building=False):
+    """The modules after this one that have not begun, and so can wait for a repair of it. `building`: only those that build on it, also through others."""
+    built, found, there = {mod.id}, [], rm.others()
+    begun = lambda one: any(i.done for board in (rm, there.get(one.id, rm)) for i in board.descendants(one.id))  # noqa: E731  in parallel on its own branch, too
+    for one in rm.modules()[rm.modules().index(mod) + 1:]:
         if built & set(_needs(one)):
             built.add(one.id)
-            waiting += [one] * ("signoff" not in one.fields and not any(i.done for i in rm.descendants(one.id)))
+        found += [one] * ("signoff" not in one.fields and not begun(one) and (one.id in built or not building))
+    return found
+
+
+def last_hunt(rm, mod):
+    """Whether a hunt of this module now is its last."""
+    return rm.named and not tidying(mod) and _hunts(mod) + 1 >= rm.limits["max_hunts"]
+
+
+def _leftovers(rm, mod, urgent=False, holds=None):
+    """The follow-up module for what the last hunt of a module found, at the end of the milestone. With an `urgent` finding it comes before the modules
+    that `holds` names, which use or change what is wrong, and they depend on it. None: a report from before v0.24, for which all that build on this one wait."""
+    waiting = [one for one in can_wait(rm, mod, holds is None) if holds is None or one.id in holds] if urgent else []
     new = rm.add_module(f"{mod.id} leftovers", mod.id, {"depends": mod.id, "findings": f"overlord/docs/reviews/{mod.id}.md",
                                                              **({"parts": mod.fields["parts"]} if "parts" in mod.fields else {})}, waiting[0] if waiting else None)
     for one in waiting:
-        one.fields["depends"] += f", {new.id}"
+        one.fields["depends"] = ", ".join([*_needs(one), new.id])
     mod.fields["leftovers"] = new.id
     return new
+
+
+def before_main(rm):
+    """The follow-up modules that are not finished, in the milestones that have begun. What they repair is in the code already, so dev goes into main after them."""
+    every = [modules for _, modules in rm.milestones()]
+    begun = max((n for n, modules in enumerate(every, 1) if any(i.done for m in modules for i in (m, *rm.descendants(m.id)))), default=0)
+    return [m for modules in every[:begun] for m in modules if "findings" in m.fields and "signoff" not in m.fields]
 
 
 def _failed(mod):
@@ -933,31 +953,36 @@ def document(rm, item_id, *, today, needed=True):
     _built_module(rm, item_id).fields["docs"] = today if needed else "none"
 
 
-def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False):
+def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False, holds=None):
     """Record a bug hunt in a module whose features are done, or that the user does without. `seen` is the code it saw, `urgent` whether a
-    finding loses, falsifies or exposes data, or lets somebody in."""
+    finding loses or falsifies data, or gives access to somebody who may not have it, and `holds` which modules use or change what such findings touch."""
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
         raise GateError("only the user can skip the bug hunt")
     capped = it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(rm, it) and not approved
     if capped and asks(rm, "3.6-hunt", it):
         raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
+    if outcome == "failed" and urgent and last_hunt(rm, it) and holds is None and (later := can_wait(rm, it, building=True)):
+        raise GateError(f"no hunt of {item_id} is left after this one (max_hunts), so what it found can become a follow-up module. End each `- Urgent: ` entry with the modules that use or change what it touches, "
+                        f"`Holds up: {later[0].id}` or `Holds up: none`: only they wait for the repair. These build on {item_id}: {', '.join(f'{m.id} {m.title}' for m in later)}")
+    if unknown := [name for name in holds or () if name not in rm.items]:
+        raise GateError(f"`Holds up:` names {', '.join(unknown)}, which is no module of the roadmap")
     choice = f"went on after {_failed(it)} failed hunts, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
     if approved:  # their answer to this very question
         answered(it)
     if outcome == "failed" and tidying(it):
         return  # what does not work is undone, and the rest is hunted again
     if outcome == "passed" and approved and _at_last(rm, it) and _no_fixes(rm, it):  # the user chose the follow-up module
-        _leftovers(rm, it, urgent)
+        _leftovers(rm, it, urgent, holds)
         it.fields["hunted"] = f"{today} {seen}".strip()
         return ""
     if outcome != "skipped" and not tidying(it):
         it.fields["hunts"] = str(_hunts(it) + 1)
     if outcome == "failed" and rm.named and _hunts(it) >= rm.limits["max_hunts"] and _approval(rm, "3.6-hunt") != "user":
         it.fields["failed hunts"] = str(_failed(it) + 1)
-        new = _leftovers(rm, it, urgent)
+        new = _leftovers(rm, it, urgent, holds)
         waiting = [m.id for m in rm.modules() if new.id in _needs(m)]
-        order = f" before {', '.join(waiting)}, which build on {item_id}" if waiting else ""
+        order = f" before {', '.join(waiting)}, which {'uses' if len(waiting) == 1 else 'use'} what it touches" if waiting else ", to be done before its milestone goes into main"
         if "signoff" not in it.fields:
             it.done = False  # its tests run once more at the gate
             for key in [k for k in it.fields if GATE_FIELD.match(k)]:
@@ -1572,14 +1597,17 @@ def _develop(rm, checks, log, mod, held=()):
     if not mod.done:
         after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
         missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
+        last = next((c for c in reversed(checks) if c.get("item") == mid), {})
+        run = (f"Repair what the last check of {mid} found red, without a question: no limit on hunts counts here. Then run"
+               if last.get("passed") is False and last.get("exit_code") and last.get("error") in (None, "beside") else "Run")
         if mod.platforms and not missing:
             return "3.6", mid, f"Gate module {mid}."
         if len(mod.platforms) == 1:
-            return "3.6", mid, f"Run `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
+            return "3.6", mid, f"{run} `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
         if mod.platforms:
             carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
-            return "3.6", mid, f"Run `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
-        return "3.6", mid, f"Run `work.py check --id {mid}`, then gate module {mid}."
+            return "3.6", mid, f"{run} `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
+        return "3.6", mid, f"{run} `work.py check --id {mid}`, then gate module {mid}."
     if "inspected" not in mod.fields and not light(mod):
         return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
     if _rehunt(rm, mod):
@@ -1592,6 +1620,8 @@ def _develop(rm, checks, log, mod, held=()):
 def _asked(rm, step, item, action):
     """A step, with the answer that came for it, or how the work goes on while a question is open."""
     it = rm.items.get(item)
+    if it and action.startswith(("Hunt for bugs", "Do the security pass")):
+        action = rm.hunting(rm.module_of(item), action)
     if held := next((i for i in (it, rm.items.get(it.parent), rm.items[rm.module_of(item)]) if i and "answer" in i.fields and "signoff" not in i.fields), None) if it else None:
         return step, item, f"{action} What {held.id} waited for is there: {held.fields['answer']}."
     if it and ASKING.search(action):

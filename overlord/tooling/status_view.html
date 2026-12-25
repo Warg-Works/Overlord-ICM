@@ -71,7 +71,7 @@ function module(one, now) {
   const tasks = one.features.flatMap(feature => feature.tasks), done = tasks.filter(task => task[2]).length
   const time = data.time[one.id], spent = minutes => minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
   const state = [one.signed ? `approved ${one.signed}` : one.gated ? "built" : tasks.length ? `${done} of ${tasks.length} tasks` : "planned",
-    one.path === "light" ? "light path" : "", time ? `${spent(time.work)} of work, ${spent(time.tests)} of tests` : ""].filter(Boolean).join(" · ")
+    one.before_main ? "needed before the milestone goes into main" : "", one.path === "light" ? "light path" : "", time ? `${spent(time.work)} of work, ${spent(time.tests)} of tests` : ""].filter(Boolean).join(" · ")
   return foldable(one.id, now, "module", `${one.id} ${one.title}`, state, ...one.features.length ? one.features.map(feature => make("div", {},
     make("p", { className: feature.done ? "" : "todo", textContent: `${feature.done ? "✓" : "○"} ${feature.title}` }),
     make("ul", {}, ...feature.tasks.map(([, title, ready]) => make("li", { className: ready ? "" : "todo", textContent: `${ready ? "✓" : "○"} ${title}` }))))) : [quiet("Its features are planned when it starts.")])

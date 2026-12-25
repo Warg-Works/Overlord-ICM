@@ -684,6 +684,45 @@ class AskedFor(test_merging.PlanOnDev):
         self.assertNotIn("v9.9.9", self.ok("merge", self.places["M1"])["next_action"])
         self.sound("0.1.0-1")
 
+    def test_a_dry_run_says_whether_it_would_wait_and_for_which_module(self):
+        look = lambda root, *more: self.update(root, "--source", str(self.new), "--dry-run", *more)  # noqa: E731
+        free = look(self.dev)
+        self.assertEqual((free["status"], free["waits_for"], free.get("waits")), ("Preview", [], None))
+        self.start("M1")
+        self.assertEqual(look(self.dev)["waits_for"], [])  # it keeps the Overlord of its own folder
+        there = look(self.places["M1"])
+        self.assertEqual((there["waits_for"], there["waits"].startswith("This is the folder of one module.")), (["M1"], True), there)
+        self.git(self.dev, "worktree", "remove", "--force", str(self.places["M1"]))
+        self.git(self.dev, "branch", "-D", "m1-one")
+        self.alone()
+        here = update.update(self.new, self.dev, dry=True)
+        self.assertEqual(here["waits_for"], ["M1"], here)
+        self.assertEqual(here["waits"], "M1 is being built here. `work.py update` would note it, and it would come before the next module begins.")  # nothing is noted yet
+        self.assertIn("M1 is being built here. The update is noted", self.update(self.dev, "--source", str(self.new))["next_action"])
+        self.update(self.dev, "--cancel")
+        self.write(self.dev, "overlord/guides/ui-ux.md", "mine\n")
+        self.assertEqual([update.update(self.new, self.dev, dry=True)[key] for key in ("status", "waits_for")], ["Blocked", ["M1"]])
+        self.assertFalse(self.has(self.dev))
+
+    def test_a_dry_run_in_a_version_that_waits_for_nothing_says_so(self):
+        self.alone()
+        agent = self.dev / "overlord/agent.md"
+        agent.write_text(re.sub(r"Overlord v[\d.]+", "Overlord v0.22.1", agent.read_text(encoding="utf-8")), encoding="utf-8")
+        said = update.update(self.new, self.dev, dry=True)
+        self.assertEqual(said["waits_for"], [])
+        self.assertIn("M1 is being built here. The Overlord of this project, v0.22.1, does not wait for that", said["next_action"])
+        self.assertNotIn("waits", said)
+
+    def test_a_dry_run_after_the_last_module_names_the_way_to_dev(self):
+        self.git(self.dev, "switch", "-q", "-c", "m1-one")
+        self.places["M1"] = self.dev
+        self.write(self.dev, "overlord/_config/branches.json", "{}")
+        self.build("M1")
+        self.finish("M1")
+        said = update.update(self.new, self.dev, dry=True)
+        self.assertEqual((said["waits_for"], said["waits"]), ([], "`work.py update` would wait until you are on dev. `git switch dev`."))
+        self.assertEqual(self.update(self.dev, "--source", str(self.new))["status"], "Waits")
+
     def test_left_out_of_git_taken_back_and_failed(self):
         self.alone()
         self.git(self.dev, "switch", "-q", "dev")

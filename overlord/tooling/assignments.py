@@ -65,6 +65,10 @@ AUTO = {
     "2.6": "The user lets you approve the design. Read it once more against the accepted scope, correct it, run approve_design without the approval flag, and say what was decided.",
 }
 HEAD = "| Key | Section | Harness | Model | Approval |"
+# The second hunter stands in a line of text below the tables, and is no role: an Overlord before v0.24 stops at a table row that it does not know,
+# and drops what a row has too many, but it leaves the text around the tables as it is. The app shows the roles, and would start one more for it.
+SECOND = re.compile(r"^(Second hunter:)[ \t]*(.*?)[ \t]*(?=\r?$)", re.M)
+SECOND_KEY = "second-hunter"  # its name in `assign --owner`
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")  # the last word of a model cell
 
 
@@ -156,6 +160,69 @@ def _approval(key, word):
     return word or default or "auto"
 
 
+def called(row):
+    """What a row names, in the words that `assign` takes: "opencode opus high"."""
+    return " ".join(filter(None, (row["harness"], row["model"], row["effort"])))
+
+
+def row_of(words):
+    """The other way round: {"harness", "model", "effort"} from "opencode opus high"."""
+    harness, *words = words.split() or ["any"]
+    return {"harness": harness.lower(), **dict(zip(("model", "effort"), _model(words)))}
+
+
+def provider(row):
+    """Who made the model that a row names, or "" when the name does not say it. A model that others pass on, such as openrouter/openai/gpt-5, has its maker before its name."""
+    *makers, model = row["model"].lower().split("/")
+    if model.startswith("claude") or CLAUDE.fullmatch(model) or not model and row["harness"] == "claude-code":
+        return "anthropic"
+    if re.match(r"gpt|codex|o\d", model) or not model and row["harness"] == "codex":
+        return "openai"
+    return makers[-1] if makers else ""
+
+
+def alike(one, other):
+    """Whether two rows name the same model, whatever the effort. Of two blank ones only the harness can tell."""
+    first, second = one["model"].lower(), other["model"].lower()
+    return fits(first, second) or fits(second, first) if first and second else first == second and one["harness"] == other["harness"]
+
+
+def second_hunter(text):
+    """Who hunts when the provider of the first hunter refuses the hunt or is at its limit, as `row_of`, or None. It is optional."""
+    found = SECOND.search(text)
+    row = row_of(found[2].replace("`", "")) if found else ANY
+    return dict(row) if row["harness"] not in ("any", "none") and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["harness"]) else None
+
+
+def choices(text, tried):
+    """Whom the user can choose from when nobody is left to hunt: models of other providers than those of `tried`, that the project's roles or a preset name."""
+    out, named = {provider(row) for row in tried}, roles(text)
+    rows = [named[role] for role in ("reviewer", "fixer", "planner", "designer", "builder")] + [row_of(f"opencode {models['hunter']}") for models in PRESETS.values()]
+    found = []
+    for row in rows:
+        if provider(row) and provider(row) not in out and not any(alike(row, one) for one in [*found, *tried]):
+            found.append(row)
+    return [called(row) for row in found[:3]]
+
+
+def _with_second(text, words):
+    """The text with this second hunter, `none` for nobody."""
+    row = row_of(words)
+    if row["harness"] in ("any", "none"):
+        words = "none"
+    elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["harness"]) or not re.fullmatch(r"[\w./:@# \[\]-]*", row["model"]):
+        raise ValueError(f"{SECOND_KEY} is a harness with a model, such as opencode opus high, or none, not: {words}")
+    elif alike(row, first := lookup(parse(text), "3.6-hunt")) or provider(row) and provider(row) == provider(first):
+        raise ValueError(f"The second hunter takes over when the provider of the first one, {called(first)}, refuses the hunt or is at its limit. So it needs a model of another provider than {called(row)}. "
+                         f"With --owner \"hunter={called(row)}\" that one hunts from now on.")
+    else:
+        words = called(row)
+    if SECOND.search(text):
+        return SECOND.sub(lambda found: f"{found[1]} {words}", text, count=1)
+    end = "\r\n" if "\r\n" in text else "\n"
+    return f"{text.rstrip()}{end}{end}Second hunter: {words}{end}"
+
+
 def _table(text, rows, named):
     """The text with the tables of today, also when it had fewer rows, cells or tables. `rows` are the sections' own rows."""
     owner = lambda row: " ".join(filter(None, (row["model"], row["effort"])))  # noqa: E731
@@ -178,6 +245,8 @@ def assign(text, changes, approvals=None):
 
     The harness alone keeps the model only when it stays the same.
     """
+    if SECOND_KEY in changes:  # after the others: the first hunter may change with it
+        return _with_second(assign(text, {key: one for key, one in changes.items() if key != SECOND_KEY}, approvals), changes[SECOND_KEY])
     if not changes and not approvals:
         return text
     if "preset" in changes:  # the roles of a preset, and what else is named after it
@@ -212,17 +281,17 @@ def assign(text, changes, approvals=None):
     return text
 
 
-def handoff(text, log, sender, receiver, step, next_action, notes, today, stopping=False):
-    """Return (assignments, log) after passing the current step on. `notes` are done, next and watch.
+def handoff(text, log, sender, receiver, step, next_action, notes, today, stopping=False, row=None):
+    """Return (assignments, log) after passing the current step on. `notes` are done, next and watch. `row`: who does the step, when that is not in the table.
     When the user asked to stop, the sender may also hand the step on to itself, for its next session."""
     sender, receiver = sender.strip().lower(), receiver.strip().lower()
     rows, key = parse(text), key_for(step, next_action)
     if sender in SECTIONS or sender in OLD_KEYS:  # the key of a section: the harness that owns it
         sender = lookup(rows, sender)["harness"]
-    known = sorted({"claude-code", "codex", "opencode"} | {one["harness"] for one in rows.values()} - {"any"})
+    row = row or lookup(rows, key)
+    known = sorted({"claude-code", "codex", "opencode"} | {one["harness"] for one in (*rows.values(), row)} - {"any"})
     if sender and sender not in known:
         raise ValueError(f"--from takes your harness ({', '.join(known)}), or the key of a section that one of them owns, such as 2-arch.")
-    row = lookup(rows, key)
     owner = row["harness"]
     receiver = receiver or (owner if owner != "any" else sender if stopping else "")
     if not sender or not receiver or "any" in (sender, receiver):
@@ -232,7 +301,7 @@ def handoff(text, log, sender, receiver, step, next_action, notes, today, stoppi
         raise ValueError(f"{receiver} already has this step.")
     if owner not in ("any", receiver):
         # Both halves of building a task move together when they had the same owner, or it would come straight back.
-        keys = [k for k in (("3.4-test", "3.4-code") if key in ("3.4-test", "3.4-code") else (key,)) if lookup(rows, k)["harness"] == owner]
+        keys = [k for k in (("3.4-test", "3.4-code") if key in ("3.4-test", "3.4-code") else (key,)) if k == key or lookup(rows, k)["harness"] == owner]
         text = assign(text, dict.fromkeys(keys, receiver))
     if not all(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) for name in (sender, receiver)):
         raise ValueError("A harness is one word, such as claude-code or codex.")
@@ -268,10 +337,16 @@ def lookup(rows, key):
     return {"key": key, **(rows.get(key) or {**ANY, "approval": SECTIONS.get(key, ("", "", None))[2] or "auto"})}
 
 
+def said(info_path):
+    """The assignments.md of a project, "" when it has none."""
+    path = info_path.parent.parent / "_config" / "assignments.md"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
 def read(info_path):
     """The rows of a project. Raises ValueError on a bad row. No file: everything as by default."""
-    path = info_path.parent.parent / "_config" / "assignments.md"
-    return parse(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    text = said(info_path)
+    return parse(text) if text else {}
 
 
 def fits(model, wanted):

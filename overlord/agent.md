@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.23.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.24.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results.
 
 ## Output rules
 
@@ -57,14 +57,14 @@ Each step belongs to a role in [assignments.md](_config/assignments.md): planner
 - “Hand off to X”: bring your files into a state that another agent can go on from, then the same with `--to X`. It also gives X the step.
 - “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
 - The tools and models in assignments.md are the user's choice, and `auto` does not cover them: change one, or take a step over, only when the user asked for it. When the start of a step shows that its model is missing, name both, ask, and go on with what does not need it.
-- `assigned.error`: tell the user the bad row once; treat the step as `any`.
+- `assigned.instead` says why another model than the table's does the step. `assigned.error`: tell the user the bad row once; treat the step as `any`.
 - What the user wants from now on is a rule: `python3 overlord/tooling/work.py rule --markdown "<one line>"`, with `--everywhere` for all their projects, and `--cancel` when they take it back. All rules stand in the step brief, or as `rules` in `resume`, in every folder and branch. A second correction of the same kind: ask whether it is one.
 - A confirmed finding that would help elsewhere is a lesson: `work.py lesson --step 3.4 --markdown "<one line>"` for the briefs of that step in every project. Neither it nor a rule for all projects names a project.
 - Start each step by reading this file, the step brief and the step's own file, from which its links lead on, and only what the brief names after that. Add to `session-notes.md` only at its end and never rewrite what is there: what is read every time stays the same at its start.
 - In records, write files of the project relative to it and `~` for the user's home folder.
 - When two good choices conflict, follow the tenets in the step brief (section 2 of the specification): the first that applies wins. Name it where you record the decision.
 - OpenCode (plugin `overlord-guard`) and Claude Code (hook of the `overlord` agent) refuse some edits themselves: the evidence that work.py writes, a task's test while its code is built, a step that another harness owns, and everything after a stop. The refusal says what to do instead; on Codex keep these rules yourself.
-- A model provider's filter refuses a request: retry once, worded as a test of the project's own code. Refused again: tell the user why, and ask which model should do the step.
+- A model provider's filter refuses a request: never reword it to get it past the filter. A hunt goes to the second hunter ([3.6](3_development_loop/6_validate_module/skills.md#hunt-for-bugs)). Otherwise tell the user why, and ask which model should do the step.
 - On resume, read the last [handoff-log](docs/handoff-log.md) row and [session-notes.md](docs/session-notes.md) first, unless nothing was begun yet: the cursor is at 1.1 and there is no project brief. Write there what you learned about working on this project, as soon as you know it.
 - When `resume` returns `damaged`, a record was wiped or cut off, mostly by a power cut: show the user its `next_action`, which says how to get each one back, and do nothing else until they are back. Every other command refuses while the cursor or the roadmap is broken, and `gate --verify` lists the rest.
 - In Stages 3 to 5 resume also returns a `step_brief`: the step, its task and test, the last check, the files that matter, what changed and what to read. Work from it; open other documents only when it points there or the task needs them. A handoff writes it for the next model, with your `--done`, `--next` and `--watch`.
@@ -130,7 +130,7 @@ In a git repository, `main` is always stable and `dev` collects finished work:
 
 - **Feature**: commits on the branch of its module, such as `m28-report-and-repeat`, which starts from an up-to-date `dev`. `resume` returns `branch` when you are on the wrong one.
 - **Module**: when it is signed off, its branch goes into `dev` with one pull request, tagged with the pre-release that the signoff returns. The next module starts from `dev` after that merge, or before it when it does not build on this one. A fix after the merge does the same with its own tag, on a branch from `dev` in the project's own folder and not in the worktree of the module.
-- **Milestone**: when its last module is in `dev`, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
+- **Milestone**: when its last module is in `dev`, follow-up modules included, the code is tidied up ([3.8](3_development_loop/8_tidy_up/skills.md)) and the whole suite passes there, `dev` goes into `main` with one pull request. With no module left in the roadmap this waits for the handoff of Stage 5, and the tag of the release that the handoff returns goes on that merge.
 
 Before a pull request into `dev`, commit and run `work.py merge` on the branch. When another branch went into `dev` meanwhile, it brings `dev` in and settles Overlord's own records. `conflicts` names what it leaves to you: put both changes together, and ask, whatever the approval, only where they contradict each other. Then `git add`, run it again, then what the row “Merge into `dev`” [above](#test-runs) says. Do the same when GitHub reports a conflict under `overlord/`.
 
@@ -176,7 +176,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found. `spec --decisions-to-files [--dry-run]`, only when the user asks: gives each decision of section 11 a file of its own.
 - `lean [--since REF]`: places that are often bloat, in the project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result.
-- `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks. While a module is built here it `Waits`, and `update_due` in `resume` says when it comes: before the next module begins. `--now` does not wait, `--cancel` takes it back.
+- `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks. While a module is built here it `Waits` (`waits_for` in the dry run), and `update_due` in `resume` says when it comes: before the next module begins. `--now` does not wait, `--cancel` takes it back.
 - `move --to FOLDER [--dry-run]`: the only way to take a project to a new folder, with its module folders and all open work, when the user asks. Write your notes before it.
 - `first_commit`: makes the repository with its first commit. `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.

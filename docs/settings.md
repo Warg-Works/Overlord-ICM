@@ -7,7 +7,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | Command | Does |
 | --- | --- |
 | `status --open` | Opens the status page |
-| `update` | Updates Overlord (`--source PATH`, `--dry-run`). While a module is being built it waits and comes before the next one (`--now`, `--cancel`) |
+| `update` | Updates Overlord (`--source PATH`, `--dry-run`). While a module is being built it waits and comes before the next one (`--now`, `--cancel`). `--dry-run` names that module |
 | `move --to FOLDER` | Takes the project to a new folder, with its open work and module folders. The old folder stays and says where the project is (`--dry-run` previews) |
 | `merge` | Before a branch goes into `dev`: brings `dev` in, so that Overlord's files don't conflict on GitHub |
 | `wait --id M5 --markdown "QUESTION"` | Lets a module, feature or task wait for you, for something outside (`--for outside`) or for another one (`--for M4`), while the rest goes on. `--outcome passed --markdown "ANSWER"` ends it. `--outcome merged`: a finished module is in `dev`, where Git cannot tell |
@@ -15,6 +15,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | `cleanup` | Removes what finished modules left behind. `--dry-run` lists what goes, what it asks about and what stays, with sizes and reasons. `--approved --file NAME` removes what it asked about |
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
+| `assign --owner "second-hunter=opencode opus high"` | Names who hunts for bugs when the provider of the first hunter refuses, or its usage limit is reached: a model of another provider. With `none`, as at first, Overlord asks you then |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
 | `issues` | Lists what people reported on GitHub, and sends the plan there. `--id 12` shows one, `--take 12 --approved` puts it into the Backlog, `--decline 12 --approved` hides it until it changes. `--set reported_issues=on` changes a setting |
 | `limits --set max_hunts=2` | Changes a limit of `limits.json`; a higher one needs your yes, `--approved`. Without `--set` it lists each with its value, default, range and meaning |
@@ -29,7 +30,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | [`assignments.md`](../overlord/_config/assignments.md) | Tool, model and approval per section |
 | [`principles.md`](../overlord/_config/principles.md) | Coding principles |
 | [`checks.json`](../overlord/_config/checks.json) | Checks have no time limit. `stop_after_silent_minutes`: stops one that writes nothing for so long, `30` or `"never"`. `batch`: test files run in several processes, as many at once as the computer has room for; `{"alone": {"tests/timing/*": "measures time"}}` names those that run by themselves, `false` turns it off. `crash_reports`: `true` lets the system report and dump what crashes in a test, which is off |
-| [`limits.json`](../overlord/_config/limits.json) | Failed tries of a task before the fixer takes over (`builder_tries`), the fixer's patches a round (`fixer_patches`) and rounds (`fixer_rounds`), failed bug hunts of a module before fixing and hunting again is weighed against going on (`failed_hunts`), and the most hunts a module gets (`max_hunts`): when the last fails, its findings become a follow-up module, at the end of the milestone or, when data or access is at risk, before the modules that build on it |
+| [`limits.json`](../overlord/_config/limits.json) | Failed tries of a task before the fixer takes over (`builder_tries`), the fixer's patches a round (`fixer_patches`) and rounds (`fixer_rounds`), failed bug hunts of a module before fixing and hunting again is weighed against going on (`failed_hunts`), and the most hunts a module gets (`max_hunts`): when the last fails, its findings become a follow-up module, which has to be done before the milestone goes into `main`. Where data or access is at risk, the modules that use what is wrong wait for it |
 | [`affected.json`](../overlord/_config/affected.json) | `inputs`: changed files to the tests they need, `{"src/page/**": ["test/page-*.test.js"]}`. `runners`: the command for a kind of test file, `{".js": ["node", "--test"]}` |
 | [`notifications.json`](../overlord/_config/notifications.json) | Desktop notifications |
 | [`branches.json`](../overlord/_config/branches.json) | `merge_into_dev`: `user` or `auto`. `copilot_review`: `true` asks Copilot to review pull requests (needs `gh`). Merges into `main` always wait for you. `parallel_modules`: `true` lets several modules be built at the same time, each on a branch of its own; needs Overlord in Git. `git`: `false` when the project shall have no Git repository; nobody asks about one again then |
