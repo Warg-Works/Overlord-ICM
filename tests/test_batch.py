@@ -924,12 +924,13 @@ class Command(Project):
         self.assertEqual((said.returncode, said.stdout.strip()), (3, "whole True"))
 
     def test_a_session_hears_how_it_starts_what_it_tries(self):
-        self.assertEqual(shlex.split(work.ASIDE)[1:3], ["overlord/tooling/batch.py", "--aside"])
+        self.assertEqual(shlex.split(work._aside())[1:3], ["overlord/tooling/batch.py", "--aside"])
         engines = mock.patch.object(work.cleanup, "engines", lambda: [])
         engines.start()
         self.addCleanup(engines.stop)
         with mock.patch.object(work.cleanup, "scratch", lambda *_: "/s/m1"):
-            self.assertEqual(work._scratch(self.root, "M1"), {"scratch": "/s/m1", "aside": work.ASIDE})
+            self.assertEqual(work._scratch(self.root, "M1"), {"scratch": "/s/m1", "aside": work._aside(self.root)})
+            self.assertEqual(shlex.split(work._aside(Path("/my projects/p")))[1], "/my projects/p/overlord/tooling/batch.py")  # from a copy of the project too
         with mock.patch.object(work.cleanup, "scratch", lambda *_: ""):
             self.assertEqual(work._scratch(self.root, "M1"), {})
 

@@ -1764,7 +1764,7 @@ def not_now(command, where):
         rm, checks = _roadmap(path)[1], _checks(path)
         step, item = roadmap.position(rm, checks)[:2]
         module = rm.module_of(item) if item in rm.items else ""
-        return _too_much(module, _neighbours(_root(path), rm, module, checks, command, Path(where))) if module and step <= "3.4" else ""
+        return _too_much(module, _neighbours(_root(path), rm, module, checks, command, Path(where).resolve())) if module and step <= "3.4" else ""
     except (OSError, ValueError, KeyError):
         return ""
 
@@ -3331,12 +3331,14 @@ def _tried_by_hand(path, module):
                          f"under ## Accessibility in overlord/docs/modules/{module.id}.md.")
 
 
-ASIDE = "python3 overlord/tooling/batch.py --aside COMMAND..."
+def _aside(root=Path()):
+    """The command that starts what somebody tries beside the work. With the root it can be run in a copy of the project too."""
+    return f"python3 {shlex.quote((root / 'overlord/tooling/batch.py').as_posix())} --aside COMMAND..."
 
 
 def _scratch(root, module):
     """Where something is tried while a module is built, how it is started without holding up the rest of the computer, and what a container gets so that it goes with the module."""
-    return {**({"scratch": place, "aside": ASIDE} if (place := cleanup.scratch(root, module)) else {}), **({"labels": words} if (words := cleanup.labels(root, module)) else {})}
+    return {**({"scratch": place, "aside": _aside(root)} if (place := cleanup.scratch(root, module)) else {}), **({"labels": words} if (words := cleanup.labels(root, module)) else {})}
 
 
 @contextlib.contextmanager
@@ -4051,9 +4053,9 @@ def _tests_now(rm, module, item, key):
     """Which tests run in this step, for the brief, or ""."""
     never = "Never the neighbouring tests, a folder or all of them: what breaks elsewhere is found once, at the end of the module."
     trial = (f"No trial version: {module} is on the light path." if roadmap.light(rm.items[module]) else
-             f"A trial version only for a technique that is unclear or risky, of that part alone, with only the new tests of that part, by `{ASIDE}`.")
-    new = [f"`{t.fields['test']}`" for t in rm.descendants(module) if not t.done and "test" in t.fields]
-    said = {"3-plan": f"none. {trial} {never}", "3.4-test": f"only the new ones, {_few(new)}, until each has failed. {trial} {never}",
+             f"A trial version only for a technique that is unclear or risky, of that part alone, with only the new tests of that part, by `{_aside()}`.")
+    new = _few([f"`{t.fields['test']}`" for t in rm.descendants(module) if not t.done and "test" in t.fields])
+    said = {"3-plan": f"none. {trial} {never}", "3.4-test": f"only the new ones{new and f', {new}'}, until each has failed. {trial} {never}",
             **({key: f"only `{rm.items[item].fields['test']}`. {never}" for key in ("3.4-code", "3.4-fix")} if "test" in rm.items[item].fields else {}),
             **dict.fromkeys(("3.6-hunt", "3.6-review"), f"only the test of what you examine. {never}")}.get(key)
     return f"**Tests now**: {said}" if said else ""
@@ -4122,7 +4124,7 @@ def _brief(path, saved, notes=("", "", "")):
         lines += ["", "## Changed since the last brief", "", f"- Now: step {step} {item}".rstrip(), *[f"- {line}" if not line.startswith(" ") else line for line in since.strip().splitlines()[:20] if line.strip()]]
     ids = [one.id for one in chain]
     if ids and not blind and (kept := docs / "session-notes.md").is_file():
-        said = [line for line in kept.read_text(encoding="utf-8").splitlines() if any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
+        said = [line for line in kept.read_text(encoding="utf-8").splitlines() if line not in rules and any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
         if said:
             lines += ["", "## From the session notes", "", *said[:6]]
     done, following, watch = (" ".join((n or "").split()) for n in notes)

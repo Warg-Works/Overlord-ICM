@@ -37,6 +37,8 @@ class Rules(test_v04.V04):
                                                                  "## Working on this project\n\n- The tests need a database.\n")
         for step, action in (("3.1", "Plan module M1"), ("3.4", self.SAVED["next_action"]), ("3.4", "Write least code to make M1.1.1 pass"), ("3.6", "Hunt for bugs in module M1"), ("3.6", "Review module M1")):
             self.assertIn("## Rules from the user\n\n- Ask before a new library.\n- Prices are shown with two digits.\n\n## ", self.brief(step=step, next_action=action), action)
+        self.rule("M1.1 is shown to me first.")
+        self.assertEqual(self.brief(next_action="Write least code to make M1.1.1 pass").count("M1.1 is shown to me first."), 1)  # and not again among the notes on this module
 
     def test_a_rule_for_all_projects_is_no_lesson_and_newer_lessons_do_not_push_it_out(self):
         self.assertNotIn("error", self.rule("Money is never a float.", everywhere=True))
