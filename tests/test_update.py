@@ -15,6 +15,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_merging  # noqa: E402
+import durable  # noqa: E402
 import update  # noqa: E402
 import work  # noqa: E402
 
@@ -580,6 +581,68 @@ class AskedFor(test_merging.PlanOnDev):
         self.git(self.dev, "branch", "-q", "-D", "dev", "m1-one")
         self.assertEqual(self.update(self.dev, "--source", str(self.new))["status"], "Waits")
         self.assertIn("`git branch dev main`, then `git switch dev`", self.leads())
+
+    def agree(self, *said):
+        """Both `resume` and `update` lead to the same step: to dev, to the update at once, or on with the module. Never to each other."""
+        with mock.patch.object(update, "fetch", lambda *_, **__: {"status": "Updated"}):  # it is not done yet
+            done = self.update(self.dev, "--source", str(self.new))
+        if done["status"] == "Updated":
+            durable.write(work._update_note(self.dev / "overlord/tooling/info.md"), json.dumps({"source": str(self.new)}))
+        due = self.ok("resume", self.dev).get("update_due", "")
+        if due:
+            self.assertEqual((done["status"] == "Updated", done.get("next_action", due)), ("begins. Run `" in due, due))
+        else:
+            self.assertRegex(done["next_action"], "^M1 is being built here")
+        self.assertEqual(("`git switch dev`" in due, bool(due)), said, (due, done))
+
+    def merged(self):
+        self.alone()
+        self.build("M1")
+        self.finish("M1")
+        self.git(self.dev, "switch", "-q", "dev")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m1-one")
+
+    def test_on_the_branch_of_a_repair(self):
+        self.merged()
+        self.git(self.dev, "switch", "-q", "-c", "m1-fix")
+        self.agree(True, True)  # nothing of the repair is there yet
+        fix = "- [ ] M1.2 F Fix: says it twice\n"
+        for more, *said in ((fix, False, True), (fix + "  - [ ] M1.2.1 T Once | test: tests/one/test_once.py\n", False, False)):
+            text = self.read("overlord/docs/roadmap.md")
+            self.write(self.dev, "overlord/docs/roadmap.md", re.sub(r"(?:- \[ \] M1\.2 .*\n)?\n(?=### \[ \] M2)", lambda _, more=more: more + "\n", text, count=1))
+            self.agree(*said)
+        run = dict(command=["python3", "tests/one/test_once.py"], files=["tests/one/test_once.py"], kind="behavior")
+        self.write(self.dev, "tests/one/test_once.py", "raise SystemExit(1)\n")
+        self.ok("check", self.dev, item="M1.2.1", **run)
+        self.agree(False, False)
+        self.write(self.dev, "tests/one/test_once.py", "pass\n")
+        for item in ("M1.2.1", "M1.2"):
+            self.agree(False, False)
+            self.ok("check", self.dev, item=item, **run)
+            self.ok("gate", self.dev, item=item)
+        self.agree(True, True)
+        self.commit(self.dev, "M1.2: once")
+        self.agree(True, True)
+        self.leads()
+
+    def test_on_the_branch_of_the_tidying_up(self):
+        self.board = self.board[:self.board.index("### [ ] M2")] + self.board[self.board.index("## Milestone B"):]
+        self.merged()
+        self.agree(False, True)
+        self.git(self.dev, "switch", "-q", "-c", "m1-tidy")
+        self.agree(True, True)
+        self.leads()
+        self.follow(self.advice())
+        self.assertEqual(self.git(self.dev, "branch", "--show-current"), "m1-tidy\n")  # and it goes on there
+        self.ok("tidy", self.dev, item="M1")
+        self.agree(False, False)
+        self.write(self.dev, "src/one/it.py", '"""Says one."""\nsaid = "one" + " 1"\n')
+        self.commit(self.dev, "Tidier")
+        self.check("M1", "M1")
+        self.ok("hunt", self.dev, item="M1", outcome="passed", markdown="No bugs.")
+        self.agree(False, False)
+        self.ok("tidy", self.dev, item="M1", outcome="passed", markdown="Tidier.")
+        self.agree(True, True)
 
     def test_without_git_it_comes_before_a_module_that_is_only_planned(self):
         self.write(self.dev, "overlord/_config/branches.json", "{}")

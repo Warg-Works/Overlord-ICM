@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooli
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apart  # noqa: E402
 import cleanup  # noqa: E402
+import moving  # noqa: E402
 import test_merging  # noqa: E402
 import work  # noqa: E402
 import workspace  # noqa: E402
@@ -693,7 +694,9 @@ class Containers(Finished):
         pods, words = words[0] == "pod", [word for word in words if word != "pod"]
         some = self.pods if pods else self.boxes
         if words[0] == "ps":
-            return "\n".join(one["Id"] for one in some), ""
+            label = words[words.index("--filter") + 1].removeprefix("label=").split("=") if "--filter" in words else []
+            of = lambda one: (one["Labels"] if pods else one["Config"]["Labels"]) or {}  # noqa: E731
+            return "\n".join(one["Id"] for one in some if not label or of(one).get(label[0]) == label[1]), ""
         found = [one for one in some if one["Id"] in words]
         if pods and words[0] == "inspect":
             found = [{**one, "Containers": [{"Id": box["Id"]} for box in self.boxes if box["Pod"] == one["Id"]] + one.get("Containers", []), "InfraContainerID": f"{one['Id']}-infra"} for one in found]
@@ -710,7 +713,7 @@ class Containers(Finished):
 
     def pod(self, name, module="", project=None, at=""):
         self.pods.append({"Id": f"id-{name}", "Name": name, "Labels": {"overlord.project": project or self.name, "overlord.module": module} if module else None})
-        self.box(f"{name}-infra", pod=name, infra=True, at=at)
+        self.box(f"{name}-infra", module, project, pod=name, infra=True, at=at)  # podman gives it the labels of the pod
 
     def test_what_carries_the_label_of_a_merged_module_goes_and_nothing_else(self):
         self.box("m1-pg", "M1", volumes=["a" * 64, "kept"])
@@ -842,6 +845,24 @@ class Containers(Finished):
             self.assertIn("m3-db", self.names(self.clean(dry=True), "goes"))
             shutil.rmtree(place)  # the folder can be gone before it
             self.assertIn("m3-db", self.names(self.clean(dry=True), "goes"))
+
+    def test_a_move_names_what_carries_the_label_of_the_old_place(self):
+        info, said = "overlord/tooling/info.md", f"the containers of podman with the label overlord.project={self.name}"
+        look = lambda: moving.move(self.dev / info, str(self.base / "new" / "project"), dry=True).get("from_before", "")  # noqa: E731
+        self.box("theirs", "M1", project="shop-12345678")
+        self.box("own")
+        self.assertNotIn("podman", look())
+        self.pod("m1-pod", "M1")
+        self.assertIn(said, look())
+        self.pods, self.boxes = [], [one for one in self.boxes if not one["IsInfra"]]
+        self.assertNotIn("podman", look())
+        self.box("m1-pg", "M1", Running=False)
+        self.assertIn(said, look())
+        self.assertEqual(moving.move(self.dev / info, str(self.base / "new" / "project"))["status"], "Moved")
+        self.assertEqual([one["Name"] for one in self.boxes], ["theirs", "own", "m1-pg"])
+        there = self.base / "new" / "project"
+        self.assertEqual(self.names_why(self.do("cleanup", there, dry=True)).keys() & {"m1-pg", "theirs"}, set())  # as the answer says, it does not see them there
+        self.assertEqual(self.removed, [])
 
     def test_a_container_that_goes_while_they_are_listed_keeps_nothing_from_being_seen(self):
         self.box("m1-pg", "M1")
