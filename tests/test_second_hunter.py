@@ -1,0 +1,211 @@
+"""A hunt whose provider refuses, or is at its limit, goes to a second hunter of another provider, or the user says who hunts."""
+from pathlib import Path
+import re
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import assignments  # noqa: E402
+import test_v09  # noqa: E402
+import work  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+SHIPPED = (REPO / "overlord/_config/assignments.md").read_text(encoding="utf-8")
+FIRST, SECOND = "opencode gpt-6.2-sol max", "opencode opus high"
+
+
+class Table(unittest.TestCase):
+    def test_the_second_hunter_stands_outside_the_tables(self):
+        """An Overlord before v0.24 stops at a table row that it does not know, and writes the tables again without what it does not know."""
+        text = assignments.assign(SHIPPED, {"hunter": FIRST, "second-hunter": SECOND})
+        self.assertEqual(assignments.second_hunter(text), {"harness": "opencode", "model": "opus", "effort": "high"})
+        self.assertEqual([line for line in text.splitlines() if "opus high" in line and not line.startswith("- ")], [f"Second hunter: {SECOND}"])
+        self.assertEqual(set(assignments.roles(text)), set(assignments.ROLES))
+        again = assignments._table(text, *assignments._rows(text))
+        self.assertEqual(assignments.second_hunter(again), assignments.second_hunter(text))
+
+    def test_it_is_optional_and_can_go_again(self):
+        self.assertIsNone(assignments.second_hunter(SHIPPED))
+        text = assignments.assign(SHIPPED, {"second-hunter": SECOND})
+        self.assertEqual(assignments.assign(text, {"second-hunter": "none"}), SHIPPED)
+        for end in ("\n", "\r\n"):
+            old = SHIPPED.replace("\nSecond hunter: none\n", "").replace("\n", end)  # of a project from before v0.24
+            self.assertIsNone(assignments.second_hunter(old))
+            new = assignments.assign(old, {"second-hunter": SECOND})
+            self.assertTrue(new.startswith(old.rstrip()) and new.endswith(f"{end}{end}Second hunter: {SECOND}{end}"))
+            self.assertEqual(assignments.assign(new, {"second-hunter": "codex"}).count(end), new.count(end))
+
+    def test_it_needs_another_provider(self):
+        for first, second in ((FIRST, "opencode gpt-6.3-astra high"), (FIRST, "codex"), ("claude-code", "opencode opus high"), (SECOND, "claude-code claude-opus-5-6"), ("opencode acme/one", "opencode acme/two")):
+            with self.subTest(first=first, second=second), self.assertRaisesRegex(ValueError, "another provider"):
+                assignments.assign(SHIPPED, {"second-hunter": second, "hunter": first})
+        for wrong in ("opencode gp*t", "op/en x"):
+            with self.subTest(wrong), self.assertRaisesRegex(ValueError, "second-hunter is"):
+                assignments.assign(SHIPPED, {"second-hunter": wrong})
+
+    def test_the_choices_are_models_of_other_providers(self):
+        text = assignments.assign(SHIPPED, {"preset": "standard"})
+        self.assertEqual(assignments.choices(text, [assignments.row_of(FIRST)]), ["opencode opus high", "opencode fable high"])
+        self.assertEqual(assignments.choices(text, [assignments.row_of(SECOND)]), ["opencode gpt-6.3-astra high", "opencode gpt-6.2-sol xhigh"])
+
+
+class Refused(test_v09.Fixing):
+    features = test_v09.Hunt.features
+
+    def setUp(self):
+        super().setUp()
+        self.features()
+
+    def assign(self, *owners):
+        result = work.work("assign", path=self.info, owners=owners)
+        self.assertNotIn("error", result)
+        return result
+
+    def who(self, result):
+        return result["assigned"]["role"], assignments.called(result["assigned"])
+
+    def test_the_second_hunter_goes_on_in_a_fresh_session(self):
+        said = self.assign(f"hunter={FIRST}", f"second-hunter={SECOND}")
+        self.assertEqual(said["second_hunter"], {"harness": "opencode", "model": "opus", "effort": "high"})
+        self.assertEqual((self.who(said), "instead" in said["assigned"]), (("hunter", FIRST), False))
+        r = self.hunt("refused", "cyber_policy: This content was flagged.")
+        self.assertNotIn("error", r)
+        self.assertEqual((r["step"], r["assigned"]["key"], self.who(r), r["assigned"]["session"]), ("3.6", "3.6-hunt", ("hunter", SECOND), "new for each job"))
+        self.assertRegex(r["assigned"]["instead"], rf"^the provider of {re.escape(FIRST)} refused the hunt on \d{{4}}-\d\d-\d\d$")
+        self.assertIn(f"That is {SECOND} now, in a fresh session, as the provider of {FIRST} refused the hunt", r["next_action"])
+        self.assertIn(f"not hunted by: {FIRST} (refused 20", self.roadmap())
+        self.assertNotIn("hunts:", self.roadmap())  # it counts as none
+        self.assertEqual(self.who(work.work("status", path=self.info)), ("hunter", SECOND))
+        r = self.hunt("passed", "No bugs found.")
+        self.assertEqual(r["assigned"]["key"], "3.6-docs")
+        log = self.log("reviews/M1.md")
+        self.assertRegex(log, rf"bug hunt, not done\n\nThe provider of {re.escape(FIRST)} refused the hunt on \S+\. It said: cyber_policy: This content was flagged\.")
+        self.assertRegex(log, rf"bug hunt, passed\n\nHunter: {re.escape(SECOND)}\. The provider of {re.escape(FIRST)} refused the hunt on \S+\.\n\nNo bugs found\.")
+
+    def test_every_hunt_says_who_hunted_and_whether_the_same_model_made_the_module(self):
+        self.assign(f"hunter={FIRST}", "planner=opencode opus high", "builder=opencode gpt-6.2-sol xhigh")
+        self.hunt("failed", "main.py:1 is wrong")
+        self.assertIn(f"bug hunt, failed\n\nHunter: {FIRST}, in a fresh session, as the same model built the module.\n\nmain.py:1 is wrong", self.log("reviews/M1.md"))
+        self.assign("second-hunter=claude-code claude-opus-5-6")
+        self.hunt("limit")
+        self.hunt("passed", "It was the test.")
+        self.assertRegex(self.log("reviews/M1.md"), r"Hunter: claude-code claude-opus-5-6, in a fresh session, as the same model planned the module\. The usage limit of opencode gpt-6.2-sol max was reached on \S+\.\n")
+
+    def test_without_a_named_harness_nothing_is_said_about_the_hunter(self):
+        self.hunt("passed", "No bugs found.")
+        self.assertIn("bug hunt, passed\n\nNo bugs found.", self.log("reviews/M1.md"))
+
+    def test_without_a_second_hunter_the_user_says_who_also_on_auto(self):
+        self.assign("preset=standard")
+        work.work("assign", path=self.info, approvals=["3.6-hunt=auto"])
+        r = self.hunt("limit", "Try again on Friday.")
+        self.assertEqual((r["step"], r["assigned"]["role"]), ("3.6", "builder"))  # whoever hunts may not be able to answer
+        for words in ("Ask the user who hunts for bugs in module M1", f"the usage limit of {FIRST} was reached", "opencode opus high, opencode fable high, waiting until the limit ends", "work.py wait --id M1"):
+            self.assertIn(words, r["next_action"])
+        waits = work.work("wait", path=self.info, item="M1", markdown="Who hunts M1?")
+        self.assertNotIn("error", waits)
+        r = work.work("wait", path=self.info, item="M1", outcome="passed", markdown="Opus")
+        self.assertIn("Ask the user who hunts", r["next_action"])
+        r = self.assign(f"second-hunter={SECOND}")
+        self.assertEqual((self.who(r), r["assigned"]["key"]), (("hunter", SECOND), "3.6-hunt"))
+
+    def test_the_first_one_may_hunt_after_all_when_the_user_says_so(self):
+        self.assign("preset=standard")
+        self.hunt("limit")
+        self.assertNotIn("not hunted by", self.hunt("passed", "No bugs found.").get("next_action"))
+        self.assertNotIn("not hunted by", self.roadmap())
+        self.assertRegex(self.log("reviews/M1.md"), rf"Hunter: {re.escape(FIRST)}, in a fresh session, as the same model built the module\. The usage limit of {re.escape(FIRST)} was reached on ")
+
+    def test_when_both_refuse_the_user_is_asked(self):
+        self.assign("preset=standard", f"second-hunter={SECOND}")
+        self.hunt("refused")
+        r = self.hunt("refused")
+        for words in ("Ask the user who hunts", f"the provider of {FIRST} refused", f"the provider of {SECOND} refused", "Offer a model of another provider"):
+            self.assertIn(words, r["next_action"])
+
+    def test_any_harness_can_have_a_second_hunter(self):
+        self.assign("second-hunter=codex gpt-6.2-sol max")
+        r = self.hunt("refused")
+        self.assertEqual(self.who(r), ("hunter", "codex gpt-6.2-sol max"))
+        self.assertIn("as the provider of the model in use refused", r["next_action"])
+
+    def test_the_words_belong_to_a_hunt(self):
+        for action in ("review", "document"):
+            with self.assertRaisesRegex(ValueError, "belongs to hunt"):
+                work.work(action, path=self.info, item="M1", outcome="refused", markdown="x")
+        self.add("- [ ] M1.2 F More\n  - [ ] M1.2.1 T Z | test: check_x.py\n")
+        self.assertIn("Open: M1.2", self.hunt("refused")["error"])
+
+    def test_a_security_pass_goes_the_same_way(self):
+        self.assign(f"hunter={FIRST}", f"second-hunter={SECOND}")
+        said = work._hunting(self.info, work._roadmap(self.info)[1], "M1", "Do the security pass of module M1.")
+        self.assertEqual(said, "Do the security pass of module M1.")
+        self.hunt("refused")
+        rm = work._roadmap(self.info)[1]
+        self.assertIn(f"That is {SECOND} now", work.roadmap._asked(rm, "3.6", "M1", "Do the security pass of module M1, which names “x”: write.")[2])
+
+    def test_sessions(self):
+        """Any session may say that the hunter cannot, and only once; the hunt itself belongs to a fresh one."""
+        self.assign("preset=standard", f"second-hunter={SECOND}")
+        def run(name, action, **more):
+            with mock.patch.dict(os.environ, {"OVERLORD_SESSION": name}):
+                return work.work(action, path=self.info, **more)
+        run("hunter-1", "resume")
+        first = run("hunter-1", "hunt", item="M1", outcome="refused")
+        self.assertIn(f"Step 3.6 belongs to {SECOND} now, in a fresh session: run work.py handoff", first["next_action"])
+        run("hunter-1", "hunt", item="M1", outcome="refused")
+        self.assertEqual(self.who(work.work("status", path=self.info)), ("hunter", SECOND))
+        self.assertIn("belongs to", run("hunter-1", "hunt", item="M1", outcome="passed", markdown="No bugs.")["error"])
+        table = (self.info.parent.parent / "_config/assignments.md").read_text(encoding="utf-8")
+        handed = run("hunter-1", "handoff", sender="opencode")
+        self.assertIn("opencode (opus, effort high)", handed["user_reply"])
+        self.assertEqual((self.info.parent.parent / "_config/assignments.md").read_text(encoding="utf-8"), table)
+        self.assertNotIn("belongs to", run("hunter-2", "resume")["next_action"])
+        self.assertNotIn("error", run("hunter-2", "hunt", item="M1", outcome="passed", markdown="No bugs."))
+
+    def test_a_second_hunter_of_another_harness_gets_the_step_and_may_write(self):
+        self.assign("hunter=codex", "second-hunter=claude-code opus high")
+        self.assertIn("belongs to codex", work.guard(self.info, "claude-code", ["tests/new.py"]))
+        self.hunt("refused")
+        self.assertEqual(work.guard(self.info, "claude-code", ["tests/new.py"]), "")
+        handed = work.work("handoff", path=self.info, sender="codex")
+        self.assertEqual((handed["handed_to"], handed["assignments"]["3.6-hunt"]["harness"]), ("claude-code", "codex"))
+
+    def test_a_broken_table_stops_no_hunt(self):
+        table = self.info.parent.parent / "_config/assignments.md"
+        table.write_text(table.read_text(encoding="utf-8").replace("| `4.1` |", "| `4.9` |"), encoding="utf-8")
+        self.assertNotIn("error", self.hunt("passed", "No bugs found."))
+
+
+class Brief(test_v09.Fixing):
+    features = test_v09.Hunt.features
+    SECURITY = re.compile(r"secur|misuse|harmful|attack|filter|threat|\bhole\b", re.I)
+
+    def test_an_ordinary_hunt_is_a_quality_check_and_has_no_words_of_security(self):
+        self.features()
+        given = self.hunt()["reviewer"]
+        self.assertEqual(given["what"], "A quality check of the user's own project, before this work is finished: find what does not work.")
+        self.assertIsNone(self.SECURITY.search(str(given) + (self.root / given["read"]).read_text(encoding="utf-8")))
+        self.repository()
+        self.assertIn("before this work is merged", self.hunt()["reviewer"]["what"])
+
+    def test_a_module_with_a_security_pass_is_told_so(self):
+        board = self.docs / "roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("### [ ] M1 ", "### [ ] M1 Passwords and "), encoding="utf-8")
+        self.features()
+        self.assertIn("names “Passwords”, so it gets a security pass too", self.hunt()["reviewer"]["security"])
+
+    def test_the_step_names_the_command_and_nobody_rewords_a_hunt(self):
+        step = (REPO / "overlord/3_development_loop/6_validate_module/skills.md").read_text(encoding="utf-8")
+        for words in ("hunt --id=<module> --outcome=refused` (or `limit`)", "Never reword the hunt", "only in a fresh session"):
+            self.assertIn(words, step)
+        agent = (REPO / "overlord/agent.md").read_text(encoding="utf-8")
+        self.assertNotIn("retry once", agent)
+        self.assertIn("filter refuses a request: never reword it", agent)
+
+
+if __name__ == "__main__":
+    unittest.main()

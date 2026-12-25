@@ -404,7 +404,7 @@ class Wording(unittest.TestCase):
         self.assertEqual(found, [])
         for name in ("hunt", "review"):
             self.assertIn("as regression tests do", (STEP / name / "skills.md").read_text(encoding="utf-8"))
-        self.assertIn("filter refuses a request: retry once", (REPO / "overlord/agent.md").read_text(encoding="utf-8"))
+        self.assertIn("filter refuses a request: never reword it", (REPO / "overlord/agent.md").read_text(encoding="utf-8"))
 
     def test_a_running_check_has_a_status_line_of_its_own(self):
         rules = (REPO / "overlord/agent.md").read_text(encoding="utf-8")

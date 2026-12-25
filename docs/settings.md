@@ -15,6 +15,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | `cleanup` | Removes what finished modules left behind. `--dry-run` lists what goes, what it asks about and what stays, with sizes and reasons. `--approved --file NAME` removes what it asked about |
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
+| `assign --owner "second-hunter=opencode opus high"` | Names who hunts for bugs when the provider of the first hunter refuses, or its usage limit is reached: a model of another provider. With `none`, as at first, Overlord asks you then |
 | `assign --approval 3.7=auto` | Lets Overlord sign off modules |
 | `issues` | Lists what people reported on GitHub, and sends the plan there. `--id 12` shows one, `--take 12 --approved` puts it into the Backlog, `--decline 12 --approved` hides it until it changes. `--set reported_issues=on` changes a setting |
 | `limits --set max_hunts=2` | Changes a limit of `limits.json`; a higher one needs your yes, `--approved`. Without `--set` it lists each with its value, default, range and meaning |

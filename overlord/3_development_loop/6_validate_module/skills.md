@@ -9,11 +9,13 @@
 
 ### What blocks
 
-Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval or a hole in security, however rare, and a crash or another fault that an ordinary user meets at usual sizes, speeds and settings, accessibility included. A missing test, a finding in test code or any other that needs rare input or a rare combination is not: it gets no repair and no new hunt, but a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
+Only a serious problem fails a hunt or a review: lost data, a skipped or wrong approval, or access for somebody who may not have it, however rare, and a crash or another fault that an ordinary user meets at usual sizes, speeds and settings, accessibility included. A missing test, a finding in test code or any other that needs rare input or a rare combination is not: it gets no repair and no new hunt, but a line `- Backlog: <place and what>` in the report, which the tool adds to the Backlog of the roadmap.
 
 ### Hunt for bugs
 
-When all features are done, `python3 overlord/tooling/work.py hunt --id=<module>` returns what the hunt needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. When `3.6-hunt` in [assignments.md](../../_config/assignments.md) belongs to another harness or model, hand it over: that one follows the named file itself.
+When all features are done, `python3 overlord/tooling/work.py hunt --id=<module>` returns what the hunt needs. Start a sub-agent and give it exactly that, with the instruction to follow the named `read` file. When `3.6-hunt` in [assignments.md](../../_config/assignments.md) belongs to another harness or model, hand it over: that one follows the named file itself. A model that planned or built the module hunts only in a fresh session.
+
+When the provider of whoever hunts refuses, or its usage limit is reached: `python3 overlord/tooling/work.py hunt --id=<module> --outcome=refused` (or `limit`) with its message as `--markdown`, from any session. Never reword the hunt to get it past a filter, and don't try the same model again. The result says who hunts then: the second hunter of [assignments.md](../../_config/assignments.md), or the user decides. Overlord writes into the review who hunted and why; where no harness is named, say in the report which model it was.
 
 Check each finding yourself before you believe it. Save the report, with what became of each finding, as text in a file:
 

@@ -104,6 +104,7 @@ class Roadmap:
         self.left_out = lambda: False  # whether git leaves Overlord out of the project's commits
         self.visual = False  # this release has an interface that people see
         self.unhunted = lambda module: False  # whether code changed after the bug hunt
+        self.hunting = lambda module, action: action  # the step of a hunt with who does it, when that is not the first hunter
         self.unmerged = lambda module: ""  # what to do while a signed-off module waits for its merge into dev on the server
         self.blocked = False  # set by position(): all that is left waits
         self.branch = ""  # whose roadmap it is, among `others`
@@ -1592,6 +1593,8 @@ def _develop(rm, checks, log, mod, held=()):
 def _asked(rm, step, item, action):
     """A step, with the answer that came for it, or how the work goes on while a question is open."""
     it = rm.items.get(item)
+    if it and action.startswith(("Hunt for bugs", "Do the security pass")):
+        action = rm.hunting(rm.module_of(item), action)
     if held := next((i for i in (it, rm.items.get(it.parent), rm.items[rm.module_of(item)]) if i and "answer" in i.fields and "signoff" not in i.fields), None) if it else None:
         return step, item, f"{action} What {held.id} waited for is there: {held.fields['answer']}."
     if it and ASKING.search(action):
