@@ -1292,10 +1292,10 @@ def unseen(rm):
     """What the release has to wait for, and nothing else does, or ""."""
     found = [f"what changed in {m.id}: {what.rstrip('.')}" for m in rm.modules() for _, what in _unseen(m)]
     return (f"The user has not seen yet {'; '.join(found)}. Show them the pictures in overlord/docs/look/, and write what they say with "
-            "work.py wait --id <module> --for look --outcome passed --markdown \"<their words>\".") if found else ""
+            "work.py wait --id <module> --for look --outcome passed --markdown \"<their words>\", with --file and a picture of each change when there are several.") if found else ""
 
 
-def _look(rm, item_id, what, today, outcome):
+def _look(rm, item_id, what, today, outcome, files):
     """Note that a module changes something that people see, or what the user said when they looked."""
     if item_id not in rm.items:
         raise GateError(f"{item_id} is not in the roadmap")
@@ -1303,18 +1303,26 @@ def _look(rm, item_id, what, today, outcome):
     if not what:
         raise GateError("say with --markdown " + ("what the user said" if outcome else "what changes, and both pictures"))
     if outcome:
-        if outcome != "passed" or not mod.fields.pop("unseen", ""):
+        if outcome != "passed" or not (noted := _unseen(mod)):
             raise GateError(f"nothing in {mod.id} waits for a look of the user" if outcome == "passed" else "a wait ends with --outcome passed")
+        names = {"look/" + re.split(r"[\\/]", one)[-1] for one in files}
+        left = [(since, one) for since, one in noted if names and not any(name in one for name in names)]
+        if len(left) == len(noted) if names else len(noted) > 1:
+            raise GateError(f"{'none of them has this picture. ' if names else ''}{mod.id} has {len(noted)} change{'s' * (len(noted) > 1)} that the user has not seen: "
+                            f"{' // '.join(one for _, one in noted)}. Name with --file a picture of each one that they looked at")
+        mod.fields.pop("unseen")
+        if left:
+            mod.fields["unseen"] = " // ".join(map(": ".join, left))
     elif what not in [one for _, one in _unseen(mod)]:
         mod.fields["unseen"] = " // ".join(filter(None, (mod.fields.get("unseen"), f"{today}: {what}")))
 
 
-def wait(rm, item_id, until, why, *, today, outcome=None):
+def wait(rm, item_id, until, why, *, today, outcome=None, files=()):
     """Let an item wait for the `user`, for something `outside` or for another item. `passed`: it is over, and `why` says what the user answered.
     `merged`: their word that a finished module is in dev, where git cannot tell. `look`: only the release waits, until the user saw what changed."""
     it, why = rm.items.get(item_id), " ".join(why.replace("|", "/").split()).replace(" // ", " / ")
     if until == "look":
-        return _look(rm, item_id, why, today, outcome)
+        return _look(rm, item_id, why, today, outcome, files)
     why = why[:300]
     if it is None or it.done and it.kind != "module":
         raise GateError(f"{item_id} is {'done' if it else 'not in the roadmap'}")

@@ -5012,7 +5012,7 @@ def _work(
                 if item in rm.items and not outcome and markdown.strip() and len({name for name in status.LOOK.findall(markdown) if (root / "overlord/docs" / name).is_file()}) < 2:
                     module = rm.module_of(item)
                     return refused(f"Name both pictures in --markdown, before and after, as files of overlord/docs: look/{module}-before.png, look/{module}-after.png.")
-                roadmap.wait(rm, item, until, markdown, today=str(date.today()), outcome=outcome)
+                roadmap.wait(rm, item, until, markdown, today=str(date.today()), outcome=outcome, files=files or ())
                 _review_log(path, rm.module_of(item), "The user saw what changed" if outcome else "What changed for people, and the user has not seen yet", markdown)
                 updated, records, asked = text, [(doc, rm.render())], ""
             except (OSError, ValueError) as error:
