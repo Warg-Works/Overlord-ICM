@@ -57,7 +57,7 @@ Each step belongs to a role in [assignments.md](_config/assignments.md): planner
 - “Use X for Y”: `assign --owner <key>=X`, with model and effort `"<key>=X <model> <effort>"`.
 - The tools and models in assignments.md are the user's choice, and `auto` does not cover them: change one, or take a step over, only when the user asked for it. When the start of a step shows that its model is missing, name both, ask, and go on with what does not need it.
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
-- What the user wants from now on is a rule: `python3 overlord/tooling/work.py rule --markdown "<one line>"`, with `--everywhere` when they want it in all their projects. Every step brief carries all rules. When they correct the same kind of thing a second time, ask whether it should become one.
+- What the user wants from now on is a rule: `python3 overlord/tooling/work.py rule --markdown "<one line>"`, with `--everywhere` when they want it in all their projects. Every step brief carries all rules. When they correct the same thing a second time, ask whether it is one.
 - A confirmed finding that would help elsewhere is a lesson: `work.py lesson --step 3.4 --markdown "<one line>"` for the briefs of that step in every project. Never put a project's name or details into a lesson or a rule for all projects.
 - Start each step by reading this file, the step brief and the step's own file, and only what the brief names after that. Add to `session-notes.md` only at its end and never rewrite what is there: what is read every time stays the same at its start.
 - In records, write files of the project relative to it and `~` for the user's home folder. Overlord does so in all it writes itself.
@@ -145,7 +145,7 @@ After each merge into `dev`, run `work.py cleanup` there. It removes what finish
 
 In [branches.json](_config/branches.json) the user can leave merges into `dev` to you and have Copilot review every pull request. When one of them is on, or `merge` says so, follow [merging.md](guides/merging.md). Merging into `main` always needs the user's yes to exactly that merge, whatever is set to `auto`.
 
-When the user works differently, write that into the session notes and follow it.
+When the user works differently, that is a [rule](#handoff).
 
 ## Finalization and Handoff
 
@@ -161,7 +161,7 @@ Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, ta
 
 After handoff the cursor is Complete. Only when the user asks for the next release or milestone, call `overlord_work next_release` ([Start the Next Release](1_intake/established/next_release/skills.md)), then run intake for the new scope.
 
-Read the current `skills.md` and its listed inputs. Resolve links from that file. Load specialist guidance as needed. Use only actual file and terminal tools.
+Read the current `skills.md` and its listed inputs. Resolve links from that file. Use only actual file and terminal tools.
 
 Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roadmap.md`. Keep the data flow, layers and planned parts in `overlord/tooling/graph.md` current by hand; never edit between its `overlord:map` markers. On an explicit switch, archive the unfinished cursor in `overlord/docs/established-session-notes.md` and start a fresh checklist.
 
