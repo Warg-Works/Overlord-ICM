@@ -283,6 +283,33 @@ class Repaired(Built):
         self.by_hand(self.readers[0], files=["src"])  # what came from dev needs the tests of the module
         self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "missing")
 
+    def test_a_change_after_the_check_of_a_module_that_holds_a_repair(self):
+        """`changed` was the tests of the module as a set, and in the next round of the loop a list: no command read the project any more."""
+        self.root = self.branch("M1")
+        self.build("M1")
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("### [ ] M2 ", "- [ ] M1.2 F Fix: says it twice\n  - [ ] M1.2.1 T Once | test: tests/one/test_once.py\n\n### [ ] M2 "), encoding="utf-8", newline="\n")
+        self.write(self.root, "tests/one/test_once.py", "raise SystemExit(1)\n")
+        self.ok("check", self.root, item="M1.2.1", command=["python3", "tests/one/test_once.py"], files=["src/one", "tests/one/test_once.py"], kind="behavior")
+        self.write(self.root, "src/one/it.py", '"""Says one."""\nsaid = "one, once"\n')
+        self.write(self.root, "tests/one/test_once.py", "assert 'once' in open('src/one/it.py').read()\n")
+        for one in ("M1.2.1", "M1.2"):
+            self.ok("check", self.root, item=one, command=["python3", "tests/one/test_once.py"], files=["src/one", "tests/one/test_once.py"], kind="behavior")
+            self.ok("gate", self.root, item=one)
+        self.commit(self.root, "M1.2: built")
+        self.ok("hunt", self.root, item="M1", outcome="passed", markdown="No bugs.")
+        self.ok("document", self.root, item="M1", outcome="skipped", markdown="Nothing to say.")
+        self.by_hand("tests/one/test_it.py", "tests/one/test_once.py")
+        self.ok("gate", self.root, item="M1")
+        self.ok("review", self.root, item="M1", outcome="passed", markdown="No defects.")
+        self.sign("M1")
+        self.write(self.root, "src/one/it.py", '"""Says one."""\nsaid = "one, only once"\n')
+        self.commit(self.root, "Only once")
+        due = self.ok("status", self.root)["merge_check"]
+        self.assertEqual((due["state"], due["changed"]), ("missing", ["src/one/it.py"]))
+        self.by_hand("tests/one/test_it.py", "tests/one/test_once.py")
+        self.assertEqual(self.ok("status", self.root)["merge_check"]["state"], "passed")
+
 
 class Pipeline(Built):
     """The project has a pipeline with its tests. It is the whole suite, and runs once."""
