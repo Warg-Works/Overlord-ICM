@@ -86,6 +86,9 @@ class Finished(test_merging.Worktrees):
         self.clean(**more)
         return {one["name"]: one["why"] for one in self.clean(dry=True)["stays"]}
 
+    def names_why(self, result):
+        return {one["name"]: one["why"] for one in result.get("stays", [])}
+
     def log(self):
         return (self.dev / cleanup.LOG).read_text(encoding="utf-8")
 
@@ -692,6 +695,8 @@ class Containers(Finished):
         if words[0] == "ps":
             return "\n".join(one["Id"] for one in some), ""
         found = [one for one in some if one["Id"] in words]
+        if pods and words[0] == "inspect":
+            found = [{**one, "Containers": [{"Id": box["Id"]} for box in self.boxes if box["Pod"] == one["Id"]] + one.get("Containers", []), "InfraContainerID": f"{one['Id']}-infra"} for one in found]
         if words[0] == "rm" and found:
             self.assertEqual(words[1:-1], ["--force"] if pods else ["--force", "--volumes"])
             some.remove(found[0])
@@ -703,14 +708,14 @@ class Containers(Finished):
         self.boxes.append({"Id": f"id-{name}", "Name": name, "Pod": pod and f"id-{pod}", "IsInfra": infra, "State": {"Running": True, "Pid": 1, **state},
                            "Mounts": [{"Type": "volume", "Name": one} for one in volumes], "Config": {"Labels": {**labels, **({cleanup.COMPOSE: str(at)} if at else {})} or None}})
 
-    def pod(self, name, module=""):
-        self.pods.append({"Id": f"id-{name}", "Name": name, "Labels": {"overlord.project": self.name, "overlord.module": module} if module else None})
-        self.box(f"{name}-infra", pod=name, infra=True)
+    def pod(self, name, module="", project=None, at=""):
+        self.pods.append({"Id": f"id-{name}", "Name": name, "Labels": {"overlord.project": project or self.name, "overlord.module": module} if module else None})
+        self.box(f"{name}-infra", pod=name, infra=True, at=at)
 
     def test_what_carries_the_label_of_a_merged_module_goes_and_nothing_else(self):
         self.box("m1-pg", "M1", volumes=["a" * 64, "kept"])
         self.pod("m2-pod", "M2")
-        self.box("m2-pg", pod="m2-pod")
+        self.box("m2-pg", "M2", pod="m2-pod")
         self.box("m9-pg", "M9")
         self.box("theirs", "M1", project="shop-12345678")
         self.box("the-users-own")
@@ -756,7 +761,7 @@ class Containers(Finished):
     def test_a_pod_without_a_label_is_one_thing(self):
         self.built("m3-part-three")
         place = self.worktree("m3-part-three")
-        self.pod("m3-pod")
+        self.pod("m3-pod", at=place)
         self.box("m3-db", pod="m3-pod", at=place)
         self.box("other", pod="m3-pod", at=self.dev)
         self.clean()
@@ -764,6 +769,65 @@ class Containers(Finished):
         self.boxes.pop()
         self.assertEqual(self.names(self.clean()), {"m3-pod"})
         self.assertEqual(self.removed, ["m3-db", "m3-pod"])
+
+    def test_a_pod_stays_when_something_in_it_belongs_to_somebody_else(self):
+        self.built("m3-part-three")
+        place = self.worktree("m3-part-three")
+        for more, whose in ((dict(module="M9"), "M9 is not finished"), (dict(module="M2"), "x belongs to M2"), (dict(module="M1", project="shop-12345678"), "x belongs to another project"),
+                            (dict(), "nobody knows whose x is"), (dict(at=self.dev), "nobody knows whose x is")):
+            for label in ("M1", ""):
+                with self.subTest(more, label=label):
+                    self.boxes, self.pods = [], []
+                    self.pod("pod", label, at=place)
+                    self.box("own", label, pod="pod", at=place)
+                    self.box("x", pod="pod", **more)
+                    self.assertIn(whose, self.why()["pod"])
+                    self.assertEqual((self.removed, len(self.boxes), len(self.pods)), ([], 3, 1))
+
+    def test_a_pod_of_somebody_else_stays_with_all_that_is_in_it(self):
+        self.built("m3-part-three")
+        place = self.worktree("m3-part-three")
+        self.pod("theirs", "M1", project="shop-12345678")
+        self.box("m3-db", pod="theirs", at=place)
+        self.pod("own")
+        self.box("m1-db", "M1", pod="own")
+        self.pod("seen", "M2")
+        self.pods[-1]["Containers"] = [{"Id": "id-that-no-list-has"}]
+        stays = self.why()
+        self.assertEqual(self.removed, [])
+        self.assertEqual(stays["theirs"], "theirs belongs to another project")
+        self.assertEqual(stays["own"], "nobody knows whose own is")
+        self.assertIn("cannot be looked at", stays["seen"])
+
+    def test_what_comes_into_a_pod_while_it_goes_keeps_it(self):
+        self.pod("m1-pod", "M1")
+        self.box("m1-db", "M1", pod="m1-pod")
+        whole = self.engine
+
+        def late(*words):
+            said = whole(*words)
+            if words[0] == "rm":
+                self.box("new", "M9", pod="m1-pod")
+            return said
+        self.engine = late
+        self.assertIn("something came into it", self.names_why(self.clean())["m1-pod"])
+        self.assertEqual([one["Name"] for one in self.boxes], ["m1-pod-infra", "new"])
+
+    def test_nothing_goes_while_the_module_is_repaired_or_somebody_works_in_it(self):
+        self.box("m1-pg", "M1")
+        self.box("m2-pg", "M2")
+        self.box("m3-pg", "M3")
+        self.boxes[-1]["ExecIDs"] = ["one"]
+        self.git(self.dev, "branch", "m1-fix", "dev")  # just begun: git calls it merged
+        self.built("m2-fix", merged=False)
+        stays = self.why()
+        self.assertEqual(self.removed, [])
+        self.assertEqual((stays["m1-pg"], stays["m2-pg"]), ("the branch m1-fix is still there", "the branch m2-fix is still there"))
+        self.assertIn("a command that somebody started runs in it", stays["m3-pg"])
+        self.git(self.dev, "branch", "-D", "m1-fix")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m2-fix")
+        self.clean()
+        self.assertEqual(self.removed, ["m1-pg", "m2-pg"])
 
     @unittest.skipUnless(sys.platform == "linux", "only Linux says where a container was started")
     def test_podman_remembers_the_folder_in_which_it_was_started(self):
@@ -802,6 +866,15 @@ class Engines(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "only Linux says who is connected")
     def test_a_connection_is_seen(self):
         with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname()):
+            self.assertIs(cleanup._connected(os.getpid()), True)
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux says who is connected")
+    def test_a_connection_through_a_socket_file_is_seen(self):
+        text = "Num       RefCount Protocol Flags    Type St Inode Path\n0: 00000002 00000000 00010000 0001 01 10 /run/db.sock\n0: 00000003 00000000 00000000 0001 03 11\n"
+        said = {"tcp": "head\n", "tcp6": "head\n", "unix": text}
+        with mock.patch.object(Path, "read_text", lambda file, **_: said[file.name]):
+            self.assertIs(cleanup._connected(os.getpid()), False)  # a server that waits, and the two ends of a program's own pipe
+            said["unix"] = text + "0: 00000003 00000000 00000000 0001 03 12 /run/db.sock\n"
             self.assertIs(cleanup._connected(os.getpid()), True)
         self.assertIsNone(cleanup._connected(-1))
 
