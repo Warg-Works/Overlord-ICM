@@ -201,6 +201,10 @@ def _without_helpers(project, chosen, others):
     return {reader: paths for reader, paths in chosen.items() if any(not TEST.search(p) for p in paths)}  # these few files are the project
 
 
+class NoCode(ValueError):
+    """There is nothing yet that a map could show."""
+
+
 def scan(root, name="", project=None, links=None):
     """Every component of the project, sorted by name. The dictionary `links` gets {file: what the reader found in it}."""
     project = project or Project(root, name)
@@ -228,7 +232,7 @@ def scan(root, name="", project=None, links=None):
         by_name[home].tests.append(test)
     found += sql.scan(project, queries, found, taken)
     if not found:
-        raise ValueError(f"No {LANGUAGES} code was found. Keep overlord/tooling/graph.md by hand.")
+        raise NoCode(f"No {LANGUAGES} code was found. Keep overlord/tooling/graph.md by hand.")
     for component in found:
         component.uses = sorted(set(component.uses) - {component.name})
         component.libraries = sorted(component.libraries)

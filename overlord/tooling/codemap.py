@@ -10,7 +10,7 @@ import re
 
 from intake import _atomic_write
 import private
-from readers import scan, supported  # noqa: F401  (work.py asks supported())
+from readers import NoCode, scan, supported  # noqa: F401  (work.py uses NoCode and supported)
 
 MAIN_TYPES = 15  # boxes in the diagram of a page
 UNDESCRIBED = 12  # files without a description that one answer names

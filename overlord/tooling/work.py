@@ -2137,6 +2137,8 @@ def _refresh_map(path, text):
         return {}
     try:
         made = codemap.update(path, _project_fields(text)["name"], nearby=True)
+    except codemap.NoCode:
+        return {}
     except Exception as error:  # noqa: BLE001
         return {"map": {"error": f"{error} Fix it, then run work.py map."}}
     return {"map": {key: made[key] for key in ("changed", "undescribed", "without_layer", "broken_rules", "worth_a_look") if key in made}} if made.keys() & {"changed", "broken_rules"} else {}

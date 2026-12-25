@@ -169,6 +169,14 @@ class Codemap(V04):
         self.assertNotIn("error", r)
         self.assertIn("Cargo.toml", r["map"]["error"])
 
+    def test_a_gate_says_nothing_of_a_map_before_there_is_code(self):
+        for file in self.root.rglob("*"):
+            if file.suffix in {".py", ".toml", ".rs"} and "overlord" not in file.relative_to(self.root).parts:
+                file.unlink()
+        self.write("tests/test_page.py", "import unittest\n")  # a language of the map, and nothing but tests
+        self.assertEqual(work._refresh_map(self.info, self.info.read_text(encoding="utf-8")), {})  # an error beside a passed gate reads as if it had failed
+        self.assertIn("code was found", work.work("map", path=self.info)["error"])  # whoever asks for the map is told
+
     def test_other_projects_keep_their_graph(self):
         for file in self.root.rglob("*"):
             if file.suffix in {".py", ".toml", ".rs"} and "overlord" not in file.relative_to(self.root).parts:
