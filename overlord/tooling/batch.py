@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Test files in batches: each batch a process of its own, and as many at once as the computer has room for at the moment.
 
-    batch.py COMMAND...        runs a test command as a check does, such as: batch.py pytest tests
+    batch.py COMMAND...            runs a test command as a check does, such as: batch.py pytest tests
+    batch.py --aside COMMAND...    runs what somebody tries beside the work, such as a script for all cases: after everything else, and on at
+                                   most a quarter of the processor. On macOS only a program that heeds OVERLORD_JOBS keeps to the quarter.
 
 Every few seconds each run looks at the processor, the memory and the disk. With room it starts one more batch, on a full computer it keeps
 the number, and while something is short it starts none until some have ended. One always runs, and none is stopped to make room. All runs of
@@ -864,6 +866,12 @@ def main(argv):
         return 0
     root, here = Path(__file__).resolve().parents[2], Path.cwd()
     project_files.end_with_me()
+    if argv[0] == "--aside":
+        argv, most = argv[1:], apart.aside()
+        os.environ[apart.JOBS] = str(min(most, _given() or most))
+        if not argv:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
     with tempfile.TemporaryFile(dir=apart.parent()) as output:
         try:
             silent = project_files.silence(root)

@@ -3278,6 +3278,14 @@ def _tried_by_hand(path, module):
                          f"under ## Accessibility in overlord/docs/modules/{module.id}.md.")
 
 
+ASIDE = "python3 overlord/tooling/batch.py --aside COMMAND..."
+
+
+def _scratch(root, module):
+    """Where something is tried while a module is built, and how it is started without holding up the rest of the computer."""
+    return {"scratch": place, "aside": ASIDE} if (place := cleanup.scratch(root, module)) else {}
+
+
 def _review(text, path, item, outcome, markdown, approved, hunting=False):
     """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
@@ -3301,7 +3309,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         return text, None, {"reviewer": {
             "read": f"overlord/3_development_loop/6_validate_module/{'hunt' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
-            **({"scratch": place} if (place := cleanup.scratch(root, item)) else {}),
+            **_scratch(root, item),
             **({"changes": changes + ((" -- ." if " -- ." not in changes else "") + others if others else "")} if changes else {}),
             # Blind: the diff, what it must meet and the evidence; no transcript and no names of models.
             **({"rules": rules} if (rules := _rules(path)) else {}),
@@ -4292,8 +4300,8 @@ def _work(
             try:
                 rm, lines = _roadmap(path)[1], _lines(root)
                 saved.update(_also_changed(root, rm))
-                if (saved["step"] or "").startswith("3.") and (own := rm.module_of(saved.get("item"))) and (place := cleanup.scratch(root, own)):
-                    saved["scratch"] = place
+                if (saved["step"] or "").startswith("3.") and (own := rm.module_of(saved.get("item"))):
+                    saved.update(_scratch(root, own))
                 if not _building(path, saved, lines) and (left := cleanup.due(root, rm, lines)):
                     saved["cleanup_due"] = left
             except (KeyError, OSError, ValueError):

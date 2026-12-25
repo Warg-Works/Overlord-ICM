@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -921,6 +922,46 @@ class Command(Project):
         self.assertIn("3 test files in", said.stdout)
         said = subprocess.run([sys.executable, "-B", str(REPO / "overlord/tooling/batch.py"), sys.executable, "-c", "import os; print('whole', int(os.environ['OVERLORD_JOBS']) > 0); raise SystemExit(3)"], cwd=self.root, capture_output=True, text=True)
         self.assertEqual((said.returncode, said.stdout.strip()), (3, "whole True"))
+
+    def test_a_session_hears_how_it_starts_what_it_tries(self):
+        self.assertEqual(shlex.split(work.ASIDE)[1:3], ["overlord/tooling/batch.py", "--aside"])
+        with mock.patch.object(work.cleanup, "scratch", lambda *_: "/s/m1"):
+            self.assertEqual(work._scratch(self.root, "M1"), {"scratch": "/s/m1", "aside": work.ASIDE})
+        with mock.patch.object(work.cleanup, "scratch", lambda *_: ""):
+            self.assertEqual(work._scratch(self.root, "M1"), {})
+
+    SEES = """import json, os, subprocess, sys
+found = {"jobs": int(os.environ["OVERLORD_JOBS"])}
+if os.name == "nt":
+    import ctypes
+    mine, all_ = ctypes.c_size_t(), ctypes.c_size_t()
+    ctypes.WinDLL("kernel32").GetProcessAffinityMask(ctypes.c_void_p(-1), ctypes.byref(mine), ctypes.byref(all_))
+    found["cores"] = bin(mine.value).count("1")
+else:
+    found["nice"] = os.nice(0)
+    if hasattr(os, "sched_getaffinity"):
+        found["cores"] = len(os.sched_getaffinity(0))
+print(json.dumps(found))
+if sys.argv[1:]:
+    sys.stdout.flush()
+    subprocess.run([sys.executable, "-B", sys.argv[1], "--aside", sys.executable, __file__])
+"""
+
+    def test_what_a_session_tries_beside_its_work_takes_a_quarter_of_the_processor_and_comes_last(self):
+        self.write("all_cases.py", self.SEES)
+        tool, quarter = str(REPO / "overlord/tooling/batch.py"), max(1, (os.cpu_count() or 1) // 4)
+        said = subprocess.run([sys.executable, "-B", tool, "--aside", sys.executable, "all_cases.py", tool], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(said.returncode, 0, said.stderr)
+        found = [json.loads(line) for line in said.stdout.splitlines()]
+        self.assertEqual(len(found), 2)  # what it starts the same way gets no quarter of the quarter
+        for one in found:
+            self.assertLessEqual(one["jobs"], quarter)
+            self.assertLessEqual(one.get("cores", 1), quarter)
+            self.assertGreaterEqual(one.get("nice", 15), 15)
+        self.assertEqual(found[0], found[1])
+        with mock.patch.dict(os.environ, {"OVERLORD_JOBS": "1"}):  # what the run around it may start still holds
+            said = subprocess.run([sys.executable, "-B", tool, "--aside", sys.executable, "all_cases.py"], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(json.loads(said.stdout)["jobs"], 1)
 
 
 if __name__ == "__main__":
