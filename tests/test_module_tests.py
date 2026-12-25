@@ -699,6 +699,53 @@ class OnlyItsOwn(test_v04.V04):
                 self.assertIn("no test of M1" if words != ["discover"] else "names no test", said.stderr, words)
         self.assertEqual(self.aside(sys.executable, "-c", "print('any other program')").stdout.strip(), "any other program")
 
+    def beside(self, *command):
+        rm = work._roadmap(self.info)[1]
+        return work._neighbours(self.root, rm, "M1", work._checks(self.info), list(command), self.root)
+
+    def test_the_value_of_an_option_is_no_test(self):
+        for name in ("e2e/old.spec.ts", "e2e/playwright.config.ts", "web/old.test.ts", "tests/test_far.py"):
+            self.write(name, "")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "More tests from before")
+        self.write("e2e/new.spec.ts", "")
+        npx, new, pytest = ("npx", "playwright", "test"), "e2e/new.spec.ts", ("python3", "-m", "pytest", "tests/test_new.py")
+        for command in ((*npx, new, "--config", "e2e/playwright.config.ts"), (*npx, new, "-c", "e2e"), (*npx, new, "--project", "web"), (*npx, new, "--project", "e2e", "web"), (*npx, "--headed", new),
+                        *((*pytest, option, "web") for option in ("-k", "-m", "--ignore", "-n", "--of-a-plugin")), ("python3", "-m", "pytest", "--of-a-plugin", "tests/test_new.py"),
+                        ("npx", "vitest", "run", new, "--root", "web"), ("npx", "jest", new, "-t", "web"), ("npx", "jest", new, "--testPathIgnorePatterns", "web", "e2e"),
+                        ("node", "--test", new, "--test-reporter", "tests"), (*self.HEAD, "discover", "-s", "fresh", "-p", "tests", "-t", "web")):
+            self.assertEqual(self.beside(*command), [], command)
+        for command, found in (((*npx, new, "e2e/old.spec.ts", "--config", "e2e/playwright.config.ts"), ["e2e/old.spec.ts"]), ((*pytest, "-k", "web", "tests/test_old.py"), ["tests/test_old.py"]),
+                               ((*pytest, "-q", "tests/test_old.py"), ["tests/test_old.py"]), (("node", "--test", "web"), ["web"]), ((*self.HEAD, "discover", "-s", "tests"), ["tests"]),
+                               ((*self.HEAD, "discover", "--start-directory=tests"), ["tests"]), ((*npx, "--project", "web"), None), (("python3", "-m", "pytest", "-k", "web"), None)):
+            self.assertEqual(self.beside(*command), found, command)
+
+    def test_a_refusal_names_the_way_out(self):
+        said = self.check_of("tests/test_new.py", "tests/test_old.py")["error"]
+        for way in ("Leave it out", "`test:` of a task", "--option=value"):
+            self.assertIn(way, said)
+        self.assertIn("tests/test_new.py, tests/test_grown.py", self.aside(*self.HEAD).stderr)
+
+    def stays_its_own(self):
+        self.assertFalse(self.check_of("tests/test_new.py")["passed"])
+        self.write("tests/test_extra.py", "")
+        self.write("tests/test_older.py", (self.root / "tests/test_older.py").read_text(encoding="utf-8") + "# changed\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "feat: add numbers (M1.1.1)")
+        for name in ("extra", "older"):
+            self.assertEqual(self.beside(*self.HEAD, f"tests/test_{name}.py"), [], name)
+        self.assertEqual(self.beside(*self.HEAD, "tests/test_old.py"), ["tests/test_old.py"])
+
+    def test_what_a_module_wrote_stays_its_own_whatever_its_commits_are_called(self):
+        self.git("branch", "dev")
+        self.git("switch", "-q", "-c", "m1-numbers")
+        self.stays_its_own()
+        begun = work._git(self.root, "rev-parse", "dev")[:12]
+        self.assertIn(f"git diff {begun} ", work._review("", self.info, "M1", None, "", False, hunting=True)[2]["reviewer"].get("changes", ""))
+
+    def test_what_a_module_without_a_branch_wrote_stays_its_own_too(self):
+        self.stays_its_own()
+
     def test_the_brief_names_the_tests_of_the_step(self):
         brief = lambda step, action: work._brief(self.info, {"step": step, "status": "Active", "next_action": action})  # noqa: E731
         planned = brief("3.3", "Add tasks with test paths for feature M1.1.")

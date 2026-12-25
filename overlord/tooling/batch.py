@@ -287,6 +287,7 @@ WHOLE = re.compile(r"--(?:cov|coverage|experimental-test-coverage|junit-?xml|out
                    r"|-n(?:\d+|auto|logical)?$")
 TAKES = {"-k", "-m", "-c", "-p", "-o", "-W", "-r", "--tb", "--maxfail", "--ignore", "--ignore-glob", "--deselect", "--rootdir", "--confcutdir", "--import-mode", "--durations", "--color"}
 VALUES = TAKES | {"--import", "--require", "--loader", "--project", "--config", "--grep", "--testNamePattern"}
+MANY = re.compile(r"--(?:projects?|selectProjects|ignoreProjects|reporters|\w+Patterns?)")  # these take all words up to the next option
 FLAGS = re.compile(r"-[lqsvx]+|-r\w+|--?[\w-]+=.*|--(?:no|disable|strict)-[\w-]+|--(?:showlocals|exitfirst|quiet|verbose|strict|runxfail)")
 
 

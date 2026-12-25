@@ -1732,13 +1732,15 @@ def _neighbours(root, rm, module, checks, command, where):
     """What a test command names beside the tests of a module that is being built: test files that the project had before it, and folders with such. None when it
     names nothing and would run all. `where` it runs can be a copy of the project."""
     known = next((n for n in range(len(command), 0, -1) if batch.known_runner(command[:n])), 0)
-    words = [word for word in command[known:] if not word.startswith("-") and word != "discover"]
-    if not known or not words:
-        return None if known else []
-    base = _base(root, module, rm.items[module].fields.get("was", "")) or "HEAD"
-    own = {t.fields.get("test") for t in rm.descendants(module)} | {f for c in checks if _in_module(c.get("item") or "", module) for f in c.get("failed_files", ())}
-    own |= {*_names(root, "diff", "--name-only", "--no-renames", "--relative", base)}  # the module changed it
-    before = {n for n in _names(root, "ls-tree", "-r", "--name-only", base) if _is_test(rm, n)} - own
+    words, unclear = _tests_in(command, known) if known else ([], True)
+    if not words:
+        return [] if unclear else None
+    checked, fork = [c for c in checks if _in_module(c.get("item") or "", module)], _fork(root, module)
+    first = next((c["commit"] for c in checked if c.get("commit") and _kept(root, c, "HEAD")), "")
+    began = [one for one in ([fork] if fork else [_base(root, module, rm.items[module].fields.get("was", "")), first]) if one] or ["HEAD"]
+    own = {t.fields.get("test") for t in rm.descendants(module)} | {f for c in checked for f in c.get("failed_files", ())}
+    own |= {name for one in began for name in _names(root, "diff", "--name-only", "--no-renames", "--relative", one)}  # the module changed it
+    before = {n for n in set.intersection(*({*_names(root, "ls-tree", "-r", "--name-only", one)} for one in began)) if _is_test(rm, n)} - own
 
     def places(word):
         full, typed = Path(os.path.normpath(where / word)), Path(os.path.normpath(word))
@@ -1754,13 +1756,35 @@ def _neighbours(root, rm, module, checks, command, where):
     return [word for word in words if beside(word)]
 
 
-def _too_much(module, found):
-    """Why a run that names these does not begin while a module is built, or ""."""
+def _tests_in(command, known):
+    """(the words behind a runner that name tests, whether another word may name some). The value of an option names none, and nobody knows which options have one:
+    a word behind an option that is not known counts for neither."""
+    words, unclear, before, many = [], False, command[known - 1], False
+    if "discover" in command[known:]:  # unittest looks for tests in one folder
+        rest = command[command.index("discover", known) + 1:]
+        given = [word for last, word in zip(["", *rest], rest) if last in ("-s", "--start-directory")] + [word.partition("=")[2] for word in rest if word.startswith("--start-directory=")]
+        return given or [word for word in rest[:1] if not word.startswith("-")], False
+    for word in command[known:]:
+        if word.startswith("-"):
+            many = bool(batch.MANY.fullmatch(word))
+        elif not before.startswith("-") and not many or before == "--" or batch.FREE.fullmatch(before) or batch.FLAGS.fullmatch(before):
+            words.append(word)
+        elif before not in batch.VALUES:
+            unclear = True
+        before = word
+    return words, unclear
+
+
+def _too_much(rm, module, found):
+    """Why a run that names these does not begin while a module is built, with the way out, or ""."""
     if found == []:
         return ""
+    own = [t.fields["test"] for t in rm.descendants(module) if t.fields.get("test")]
     what = f"{_few(found)} {'is' if len(found) == 1 else 'are'} no test of {module}." if found else "This names no test and would run all of them."
+    out = (f"Leave {'it' if len(found) == 1 else 'them'} out. What {module} has to change is named as the `test:` of a task, and the value of an option is written --option=value." if found else
+           f"Name its test files{f', such as {_few(own)}' if own else ''}.")
     return (f"{what} While {module} is planned and built only its own tests run, also against a trial version: what it breaks elsewhere is found once, at the end of the module "
-            "(Test runs in overlord/agent.md).")
+            f"(Test runs in overlord/agent.md). {out}")
 
 
 def not_now(command, where):
@@ -1773,7 +1797,7 @@ def not_now(command, where):
         rm, checks = _roadmap(path)[1], _checks(path)
         step, item = roadmap.position(rm, checks)[:2]
         module = rm.module_of(item) if item in rm.items else ""
-        return _too_much(module, _neighbours(_root(path), rm, module, checks, command, Path(where).resolve())) if module and step <= "3.4" else ""
+        return _too_much(rm, module, _neighbours(_root(path), rm, module, checks, command, Path(where).resolve())) if module and step <= "3.4" else ""
     except (OSError, ValueError, KeyError):
         return ""
 
@@ -1821,7 +1845,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         except ValueError:
             if not _is_proof(path, module, command, directory, files):
                 raise
-    if step[0] == "3" and not rerun and rm.items[item].kind == "task" and (why := _too_much(module, _neighbours(root, rm, module, earlier_checks, command, directory) or [])):
+    if step[0] == "3" and not rerun and rm.items[item].kind == "task" and (why := _too_much(rm, module, _neighbours(root, rm, module, earlier_checks, command, directory) or [])):
         raise ValueError(why)
     if step[0] == "3" and not rerun and not merging and (why := _in_vain(path, text, rm, item, earlier_checks, {
             "command": command, "cwd": directory.relative_to(root).as_posix(), "files": dict.fromkeys(files), "list": says,
@@ -2719,13 +2743,16 @@ def _kept(root, check, commit):
 
 def _module_files(path, rm, module, due):
     """What a module changed: since its branch left dev or took it in last, else since its first commit."""
-    root, lines = _root(path), _lines(_root(path))
-    if not lines:
-        return []
+    root = _root(path)
+    return affected.changed_files(root, _fork(root, module.id, due) or _base(root, module.id, module.fields.get("was", ""))) if _lines(root) else []
+
+
+def _fork(root, module, due=False):
+    """The commit where the branch of this module left dev, or took it in last. "" on another branch, and once all of it is in dev, unless its merge is `due`."""
+    if not (lines := _lines(root)) or _own_module(root) != module or not due and _inside(root, "HEAD", lines[2]):
+        return ""
     there = _copies_of_dev(root)
-    fork = (_git(root, "merge-base", "HEAD", *there) or "").strip() if there else ""
-    branch = fork and _own_module(root) == module.id and (due or not _inside(root, "HEAD", lines[2]))
-    return affected.changed_files(root, fork if branch else _base(root, module.id, module.fields.get("was", "")))
+    return (_git(root, "merge-base", "HEAD", *there) or "").strip() if there else ""
 
 
 def _own_list(path, text, rm, item, step, due, given):
@@ -3113,10 +3140,10 @@ def _put(root, ours, left, message, trailers=()):
 
 
 def _base(root, module, was=""):
-    """The commit before the first one of a module, which the gate's messages name. `was` is its number before v0.7.1."""
+    """The commit before the first one of a module, which the gate's messages name, else where its branch began. `was` is its number before v0.7.1."""
     old = [rf"--grep=^v?{re.escape(was)}(\.[0-9]+){{0,2}}:"] if was else []
     made = (_git(root, "log", "--format=%H", "--extended-regexp", f"--grep=^{re.escape(module)}[.:]", *old) or "").split()
-    return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else ""
+    return (_git(root, "rev-parse", "--verify", "--quiet", f"{made[-1]}^") or "").strip()[:12] if made else _fork(root, module)[:12]
 
 
 NO_CODE = '":!overlord" ":!.claude" ":!.agents" ":!.opencode" ":!*.md"'  # what source_tree leaves out
