@@ -394,12 +394,14 @@ def _run_work(project, *args):
 def _commit(project, names, gone, message):
     """Commit these files as they are now, and take `gone` out of git, through an index of its own: what the user changed
     or staged stays as it was. Returns the commit, or why there is none."""
-    if not names or git(project, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+    if not names and not gone:
+        return None, "nothing changed: the project has this version already"
+    if git(project, "rev-parse", "--verify", "--quiet", "HEAD") is None:
         return None, "the project has no git commit yet"
     with tempfile.TemporaryDirectory(prefix="overlord-") as folder:
         own = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
         run = lambda *args, env=own: subprocess.run(["git", *args], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True)  # noqa: E731
-        steps = [("read-tree", "HEAD"), ("add", "-A", "--", *names), *([("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
+        steps = [("read-tree", "HEAD"), *([("add", "-A", "--", *names)] if names else []), *([("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *gone)] if gone else []), ("commit", "--quiet", "-m", message)]
         for args in steps:
             if (done := run(*args)).returncode:
                 return None, (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-300:]
@@ -530,6 +532,8 @@ def update(source, project, *, dry=False, replace=False):
     if old < (0, 21, 0) and _named(project):
         result["roles"] = ("A step of another role is now for another session, also with the same model: the agent hands over where the role changes. "
                            "With `any` as the harness of all roles (assign --owner <role>=any) one session goes on through all of them.")
+    if not (touched or left or "out_of_git" in result):
+        return {**result, "status": "Updated", **({"not_committed": why} if why else {}), "next_action": "Nothing to do: the project has this version already."}
     if committed:
         return {**result, "status": "Updated", "committed": committed,
                 "next_action": f"Read the new overlord/agent.md. Tell the user what changed. The update is commit {committed}; git revert {committed} undoes it."}

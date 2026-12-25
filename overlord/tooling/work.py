@@ -3851,21 +3851,39 @@ def _asked_update(note):
         return {}
 
 
+def _finished_here(path):
+    """Whether the module of this branch is signed off, and nothing more is done on it than to merge it."""
+    rm = _roadmap(path)[1]
+    module = rm.items.get(_own_module(_root(path)))
+    return bool(module) and "signoff" in module.fields and not (roadmap.tidying(module) and module.fields["tidy"] != "due") and all(d.done for d in rm.descendants(module.id))
+
+
 def _built_here(path, saved):
     """The module whose Overlord an update would change while it is built, or "". One in a folder of its own keeps its Overlord until it takes dev in."""
     root, lines = _root(path), _lines(_root(path))
     out, module = _out_of_git(root), (saved.get("item") or "").split(".")[0]
     if "branch" in saved and not (out and _made_for(module.lower(), *lines[3:])):  # nothing of it is here; where git leaves Overlord out, every branch has the same one
         return ""
+    if lines and not out and _finished_here(path):
+        return ""
+    if (out or not lines) and not (root / f"overlord/docs/checks/{module}.md").is_file():  # planned ahead, and no branch says that it has not begun
+        return ""
     return _building(path, saved, None if out else lines)
 
 
 def _to_dev(path, saved):
-    """What to do before an update whose commit would not reach dev from this branch, or ""."""
+    """The way to dev for an update whose commit would not reach it from this branch, or "". It waits for no merge: the finished module comes into dev later, as without it."""
     root, lines = _root(path), _lines(_root(path))
-    if not lines or lines[0] == lines[2] or lines[2] not in lines[4] or _out_of_git(root) or not ("branch" in saved or (saved["step"] or "")[:1] in ("4", "5")):
+    if not lines or lines[0] == lines[2] or _out_of_git(root) or not ("branch" in saved or (saved["step"] or "")[:1] in ("4", "5") or _finished_here(path)):
         return ""
-    return f"The next module does not begin on {lines[0] or 'this commit'}: `git switch {lines[2]}` once the finished one is merged into it."
+    now, main, dev, local, known = lines
+    place = (_git(root, "for-each-ref", "--format=%(worktreepath)", f"refs/heads/{dev}") or "").strip()
+    if place and (Path(place) / ".git").exists():
+        return f"Open {Path(place)}, where {dev} is"  # git allows a branch in one folder only
+    within = lambda one, other: _git(root, "merge-base", "--is-ancestor", one, other) is not None  # noqa: E731
+    behind = dev in local and within(dev, f"origin/{dev}") and not within(f"origin/{dev}", dev)
+    return ((f"Commit what is open on {now} first. Then " if _open(root) else "") + ("" if dev in known else f"`git branch {dev} {main if main in known else 'HEAD'}`, then ")
+            + f"`git switch {dev}`" + (f", then `git merge --ff-only origin/{dev}`" if behind else ""))
 
 
 def _update_due(path, saved):
@@ -3873,32 +3891,38 @@ def _update_due(path, saved):
     asked = _asked_update(_lock_path(path).with_suffix(".update.json"))
     if not asked or asked.get("tried") or _built_here(path, saved) or (lines := _lines(_root(path))) and not lines[0]:  # commits on no branch are kept first
         return ""
-    first = _to_dev(path, saved)
-    return f"The user asked for an update of Overlord, and it comes before the next module begins. {f'{first} There, run' if first else 'Run'} `python3 overlord/tooling/work.py update`, then resume."
+    return _update_words(_to_dev(path, saved))
+
+
+def _update_words(way):
+    return f"The user asked for an update of Overlord, and it comes before the next module begins. {f'{way}, and there run' if way else 'Run'} `python3 overlord/tooling/work.py update`, then resume."
 
 
 def _update(path, source, *, dry=False, replace=False, now=False, cancel=False):
     """Update Overlord, or note it while a module is being built here: then `resume` says when it is due."""
     stay(path)
     note = _update_note(path)
-    asked, own = _asked_update(note), note.parents[2] == _root(path)
+    asked, own, lines = _asked_update(note), note.parents[2] == _root(path), _lines(_root(path))
     if cancel:
         note.unlink(missing_ok=True)
         return {"next_action": "Go on. Nobody asks for an update any more."}
-    source, replace = source or asked.get("source") or update.SOURCE, replace or asked.get("replace", False)
+    source, replace = source or asked.get("source") or update.SOURCE, replace or not asked.get("tried") and asked.get("replace", False)
     if dry or now and not own:
         return update.fetch(path, source, dry=dry, replace=replace)
     wanted = {"source": str(Path(source).expanduser().resolve()) if Path(source).expanduser().is_dir() else source, "replace": replace}
     durable.write(note, json.dumps({**wanted, "tried": True}))
     try:
         saved = {} if now else _pending(path.read_text(encoding="utf-8"), path)
-        why = ("" if now else "This is the folder of one module." if not own else
-               f"{module} is being built here." if (module := _built_here(path, saved)) else _to_dev(path, saved))
+        why = ("" if now else "This is the folder of one module." if not own and not (lines and lines[0] == lines[2]) else
+               f"{module} is being built here." if (module := _built_here(path, saved)) else
+               "The last commits here are on no branch, and resume says how to keep them." if lines and not lines[0] else "")
+        way = "" if now or why else _to_dev(path, saved)
     except (OSError, ValueError):
-        why = ""  # a broken record: the new version may be able to repair it
-    if why:
+        why = way = ""  # a broken record: the new version may be able to repair it
+    if why or way:
         durable.write(note, json.dumps(wanted))
-        return {"status": "Waits", "next_action": f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then."}
+        return {"status": "Waits", "next_action": _update_words(way) if way else  # what resume says too: one of the two has to be the way on
+                f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then."}
     result = update.fetch(path, source, replace=replace)
     if "error" in result:
         return {**result, "next_action": "The next module does not wait for this update. Settle what is wrong, with the user where it needs them, and run `work.py update` again."}

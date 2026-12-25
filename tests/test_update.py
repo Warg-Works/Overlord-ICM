@@ -121,6 +121,7 @@ class Update(unittest.TestCase):
         self.assertEqual(self.git(self.project, "status", "--porcelain"), "")  # the update is committed, and nothing else
         again = self.run_update()
         self.assertEqual((again["status"], again["replaced"], again.get("added"), again.get("roles")), ("Updated", [], None, None))
+        self.assertEqual((again["not_committed"], "commit" in again["next_action"]), ("nothing changed: the project has this version already", False))
 
     def test_the_roadmap_gets_the_new_explanation_and_keeps_the_rest(self):
         old = "<!--\nWork has names: as before v0.13.\n-->"
@@ -474,7 +475,7 @@ class AskedFor(test_merging.PlanOnDev):
         r = self.ok("resume", self.dev)
         self.assertIn("`git switch dev`", r["update_due"])
         self.assertEqual((r["next_action"].count(r["update_due"]), r.get("branch")), (1, None))
-        self.assertEqual((self.update(self.dev)["status"], self.has(self.dev)), ("Waits", False))  # its commit would not reach dev from this branch
+        self.assertEqual((self.update(self.dev), self.has(self.dev)), ({"status": "Waits", "next_action": r["update_due"]}, False))  # its commit would not reach dev from this branch
         self.git(self.dev, "switch", "-q", "dev")
         self.git(self.dev, "merge", "-q", "--no-edit", "m1-one")
         r = self.ok("resume", self.dev)
@@ -485,6 +486,119 @@ class AskedFor(test_merging.PlanOnDev):
         self.assertEqual(self.git(self.dev, "log", "-1", "--format=%s"), "Update Overlord to v9.9.9\n")
         self.assertNotIn("update_due", r := self.ok("resume", self.dev))
         self.assertIn("M2 gets its own branch", r["branch"])
+
+    def leads(self, root=None):
+        """Do what `resume` says of the update, word for word, and it is done."""
+        due, at = self.ok("resume", root or self.dev)["update_due"], root or self.dev
+        self.assertEqual(self.update(at)["next_action"], due) if "Run `" not in due else None  # both say the same
+        for command in re.findall(r"`(git [^`]+)`", due):
+            self.git(at, *command.split()[1:])
+        at = next((Path(place) for place in re.findall(r"Open ([^,]+), where", due)), at)
+        self.assertIn("run `python3 overlord/tooling/work.py update`", due.replace("Run", "run"))
+        done = self.update(at)
+        self.assertEqual((done["status"], self.has(at), self.git(at, "branch", "--show-current")), ("Updated", True, "dev\n"), (due, done))
+        self.assertEqual(self.git(at, "log", "-1", "--format=%s", "dev"), "Update Overlord to v9.9.9\n")
+        for place in {at, root or self.dev}:
+            self.assertNotIn("update_due", self.ok("resume", place))
+        return due
+
+    def serve(self):
+        server = self.base / "server.git"
+        self.git(self.base, "init", "-q", "--bare", str(server))
+        self.git(self.dev, "remote", "add", "origin", str(server))
+        self.git(self.dev, "push", "-q", "origin", "main", "dev")
+
+    def signed_off(self, server=False):
+        """M1 is finished on its branch, and waits for the user's word to its merge, as the settings are from the start."""
+        self.alone()
+        if server:
+            self.serve()
+        self.build("M1")
+        self.finish("M1")
+        self.assertIn("m2-two dev", self.ok("resume", self.dev)["branch"])  # M2 depends on nothing
+        self.assertEqual(self.update(self.dev, "--source", str(self.new))["status"], "Waits")
+
+    def test_a_finished_module_that_is_not_merged_holds_no_update(self):
+        for server in (False, True):
+            with self.subTest(server=server):
+                self.signed_off(server)
+                due = self.leads()
+                self.assertEqual((due.count("`git "), "`git switch dev`" in due), (1, True))
+                self.follow(self.advice())
+                self.assertEqual((self.git(self.dev, "branch", "--show-current"), self.has(self.dev)), ("m2-two\n", True))
+                self.commit(self.dev, "M2: the map of the new version")
+                self.git(self.dev, "switch", "-q", "m1-one")  # and M1 comes into dev as before
+                self.assertIn("v9.9.9", self.ok("merge", self.dev)["next_action"])
+                self.git(self.dev, "switch", "-q", "dev")
+                self.git(self.dev, "merge", "-q", "--ff-only", "m1-one")
+                self.assertEqual((self.has(self.dev), self.ok("gate", self.dev, verify=True)["problems"]), (True, []))
+                self.doCleanups()
+                self.setUp()
+
+    def test_the_last_module_waits_for_its_merge_and_holds_no_update(self):
+        self.board = self.board[:self.board.index("### [ ] M2")] + "## Backlog\n"
+        self.write(self.dev, "overlord/docs/roadmap.md", self.board)
+        self.commit(self.dev, "One module")
+        self.alone()
+        self.build("M1")
+        self.finish("M1")
+        self.assertTrue(self.ok("resume", self.dev)["blocked"])  # the user is asked for the merge
+        self.assertEqual(self.update(self.dev, "--source", str(self.new))["status"], "Waits")
+        self.assertIn("`git switch dev`", self.leads())
+        self.assertIn("Ask the user whether to merge", self.ok("resume", self.dev)["next_action"])  # on dev too
+
+    def test_commits_on_no_branch_are_kept_first(self):
+        self.signed_off()
+        self.git(self.dev, "switch", "-q", "--detach")
+        self.commit(self.dev, "On no branch")
+        said = self.update(self.dev)
+        self.assertEqual((said["status"], "git switch" in said["next_action"], "on no branch" in said["next_action"]), ("Waits", False, True))
+        self.assertIn("Keep them first", self.advice())
+
+    def test_dev_of_the_server_went_on(self):
+        self.signed_off(server=True)
+        self.git(self.dev, "push", "-q", "origin", "m1-one:dev")  # the user merged it there
+        self.git(self.dev, "fetch", "-q")
+        self.assertIn("`git switch dev`, then `git merge --ff-only origin/dev`", self.leads())
+        self.assertIn("M1: signed off", self.git(self.dev, "log", "--format=%s", "dev"))
+
+    def test_open_work_goes_first(self):
+        self.signed_off()
+        self.write(self.dev, "src/shared.py", "A = 4\n")
+        self.assertIn("Commit what is open on m1-one first. Then `git switch dev`", self.ok("resume", self.dev)["update_due"])
+
+    def test_dev_in_another_folder_and_none_yet(self):
+        self.signed_off()
+        place = self.base / "at dev"
+        self.git(self.dev, "worktree", "add", "-q", str(place), "dev")
+        self.assertIn(f"Open {place}, where dev is", self.leads())
+        self.doCleanups()
+        self.setUp()
+        self.alone()
+        self.git(self.dev, "switch", "-q", "main")
+        self.git(self.dev, "merge", "-q", "--ff-only", "dev")
+        self.git(self.dev, "branch", "-q", "-D", "dev", "m1-one")
+        self.assertEqual(self.update(self.dev, "--source", str(self.new))["status"], "Waits")
+        self.assertIn("`git branch dev main`, then `git switch dev`", self.leads())
+
+    def test_without_git_it_comes_before_a_module_that_is_only_planned(self):
+        self.write(self.dev, "overlord/_config/branches.json", "{}")
+        shutil.rmtree(self.dev / ".git")
+        self.assertEqual(self.ok("resume", self.dev)["step"], "3.4")  # the plans of all three are there
+        self.assertEqual((self.update(self.dev, "--source", str(self.new))["status"], self.has(self.dev)), ("Updated", True))
+        self.write(self.dev, "tests/one/test_it.py", "raise SystemExit(1)\n")
+        self.write(self.dev, "src/one/it.py", "")
+        self.places["M1"] = self.dev
+        self.check("M1", "M1.1.1", passed=False)
+        self.assertIn("M1 is being built here", self.update(self.dev)["next_action"])
+
+    def test_a_failed_one_forgets_that_changed_files_may_go(self):
+        self.write(self.dev, "overlord/guides/ui-ux.md", "mine\n")
+        self.commit(self.dev, "My own guide")
+        self.assertEqual(self.update(self.dev, "--source", str(self.base / "gone"), "--replace")["status"], "Blocked")
+        shutil.copytree(self.new, self.base / "gone")
+        self.assertIn("overlord/guides/ui-ux.md", self.update(self.dev)["changed_here"])
+        self.assertEqual(self.read("overlord/guides/ui-ux.md"), "mine\n")
 
     def test_modules_in_folders_of_their_own(self):
         self.ok("map", self.dev)
