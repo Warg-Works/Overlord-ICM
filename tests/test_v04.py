@@ -16,6 +16,9 @@ import work  # noqa: E402
 import workspace  # noqa: E402
 from test_v03 import Base, PASS  # noqa: E402
 
+# A program that runs until the file `stop` is there. It ends by itself too: when a check or a test run is killed, its folder is gone before it could see the file.
+WAITS = ("import pathlib, time\npathlib.Path('started').touch()\nuntil = time.monotonic() + 300\nwhile not pathlib.Path('stop').exists():\n    time.sleep(.02)\n"
+         "    if not pathlib.Path('started').exists() or time.monotonic() > until: raise SystemExit('nobody said stop')\n")
 LAUNCH = "overlord/4_finalization/1_full_test_suite/skills.md"
 
 
@@ -174,8 +177,7 @@ class PackedRecords(V04):
 
 class ReadDuringCheck(V04):
     def start(self):
-        self.write("check_x.py", "import time, pathlib\npathlib.Path('started').touch()\n"
-                                 "while not pathlib.Path('stop').exists(): time.sleep(0.02)\n")
+        self.write("check_x.py", WAITS)
         done = {}
         thread = threading.Thread(target=lambda: done.update(self.run_check("M1.1.1", ["check_x.py"])))
         thread.start()

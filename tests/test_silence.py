@@ -58,9 +58,18 @@ class Runs(unittest.TestCase):
 
     def test_a_limit_of_its_own_holds_also_while_it_writes(self):
         with self.assertRaises(subprocess.TimeoutExpired) as stop:
-            self.run_code("import time\nwhile True: print(1); time.sleep(.1)", seconds=1)
+            self.run_code("import time\nfor n in range(600): print(1); time.sleep(.1)", seconds=1)
         self.assertNotIsInstance(stop.exception, project_files.Silent)
         self.assertEqual(stop.exception.timeout, 1)
+
+
+class Left(unittest.TestCase):
+    def test_what_a_killed_check_leaves_behind_ends_by_itself(self):
+        self.assertIn(" + 300", test_v04.WAITS)
+        for code in (test_v04.WAITS.replace(" + 300", " + 1"), test_v04.WAITS.replace("until =", "pathlib.Path('started').unlink()\nuntil =")):  # nobody comes; the folder is gone
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+                said = subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=60)
+            self.assertIn("nobody said stop", said.stderr)
 
 
 class Setting(test_v04.V04):

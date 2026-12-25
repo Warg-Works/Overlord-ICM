@@ -20,12 +20,12 @@ import intake  # noqa: E402
 import planted  # noqa: E402
 import test_update  # noqa: E402
 import test_v04  # noqa: E402
+from test_v04 import WAITS  # noqa: E402
 import unsaved  # noqa: E402
 import update  # noqa: E402
 import work  # noqa: E402
 
 PLACES = ("TMPDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_STATE_HOME")
-WAITS = "import pathlib, time\npathlib.Path('started').touch()\nwhile not pathlib.Path('stop').exists(): time.sleep(.02)\n"
 
 
 class Project(test_v04.V04):

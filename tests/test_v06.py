@@ -399,7 +399,7 @@ class Planted(Loop):
 
     def test_endless_program_is_stopped(self):
         with mock.patch.object(planted, "run", side_effect=[0, subprocess.TimeoutExpired("x", 1)]):
-            r = self.plant(self.bug("return 0", "while True: pass"))
+            r = self.plant(self.bug("return 0", "for _ in range(10 ** 10): pass"))
         self.assertIn("stopped after", r["planted"]["caught"][0]["end"])
 
     def test_next_command_restores_after_a_kill(self):
