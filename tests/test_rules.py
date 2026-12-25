@@ -88,6 +88,8 @@ class Rules(test_v04.V04):
         for step, folder in (("2.1", "1_user_flows"), ("2.5", "5_ui_and_ux"), ("2.7", "7_set_up_project")):
             workspace.set_cursor(self.info, step, f"overlord/2_architecture_and_planning/{folder}/skills.md", "Go on.")
             self.assertEqual(work.work("resume", path=self.info)["rules"], ["- Speak plainly.", "- Money is never a float."], step)
+        self.notes.write_bytes(b"\xff" + self.notes.read_bytes())  # saved by an editor in another encoding: nobody is kept from going on
+        self.assertEqual(work.work("resume", path=self.info)["rules"], ["- Speak plainly.", "- Money is never a float."])
 
     def test_a_brief_that_was_written_before_the_rule_has_it_too(self):
         (self.docs / "step-brief.md").write_text(self.brief() + "The handoff said more.\n", encoding="utf-8")

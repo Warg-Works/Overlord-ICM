@@ -4329,7 +4329,7 @@ EVERYWHERE = "- [user] "  # how a rule for all their projects begins among the l
 
 def _rules_in(notes):
     """{the first line of a rule: the rule} from session notes. Indented lines belong to the one above."""
-    found = RULE.search(notes.read_text(encoding="utf-8")) if notes.is_file() else None
+    found = RULE.search(notes.read_text(encoding="utf-8", errors="replace")) if notes.is_file() else None
     return {_words(one): one.rstrip() for one in re.split(r"\n+(?=\S)", found[1].strip("\n")) if one.strip()} if found else {}
 
 
@@ -4360,7 +4360,7 @@ def _rules_here(path):
 def _rules(path):
     """What the user wants from now on, in full: in this project, and in all of theirs from the lessons."""
     shared = _lessons_file()
-    return list(dict.fromkeys([*_rules_here(path).values(), *(f"- {row[len(EVERYWHERE):]}" for row in (shared.read_text(encoding="utf-8").splitlines() if shared.is_file() else ())
+    return list(dict.fromkeys([*_rules_here(path).values(), *(f"- {row[len(EVERYWHERE):]}" for row in (shared.read_text(encoding="utf-8", errors="replace").splitlines() if shared.is_file() else ())
                                                               if row.startswith(EVERYWHERE))]))
 
 
