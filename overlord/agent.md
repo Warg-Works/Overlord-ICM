@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.22.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results. Skip filler and tool narration.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.22.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results.
 
 ## Output rules
 
@@ -60,8 +60,8 @@ Each step belongs to a role in [assignments.md](_config/assignments.md): planner
 - `assigned.error`: tell the user the bad row once; treat the step as `any`.
 - What the user wants from now on is a rule: `python3 overlord/tooling/work.py rule --markdown "<one line>"`, with `--everywhere` when they want it in all their projects. Every step brief carries all rules. When they correct the same thing a second time, ask whether it is one.
 - A confirmed finding that would help elsewhere is a lesson: `work.py lesson --step 3.4 --markdown "<one line>"` for the briefs of that step in every project. Never put a project's name or details into a lesson or a rule for all projects.
-- Start each step by reading this file, the step brief and the step's own file, and only what the brief names after that. Add to `session-notes.md` only at its end and never rewrite what is there: what is read every time stays the same at its start.
-- In records, write files of the project relative to it and `~` for the user's home folder. Overlord does so in all it writes itself.
+- Start each step by reading this file, the step brief and the step's own file, from which its links lead on, and only what the brief names after that. Add to `session-notes.md` only at its end and never rewrite what is there: what is read every time stays the same at its start.
+- In records, write files of the project relative to it and `~` for the user's home folder.
 - When two good choices conflict, follow the tenets in the step brief (section 2 of the specification): the first that applies wins. Name it where you record the decision.
 - OpenCode (plugin `overlord-guard`) and Claude Code (hook of the `overlord` agent) refuse some edits themselves: the evidence that work.py writes, a task's test while its code is built, a step that another harness owns, and everything after a stop. The refusal says what to do instead; on Codex keep these rules yourself.
 - A model provider's filter refuses a request: retry once, worded as a test of the project's own code. Refused again: tell the user why, and ask which model should do the step.
@@ -96,8 +96,6 @@ A task with `report:` is an evaluation. Run the comparison, write the report, ru
 Work from the `roadmap_slice` in resume results (`overlord_work roadmap` returns it too): the current module in full and one line per other module. Open roadmap.md only to edit it.
 
 Find code through the map, not by printing or searching source: the overview in [graph.md](tooling/graph.md), then `docs/map/<component>.md`, then only the files it names. The page says what each file does, its items, what it uses, its tests, and how the main types or tables hang together. Search the source when the page does not answer the question. Never read `docs/map/index.html` or `docs/status.html`; they are for the user. Setup and every gate rebuild the pages. When a gate returns `map` with `undescribed` files, give the ones that you worked on a one-line description at their top, and leave the others alone.
-
-After a gate, commit with the returned `commit` message if the user wants commits, or let `--commit` do it. `uncommitted` lists gated tasks without a commit: say so and commit them before the next task.
 
 When the user said to go on without them, sign a module off with `signoff:true, approved:true, delegated:true`. Never use `delegated` on your own judgment. `review_pending` lists those modules: when the user is back, show them first. Their “approve module <id>” clears one with an ordinary signoff.
 
@@ -138,7 +136,7 @@ Before a pull request into `dev`, commit and run `work.py merge` on the branch. 
 
 A pull request into `dev` is merged once `merge_check` in `resume` and `status` says `may_merge`, and not before. Otherwise `why` says what is missing ([more](guides/merging.md#when-it-may-be-merged)).
 
-Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included: they prove that `main` is stable, and a repair that starts there needs them. Without a `dev`, make it from `main`. Where the two have other names (`master`, `develop`), use those. An urgent repair starts from `main` and goes into it, and then `main` into `dev`.
+Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included. Without a `dev`, make it from `main`. Where the two have other names (`master`, `develop`), use those. An urgent repair starts from `main` and goes into it, and then `main` into `dev`.
 
 A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way.
 
@@ -150,7 +148,7 @@ When the user works differently, that is a [rule](#handoff).
 
 ## Finalization and Handoff
 
-Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion. Work has names (Milestone A, M27, M27.9) that say nothing about the version.
+Stage 4: run `gate` with `verify:true`, then the full suite with `overlord_check`, then `overlord_checkpoint` with `phase:"testing"` (4.1/4.2) and `phase:"validation"` (4.3, evidence for each accepted criterion). Stage 5: verify the documented local launch and `overlord_checkpoint` with `phase:"handoff"`. Read the returned cursor before reporting completion.
 
 ## Versions
 
@@ -161,8 +159,6 @@ Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH, ta
 - Before its release, each signed-off module is a pre-release of it, numbered: `0.4.0-1`, `0.4.0-2`, then `0.4.0`. A fix of a signed-off module takes the next number. Parallel modules get theirs in the order in which they reach `dev`. Features and tasks give no version.
 
 After handoff the cursor is Complete. Only when the user asks for the next release or milestone, call `overlord_work next_release` ([Start the Next Release](1_intake/established/next_release/skills.md)), then run intake for the new scope.
-
-Read the current `skills.md` and its listed inputs. Resolve links from that file. Use only actual file and terminal tools.
 
 Keep the cursor in `overlord/tooling/info.md` and the plan in `overlord/docs/roadmap.md`. Keep the data flow, layers and planned parts in `overlord/tooling/graph.md` current by hand; never edit between its `overlord:map` markers. On an explicit switch, archive the unfinished cursor in `overlord/docs/established-session-notes.md` and start a fresh checklist.
 
@@ -181,7 +177,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `lean [--since REF]`: places that are often bloat, in the project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result.
 - `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks. While a module is built here it `Waits`, and `update_due` in `resume` says when it comes: before the next module begins. `--now` does not wait, `--cancel` takes it back.
-- `move --to FOLDER [--dry-run]`: takes the project with its module folders and all open work to a new folder, only when the user asks. Write your notes before it: afterwards the old folder only says where the project is. Copy a project in no other way.
+- `move --to FOLDER [--dry-run]`: the only way to take a project to a new folder, with its module folders and all open work, when the user asks. Write your notes before it.
 - `first_commit`: makes the repository with its first commit. `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.
 - `issues`: see [issues.md](guides/issues.md). Off until the user asks for it.
