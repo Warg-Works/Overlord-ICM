@@ -258,6 +258,10 @@ class Project(test_v12.Finish):
         self.last_hunt("auto", "- Urgent: main.py:3 writes the old sum over the new one. (Holds up: M2 (its\n  table),\n  and `M3`, not M1.)")
         self.assertIn("### [ ] M2 Report | depends: M1, M4\n### [ ] M3 Help | depends: M4\n", self.roadmap())
 
+    def test_the_names_can_have_their_titles_as_in_the_brief(self):
+        self.last_hunt("auto", "- Urgent: main.py:3 writes the old sum over the new one. Holds up: M2 Report, M3 Help. Nothing else reads it.")
+        self.assertIn("### [ ] M2 Report | depends: M1, M4\n### [ ] M3 Help | depends: M4\n", self.roadmap())
+
     def test_a_module_that_no_finding_touches_goes_on_and_the_status_says_what_main_waits_for(self):
         self.last_hunt("auto", "- Urgent: main.py:3 writes the old sum over the new one. Holds up: none")
         self.assertEqual(self.order(), ["M1", "M2", "M3", "M4"])

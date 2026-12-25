@@ -327,6 +327,18 @@ class OnSeveralComputers(InEveryFolder):
         self.ok("rule", first, markdown="New.", cancel=True)
         self.assertEqual(self.git(self.dev, "status", "--porcelain"), "")
 
+    def test_a_rule_taken_back_in_the_folder_of_a_module_changes_no_file_that_dev_is_merged_into(self):
+        self.elsewhere("Speak plainly.")
+        first = self.branch("M1")
+        self.ok("rule", first, markdown="Speak plainly.", cancel=True)
+        self.assertEqual(self.git(self.dev, "status", "--porcelain"), "")
+        self.assertEqual([self.seen(place) for place in (self.dev, first)], [[], []])
+        self.build("M1")
+        self.finish("M1")
+        self.merge("M1")
+        self.assertNotIn("Speak plainly.", self.read("overlord/docs/session-notes.md"))
+        self.assertEqual((self.seen(self.dev), self.kept()), ([], []))
+
     def test_said_again_on_a_branch_that_had_it_before_dev_took_it_out(self):
         self.elsewhere("Speak plainly.")
         first = self.branch("M1")

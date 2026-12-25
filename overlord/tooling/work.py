@@ -3573,7 +3573,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
         log = path.parent.parent / "docs" / "reviews" / f"{item}.md"  # the follow-up module may also be chosen later, for what the last hunt found
         found = markdown if outcome == "failed" else spec.read(log).rpartition(": bug hunt, failed\n")[2] if log.is_file() else ""
         urgent = re.findall(r"^- Urgent:.*?(?=^(?:[-*#]|\d+\.) |\Z)", found, re.M | re.S)
-        named = [re.match(r"[*_`\s]*(none|M\d+(?:(?:[,;&*_`\s]|and)+M\d+)*)", re.sub(r"\([^)]*\)", "", (re.split(r"\bholds up:", one, maxsplit=1, flags=re.I) + [""])[1]), re.I) for one in urgent]
+        named = [re.match(r"[*_`\s]*(none\b|M\d.*?(?=\bnot\b|[.;]\s|\n\s*\n|\Z))", re.sub(r"\([^)]*\)", "", (re.split(r"\bholds up:", one, maxsplit=1, flags=re.I) + [""])[1]), re.I | re.S) for one in urgent]  # the hunter may write their titles too, as the brief does
         holds = [name for one in named for name in re.findall(r"\bM\d+\b", one[1])] if all(named) else None
         if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen, urgent=bool(urgent), holds=holds):
             choices.note(_root(path), "3.6-hunt", item, f"{choice}; this hunt {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
@@ -4663,8 +4663,10 @@ def _rule(path, words, everywhere=False, cancel=False):
         if said := _said_here(root):
             at = (_git(root, "rev-parse", dev) or "").strip() if (dev := _dev_notes(root)[0]) else ""
             durable.append(said, f"@ {at}\n" * bool(at) + f"{'-' if cancel else '+'} {line}\n")
-        if (home := _home(root)) and (Path(home) / NOTES).is_file():  # dev is open there, and nobody passes a gate on it
-            _put_right(Path(home))
+        if (home := _home(root)) and (Path(home) / NOTES).is_file():  # nobody passes a gate there, so what is not committed there gives way. The rest stays as it is: git merges into no changed file
+            own, kept = _noted_in(Path(home)), _rules_in(_git(Path(home), "show", f"HEAD:./{NOTES}"))
+            if (line in own) == cancel != (line in kept):
+                _write_rules(Path(home) / NOTES, {one: rule for one, rule in {**own, line: kept.get(line, "")}.items() if rule})
     return _rules(path)
 
 
