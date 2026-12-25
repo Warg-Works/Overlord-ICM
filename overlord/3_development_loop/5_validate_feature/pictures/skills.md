@@ -21,7 +21,7 @@ Open every picture itself with your image tool, not only its name or size. Compa
 2. Is anything cut off, overlapping, empty, misaligned or crowded? Does long text fit?
 3. Can everything be read, in the light and the dark look?
 4. Does it still work in the small window?
-5. Is every text and control said once, needed, with its like, and short ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
+5. Read every word. Is each text and control said once, needed, with its like, short and set for its place ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
 6. Does it look good? Does it have the character and the idea of the style guide, from the top to the end?
 7. Is anything on it dull or generic, so that it could stand in any other product? In a tool: does it look cared for, and leave the room to the work?
 8. Where section 9 of the style guide names a movement: does somebody who uses the program see it, from its beginning to its end? Answer from a row of pictures while the page scrolls at the pace of a visitor, or while the program is used, with animations on, and not from the tests. A scene that is nearly done before one looks at it begins too early.
