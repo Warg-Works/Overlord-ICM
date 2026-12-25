@@ -387,7 +387,7 @@ class Around(Built):
             self.assertIn("also_changed", self.ok("in_git", chosen=chosen))
             self.assertEqual(self.ok("resume")["step"], "3.7", chosen)
         self.write("other.py", "x = 1\n")
-        self.assertIn("Hunt for bugs in module M1 again", self.ok("resume")["next_action"])
+        self.assertIn("Do the quality check of module M1 again", self.ok("resume")["next_action"])
 
     def test_records_of_platforms_travel_by_hand(self):
         rm = roadmap.Roadmap.parse("# R\n\nVersion: 0.0.0\n\n### [ ] M1 A | depends: none | platforms: win32, linux | hunted: 2026-12-01 | docs: none\n"

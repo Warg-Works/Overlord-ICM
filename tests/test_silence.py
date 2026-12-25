@@ -172,13 +172,13 @@ class Pipeline(test_v04.V04):
             self.assertEqual(run.call_args.args[2:3] + run.call_args.args[4:], (7200, None))
 
 
-class Plants(only(test_v06.Planted)):
+class Mutates(only(test_v06.Mutated)):
     def runs(self, *ends, **more):
         with mock.patch.object(planted, "run", side_effect=ends) as run, mock.patch.object(planted, "_write"):
-            r = self.plant(self.bug("n > 3", "n >= 3"), **more)
+            r = self.mutate(self.change("n > 3", "n >= 3"), **more)
         return r, [call.args[2:3] + call.args[4:] for call in run.call_args_list]
 
-    def test_only_the_runs_with_a_bug_have_a_limit(self):
+    def test_only_the_runs_with_a_change_have_a_limit(self):
         self.assertEqual(self.runs(0, 1)[1], [(None, 1800), (30,)])
         self.assertEqual(self.runs(0, 1, timeout_seconds=9000)[1], [(9000, None), (30,)])
         self.assertEqual(self.runs(0, 1, timeout_seconds=9)[1], [(9, None), (9,)])

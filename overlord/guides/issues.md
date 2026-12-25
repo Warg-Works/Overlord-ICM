@@ -22,7 +22,7 @@ Once all of them are done and merged into `dev`, Overlord answers the issue in o
 
 With `publish_plan` GitHub shows a milestone for each milestone, and an issue for each module with its features and tasks as a checklist. Overlord writes only titles, the line right below the heading of a milestone, and what is done, and closes each after its merge into `dev`. The roadmap is in charge: change the plan there, never on GitHub. What people write below the list stays, and what they made themselves is never touched. Overlord knows its own by the label `overlord-plan`: leave it on.
 
-In a public repository a result has `ask_once` first. Ask the user exactly that, whatever is on auto. Their yes holds for that repository only. Titles are then read by everybody: keep customers, people, secrets and weaknesses that are still open out of them. What begins with `Fix`, and the leftovers of a hunt, Overlord leaves out there until they are merged, so name a repair so.
+In a public repository a result has `ask_once` first. Ask the user exactly that, whatever is on auto. Their yes holds for that repository only. Titles are then read by everybody: keep customers, people, secrets and weaknesses that are still open out of them. What begins with `Fix`, and the leftovers of a quality check, Overlord leaves out there until they are merged, so name a repair so.
 
 Two people need Overlord in Git to share one plan. When a result says that the repository has a plan already, ask the user what it says, and change nothing on GitHub yourself.
 

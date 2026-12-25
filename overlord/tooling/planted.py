@@ -1,4 +1,4 @@
-"""Plants bugs one at a time and runs the tests on each. A bug that no test notices shows what is not tested.
+"""Mutation testing: makes small temporary changes one at a time and runs the tests on each. A change that no test notices shows what is not tested.
 
 The original files are kept beside the project lock. Should a run be killed, the next Overlord command puts them back.
 """
@@ -15,18 +15,18 @@ from project_files import Silent, run
 
 EXAMPLE = '[{"file": "src/price.py", "old": "total > limit", "new": "total >= limit", "name": "limit included"}]'
 
-LONG = 10  # seconds that the tests take before it pays to find out which of them are closest to a bug
+LONG = 10  # seconds that the tests take before it pays to find out which of them are closest to a change
 
 
 def _bugs(root, source, allowed):
-    """[(name, path, original bytes, bytes with the bug)] from a JSON list. Refuses the list before anything is changed."""
+    """[(name, path, original bytes, changed bytes)] from a JSON list. Refuses the list before anything is changed."""
     try:
         listed = json.loads((root / source).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        raise ValueError(f"Cannot read the bugs in {source}: {error}") from None
+        raise ValueError(f"Cannot read the changes in {source}: {error}") from None
     if not isinstance(listed, list) or not listed or not all(
             isinstance(b, dict) and all(isinstance(b.get(k), str) for k in ("file", "old", "new")) and b["old"] != b["new"] for b in listed):
-        raise ValueError(f"Give the bugs as a JSON list such as {EXAMPLE}")
+        raise ValueError(f"Give the changes as a JSON list such as {EXAMPLE}")
     found = []
     for number, bug in enumerate(listed, 1):
         name = allowed([bug["file"]])[0]
@@ -34,7 +34,7 @@ def _bugs(root, source, allowed):
         windows = b"\r\n" in raw
         old, new = (text.replace("\r\n", "\n").replace("\n", "\r\n" if windows else "\n").encode("utf-8") for text in (bug["old"], bug["new"]))
         if raw.count(old) != 1:
-            raise ValueError(f"Bug {number}: the old text is {raw.count(old)} times in {name}. It must be there exactly once.")
+            raise ValueError(f"Change {number}: the old text is {raw.count(old)} times in {name}. It must be there exactly once.")
         found.append((str(bug.get("name") or f"{name}: {bug['new'].strip()[:60]}"), root / name, raw, raw.replace(old, new)))
     return found
 
@@ -71,8 +71,8 @@ def _last_lines(output):
     return "\n".join(line[:200] for line in lines[-3:])
 
 
-def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1, parts=None, closest=None):
-    """Run `command` without a bug, then with each. It has to fail every time there is one. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one.
+def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=1, parts=None, closest=None, entry="change"):
+    """Run `command` without a change, then with each. It has to fail every time there is one. `entry`: what a change is called in the answer. `seconds`, `silent` and `jobs` as in `run`, the first two for the first one.
     `parts`: the command without its test files, and these. With `closest(files)`, {file: its closest tests}, those run first, and all only when they notice nothing."""
     bugs = _bugs(root, source, allowed)
     caught, survived, alone = [], [], {}
@@ -90,22 +90,22 @@ def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=
             try:
                 code = run(whole, cwd, seconds, output, silent, jobs=jobs)
             except Silent as stop:
-                raise ValueError(f"The tests were stopped without any bug: the run {stop}.\n{_last_lines(output)}") from None
+                raise ValueError(f"The tests were stopped before anything was changed: the run {stop}.\n{_last_lines(output)}") from None
             except subprocess.TimeoutExpired:
-                raise ValueError(f"The tests need more than {seconds} seconds without any bug. Pass a longer --timeout.") from None
+                raise ValueError(f"The tests need more than {seconds} seconds before anything is changed. Pass a longer --timeout.") from None
             end = _last_lines(output)
         if not code:
             break
     if code:
-        raise ValueError(f"The tests must pass before bugs are planted:\n{end}")
+        raise ValueError(f"The tests must pass before anything is changed:\n{end}")
     took = time.monotonic() - started
     near = closest([path.relative_to(root).as_posix() for _, path, *_ in bugs]) if parts and took >= LONG else {}
-    limit = int(took * 3) + 30  # a bug can make a program run forever, and write all the time
+    limit = int(took * 3) + 30  # a change can make a program run forever, and write all the time
     limit = min(seconds, limit) if seconds else limit
     for name, path, original, planted in bugs:
         first = {(root / test).resolve() for test in near.get(path.relative_to(root).as_posix(), ())}
         files = tuple(f for f in parts[1] if (cwd / f).resolve() in first) if first else ()
-        if files and files not in alone:  # a file that runs no test, or needs the others, fails without a bug as well
+        if files and files not in alone:  # a file that runs no test, or needs the others, fails without a change as well
             alone[files] = len(files) < len(parts[1]) and not ends([*parts[0], *files], limit)[0]
         durable.write(note, json.dumps({"path": path.relative_to(root).as_posix(), **{k: base64.b64encode(v).decode("ascii") for k, v in (("original", original), ("planted", planted))}}))
         try:
@@ -118,7 +118,7 @@ def plant(root, source, command, cwd, seconds, note, allowed, silent=None, jobs=
             _write(path, original)
             note.unlink()
         if code:
-            caught.append({"bug": name, "end": end})
+            caught.append({entry: name, "end": end})
         else:
             survived.append(name)
     return {"caught": caught, "survived": survived}

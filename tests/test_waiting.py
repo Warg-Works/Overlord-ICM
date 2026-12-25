@@ -250,7 +250,7 @@ class Walk(unittest.TestCase):
         self.rm.approvals = {"3.6-hunt": "user"}
         self.rm.items["M1"].fields.update({"hunted": "failed 9", "failed hunts": "3", "hunts": "3"})
         step, item, said = position(self.rm, [])
-        self.assertIn("M1 had 3 hunts", said)
+        self.assertIn("M1 had 3 quality checks", said)
         self.assertNotIn("stop until they answer", said)
         self.assertIn('Then run work.py wait --id M1 --markdown "<the question>": it names what can be done until they answer.', said)
         self.wait("M1", why="Repair the two faults now?")

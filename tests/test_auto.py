@@ -69,8 +69,8 @@ class Hunts(unittest.TestCase):
                     continue
                 self.assertNotIn("Ask the user", said)
                 self.assertIn(f"approval of 3.6-hunt is {approval}", said)
-                self.assertIn("add a task for each bug that the last hunt found", said)  # the recommended choice
-                self.assertEqual(roadmap.hunt(rm, "M1", "failed", today="2026-12-20"), f"went on after 2 failed hunts, as the approval of 3.6-hunt is {approval}")
+                self.assertIn("add a task for each defect that the last one found", said)  # the recommended choice
+                self.assertEqual(roadmap.hunt(rm, "M1", "failed", today="2026-12-20"), f"went on after 2 failed quality checks, as the approval of 3.6-hunt is {approval}")
 
 
 class Disputes(unittest.TestCase):

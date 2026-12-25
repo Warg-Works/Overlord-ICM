@@ -4,7 +4,7 @@ Read the cursor with `work.py resume` without changing it. Use the user’s stat
 
 - [Resume Previous Work](resume/skills.md)
 - [Add or Change a Feature](feature/skills.md)
-- [Bug Hunter](bug_hunter/skills.md)
+- [Defect Diagnosis](bug_hunter/skills.md)
 - [Refactor or Optimize](refactor_or_optimize/skills.md)
 - [Security Review](security_review/skills.md)
 - [Start the Next Release](next_release/skills.md), when the cursor is Complete after a handoff

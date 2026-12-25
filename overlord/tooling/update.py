@@ -50,6 +50,7 @@ MARKS = {
 }
 NO_COPY = "Git leaves Overlord out of this project's commits, so it cannot bring this back."
 OLD_WORKFLOW = ".github/workflows/overlord-pipeline.yml"  # that Overlord wrote before v0.14
+CHECK, OLD_CHECK = (f"overlord/3_development_loop/6_validate_module/{name}/skills.md" for name in ("quality", "hunt"))  # its name before v0.25
 BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 # The roadmap explains its own lines in a comment. It is the project's record, so an update changes only that comment.
 BOARD, EXPLAINED = "overlord/docs/roadmap.md", re.compile(r"<!--\r?\nWork has names:.*?-->", re.S)
@@ -490,6 +491,8 @@ def update(source, project, *, dry=False, replace=False):
         if (project / OLD_WORKFLOW).is_file():
             result["no_longer_used"] = (f"{OLD_WORKFLOW}: Overlord's checks run on this computer now and wait for no server. Tell the user, and delete it when the user "
                                         "agrees. If GitHub requires its check “pipeline” before a merge, they have to end that rule first.")
+        if OLD_CHECK in found["own_files"]:
+            result["no_longer_used"] = " ".join(filter(None, (result.get("no_longer_used"), f"{OLD_CHECK}: this project changed it, and its additions belong in {CHECK} now. Tell the user, and delete it when the user agrees.")))
         if dry:
             result.update(_waits(info))
         if found["changed_here"] and not replace:

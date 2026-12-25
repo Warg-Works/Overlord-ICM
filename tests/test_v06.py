@@ -1,4 +1,4 @@
-"""v0.6: fresh review, one-step commits, affected tests, planted bugs, status page, notifications."""
+"""v0.6: fresh review, one-step commits, affected tests, mutation testing, status page, notifications."""
 import json
 import os
 from pathlib import Path
@@ -152,7 +152,7 @@ class Review(Loop):
                 self.assertIn("fresh eyes", self.signoff()["error"])
                 self.review("passed")
                 if git:
-                    self.assertIn("bug hunt", self.signoff()["error"])
+                    self.assertIn("quality check", self.signoff()["error"])
                     self.hunt("passed")
                 self.assertNotIn("error", self.signoff())
 
@@ -331,84 +331,84 @@ class Commands(unittest.TestCase):
                     self.assertEqual(list(Path(tmp).rglob("__pycache__")), [])
 
 
-class Planted(Loop):
+class Mutated(Loop):
     def setUp(self):
         super().setUp()
         self.source = b"def price(n):\r\n    return 0 if n > 3 else 5\r\n"
         (self.root / "shop.py").write_bytes(self.source)
         self.write("test_shop.py", "from shop import price\nassert price(4) == 0 and price(1) == 5\n")
 
-    def plant(self, *bugs, **more):
-        self.write("bugs.json", json.dumps(bugs))
-        return work.work("plant", path=self.info, bugs="bugs.json", command=["python3", "-B", "test_shop.py"], **more)
+    def mutate(self, *changes, **more):
+        self.write("changes.json", json.dumps(changes))
+        return work.work("mutate", path=self.info, changes="changes.json", command=["python3", "-B", "test_shop.py"], **more)
 
-    def bug(self, old, new, name=""):
+    def change(self, old, new, name=""):
         return {"file": "shop.py", "old": old, "new": new, "name": name}
 
-    def test_names_the_bugs_that_no_test_noticed(self):
-        r = self.plant(self.bug("n > 3", "n >= 3", "limit"), self.bug("else 5", "else 6", "amount"))["planted"]
-        self.assertEqual((r["survived"], [c["bug"] for c in r["caught"]]), (["limit"], ["amount"]))
+    def test_names_the_changes_that_no_test_noticed(self):
+        r = self.mutate(self.change("n > 3", "n >= 3", "limit"), self.change("else 5", "else 6", "amount"))["mutated"]
+        self.assertEqual((r["survived"], [c["change"] for c in r["caught"]]), (["limit"], ["amount"]))
         self.assertIn("AssertionError", r["caught"][0]["end"])
         self.assertEqual((self.root / "shop.py").read_bytes(), self.source)
         self.assertFalse(work._planted_path(self.info.resolve()).exists())
 
-    def test_no_bug_lives_on_in_a_cache(self):
+    def test_no_change_lives_on_in_a_cache(self):
         self.write("test_shop.py", "from shop import price\nassert price(1) == 5\n")
-        self.write("bugs.json", json.dumps([self.bug("else 5", "else 6")]))
+        self.write("changes.json", json.dumps([self.change("else 5", "else 6")]))
         command = ["python3", "test_shop.py"]  # writes __pycache__
-        self.assertEqual(work.work("plant", path=self.info, bugs="bugs.json", command=command)["planted"]["survived"], [])
+        self.assertEqual(work.work("mutate", path=self.info, changes="changes.json", command=command)["mutated"]["survived"], [])
         self.assertEqual(subprocess.run([sys.executable, "test_shop.py"], cwd=self.root).returncode, 0)
 
     def test_refusals_change_nothing(self):
-        for bugs, why in (
-            ([self.bug("return 9", "x")], "0 times"), ([self.bug("n", "m")], "times"), ([], "JSON list"), ([{"file": "shop.py"}], "JSON list"),
-            ([{**self.bug("a", "b"), "file": "../x.py"}], "workspace-relative"), ([{**self.bug("a", "b"), "file": "overlord/agent.md"}], "workspace-relative"),
+        for changes, why in (
+            ([self.change("return 9", "x")], "0 times"), ([self.change("n", "m")], "times"), ([], "JSON list"), ([{"file": "shop.py"}], "JSON list"),
+            ([{**self.change("a", "b"), "file": "../x.py"}], "workspace-relative"), ([{**self.change("a", "b"), "file": "overlord/agent.md"}], "workspace-relative"),
         ):
-            self.assertIn(why, self.plant(*bugs)["error"])
+            self.assertIn(why, self.mutate(*changes)["error"])
         self.write("test_shop.py", FAIL)
-        self.assertIn("must pass", self.plant(self.bug("n > 3", "n >= 3"))["error"])
+        self.assertIn("must pass", self.mutate(self.change("n > 3", "n >= 3"))["error"])
         self.assertEqual((self.root / "shop.py").read_bytes(), self.source)
 
-    def ran(self, *bugs, long=0, near="def test_it(self):\n        self.assertEqual(shop.price(1), 5)"):
-        """What planting returns, and the test files of each run after the first, with what stands before them."""
+    def ran(self, *changes, long=0, near="def test_it(self):\n        self.assertEqual(shop.price(1), 5)"):
+        """What mutation testing returns, and the test files of each run after the first, with what stands before them."""
         case = "import unittest\n\n\nclass Case(unittest.TestCase):\n    def test_it(self):\n        {}\n"
         self.write("tests/test_far.py", case.format(f"__import__('subprocess').run([{sys.executable!r}, '-c', 'import shop; assert shop.price(3) == 5'], check=True)"))
         self.write("tests/test_near.py", f"import shop\nimport unittest\n\n\nclass Case(unittest.TestCase):\n    {near}\n")
         self.write("tests/test_other.py", case.format("pass"))
-        self.write("bugs.json", json.dumps(bugs))
+        self.write("changes.json", json.dumps(changes))
         runs, run = [], planted.run
         with mock.patch.object(planted, "LONG", long), mock.patch.object(planted, "run", lambda command, *a, **more: runs.append(command[1:]) or run(command, *a, **more)):
-            r = work.work("plant", path=self.info, bugs="bugs.json", command=["python3", "-m", "unittest", *(f"tests/test_{one}.py" for one in ("far", "near", "other"))])
-        return r["planted"], [(" ".join(words[:3]), [Path(w).stem[5:] for w in words[3:]]) for words in runs[1:]]
+            r = work.work("mutate", path=self.info, changes="changes.json", command=["python3", "-m", "unittest", *(f"tests/test_{one}.py" for one in ("far", "near", "other"))])
+        return r["mutated"], [(" ".join(words[:3]), [Path(w).stem[5:] for w in words[3:]]) for words in runs[1:]]
 
     def test_the_closest_tests_run_first_and_the_others_only_when_they_notice_nothing(self):
-        done, runs = self.ran(self.bug("else 5", "else 6", "amount"), self.bug("n > 3", "n >= 3", "limit"), self.bug("return 0", "return 0.0", "kind"))
-        self.assertEqual(([c["bug"] for c in done["caught"]], done["survived"]), (["amount", "limit"], ["kind"]))
+        done, runs = self.ran(self.change("else 5", "else 6", "amount"), self.change("n > 3", "n >= 3", "limit"), self.change("return 0", "return 0.0", "kind"))
+        self.assertEqual(([c["change"] for c in done["caught"]], done["survived"]), (["amount", "limit"], ["kind"]))
         near, whole = ("-m unittest -f", ["near"]), ("-m unittest -f", ["far", "near", "other"])
-        self.assertEqual(runs, [near, near, near, whole, near, whole])  # the first one without a bug
+        self.assertEqual(runs, [near, near, near, whole, near, whole])  # the first one without a change
 
     def test_closest_tests_that_do_not_pass_by_themselves_say_nothing(self):
         for near in ("pass  # for the tests of others", "def test_it(self):\n        self.assertIn('test_far', ' '.join(__import__('sys').argv))"):
             with self.subTest(near=near):
-                done, runs = self.ran(self.bug("n > 3", "n >= 3", "limit"), self.bug("return 0", "return 0.0", "kind"), near=near)
-                self.assertEqual(([c["bug"] for c in done["caught"]], done["survived"]), (["limit"], ["kind"]))
+                done, runs = self.ran(self.change("n > 3", "n >= 3", "limit"), self.change("return 0", "return 0.0", "kind"), near=near)
+                self.assertEqual(([c["change"] for c in done["caught"]], done["survived"]), (["limit"], ["kind"]))
                 self.assertEqual((self.root / "shop.py").read_bytes(), self.source)
 
     def test_quick_tests_run_together(self):  # looking for the closest ones would take longer
-        done, runs = self.ran(self.bug("else 5", "else 6"), long=60)
+        done, runs = self.ran(self.change("else 5", "else 6"), long=60)
         self.assertEqual((len(done["caught"]), runs), (1, [("-m unittest -f", ["far", "near", "other"])]))
 
     def test_endless_program_is_stopped(self):
         with mock.patch.object(planted, "run", side_effect=[0, subprocess.TimeoutExpired("x", 1)]):
-            r = self.plant(self.bug("return 0", "for _ in range(10 ** 10): pass"))
-        self.assertIn("stopped after", r["planted"]["caught"][0]["end"])
+            r = self.mutate(self.change("return 0", "for _ in range(10 ** 10): pass"))
+        self.assertIn("stopped after", r["mutated"]["caught"][0]["end"])
 
     def test_next_command_restores_after_a_kill(self):
         # A process that ends at once in the middle of a run, as when somebody kills it.
-        self.write("bugs.json", json.dumps([self.bug("n > 3", "n >= 3")]))
+        self.write("changes.json", json.dumps([self.change("n > 3", "n >= 3")]))
         code = ("import os, sys; sys.path.insert(0, 'overlord/tooling'); import planted, work\n"
                 "runs = iter([lambda: 0, lambda: os._exit(9)])\nplanted.run = lambda *a, **more: next(runs)()\n"
-                "work.work('plant', bugs='bugs.json', command=['python3', 'test_shop.py'])")
+                "work.work('mutate', changes='changes.json', command=['python3', 'test_shop.py'])")
         self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root).returncode, 9)
         self.assertIn(b">= 3", (self.root / "shop.py").read_bytes())
         r = work.work("resume", path=self.info)

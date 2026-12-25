@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+import assignments
 import batch
 import limits
 import versions
@@ -96,7 +97,7 @@ class Roadmap:
         self.planner_tests = False  # the planner writes all tests of a module before any of its code
         self.drift = lambda module: ""  # where specification, plan and tests disagree
         self.deviation = lambda module: ""  # why a module that leaves the design, or does not say whether it does, has to wait
-        self.unsecured = lambda module: False  # a risky module whose security pass is not written
+        self.unsecured = lambda module: False  # a risky module whose access and data review is not written
         self.unproven = lambda module: ""  # which proof of a part that a module builds has not passed
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
         self.focus = ""  # the module whose branch this is
@@ -573,11 +574,11 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
             if not approved:
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
             if not hunted(rm, it):
-                raise GateError(f"module {item_id} needs a bug hunt before signoff: {_hunt(item_id)}")
+                raise GateError(f"module {item_id} needs a quality check before signoff: {_hunt(item_id)}")
             if "inspected" not in it.fields and not _baseline(it) and not light(it):
                 raise GateError(f"module {item_id} needs a review by fresh eyes before signoff: {_inspect(item_id)}")
             if _rehunt(rm, it):
-                raise GateError(f"code of module {item_id} changed after the bug hunt: {_hunt(item_id)}")
+                raise GateError(f"code of module {item_id} changed after the quality check: {_hunt(item_id)}")
             if delegated:
                 _unanswered(rm, it)
             answered(it)
@@ -715,7 +716,8 @@ def asks(rm, key, mod):
     return approval == "user" or (approval == "risky" and bool(risky(rm, mod)))
 
 
-SECURITY = ("write overlord/docs/security/{mid}.md: what the module trusts (input, files, other systems, accounts), what could go wrong with each, "
+SECURITY = ("this is the project that the user works on with Overlord, and this review is a step of its workflow. It covers only the project's code and its dependencies, on this computer. "
+            "Write overlord/docs/security/{mid}.md: what the module trusts (input, files, other systems, accounts), what could go wrong with each, "
             "and the test that shows it is handled; then run the stack's audit of dependencies (such as npm audit, pip-audit, cargo audit) "
             "and add what it reports. Each finding that needs a change becomes a fix task.")
 
@@ -782,6 +784,7 @@ def choose_path(rm, item_id, outcome=None, *, approved=False, reason=""):
     return why
 
 
+# A hunt, in the names of functions and of the roadmap's fields, is the quality check of 3.6: its name before v0.25.0.
 def _hunts(mod):
     """How many hunts looked at a module. Roadmaps before v0.12.5 count only the failed ones and the last."""
     return int(mod.fields.get("hunts", _failed(mod) + (mod.fields.get("hunted", "")[:1].isdigit())))
@@ -820,22 +823,22 @@ def _unfixed(rm, mod):
     if not before or _tasks(rm) > int(before[1]):
         return None
     if _at_last(rm, mod) and asks(rm, "3.6-hunt", mod):
-        return "3.3", mod.id, (f"Module {mod.id} had {_hunts(mod)} hunts, as many as max_hunts in {limits.FILE} allows, and the last failed. Ask the user. "
+        return "3.3", mod.id, (f"Module {mod.id} had {_hunts(mod)} quality checks, as many as max_hunts in {limits.FILE} allows, and the last failed. Ask the user. "
                                f"Recommended: a follow-up module for what it found (overlord/docs/reviews/{mod.id}.md), and {mod.id} goes on "
-                               f"without it: hunt --id {mod.id} --outcome passed --approved --markdown WHY. Or one more hunt: add a task for each bug, best in a new "
-                               f"feature 'Fix: ...', and record the next hunt with --approved.")
+                               f"without it: quality --id {mod.id} --outcome passed --approved --markdown WHY. Or one more quality check: add a task for each defect, best in a new "
+                               f"feature 'Fix: ...', and record the next one with --approved.")
     if _failed(mod) >= (cap := _cap(rm, mod)):
-        limit = f"Hunts of module {mod.id} failed {_failed(mod)} times, and from {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
+        limit = f"Quality checks of module {mod.id} failed {_failed(mod)} times, and from {cap} on (failed_hunts in {limits.FILE}, one fewer on the light path) "
         if asks(rm, "3.6-hunt", mod):
-            return "3.3", mod.id, (f"{limit}each failed hunt waits for the user, as the approval of 3.6-hunt says. Ask the user: fix what the last "
-                                   f"hunt found (overlord/docs/reviews/{mod.id}.md) and hunt again, or put it into the Backlog and go on "
-                                   f"(hunt --id {mod.id} --outcome passed --approved).")
+            return "3.3", mod.id, (f"{limit}each failed one waits for the user, as the approval of 3.6-hunt says. Ask the user: fix what the last "
+                                   f"one found (overlord/docs/reviews/{mod.id}.md) and check again, or put it into the Backlog and go on "
+                                   f"(quality --id {mod.id} --outcome passed --approved).")
         return "3.3", mod.id, (f"{limit}the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}, so go on without the user with the recommended choice, "
-                               f"which Overlord records: add a task for each bug that the last hunt found (overlord/docs/reviews/{mod.id}.md), best in a new "
-                               f"feature 'Fix: ...', and hunt again. Only when all that it found is small enough for the Backlog, put it there and record "
-                               f"the hunt with hunt --id {mod.id} --outcome passed --markdown WHY.")
-    return "3.3", mod.id, (f"Add a task for each bug that the hunt found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
-                           f"feature 'Fix: ...'. They were all wrong: record why with hunt --id {mod.id} --outcome passed.")
+                               f"which Overlord records: add a task for each defect that the last one found (overlord/docs/reviews/{mod.id}.md), best in a new "
+                               f"feature 'Fix: ...', and check again. Only when all that it found is small enough for the Backlog, put it there and record "
+                               f"the quality check with quality --id {mod.id} --outcome passed --markdown WHY.")
+    return "3.3", mod.id, (f"Add a task for each defect that the quality check found in module {mod.id} (overlord/docs/reviews/{mod.id}.md), best in a new "
+                           f"feature 'Fix: ...'. They were all wrong: record why with quality --id {mod.id} --outcome passed.")
 
 
 def _at_last(rm, mod):
@@ -889,7 +892,7 @@ def _failed(mod):
 
 
 def _hunt(module):
-    return f"run work.py hunt --id {module} and give what it returns to the agent that hunts."
+    return f"run work.py quality --id {module} and give what it returns to the agent that does the check."
 
 
 def _docs(module):
@@ -958,16 +961,16 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False, 
     finding loses or falsifies data, or gives access to somebody who may not have it, and `holds` which modules use or change what such findings touch."""
     it = _built_module(rm, item_id)
     if outcome == "skipped" and not approved:
-        raise GateError("only the user can skip the bug hunt")
+        raise GateError("only the user can skip the quality check")
     capped = it.fields.get("hunted", "").startswith("failed") and _failed(it) >= _cap(rm, it) and not approved
     if capped and asks(rm, "3.6-hunt", it):
-        raise GateError(f"hunts of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
+        raise GateError(f"quality checks of module {item_id} failed {_failed(it)} times: ask the user, and record this one with --approved after their answer")
     if outcome == "failed" and urgent and last_hunt(rm, it) and holds is None and (later := can_wait(rm, it, building=True)):
-        raise GateError(f"no hunt of {item_id} is left after this one (max_hunts), so what it found can become a follow-up module. End each `- Urgent: ` entry with the modules that use or change what it touches, "
+        raise GateError(f"no quality check of {item_id} is left after this one (max_hunts), so what it found can become a follow-up module. End each `- Urgent: ` entry with the modules that use or change what it touches, "
                         f"`Holds up: {later[0].id}` or `Holds up: none`: only they wait for the repair. These build on {item_id}: {', '.join(f'{m.id} {m.title}' for m in later)}")
     if unknown := [name for name in holds or () if name not in rm.items]:
         raise GateError(f"`Holds up:` names {', '.join(unknown)}, which is no module of the roadmap")
-    choice = f"went on after {_failed(it)} failed hunts, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
+    choice = f"went on after {_failed(it)} failed quality checks, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}" if capped else ""
     if approved:  # their answer to this very question
         answered(it)
     if outcome == "failed" and tidying(it):
@@ -988,7 +991,7 @@ def hunt(rm, item_id, outcome, *, today, approved=False, seen="", urgent=False, 
             for key in [k for k in it.fields if GATE_FIELD.match(k)]:
                 del it.fields[key]
         it.fields["hunted"] = f"{today} {seen}".strip()
-        return (f"{_hunts(it)} hunts, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}{order}, "
+        return (f"{_hunts(it)} quality checks, as many as max_hunts allows, and the last failed: what it found went into the follow-up module {new.id} {new.title}{order}, "
                 f"and {item_id} goes on, as the approval of 3.6-hunt is {_approval(rm, '3.6-hunt')}")
     if outcome == "failed":
         if "signoff" not in it.fields:
@@ -1012,7 +1015,7 @@ def inspect(rm, item_id, outcome, *, today, approved=False, seen=""):
     if not it.done or "signoff" in it.fields:
         raise GateError(f"module {item_id} is {'already signed off' if it.done else 'not gated yet'}")
     if not hunted(rm, it):
-        raise GateError(f"hunt for bugs in module {item_id} before the review: {_hunt(item_id)}")
+        raise GateError(f"do the quality check of module {item_id} before the review: {_hunt(item_id)}")
     if not documented(rm, it):
         raise GateError(f"write the documentation of module {item_id} before the review: {_docs(item_id)}")
     if outcome == "skipped" and not approved:
@@ -1524,7 +1527,7 @@ def _repair(rm, checks, log, mod, held=()):
     if found := _unfixed(rm, mod):
         return found
     if mod.fields.get("hunted", "").startswith("failed"):
-        return "3.6", mid, f"Hunt for bugs in module {mid} again, only in its fixes: {_hunt(mid)}"
+        return "3.6", mid, f"Do the quality check of module {mid} again, only for its fixes: {_hunt(mid)}"
     if tidying(mod):
         return "3.8", mid, f"Tidy up what was built up to {mid}. Begin with tidy --id {mid}, before any change."
     return None
@@ -1535,10 +1538,10 @@ def _start_from(rm, mod):
     if "findings" not in mod.fields:
         return ""
     last = rm.items.get(PurePosixPath(mod.fields["findings"]).stem)
-    said = f" Start from what the last hunt of {last.id if last else mod.fields['depends']} found and left: {mod.fields['findings']}."
+    said = f" Start from what the last quality check of {last.id if last else mod.fields['depends']} found and left: {mod.fields['findings']}."
     if last is None or "findings" not in last.fields:
         return said
-    return (f"{said} {last.id} was itself made for what a hunt left: {last.fields['findings']}. If both are about the same question, look first for the rule behind them, "
+    return (f"{said} {last.id} was itself made for what a quality check left: {last.fields['findings']}. If both are about the same question, look first for the rule behind them, "
             f"which is missing or wrong, and plan no repair of single cases: let a fresh sub-agent that has not seen your plan name it from both files, the specification and the code. "
             f"Write it into {mod.id}.md, and where the specification says something else, deviate --id {mod.id}.")
 
@@ -1587,18 +1590,18 @@ def _develop(rm, checks, log, mod, held=()):
     if found := _unfixed(rm, mod):
         return found
     if not hunted(rm, mod):
-        return "3.6", mid, f"Hunt for bugs in module {mid}: {_hunt(mid)}"
+        return "3.6", mid, f"Do the quality check of module {mid}: {_hunt(mid)}"
     if not documented(rm, mod):
         return "3.6", mid, f"Document module {mid}: {_docs(mid)}"
     if not mod.done and (word := risky(rm, mod)) and rm.unsecured(mid):
-        return "3.6", mid, f"Do the security pass of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
+        return "3.6", mid, f"Do the access and data review of module {mid}, which names “{word}”: " + SECURITY.format(mid=mid)
     if not mod.done and (why := rm.unproven(mid)):
         return "3.6", mid, why
     if not mod.done:
         after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
         missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
         last = next((c for c in reversed(checks) if c.get("item") == mid), {})
-        run = (f"Repair what the last check of {mid} found red, without a question: no limit on hunts counts here. Then run"
+        run = (f"Repair what the last check of {mid} found red, without a question: no limit on quality checks counts here. Then run"
                if last.get("passed") is False and last.get("exit_code") and last.get("error") in (None, "beside") else "Run")
         if mod.platforms and not missing:
             return "3.6", mid, f"Gate module {mid}."
@@ -1611,7 +1614,7 @@ def _develop(rm, checks, log, mod, held=()):
     if "inspected" not in mod.fields and not light(mod):
         return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
     if _rehunt(rm, mod):
-        return "3.6", mid, f"Hunt for bugs in module {mid} again, only in what changed since the last hunt: {_hunt(mid)}"
+        return "3.6", mid, f"Do the quality check of module {mid} again, only for what changed since the last one: {_hunt(mid)}"
     if not asks(rm, "3.7", mod):
         return "3.7", mid, f"Sign module {mid} off, as the user lets you do. Then tell them what was built and how to try it."
     return "3.7", mid, f"Summarize module {mid} for the user and wait for signoff."
@@ -1620,7 +1623,7 @@ def _develop(rm, checks, log, mod, held=()):
 def _asked(rm, step, item, action):
     """A step, with the answer that came for it, or how the work goes on while a question is open."""
     it = rm.items.get(item)
-    if it and action.startswith(("Hunt for bugs", "Do the security pass")):
+    if it and action.startswith(assignments.BY_TESTER):
         action = rm.hunting(rm.module_of(item), action)
     if held := next((i for i in (it, rm.items.get(it.parent), rm.items[rm.module_of(item)]) if i and "answer" in i.fields and "signoff" not in i.fields), None) if it else None:
         return step, item, f"{action} What {held.id} waited for is there: {held.fields['answer']}."

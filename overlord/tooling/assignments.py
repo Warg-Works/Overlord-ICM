@@ -16,7 +16,7 @@ SECTIONS = {
     "3.4-fix": ("3.4 Fix after the builder's tries", (), "user"),  # the user decides when the fixer's rounds failed
     "3.4-dispute": ("3.4 Decide whether a test is wrong", (), "user"),  # the user decides when the specification is unclear
     "3.5": ("3.5 Test the feature", ("3-validate",), None),
-    "3.6-hunt": ("3.6 Hunt for bugs", ("3.6-review", "3-validate"), "user"),  # the user decides when the hunts failed too often
+    "3.6-hunt": ("3.6 Quality check", ("3.6-review", "3-validate"), "user"),  # the user decides when the checks failed too often
     "3.6-docs": ("3.6 Write the documentation", ("3.4-code",), None),
     "3.6-test": ("3.6 Test the module", ("3-validate",), None),
     "3.6-review": ("3.6 Review with fresh eyes", ("3-validate",), None),
@@ -36,7 +36,7 @@ ROLES = {
     "builder": ("2.7, 3.4 code and decide, 3.5, 3.6 test, 3.7, 3.8", ("2.7", "3.4-code", "3.4-decide", "3.5", "3.6-test", "3.7", "3-tidy"), "one for each module"),
     "writer": ("3.6 docs, 5.1 README, changelog, release notes and handoff", ("3.6-docs", "5-docs"), "continues; new at each milestone"),
     "fixer": ("3.4 fix after the builder's tries, 4.2", ("3.4-fix", "4.2"), "new for each job"),
-    "hunter": ("3.6 hunt, 4.1", ("3.6-hunt", "4.1"), "new for each job"),
+    "hunter": ("3.6 quality check, 4.1", ("3.6-hunt", "4.1"), "new for each job"),
     "reviewer": ("3.4 disputes, 3.6 review, 4.3", ("3.4-dispute", "3.6-review", "4.3"), "new for each job"),
 }
 # One preset, chosen by the user on 2026-12-22: standard, the default. The other two are for people with only Claude or only ChatGPT.
@@ -57,6 +57,8 @@ ROLE_OF = {key: role for role, (_, keys, _) in ROLES.items() for key in keys}
 ROLE_HEAD = "| Role | Steps | Harness | Model | Session |"
 # Rows of older tables that are gone, with who approved them. What the user chose there stays.
 OLD_KEYS = {"2": "user", "3-validate": None, "4": None, "4-test": None, "4-validate": "auto"}
+# How roadmap.position's 3.6 actions for the tester begin. The last two: before v0.25.0, as a cursor may still say it.
+BY_TESTER = ("Do the quality check", "Do the access and data review", "Hunt for bugs", "Do the security pass")
 CODE_ACTION = "Write least code"  # roadmap.position's 3.4 action once the task's red is recorded
 ANY = {"harness": "any", "model": "", "effort": ""}
 DECIDE = re.compile(r"Run the comparison|Ask the user to approve the decision|Approve the decision")
@@ -69,6 +71,8 @@ HEAD = "| Key | Section | Harness | Model | Approval |"
 # and drops what a row has too many, but it leaves the text around the tables as it is. The app shows the roles, and would start one more for it.
 SECOND = re.compile(r"^(Second hunter:)[ \t]*(.*?)[ \t]*(?=\r?$)", re.M)
 SECOND_KEY = "second-hunter"  # its name in `assign --owner`
+# Since v0.25.0 the texts say quality check for the hunt and tester for the hunter. The tables, the records and the app keep the older names, and `assign` takes both.
+NEW_NAMES = {"tester": "hunter", "second-tester": SECOND_KEY, "3.6-quality": "3.6-hunt"}
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")  # the last word of a model cell
 
 
@@ -213,8 +217,8 @@ def _with_second(text, words):
     elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["harness"]) or not re.fullmatch(r"[\w./:@# \[\]-]*", row["model"]):
         raise ValueError(f"{SECOND_KEY} is a harness with a model, such as opencode opus high, or none, not: {words}")
     elif alike(row, first := lookup(parse(text), "3.6-hunt")) or provider(row) and provider(row) == provider(first):
-        raise ValueError(f"The second hunter takes over when the provider of the first one, {called(first)}, refuses the hunt or is at its limit. So it needs a model of another provider than {called(row)}. "
-                         f"With --owner \"hunter={called(row)}\" that one hunts from now on.")
+        raise ValueError(f"The second tester takes over when the provider of the first one, {called(first)}, refuses the quality check or is at its limit. So it needs a model of another provider than {called(row)}. "
+                         f"With --owner \"hunter={called(row)}\" that one does the quality check from now on.")
     else:
         words = called(row)
     if SECOND.search(text):
@@ -324,8 +328,9 @@ def key_for(step, next_action):
     if step == "3.8":
         return "3-tidy"
     if step == "3.6":
-        starts = {"Review module": "3.6-review", "Hunt for bugs": "3.6-hunt", "Do the security pass": "3.6-hunt", "Document module": "3.6-docs"}
-        return next((key for start, key in starts.items() if action.startswith(start)), "3.6-test")
+        if action.startswith(BY_TESTER):
+            return "3.6-hunt"
+        return "3.6-review" if action.startswith("Review module") else "3.6-docs" if action.startswith("Document module") else "3.6-test"
     if step == "5.1":
         return "5-docs"
     if re.fullmatch(r"2\.[1-4]", step):

@@ -11,7 +11,7 @@ Due when a milestone is complete, before `dev` goes into `main`, and at the star
 
 1. `python3 overlord/tooling/work.py tidy --id=<module>` before any change. It remembers the code as it is now, and returns the changes of the milestone and the places to look at (`lean`).
 2. Follow [tidy.md](../../guides/tidy.md): look first, choose at most five, change one at a time.
-3. Have the changes hunted (`hunt --id=<module>`, [3.6](../6_validate_module/skills.md)). Nothing is worth it: go on, and say why in the record.
+3. Have a quality check of the changes done (`quality --id=<module>`, [3.6](../6_validate_module/skills.md)). Nothing is worth it: go on, and say why in the record.
 4. Run the whole suite once, as no module did: `python3 overlord/tooling/work.py check --id=<module>`. Repair what fails and run the same command again: it runs only what failed. Where [pipeline.json](../../_config/pipeline.json) has steps for a milestone, it runs these. After the last module of the roadmap Stage 4 does it.
 
 ## Outputs
