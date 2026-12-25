@@ -3304,6 +3304,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             **({"scratch": place} if (place := cleanup.scratch(root, item)) else {}),
             **({"changes": changes + ((" -- ." if " -- ." not in changes else "") + others if others else "")} if changes else {}),
             # Blind: the diff, what it must meet and the evidence; no transcript and no names of models.
+            **({"rules": rules} if (rules := _rules(path)) else {}),
             **({"requirements": covered} if (covered := _covered(path, rm, item)) else {}),
             **({"decisions": made} if not hunting and (made := _touching(path, rm, item)) else {}),
             **({"evidence": f"overlord/docs/checks/{item}.md"} if {item, *(d.id for d in rm.descendants(item))} & {c.get("item") for c in _checks(path)} else {}),
@@ -3633,9 +3634,9 @@ def _planted_path(path):
 
 
 ACTIONS = ("resume", "roadmap", "propose_stack", "save_design", "approve_design", "check", "checkpoint", "gate", "review",
-           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait")
+           "affected", "plant", "status", "metrics", "map", "compact", "next_release", "renumber", "approve_plan", "weigh", "dispute", "deviate", "design_step", "hunt", "document", "module_ui", "tidy", "lean", "spec", "style", "look", "assign", "handoff", "update", "stop", "lesson", "parallel", "redact", "merge", "in_git", "first_commit", "cleanup", "limits", "issues", "wait", "rule")
 # Commands that only look, or that tools and plugins run: they are no work on a step.
-UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
+UNTIMED = {"resume", "roadmap", "affected", "status", "metrics", "lesson", "rule", "parallel", "map", "compact", "assign", "update", "stop", "redact", "merge", "in_git"}
 STOPPING = ("The user asked Overlord to stop at a safe point. Finish only the task you are on and record its check. Then commit, "
             "write the handoff row and the session notes (handoff), and end your turn. Start nothing new.")
 STOPPED = "Stopped at a safe point. End your turn and start nothing new; the next resume goes on."
@@ -3997,6 +3998,8 @@ def _brief(path, saved, notes=("", "", "")):
     tester = key == "3.4-test"
     blind = tester or assignments.ROLE_OF.get(key) in ("reviewer", "hunter", "writer")
     # What stays the same from step to step comes first; it reads alike each time. What the records claim comes after it.
+    if rules := _rules(path):
+        lines += ["", RULES, "", *rules]
     if learned := _lessons(step):
         lines += ["", "## Lessons from earlier work", "", *learned]
     if tenets := _tenets(root):
@@ -4060,7 +4063,9 @@ def _step_brief(path, saved):
         made = (path.parent.parent / "docs" / "step-brief.md")
         fresh = _brief(path, saved)
         if fresh and made.is_file() and (old := made.read_text(encoding="utf-8")).split("\n", 1)[0].rsplit(" ", 2)[0] == fresh.split("\n", 1)[0].rsplit(" ", 2)[0]:
-            return old
+            part = re.compile(rf"^{RULES}\n.*?(?=^## )", re.M | re.S)
+            now, old = part.search(fresh), part.sub("", old)  # a rule holds at once, also one that is younger than the brief
+            return re.sub(r"^(?=## )", lambda _: now[0], old, count=1, flags=re.M) if now else old
         return fresh
     except Exception:  # noqa: BLE001  # the brief is no record: what is wrong with the records, they report themselves
         return None
@@ -4100,6 +4105,37 @@ def _not_in_git(docs):
         durable.write(ignored, (kept.rstrip("\n") + "\n").lstrip("\n") + "".join(f"{n}\n" for n in missing))
 
 
+RULES = "## Rules from the user"
+EVERYWHERE = "- [user] "  # how a rule for all their projects begins among the lessons
+
+
+def _rules(path):
+    """What the user wants from now on, in full: in this project from the session notes, in all of theirs from the lessons."""
+    notes, shared = path.parent.parent / "docs" / "session-notes.md", _lessons_file()
+    here = re.search(rf"^{RULES}[ \t]*\n(.*?)(?=^## |\Z)", notes.read_text(encoding="utf-8"), re.M | re.S) if notes.is_file() else None
+    return [*(here[1].strip().splitlines() if here else ()),
+            *(f"- {row[len(EVERYWHERE):]}" for row in (shared.read_text(encoding="utf-8").splitlines() if shared.is_file() else ()) if row.startswith(EVERYWHERE))]
+
+
+def _rule(path, words, everywhere=False):
+    """Keep one rule of the user, for this project or for all of theirs. Returns how many hold here."""
+    line = " ".join(words.split())
+    if not line or "\n" in words.strip():
+        raise ValueError("A rule is one line, such as: Ask before a new library comes in.")
+    if everywhere:
+        _learn(path, line, "user")
+    elif f"- {line}" not in _rules(path):
+        notes = path.parent.parent / "docs" / "session-notes.md"
+        text = notes.read_text(encoding="utf-8") if notes.is_file() else "# Session Notes\n"
+        if not re.search(rf"^{RULES}[ \t]*$", text, re.M):
+            at = re.search(r"^## ", text, re.M)
+            text = f"{text[:at.start()] if at else text.rstrip() + chr(10) * 2}{RULES}\n\n{text[at.start():] if at else ''}"
+        found = re.search(rf"^{RULES}[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+        rest = text[found.end():]
+        durable.write(notes, f"{text[:found.start()]}{RULES}\n\n" + "\n".join([*found[1].strip().splitlines(), f"- {line}"]) + "\n" + (f"\n{rest}" if rest else ""))
+    return len(_rules(path))
+
+
 def _lessons_file():
     """The user's lessons, kept outside every project, so that each project learns from the others."""
     return Path(os.environ.get("OVERLORD_LESSONS") or Path.home() / ".overlord" / "lessons.md")
@@ -4112,7 +4148,7 @@ def _learn(path, words, step=""):
         raise ValueError("A lesson is one line in general words, such as: Close files in a finally block, also on errors.")
     if _root(path).name.lower() in line.lower():
         raise ValueError("Write the lesson without the project's name or its details: it goes to every project of the user.")
-    if step and not re.fullmatch(r"\d(?:\.\d)?", step):
+    if step not in ("", "user") and not re.fullmatch(r"\d(?:\.\d)?", step):
         raise ValueError("--step names the step the lesson is for, such as 3.4.")
     file = _lessons_file()
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -4314,6 +4350,11 @@ def _work(
         if action == "lesson":
             try:
                 return {**saved, "lessons": _learn(path, markdown, to_step)}
+            except (OSError, ValueError) as error:
+                return refused(str(error))
+        if action == "rule":
+            try:
+                return {**saved, "rules": _rule(path, markdown, chosen == "everywhere")}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "metrics":
@@ -4984,6 +5025,7 @@ def main():
     parser.add_argument("--off", dest="chosen", action="store_const", const="off", help="With in_git: git leaves Overlord out. Both only when the user asks for it.")
     parser.add_argument("--team", dest="chosen", action="store_const", const="team", help="With in_git: the user works in a team. The same as --on, and nobody asks again.")
     parser.add_argument("--alone", dest="chosen", action="store_const", const="alone", help="With in_git: the user works alone. Git goes on as before, and nobody asks again.")
+    parser.add_argument("--everywhere", dest="chosen", action="store_const", const="everywhere", help="With rule: it holds in all projects of the user, in general words. Without it, in this one.")
     parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
