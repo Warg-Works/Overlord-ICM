@@ -1534,6 +1534,10 @@ def _check_target(command, root, directory, files):
         manifest = json.loads((directory / "package.json").read_text(encoding="utf-8"))
         script = args[1] if len(args) > 1 and args[0] == "run" else "test" if args[:1] == ["test"] else ""
         if script in manifest.get("scripts", {}):
+            more = args[args.index("--") + 1:] if "--" in args else [] if runner == "npm" else args[1 + (args[0] == "run"):]  # npm keeps the options before -- for itself
+            said = re.search(r"(?:^|[\s/])(playwright|vitest|jest)(?=\s|$)", re.split(r"&&|\|\||;", manifest["scripts"][script])[-1])
+            if more and said:  # they go to the last command of the script
+                _page_target([said[1], *(["test"] if said[1] == "playwright" else []), *more], directory, tracked)
             return
     if runner in {"cargo", "cargo.exe"}:
         cargo = args[1:] if args[:1] and args[0].startswith("+") else args

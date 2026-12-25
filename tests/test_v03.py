@@ -177,6 +177,18 @@ class PageTargets(Base):
             for named in ([], files[:1]):
                 self.target([*head.split(), *named], files)
 
+    def test_a_script_of_the_project_takes_no_other_options(self):
+        files = ["e2e/a.spec.ts", "vitest.config.ts", "package.json"]
+        scripts = {"e2e": "npm run build && cross-env CI=1 playwright test", "test": "vitest run", "unit": "node_modules/.bin/jest", "own": "node check.js", "serve": "node serve.js playwright.html"}
+        self.target(["npx", "playwright", "test"], [*files, "playwright.config.ts"])  # writes the files
+        (self.root / "package.json").write_text(json.dumps({"scripts": scripts}), encoding="utf-8")
+        target = lambda command: work._check_target(command.split(), self.root, self.root, files)  # noqa: E731
+        for command in ("npm run e2e -- --list", "pnpm run e2e --list", "npm run e2e -- e2e/a.spec.ts -g a", "npm test -- --watch", "yarn run unit --listTests"):
+            with self.assertRaisesRegex(ValueError, "Leave out -", msg=command):
+                target(command)
+        for command in ("npm run e2e", "npm run e2e --silent", "npm run e2e -- e2e/a.spec.ts --workers=1", "npm test -- --coverage", "npm run own -- --list", "npm run serve -- --port 1"):
+            target(command)
+
     def test_what_is_no_run_of_these_tests_is_refused(self):
         self.target(["npx", "playwright", "test"], ["other/c.spec.ts", "playwright.config.ts"])
         for command, files in ((["npx", "playwright", "test", "other/c.spec.ts"], ["playwright.config.ts"]), (["npx", "playwright", "test"], ["e2e/a.spec.ts"]),
