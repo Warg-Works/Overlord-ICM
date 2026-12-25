@@ -4612,6 +4612,12 @@ def _write_as_it_was(file, text):
     durable.write(file, text.replace("\n", "\r\n") if file.is_file() and b"\r\n" in file.read_bytes() else text)
 
 
+def _picture(module, change, noted):
+    """What the pictures of a change are called, by its first words: another change of the module, which waits already, has other ones."""
+    name = "-".join([f"look/{module}", *re.findall(r"[a-z0-9]+", status.LOOK.sub("", change).lower())[:5]])
+    return f"{name}-{len(noted) + 1}" if name == f"look/{module}" and noted or any(f"{name}-" in one for one in noted) else name
+
+
 def _lessons_file():
     """The user's lessons, kept outside every project, so that each project learns from the others."""
     return Path(os.environ.get("OVERLORD_LESSONS") or Path.home() / ".overlord" / "lessons.md")
@@ -5308,9 +5314,12 @@ def _work(
                 doc, rm = _roadmap(path)
                 if item in rm.items and rm.module_of(item) in rm.others():
                     return refused(_on_its_branch(root, rm, item))
-                if item in rm.items and not outcome and markdown.strip() and len({name for name in status.LOOK.findall(markdown) if (root / "overlord/docs" / name).is_file()}) < 2:
-                    module = rm.module_of(item)
-                    return refused(f"Name both pictures in --markdown, before and after, as files of overlord/docs: look/{module}-before.png, look/{module}-after.png.")
+                if item in rm.items and not outcome and markdown.strip():
+                    shown, noted = {name for name in status.LOOK.findall(markdown) if (root / "overlord/docs" / name).is_file()}, [one for _, one in roadmap._unseen(rm.items[rm.module_of(item)])]
+                    taken = " ".join(markdown.split()) not in noted and any(shown <= set(status.LOOK.findall(one)) for one in noted)
+                    if len(shown) < 2 or taken:
+                        return refused(("These pictures belong to a change that waits already, and one answer would clear both. " if len(shown) > 1 else "")
+                                       + "Name both pictures in --markdown, before and after, as files of overlord/docs: {0}-before.png, {0}-after.png.".format(_picture(rm.module_of(item), markdown, noted)))
                 roadmap.wait(rm, item, until, markdown, today=str(date.today()), outcome=outcome, files=files or ())
                 _review_log(path, rm.module_of(item), "The user saw what changed" if outcome else "What changed for people, and the user has not seen yet", markdown)
                 updated, records, asked = text, [(doc, rm.render())], ""

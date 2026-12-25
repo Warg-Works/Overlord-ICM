@@ -314,6 +314,25 @@ class Commands(unittest.TestCase):
         for more in (dict(item="M2", outcome="passed", markdown="CSV files for the exports"), dict(item="M1", until="outside", markdown="The payment key")):
             self.assertNotIn("said_before", self.ok("wait", **more))
 
+    def test_the_pictures_of_a_change_have_a_name_of_their_own(self):
+        see = dict(path=self.info, item="M1.1", until="look")
+        look = self.root / "overlord/docs/look"
+        look.mkdir()
+        named = lambda words: re.findall(r"look/\S+?\.png", work.work("wait", markdown=words, **see)["error"])  # noqa: E731
+        menu, slider = named("The menu is on the left now."), named("The slider is gone: before and after")
+        self.assertEqual(menu, ["look/M1-the-menu-is-on-the-before.png", "look/M1-the-menu-is-on-the-after.png"])
+        self.assertEqual(slider, ["look/M1-the-slider-is-gone-before-before.png", "look/M1-the-slider-is-gone-before-after.png"])
+        for name in (*menu, *slider):
+            (look.parent / name).write_bytes(b"x")
+        self.ok("wait", item="M1.1", until="look", markdown=f"The menu is on the left now: {', '.join(menu)}")
+        self.assertIn("belong to a change that waits already", work.work("wait", markdown=f"The slider is gone: {', '.join(menu)}", **see)["error"])
+        self.assertEqual(named(f"The slider is gone: {', '.join(menu)}")[-2:], ["look/M1-the-slider-is-gone-before.png", "look/M1-the-slider-is-gone-after.png"])
+        self.assertEqual(named("The menu is on the right now.")[0], "look/M1-the-menu-is-on-the-2-before.png")
+        self.assertEqual(named("\u30e1\u30cb\u30e5\u30fc")[0], "look/M1-2-before.png")
+        self.ok("wait", item="M1.1", until="look", markdown=f"The slider is gone: {', '.join(slider)}")
+        left = self.ok("wait", item="M1.1", until="look", outcome="passed", markdown="Good", files=[menu[1]])["waiting"]
+        self.assertEqual([one["why"].split(":")[0] for one in left], ["The slider is gone"])
+
     def test_a_changed_look_holds_nothing_back_until_the_user_saw_it(self):
         what = f"The home page lost its slider{', and with it every picture' * 12}: look/M1-before.png, look/M1-after.png"
         see = dict(item="M1.1", until="look")
