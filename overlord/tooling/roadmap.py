@@ -716,7 +716,7 @@ def asks(rm, key, mod):
     return approval == "user" or (approval == "risky" and bool(risky(rm, mod)))
 
 
-SECURITY = ("this is the user's own project, and they asked for this review. It covers only the project's code and its dependencies, on this computer. "
+SECURITY = ("this is the project that the user works on with Overlord, and this review is a step of its workflow. It covers only the project's code and its dependencies, on this computer. "
             "Write overlord/docs/security/{mid}.md: what the module trusts (input, files, other systems, accounts), what could go wrong with each, "
             "and the test that shows it is handled; then run the stack's audit of dependencies (such as npm audit, pip-audit, cargo audit) "
             "and add what it reports. Each finding that needs a change becomes a fix task.")

@@ -304,10 +304,8 @@ class Brief(test_v09.Fixing):
     def test_an_ordinary_hunt_is_a_quality_check_and_has_no_words_of_security(self):
         self.features()
         given = self.hunt()["reviewer"]
-        self.assertEqual(given["what"], "A quality check of the user's own project, before this work is finished: find what does not work.")
+        self.assertEqual(given["what"], "A quality check of the project that the user works on with Overlord. It is a step of its workflow, before this work is finished: find what does not work.")
         self.assertIsNone(self.SECURITY.search(str(given) + (self.root / given["read"]).read_text(encoding="utf-8")))
-        self.repository()
-        self.assertIn("before this work is merged", self.hunt()["reviewer"]["what"])
 
     def test_a_module_with_a_security_pass_is_told_so(self):
         board = self.docs / "roadmap.md"

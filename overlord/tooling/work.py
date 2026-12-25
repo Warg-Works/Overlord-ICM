@@ -2258,16 +2258,18 @@ def _merge(path, trailers=()):
             raise ValueError(f"You are on {now or 'no branch'}. Switch to the branch of the module: it takes {dev} in, and then goes into {dev} without a conflict in Overlord's records.")
         listed = [entry[3:] for entry in (_git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--", ".") or "").split("\0") if entry]
         if mine := unsaved.unsaved(root, ".", new=False):
-            raise ValueError(f"Commit {_few(mine)} first.")
+            raise ValueError(f"Commit {_few(mine)} first." + " If git refuses that, its answer says what to repair." * (NOTES in mine))
         if _git(root, "remote", "get-url", "origin") and run("fetch", "--quiet", "origin", dev).returncode:
             result["not_fetched"] = f"The server did not answer, so this is the {dev} that this computer knows."
         if not (source := _ahead(root, dev)):
             rm = _roadmap(path)[1]
             _put_right(root)
             if _git(root, "status", "--porcelain", "--", NOTES):
+                run("add", "--", NOTES)  # git may not know them yet
                 done = run("commit", "--quiet", "-m", "The rules as the user said them last", *(f"--trailer={t}" for t in trailers), "--", NOTES)
                 if done.returncode:
-                    raise ValueError(f"The rules in {NOTES} are now as the user said them last, but git did not commit them. Repair that, commit this file, then run work.py merge again. Git said: {(done.stderr or done.stdout).strip()[-600:]}")
+                    run("reset", "--quiet", "--", NOTES)
+                    raise ValueError(f"Git did not commit {NOTES}, where the user's rules stand. Repair that, commit this file, then run work.py merge again. Git said: {(done.stderr or done.stdout).strip()[-600:]}")
                 result["committed"] = (_git(root, "rev-parse", "--short", "HEAD") or "").strip()
             due = _merge_check(path, rm)
             return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), **due,
@@ -3546,7 +3548,7 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
         new = [n for n in _names(root, "ls-files", "--others", "--exclude-standard") if not n.startswith("overlord/")]
         fixes = [f.id for f in rm.children(item) if "signoff" in rm.items[item].fields and roadmap.FIX.match(f.title)]
         return text, None, {"reviewer": {
-            **({"what": f"A quality check of the user's own project, before this work is {'merged' if now else 'finished'}: find what does not work."} if hunting else {}),
+            **({"what": "A quality check of the project that the user works on with Overlord. It is a step of its workflow, before this work is finished: find what does not work."} if hunting else {}),
             "read": f"overlord/3_development_loop/6_validate_module/{'quality' if hunting else 'review'}/skills.md",
             "module": f"overlord/docs/modules/{item}.md",
             **_scratch(root, item),

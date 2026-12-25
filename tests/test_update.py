@@ -167,6 +167,22 @@ class Update(unittest.TestCase):
         self.assertEqual(self.run_update(replace=True)["status"], "Updated")
         self.assertNotIn("Always sing.", self.read("overlord/agent.md"))
 
+    def test_what_a_project_changed_in_the_old_guide_of_the_check_belongs_in_the_new_one(self):
+        data = b"# 3.6 as it was\n"
+        (self.project / update.OLD_CHECK).parent.mkdir()
+        self.put(update.OLD_CHECK, data.decode() + "\nAlso listen to it.\n")
+        self.save(self.project)
+        with (self.new / update.SHIPPED).open("a", encoding="utf-8") as listed:
+            listed.write(f"{update._blob(data)} {update.OLD_CHECK}\n")
+        for r in (self.run_update(dry=True), self.run_update()):
+            self.assertEqual((r["own_files"], r["no_longer_used"]), ([update.OLD_CHECK], f"{update.OLD_CHECK}: this project changed it, and its additions belong in {update.CHECK} now. Tell the user, and delete it when the user agrees."))
+        self.assertIn("Also listen to it.", self.read(update.OLD_CHECK))
+        self.put(update.OLD_CHECK, data.decode())
+        self.save(self.project)
+        r = self.run_update()
+        self.assertEqual((r["remove"], "no_longer_used" in r), ([update.OLD_CHECK], False))
+        self.assertTrue((self.project / update.CHECK).is_file())
+
     def test_refusals(self):
         self.put("overlord/agent.md", self.read("overlord/agent.md") + " ")
         with self.assertRaisesRegex(ValueError, "Commit these changes"):

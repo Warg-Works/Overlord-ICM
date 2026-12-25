@@ -316,6 +316,26 @@ class OnSeveralComputers(InEveryFolder):
             self.doCleanups()
             self.setUp()
 
+    def test_a_branch_whose_notes_git_does_not_know_yet_merges(self):
+        """As after install with only .gitignore committed. Nobody ever said a rule."""
+        notes = "overlord/docs/session-notes.md"
+        self.git(self.dev, "rm", "-q", "--cached", notes)
+        self.git(self.dev, "commit", "-qm", "Without the notes")
+        self.git(self.dev, "switch", "-q", "-c", "m1-one")
+        hook = self.dev / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho not today >&2\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        for _ in range(2):  # each time with the reason
+            with self.assertRaisesRegex(ValueError, "Git said: not today$"):
+                self.do("merge", self.dev)
+            self.assertEqual(self.git(self.dev, "status", "--porcelain", "--", notes), f"?? {notes}\n")
+        hook.unlink()
+        r = self.ok("merge", self.dev)
+        self.assertEqual((r["merged"], "committed" in r), ("", True))
+        self.assertEqual(self.git(self.dev, "show", "--name-only", "--format=", "HEAD").split(), [notes])
+        self.assertNotIn("committed", self.ok("merge", self.dev))
+
     def test_a_hook_that_refuses_the_rules_keeps_the_branch_out_of_dev(self):
         first, _ = self.again()
         hook = self.dev / ".git/hooks/pre-commit"
@@ -323,7 +343,8 @@ class OnSeveralComputers(InEveryFolder):
         hook.write_text("#!/bin/sh\necho not today >&2\nexit 1\n", encoding="utf-8", newline="\n")
         hook.chmod(0o755)
         before = self.git(first, "rev-parse", "HEAD")
-        for words in ("git did not commit them. Repair that, commit this file, then run work.py merge again. Git said: not today$", "^Commit overlord/docs/session-notes.md first.$"):
+        for words in ("^Git did not commit overlord/docs/session-notes.md, where the user's rules stand. Repair that, commit this file, then run work.py merge again. Git said: not today$",
+                      "^Commit overlord/docs/session-notes.md first. If git refuses that, its answer says what to repair.$"):
             with self.assertRaisesRegex(ValueError, words):
                 self.do("merge", first)
         self.assertEqual(self.git(first, "rev-parse", "HEAD"), before)

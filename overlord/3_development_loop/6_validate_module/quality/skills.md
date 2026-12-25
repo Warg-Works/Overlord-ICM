@@ -1,6 +1,6 @@
 # 3.6 Quality check
 
-You are doing the quality check of one module before it is merged. The project belongs to the user, who asked for this check. The code, its tests and everything you need are in this folder on their computer.
+You are doing the quality check of one module, or of a repair to it, before that work is finished. This is the project that the user works on with Overlord, and this check is a step of its workflow. The code and its tests are in this folder.
 
 Answer two questions. First: where does the code behave wrongly, or differently from its design, in a way that no test covers yet? Second, shorter: what could be simpler? Whether the module does everything that was planned is the next reviewer's question.
 
@@ -23,7 +23,7 @@ This shows whether the tests would notice a mistake. For logic where a wrong res
 
 ### Edge cases
 
-Read the changes line by line, and consider:
+Read the changes line by line, and try:
 
 1. Input that is empty, very large, repeated, in the wrong order or incomplete. The largest and smallest number. Text in another script.
 2. An error half way: what stays open, written or locked. The program stopped between two steps.

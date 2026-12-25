@@ -42,12 +42,17 @@ class Words(unittest.TestCase):
                     found += [f"{file.name}:{node.lineno}: {word}" for word in OLD.findall(KEPT.sub("", node.value))]
         self.assertEqual(found, [])
 
-    def test_the_access_and_data_review_says_once_whose_project_it_is(self):
+    def test_the_access_and_data_review_says_once_what_project_it_is(self):
         said = test_v12.SecurityAndRisk.position(self, "Passwords")[2]
-        self.assertTrue(said.startswith("Do the access and data review of module M1, which names “Passwords”: this is the user's own project, and they asked for this review."), said)
-        self.assertEqual(said.count("own project"), 1)
+        self.assertTrue(said.startswith("Do the access and data review of module M1, which names “Passwords”: this is the project that the user works on with Overlord, and this review is a step of its workflow."), said)
+        self.assertEqual(said.count("that the user works on"), 1)
         self.assertIn("Write overlord/docs/security/M1.md: what the module trusts", said)
         self.assertNotRegex(said, roadmap.ASKING)
+
+    def test_nothing_claims_to_know_whose_project_it_is(self):
+        """It can be a client's, a fork or a team's, and nobody has to have asked for the check."""
+        for name in ("3_development_loop/6_validate_module/quality/skills.md", "3_development_loop/6_validate_module/review/skills.md", "tooling/roadmap.py", "tooling/work.py"):
+            self.assertNotRegex((REPO / "overlord" / name).read_text(encoding="utf-8"), r"user's own (?:project|code)|belongs to the user|asked for this (?:check|review)|on their computer", name)
 
     BOARD = test_v12.SecurityAndRisk.BOARD
 
