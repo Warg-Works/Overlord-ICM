@@ -510,8 +510,8 @@ def update(source, project, *, dry=False, replace=False):
             (project / name).unlink()
         for write in writes.values():
             write()
-        # Pages for the browser change with every gate. In git they only cause conflicts between branches.
-        for name in BROWSER:
+        # Pages for the browser change with every gate, and Python makes a .pyc again. In git they only cause conflicts between branches.
+        for name in (*BROWSER, *(n for n in (git(project, "ls-files", "-z", "--", "overlord/tooling") or "").split("\0") if n.endswith(".pyc"))):
             if git(project, "ls-files", "--", name) or last_commit(project, name) is not None:
                 git(project, "rm", "--cached", "--quiet", "--", name)
                 result.setdefault("out_of_git", []).append(name)

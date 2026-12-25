@@ -67,6 +67,18 @@ class Update(unittest.TestCase):
     def run_update(self, **more):
         return update.update(self.new, self.project, **more)
 
+    def test_what_python_keeps_of_the_tools_stays_out_of_git(self):
+        (self.project / "overlord/tooling/.gitignore").unlink()
+        for name in ("overlord/tooling/__pycache__", "overlord/tooling/readers/__pycache__"):
+            (self.project / name).mkdir()
+            self.put(f"{name}/a.cpython-314.pyc", "x")
+        self.git(self.project, "add", "-f", "overlord")
+        self.save(self.project)
+        r = self.run_update()
+        self.assertEqual(r["out_of_git"], ["overlord/tooling/__pycache__/a.cpython-314.pyc", "overlord/tooling/readers/__pycache__/a.cpython-314.pyc"])
+        self.assertTrue((self.project / r["out_of_git"][0]).is_file())
+        self.assertNotIn(".pyc", self.git(self.project, "ls-files") + self.git(self.project, "status", "--porcelain", "--untracked-files=all"))
+
     def test_new_workflow_and_untouched_project(self):
         own = {
             "overlord/docs/roadmap.md": "# Roadmap\n\nVersion: 0.0.0.0\n\n### [ ] 0.1 M1 Mine | depends: none\n\n### [ ] 0.2 M2 Yours | owns: b\n",

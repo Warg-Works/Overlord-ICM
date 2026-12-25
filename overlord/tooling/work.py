@@ -3029,7 +3029,9 @@ def _checked(names, inputs):
 
 
 def _for_commit(root, names, inputs):
-    """Those of these files that a commit after a check takes: what was checked, the standard documents, and Overlord's records where git holds them. Without `inputs` only the records."""
+    """Those of these files that a commit after a check takes: what was checked, the standard documents, and Overlord's records where git holds them. Without `inputs` only the records.
+    A .pyc is never one of them: Python makes it again."""
+    names = [n for n in names if not (n.endswith(".pyc") and (root / n).is_file())]
     if inputs is None:
         return [n for n in names if n.startswith("overlord/")]
     taken = {*_checked(names, inputs), *update.switched(root, names)}
