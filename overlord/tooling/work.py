@@ -2607,10 +2607,12 @@ def _merges(root, rm, done="signoff", complete=False, bring=False):
     now, main, dev, *_ = lines
     handoff, tidy = done == "handoff", rm and any(roadmap.tidying(m) for m in rm.modules())
     steps = [] if now in (main, dev) or handoff and not now else [f"{now or 'the commits of this module'} into {dev}"]
-    if handoff or not tidy and complete and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
+    left = _few([f"{m.id} {m.title}" for m in roadmap.before_main(rm)]) if rm else ""
+    if handoff or not tidy and not left and complete and any("signoff" not in m.fields for m in rm.modules()):  # else stages 4 and 5 come first
         steps.append(f"{dev} into {main}, as the milestone is complete")
+    after = f"{dev} goes into {main} only after {left}, which repairs what a last hunt found." if left else ""
     if not steps:
-        return {}
+        return {"merge": after} if left and complete else {}
     itself, copilot = _branch_settings(root)
     ask = "Then ask the user, and open a pull request for "
     if steps[0].endswith(f" into {dev}") and itself:
@@ -2629,7 +2631,7 @@ def _merges(root, rm, done="signoff", complete=False, bring=False):
         bring and f"Then run work.py merge: it brings {dev} in" + ("" if out else ", settles Overlord's records") + " and names the tag.",
         own, ask + ", and after that merge for ".join(steps) + "." if steps else "")))
     said = said if said.startswith("Commit") else said[5:6].upper() + said[6:]  # without the “Then ” of the next sentence
-    return {"merge": said + person + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "")}
+    return {"merge": said + person + (f" {dev} goes into {main} after the tidying up (3.8)." if tidy and not handoff else "") + f" {after}" * bool(left)}
 
 
 def _due(root, rm):
@@ -2665,7 +2667,7 @@ def _open_merge(root, rm, finished=False):
     if due := _due(root, rm):
         return f"{due[0]} into {dev}"
     signed = [m for m in rm.modules() if "signoff" in m.fields]
-    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or rm.completes(signed[-1])) and not roadmap.tidying(signed[-1]) and not _inside(root, "HEAD", main):
+    if now == dev and signed and (finished or len(signed) < len(rm.modules())) and (finished or rm.completes(signed[-1])) and not roadmap.tidying(signed[-1]) and not roadmap.before_main(rm) and not _inside(root, "HEAD", main):
         return f"{dev} into {main}, as the milestone is complete"
     return ""
 
@@ -3510,6 +3512,9 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             **({"security": f"The plan of this module names “{word}”, so it gets a security pass too. Look also at who can see, change or delete what, and at input that comes from outside. "
                 "Describe the defect and the test that shows it, with no steps to misuse it and no input meant for other systems."}
                if hunting and (word := roadmap.risky(rm, rm.items[item])) else {}),
+            **({"later": f"No hunt of {item} is left after this one, so what you find can become a module of its own. End each `- Urgent: ` entry with the modules that use or change what it touches, `Holds up: {later[0].id}` or `Holds up: none`: only they wait "
+                         f"for its repair. They are {', '.join(f'{m.id} {m.title}' for m in later)}."}
+               if hunting and roadmap.last_hunt(rm, rm.items[item]) and (later := roadmap.can_wait(rm, rm.items[item])) else {}),
             **({"also": [f"git -C {shlex.quote(name)} diff HEAD, and its new files" for name in inner]} if (inner := _open_submodules(root)) else {}),
             **({"lean": found} if hunting and (found := _lean(root, base)) else {}),
             **({"without_patterns": f"{item}.md has no ## Patterns. Judge the structure of new parts by yourself and report that it is missing."}
@@ -3531,7 +3536,10 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
             seen = f"{seen} {_source_tree(root)[:12]}".strip()
         log = path.parent.parent / "docs" / "reviews" / f"{item}.md"  # the follow-up module may also be chosen later, for what the last hunt found
         found = markdown if outcome == "failed" else spec.read(log).rpartition(": bug hunt, failed\n")[2] if log.is_file() else ""
-        if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen, urgent=bool(re.search(r"^- Urgent:", found, re.M))):
+        urgent = re.findall(r"^- Urgent:.*?(?=^(?:[-*#]|\d+\.) |\Z)", found, re.M | re.S)
+        named = [re.search(r"\bHolds up:[*_` ]*(none|M\d.*)", one) for one in urgent]
+        holds = [name for one in named for name in re.findall(r"\bM\d+\b", one[1])] if all(named) else None
+        if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen, urgent=bool(urgent), holds=holds):
             choices.note(_root(path), "3.6-hunt", item, f"{choice}; this hunt {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])
@@ -4744,6 +4752,8 @@ def _work(
                 rm, root = _roadmap(path)[1], path.parent.parent.parent
                 due = _open_merge(root, rm, saved["status"] == "Complete")
                 saved.update({"merge": due} if due else {}, cleanup=cleanup.brief(root, rm, _lines(root)))
+                if left := roadmap.before_main(rm):
+                    saved["before_main"] = [{"module": m.id, "title": m.title, "findings": m.fields["findings"]} for m in left]
             except (OSError, ValueError):
                 pass  # no roadmap yet
             _with_merge(path, saved, running)

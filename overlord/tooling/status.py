@@ -111,6 +111,7 @@ def collect(info_path, saved, rm, project, running=None):
         current = rm.items.get(current.parent)
     done = saved.get("status") == "Complete"
     releases = rm.releases() if rm else {}
+    first = roadmap.before_main(rm) if rm else []
     try:
         chosen = limits.read(info_path.parent.parent.parent)
     except ValueError as error:
@@ -121,7 +122,7 @@ def collect(info_path, saved, rm, project, running=None):
         "time": saved.get("time", {}).get("modules", {}),
         "running": running or {}, "waiting": _waiting(docs, saved, rm), "map": (docs / "map" / "index.html").is_file(),
         "milestones": [{"name": heading, "release": releases.get(heading, ""), "modules": [{
-            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "version": m.fields.get("version", ""), "gated": m.done, "path": m.fields.get("path", ""),
+            "id": m.id, "title": _plain(m.title), "signed": m.fields.get("signoff", ""), "version": m.fields.get("version", ""), "gated": m.done, "path": m.fields.get("path", ""), **({"before_main": True} if m in first else {}),
             "features": [{"id": f.id, "title": _plain(f.title), "done": f.done,
                           "tasks": [[t.id, _plain(t.title), t.done] for t in rm.children(f.id)]} for f in rm.children(m.id)],
         } for m in modules]} for heading, modules in (rm.milestones() if rm else [])],
