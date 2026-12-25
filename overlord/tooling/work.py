@@ -4448,9 +4448,12 @@ RULE = re.compile(rf"^{RULES}[ \t]*\n(.*?)(?=^## |\Z)", re.M | re.S)
 EVERYWHERE = "- [user] "  # how a rule for all their projects begins among the lessons
 
 
+NOTES = "overlord/docs/session-notes.md"
+
+
 def _rules_in(notes):
-    """{the first line of a rule: the rule} from session notes. Indented lines belong to the one above."""
-    found = RULE.search(notes.read_text(encoding="utf-8", errors="replace")) if notes.is_file() else None
+    """{the first line of a rule: the rule} from the text of session notes. Indented lines belong to the one above."""
+    found = RULE.search((notes or "").replace("\r\n", "\n"))
     return {_words(one): one.rstrip() for one in re.split(r"\n+(?=\S)", found[1].strip("\n")) if one.strip()} if found else {}
 
 
@@ -4458,24 +4461,114 @@ def _words(rule):
     return " ".join(re.sub(r"^\s*[-*]\s", "", rule.partition("\n")[0]).split())
 
 
+def _noted_in(place):
+    """The rules in the notes of a folder."""
+    return _rules_in(file.read_text(encoding="utf-8", errors="replace") if (file := place / NOTES).is_file() else "")
+
+
 def _said_here(root):
     """Where git keeps what belongs to this computer: a rule that is said or taken back holds from there at once, in every folder of the project and on
     every branch. None without git."""
     at, _, within = ("" if of_home(root) else _git(root, "rev-parse", "--git-common-dir", "--show-prefix") or "").partition("\n")
-    within = re.sub(r"\W+", "-", f"/{within.strip()}").rstrip("-")  # a repository can hold several projects
-    return (root / at).resolve() / f"overlord-rules{within}.txt" if at else None
+    if not at or not (within := within.strip()):  # a repository can hold several projects
+        return (root / at).resolve() / "overlord-rules.txt" if at else None
+    plain = lambda name: re.sub(r"\W+", "-", f"/{name}").rstrip("-")  # noqa: E731
+    file = (root / at).resolve() / f"overlord-rules{plain(within)}-{hashlib.sha256(within.encode('utf-8', 'surrogateescape')).hexdigest()[:8]}.txt"
+    old = file.with_name(f"overlord-rules{plain(within)}.txt")  # until v0.23.0, also for a folder whose name differs only in signs
+    if old.is_file():
+        info = "overlord/tooling/info.md"
+        others = [one for one in (_git(root, "ls-files", "--full-name", "-z", "--", f":(top)*{info}") or "").split("\0") if one and one != within + info]
+        if plain(within) not in [plain(one.removesuffix(info)) for one in others]:
+            durable.append(file, old.read_text(encoding="utf-8", errors="replace"))
+            old.unlink()
+    return file
+
+
+def _dev_notes(root):
+    """(the copy of dev that is further on, the rules that its notes hold). None for the rules when dev has no such notes: then only this computer knows them."""
+    copies = _copies_of_dev(root) if _lines(root) else []
+    if not copies:
+        return "", None
+    dev = copies[0] if _git(root, "merge-base", "--is-ancestor", copies[-1], copies[0]) is not None else copies[-1]
+    text = _git(root, "show", f"{dev}:./{NOTES}")
+    return dev, None if text is None else _rules_in(text)
+
+
+def _not_on_dev(root, dev, there):
+    """{rule: "+" or "-"} for what was said or taken back on this computer and the notes on dev do not say yet. The other lines go: from then on
+    the notes decide, or a rule would return that another computer took back. An "@" line names dev as it was; v0.23.0 wrote none, and skips them."""
+    lines, mark = {}, ""
+    if not (said := _said_here(root)) or not said.is_file():
+        return {}
+    was = said.read_bytes()
+    for row in was.decode("utf-8", errors="replace").splitlines():
+        if row[:2] in ("+ ", "- "):
+            lines.pop(row[2:], None)
+            lines[row[2:]] = row[0], mark
+        mark = row[2:] if row[:2] == "@ " else ""
+
+    @functools.lru_cache(maxsize=None)
+    def gone(mark):
+        """The rules that a commit on dev took out since."""
+        found = set()
+        for one in (_git(root, "log", "--first-parent", "-m", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=%x00", *([f"{mark}..{dev}"] if mark else [dev]), "--", NOTES) or "").split("\0"):
+            out, new = ({_words(row[1:]) for row in one.splitlines() if row[:1] == sign} for sign in "-+")
+            found |= out - new
+        return found
+
+    @functools.lru_cache(maxsize=None)
+    def still():
+        """The rules in the notes of every folder and branch here that dev lacks."""
+        inside = (_git(root, "rev-parse", "--show-prefix") or "").strip()
+        folders = [Path(row[9:]) / inside for row in (_git(root, "worktree", "list", "--porcelain") or "").splitlines() if row.startswith("worktree ")]
+        branches = (_git(root, "for-each-ref", "--format=%(refname:short)", f"--no-merged={dev}", "refs/heads") or "").split()
+        return {rule for notes in [*map(_noted_in, folders), *(_rules_in(_git(root, "show", f"{one}:./{NOTES}")) for one in branches)] for rule in notes}
+
+    def settled(one, sign, mark):
+        if sign == "+":
+            return one in there or one in gone(mark)
+        return one in gone(mark) and bool(mark) or one not in there and one not in still()
+    left = {one: how for one, how in lines.items() if there is None or not settled(one, *how)}
+    text = "".join(f"@ {mark}\n" * bool(mark) + f"{sign} {one}\n" for one, (sign, mark) in left.items())
+    if text.encode() != was and said.read_bytes() == was:
+        with contextlib.suppress(OSError):  # the next command does it
+            durable.write(said, text) if text else said.unlink()
+    return {one: sign for one, (sign, _) in left.items()}
 
 
 def _rules_here(path):
-    """The rules for this project, as _rules_in. The notes of another branch, and of a module's folder, can lack one or still have it."""
-    root, home, name = _root(path), _home(_root(path)), "overlord/docs/session-notes.md"
-    found = {**(_rules_in(Path(home) / name) if home else {}), **_rules_in(root / name)}
-    for line in said.read_text(encoding="utf-8").splitlines() if (said := _said_here(root)) and said.is_file() else ():
-        if line[:2] == "+ ":
-            found.setdefault(line[2:], f"- {line[2:]}")
-        else:
-            found.pop(line[2:], None)
+    """The rules for this project, as _rules_in: those on dev, what the notes in the project's folder and in this one changed since they left it,
+    and what was said on this computer."""
+    root = _root(path)
+    dev, there = _dev_notes(root)
+    found = dict(there or {})
+    for place in (Path(one) for one in (_home(root), root) if one):
+        if not (place / NOTES).is_file() or (own := _noted_in(place)) == there:
+            continue
+        since = "" if there is None else (_git(place, "merge-base", "HEAD", _git(root, "rev-parse", dev).strip()) or "").strip()
+        base = _rules_in(_git(place, "show", f"{since}:./{NOTES}")) if since else {}
+        for one in base.keys() - own.keys():
+            found.pop(one, None)
+        found.update({one: rule for one, rule in own.items() if rule != base.get(one)})
+    for one, sign in _not_on_dev(root, dev, there).items():
+        found.setdefault(one, f"- {one}") if sign == "+" else found.pop(one, None)
     return found
+
+
+def _take_out(path):
+    """Take the rules that the user took back out of the notes in this folder, or its branch would bring them to dev again."""
+    root, notes = _root(path), _root(path) / NOTES
+    back = _not_on_dev(root, *_dev_notes(root))
+    if own := [rule for one, rule in _noted_in(root).items() if back.get(one) == "-"]:
+        try:
+            text = notes.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return  # a gate does not fail for that
+        found = RULE.search(text)
+        kept = found[0]
+        for rule in own:
+            kept = re.sub(rf"^{re.escape(rule)}[ \t]*(?:\n|\Z)", "", kept, count=1, flags=re.M)
+        _write_as_it_was(notes, text[:found.start()] + kept + text[found.end():])
 
 
 def _rules(path):
@@ -4490,11 +4583,14 @@ def _rule(path, words, everywhere=False, cancel=False):
     line = private.clean(_words(words.strip()))
     if not line or "\n" in words.strip():
         raise ValueError("A rule is one line, such as: Ask before a new library comes in.")
-    here, notes, all_, shared = _rules_here(path), path.parent.parent / "docs" / "session-notes.md", _rules(path), _lessons_file()
-    if cancel and (f"- {line}" not in all_ if everywhere else line not in here):
-        raise ValueError("This rule holds in all projects of the user. With --everywhere it is taken back in all." if f"- {line}" in all_ else f"There is no such rule. These hold: {' '.join(all_) or 'none'}")
+    here, notes, all_, shared = _rules_here(path), _root(path) / NOTES, _rules(path), _lessons_file()
+    rows = shared.read_bytes().splitlines(keepends=True) if shared.is_file() else []
+    left = [row for row in rows if row.rstrip() != f"{EVERYWHERE}{line}".encode()]
+    if cancel and (left == rows if everywhere else line not in here):
+        raise ValueError(f"There is no such rule. These hold: {' '.join(all_) or 'none'}" if f"- {line}" not in all_ else "This rule holds in this project alone. Take it back without --everywhere." if everywhere
+                         else "This rule holds in all projects of the user. With --everywhere it is taken back in all.")
     if everywhere and cancel:
-        _write_as_it_was(shared, "".join(f"{row}\n" for row in shared.read_text(encoding="utf-8").splitlines() if row != EVERYWHERE + line))
+        durable.write(shared, b"".join(left))
     elif everywhere:
         _learn(path, line, "user")
     elif cancel or line not in here:
@@ -4502,11 +4598,12 @@ def _rule(path, words, everywhere=False, cancel=False):
         if not RULE.search(text):
             at = re.search(r"^## ", text, re.M)
             text = f"{text[:at.start()] if at else text + chr(10)}{RULES}\n\n{text[at.start():] if at else ''}"
-        found, own = RULE.search(text), _rules_in(notes)
+        found, own = RULE.search(text), _noted_in(_root(path))
         kept = "\n".join(rule for one, rule in own.items() if one != line) if cancel else "\n".join(filter(None, [found[1].strip("\n"), f"- {line}" * (line not in own)]))
         _write_as_it_was(notes, text[:found.start()] + "\n".join([RULES] + [f"\n{kept}"] * bool(kept)) + "\n" + (f"\n{text[found.end():]}" if text[found.end():] else ""))
         if said := _said_here(_root(path)):
-            durable.append(said, f"{'-' if cancel else '+'} {line}\n")
+            at = (_git(_root(path), "rev-parse", dev) or "").strip() if (dev := _dev_notes(_root(path))[0]) else ""
+            durable.append(said, f"@ {at}\n" * bool(at) + f"{'-' if cancel else '+'} {line}\n")
     return _rules(path)
 
 
@@ -4531,12 +4628,12 @@ def _learn(path, words, step=""):
         raise ValueError("--step names the step the lesson is for, such as 3.4.")
     file = _lessons_file()
     file.parent.mkdir(parents=True, exist_ok=True)
-    text = file.read_text(encoding="utf-8") if file.is_file() else "# Lessons\n\nWhat the user's projects taught, in general words. Every step brief shows the lines of its step first.\n\n"
-    entry = f"- [{step}] {line}" if step else f"- {line}"
-    if entry not in text.splitlines():
-        _write_as_it_was(file, text.rstrip("\n") + "\n" + entry + "\n")
-        text = file.read_text(encoding="utf-8")
-    return sum(row.startswith("- ") for row in text.splitlines())
+    data = file.read_bytes() if file.is_file() else b"# Lessons\n\nWhat the user's projects taught, in general words. Every step brief shows the lines of its step first.\n\n"
+    entry, end = f"- [{step}] {line}" if step else f"- {line}", b"\r\n" if b"\r\n" in data else b"\n"
+    if entry.encode() not in data.splitlines():
+        data = data.rstrip(b"\r\n") + end + entry.encode() + end
+        durable.write(file, data)
+    return sum(row.startswith(b"- ") for row in data.splitlines())
 
 
 def _lessons(step):
@@ -4544,7 +4641,7 @@ def _lessons(step):
     file = _lessons_file()
     if not file.is_file():
         return []
-    rows = [row.strip() for row in file.read_text(encoding="utf-8").splitlines() if row.startswith("- ")][::-1]
+    rows = [row.strip() for row in file.read_text(encoding="utf-8", errors="replace").splitlines() if row.startswith("- ")][::-1]
     return ([r for r in rows if r.startswith(f"- [{step}]")] + [r for r in rows if not r.startswith("- [")])[:8]
 
 
@@ -5339,6 +5436,7 @@ def _work(
         if action == "gate":
             covered = green.get("inputs") or list(green["files"]) if not (signoff or reopen) else []
             _keep_out(_root(path))
+            _take_out(path)
             notes = _commit_notes(path, rm, item, covered, checks)
             if code:
                 result["review_again"] = f"Code that the review read changed: {_few(code)}."
