@@ -24,7 +24,7 @@ Open every picture itself with your image tool, not only its name or size. Compa
 5. Is every text and control said once, needed, with its like, and short ([ui-ux.md](../../../guides/ui-ux.md#before-you-show-a-screen))?
 6. Does it look good? Does it have the character and the idea of the style guide, from the top to the end?
 7. Is anything on it dull or generic, so that it could stand in any other product? In a tool: does it look cared for, and leave the room to the work?
-8. Where section 9 of the style guide names a movement: does the running program do it, and stand still with less motion set?
+8. Where section 9 of the style guide names a movement: does somebody who uses the program see it, from its beginning to its end? Answer from a row of pictures while the page scrolls at the pace of a visitor, or while the program is used, with animations on, and not from the tests. A scene that is nearly done before one looks at it begins too early.
 
 Let 6 and 7 be answered by somebody who did not make it: a sub-agent that gets the pictures, the style guide and these questions, and nothing else; without sub-agents answer them yourself, last and from the pictures alone. What they find counts like every other finding. What concerns a later feature goes to that feature in the module's plan, where its builder reads it.
 

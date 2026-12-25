@@ -63,7 +63,7 @@ The notes in these marks say what belongs there. They disappear once the section
 
 ## 9. Motion
 <!-- level: standard -->
-<!-- standard: What changes on the screen over time, and why: what it tells the user, such as where something went, or what it gives the idea, such as one large movement that people remember. A drawing that looks as if it moved does not answer this. When each begins, how often, and when it ends. In a tool that is used all day movement is short and answers what the user did. One row for each duration, such as motion-fast with 120 ms. With less motion switched on in the system the result is there at once. -->
+<!-- standard: What changes on the screen over time, and why: what it tells the user, such as where something went, or what it gives the idea, such as one large movement that people remember. A drawing that looks as if it moved does not answer this. When each begins, how often, and when it ends. A scene on a page that scrolls begins when most of it is in the window, not with its first line. In a tool that is used all day movement is short and answers what the user did. One row for each duration, such as motion-fast with 120 ms. With less motion switched on in the system the result is there at once. -->
 
 | Token | Value | Used for |
 |---|---|---|
