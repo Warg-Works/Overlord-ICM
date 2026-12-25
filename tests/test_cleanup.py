@@ -798,6 +798,10 @@ class Containers(Finished):
         self.assertEqual(stays["theirs"], "theirs belongs to another project")
         self.assertEqual(stays["own"], "nobody knows whose own is")
         self.assertIn("cannot be looked at", stays["seen"])
+        whole = self.engine  # podman does not describe its pods
+        self.engine = lambda *words: (None, "it is busy") if words[0] == "pod" else whole(*words)
+        self.clean()
+        self.assertEqual(self.removed, [])
 
     def test_what_comes_into_a_pod_while_it_goes_keeps_it(self):
         self.pod("m1-pod", "M1")

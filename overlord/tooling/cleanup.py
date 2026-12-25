@@ -241,8 +241,9 @@ def _containers(root, rm):
         pods, units = {one["Id"]: one for one in _listed(root, engine, "pod")} if engine == "podman" else {}, {}
         for one in _listed(root, engine):
             if one["Id"] not in seen:  # `docker` can be another name of podman
-                units.setdefault(one["Pod"] if one.get("Pod") in pods else one["Id"], []).append(one)
                 seen.add(one["Id"])
+                if not one.get("Pod") or one["Pod"] in pods:  # else nobody can say what is beside it
+                    units.setdefault(one.get("Pod") or one["Id"], []).append(one)
         for name, some in units.items():
             pod = pods.get(name)
             whole, label = (pod or some[0])["Name"].lstrip("/"), says((pod or some[0]["Config"]).get("Labels"))
