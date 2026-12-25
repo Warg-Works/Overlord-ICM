@@ -721,6 +721,10 @@ def _pending(text, path, *, include_context=False):
                         "files": prior.get("inputs") or list(prior["files"]), **_own_limit(prior),
                     }
     result.pop("question", None)
+    if due := _update_due(path, result):
+        for held in ("branch", "blocked", "go_on_in"):  # the update is done first, and the next resume says them again
+            result.pop(held, None)
+        result.update(update_due=due, next_action=due)
     return result if "built_in" in result else assignments.attach(result, path)
 
 
@@ -2278,8 +2282,9 @@ def _merge(path, trailers=()):
         raise ValueError(f"Everything is put together, but git did not commit: {(done.stderr or done.stdout).strip()[-600:]} Repair that, then run work.py merge again.")
     _show_status(path, text)
     tags, due = _new_tags(root, rm, dev), {} if now in (dev, main) else _merge_check(path, rm)
+    new = "" if _out_of_git(root) or update.version(root) == update.version(root, head) else f"This brought {update._name(update.version(root))} of Overlord: read overlord/agent.md again. "
     return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
-            **due, "next_action": "Commit nothing else." if now in (dev, main) else f"{_to_merge(path, due) if due else 'Go on with the module.'} When another branch goes into {dev} before it, run work.py merge again."}
+            **due, "next_action": new + "Commit nothing else." if now in (dev, main) else f"{new}{_to_merge(path, due) if due else 'Go on with the module.'} When another branch goes into {dev} before it, run work.py merge again."}
 
 
 def _new_tags(root, rm, dev):
@@ -3790,6 +3795,76 @@ def _building(path, saved, lines):
     return (saved.get("item") or "A module").split(".")[0] if built else ""
 
 
+def _update_note(path):
+    """Remembers the update that the user asked for while a module is built. It lies in the project's own folder, since the next modules begin there."""
+    home = _home(_root(path))
+    own = Path(home) / "overlord/tooling/info.md" if home else path
+    return _lock_path(own if own.is_file() else path).with_suffix(".update.json")
+
+
+def _asked_update(note):
+    """What the user asked for, or {}. `tried`: it did not work, and holds nothing up."""
+    try:
+        return dict(json.loads(note.read_text(encoding="utf-8")))
+    except (OSError, TypeError, ValueError):
+        return {}
+
+
+def _built_here(path, saved):
+    """The module whose Overlord an update would change while it is built, or "". One in a folder of its own keeps its Overlord until it takes dev in."""
+    root, lines = _root(path), _lines(_root(path))
+    out, module = _out_of_git(root), (saved.get("item") or "").split(".")[0]
+    if "branch" in saved and not (out and _made_for(module.lower(), *lines[3:])):  # nothing of it is here; where git leaves Overlord out, every branch has the same one
+        return ""
+    return _building(path, saved, None if out else lines)
+
+
+def _to_dev(path, saved):
+    """What to do before an update whose commit would not reach dev from this branch, or ""."""
+    root, lines = _root(path), _lines(_root(path))
+    if not lines or lines[0] == lines[2] or lines[2] not in lines[4] or _out_of_git(root) or not ("branch" in saved or (saved["step"] or "")[:1] in ("4", "5")):
+        return ""
+    return f"The next module does not begin on {lines[0] or 'this commit'}: `git switch {lines[2]}` once the finished one is merged into it."
+
+
+def _update_due(path, saved):
+    """The update that was asked for, when the next module would begin, or ""."""
+    asked = _asked_update(_lock_path(path).with_suffix(".update.json"))
+    if not asked or asked.get("tried") or _built_here(path, saved) or (lines := _lines(_root(path))) and not lines[0]:  # commits on no branch are kept first
+        return ""
+    first = _to_dev(path, saved)
+    return f"The user asked for an update of Overlord, and it comes before the next module begins. {f'{first} There, run' if first else 'Run'} `python3 overlord/tooling/work.py update`, then resume."
+
+
+def _update(path, source, *, dry=False, replace=False, now=False, cancel=False):
+    """Update Overlord, or note it while a module is being built here: then `resume` says when it is due."""
+    stay(path)
+    note = _update_note(path)
+    asked, own = _asked_update(note), note.parents[2] == _root(path)
+    if cancel:
+        note.unlink(missing_ok=True)
+        return {"next_action": "Go on. Nobody asks for an update any more."}
+    source, replace = source or asked.get("source") or update.SOURCE, replace or asked.get("replace", False)
+    if dry or now and not own:
+        return update.fetch(path, source, dry=dry, replace=replace)
+    wanted = {"source": str(Path(source).expanduser().resolve()) if Path(source).expanduser().is_dir() else source, "replace": replace}
+    durable.write(note, json.dumps({**wanted, "tried": True}))
+    try:
+        saved = {} if now else _pending(path.read_text(encoding="utf-8"), path)
+        why = ("" if now else "This is the folder of one module." if not own else
+               f"{module} is being built here." if (module := _built_here(path, saved)) else _to_dev(path, saved))
+    except (OSError, ValueError):
+        why = ""  # a broken record: the new version may be able to repair it
+    if why:
+        durable.write(note, json.dumps(wanted))
+        return {"status": "Waits", "next_action": f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then."}
+    result = update.fetch(path, source, replace=replace)
+    if "error" in result:
+        return {**result, "next_action": "The next module does not wait for this update. Settle what is wrong, with the user where it needs them, and run `work.py update` again."}
+    note.unlink(missing_ok=True)
+    return result
+
+
 def _cleanup(path, options):
     """Remove what finished modules left behind, as far as cleanup.json and the user allow it."""
     root = _root(path)
@@ -4427,7 +4502,7 @@ def _work(
             except (OSError, ValueError) as error:
                 return refused(str(error))
             return {**saved, **({"parallel_off": PARALLEL_OFF} if rm.left_out() else {}),
-                    "parallel": [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
+                    "parallel": [] if "update_due" in saved else [{"module": m.id, "owns": roadmap.owns(m), **_start(root, m)} for m in roadmap.parallel(rm)]}
         if action == "first_commit":
             try:
                 made = _first_commit(text, root, trailers)
@@ -5131,7 +5206,7 @@ def main():
     parser.add_argument("--team", dest="chosen", action="store_const", const="team", help="With in_git: the user works in a team. The same as --on, and nobody asks again.")
     parser.add_argument("--alone", dest="chosen", action="store_const", const="alone", help="With in_git: the user works alone. Git goes on as before, and nobody asks again.")
     parser.add_argument("--everywhere", dest="chosen", action="store_const", const="everywhere", help="With rule: it holds in all projects of the user, in general words. Without it, in this one.")
-    parser.add_argument("--cancel", action="store_true", help="With stop: take the request back.")
+    parser.add_argument("--cancel", action="store_true", help="With stop, and with update that waits: take the request back.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
                         "a module, feature or task that comes first, or look: the user has not seen yet what changed for people, and only the release waits. --outcome passed says that it is over, with the user's answer as --markdown.")
@@ -5170,20 +5245,18 @@ def main():
     parser.add_argument("--level", default="", choices=("", *spec.LEVELS), help="With spec and style: how thorough the document is. It can be raised later. "
                         "--file names a document that the user brought.")
     parser.add_argument("--open", action="store_true", help="With status: show the page in the browser.")
-    parser.add_argument("--source", default=update.SOURCE, help="With update: a folder or git address of Overlord.")
+    parser.add_argument("--source", default="", help=f"With update: a folder or git address of Overlord. Default: {update.SOURCE}")
+    parser.add_argument("--now", action="store_true", help="With update: also while a module is being built here. Without it the update waits and comes before the next one begins.")
     parser.add_argument("--decisions-to-files", dest="chosen", action="store_const", const="files", help="With spec, only when the user asks: move the decisions of section 11 into docs/specification/decisions/, "
                         "one file each. Every word, mark and date stays.")
     parser.add_argument("--dry-run", action="store_true", help="With update, move, renumber, redact, in_git, cleanup and spec --decisions-to-files: only say what would change.")
     parser.add_argument("--replace", action="store_true", help="With update: also replace workflow files that were changed in this project.")
     args = parser.parse_args()
     project_files.end_with_me()
-    if args.action == "update":
-        print(json.dumps(update.fetch(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace), ensure_ascii=False, separators=(",", ":")))
-        return
-    if args.action not in ("status", "metrics", "stop", "in_git", "cleanup", "limits", "issues") and not (args.action == "wait" and not args.id) and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
+    if args.action not in ("update", "status", "metrics", "stop", "in_git", "cleanup", "limits", "issues") and not (args.action == "wait" and not args.id) and (args.action != "assign" or args.owner):  # whoever only looks does not work on it
         _note_session(INFO_PATH.resolve(), args.action)
     try:
-        result = work(
+        result = _update(INFO_PATH.resolve(), args.source, dry=args.dry_run, replace=args.replace, now=args.now, cancel=args.cancel) if args.action == "update" else work(
             args.action, markdown=_markdown(args), stack_needs=args.stack_need, phase=args.phase,
             files=args.file, outcome=args.outcome, approved=args.approved,
             command=args.command, cwd=args.cwd, kind=args.kind, check_id=args.check_id,

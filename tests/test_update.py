@@ -1,7 +1,9 @@
 """Updating a project that has an older Overlord."""
 import io
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +13,10 @@ from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_merging  # noqa: E402
 import update  # noqa: E402
+import work  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -413,6 +418,116 @@ class Update(unittest.TestCase):
         self.assertEqual(r["status"], "Preview", r)
         self.assertIn("Cannot get", update.fetch(info, (self.new / "none").as_uri())["error"])
         self.assertIn("needs v0.6", update.fetch(info, str(self.new / "overlord"))["error"])
+
+
+class AskedFor(test_merging.PlanOnDev):
+    """The user asks for an update while modules are built. None of them gets another Overlord under its hands, and the next ones begin with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.new = self.base / "new"
+        shutil.copytree(self.dev / "overlord", self.new / "overlord", ignore=shutil.ignore_patterns(".local"))
+        agent = self.new / "overlord/agent.md"
+        agent.write_text(re.sub(r"Overlord v[\d.]+", "Overlord v9.9.9", agent.read_text(encoding="utf-8")), encoding="utf-8")
+        names = [name for name in update._listed(self.dev, "overlord") if update.OWNED.fullmatch(name)]
+        self.write(self.new, update.SHIPPED, "".join(f"{update._blob(update._text((self.dev / name).read_bytes()))} {name}\n" for name in names))
+
+    def update(self, root, *args):
+        with mock.patch.object(work, "INFO_PATH", root / "overlord/tooling/info.md"), mock.patch.object(sys, "argv", ["work.py", "update", *args]), \
+                mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")) as said:
+            work.main()
+            said.seek(0)
+            return json.loads(said.read())
+
+    def has(self, root):
+        return update.version(root) == (9, 9, 9)
+
+    def alone(self):
+        """One module after the other, each on its branch in the project's own folder."""
+        self.write(self.dev, "overlord/_config/branches.json", "{}")
+        self.write(self.dev, "overlord/docs/roadmap.md", re.sub(r" \| owns: [^\n]*", "", self.board))
+        self.commit(self.dev, "One after the other")
+        self.git(self.dev, "switch", "-q", "-c", "m1-one")
+        self.places["M1"] = self.dev
+
+    def test_one_module_after_the_other(self):
+        self.alone()
+        asked = self.update(self.dev, "--source", str(self.new))
+        self.assertEqual((asked["status"], self.has(self.dev)), ("Waits", False), asked)
+        self.assertIn("M1 is being built here", asked["next_action"])
+        self.assertNotIn("update_due", r := self.ok("resume", self.dev))
+        self.assertIn("M1.1.1", r["next_action"])
+        self.build("M1")
+        self.finish("M1")
+        r = self.ok("resume", self.dev)
+        self.assertIn("`git switch dev`", r["update_due"])
+        self.assertEqual((r["next_action"].count(r["update_due"]), r.get("branch")), (1, None))
+        self.assertEqual((self.update(self.dev)["status"], self.has(self.dev)), ("Waits", False))  # its commit would not reach dev from this branch
+        self.git(self.dev, "switch", "-q", "dev")
+        self.git(self.dev, "merge", "-q", "--no-edit", "m1-one")
+        r = self.ok("resume", self.dev)
+        self.assertNotIn("git switch", r["update_due"])
+        self.assertIn("work.py update", r["next_action"])
+        done = self.update(self.dev)  # from where the user said
+        self.assertEqual((done["status"], done["to"], self.has(self.dev)), ("Updated", "v9.9.9", True), done)
+        self.assertEqual(self.git(self.dev, "log", "-1", "--format=%s"), "Update Overlord to v9.9.9\n")
+        self.assertNotIn("update_due", r := self.ok("resume", self.dev))
+        self.assertIn("M2 gets its own branch", r["branch"])
+
+    def test_modules_in_folders_of_their_own(self):
+        self.ok("map", self.dev)
+        self.commit(self.dev, "The map")
+        self.start("M1")
+        self.start("M2")
+        asked = self.update(self.places["M1"], "--source", str(self.new))
+        self.assertEqual((asked["status"], self.has(self.places["M1"]), self.has(self.dev)), ("Waits", False, False), asked)
+        self.assertNotIn("update_due", self.ok("resume", self.places["M1"]))
+        r = self.ok("parallel", self.dev)
+        self.assertEqual((r["parallel"], "work.py update" in r["next_action"]), ([], True))  # M3 does not begin before it
+        self.assertEqual(self.update(self.dev)["status"], "Updated")
+        self.assertEqual([self.has(place) for place in (self.dev, self.places["M1"], self.places["M2"])], [True, False, False])
+        self.start("M3")
+        self.assertTrue(self.has(self.places["M3"]))
+        self.build("M1")
+        self.finish("M1")
+        self.assertIn("v9.9.9", self.merge("M1")["next_action"])
+        self.assertTrue(self.has(self.places["M1"]))
+        self.assertNotIn("v9.9.9", self.ok("merge", self.places["M1"])["next_action"])
+        self.sound("0.1.0-1")
+
+    def test_left_out_of_git_taken_back_and_failed(self):
+        self.alone()
+        self.git(self.dev, "switch", "-q", "dev")
+        self.git(self.dev, "rm", "-rq", "--cached", "overlord")
+        self.write(self.dev, ".gitignore", "/overlord/\n__pycache__/\n")
+        self.commit(self.dev, "Out")
+        self.git(self.dev, "switch", "-q", "-C", "m1-one")
+        self.assertEqual(self.update(self.dev, "--source", str(self.new), "--dry-run")["status"], "Preview")
+        self.build("M1")
+        self.git(self.dev, "switch", "-q", "dev")  # which has the same Overlord as the branch of M1
+        self.assertEqual(self.update(self.dev, "--source", str(self.new))["status"], "Waits")
+        self.git(self.dev, "switch", "-q", "m1-one")
+        self.update(self.dev, "--cancel")
+        self.assertEqual(list((self.dev / "overlord/.local").glob("*.update.json")), [])
+        self.update(self.dev, "--source", str(self.base / "gone"))
+        self.finish("M1")
+        self.assertIn("begins. Run `python3", self.ok("resume", self.dev)["update_due"])  # on every branch, since no commit has it
+        failed = self.update(self.dev)
+        self.assertEqual((failed["status"], failed["error"].startswith("Cannot get Overlord from")), ("Blocked", True), failed)
+        self.assertNotIn("update_due", self.ok("resume", self.dev))  # one that cannot be done holds nothing up
+        shutil.copytree(self.new, self.base / "gone")
+        self.assertEqual((self.update(self.dev, "--dry-run")["status"], self.update(self.dev)["to"]), ("Preview", "v9.9.9"))  # and where it comes from is still known
+
+    def test_at_once_all_the_same(self):
+        self.start("M1")
+        place = self.places["M1"]
+        self.assertEqual(self.update(place, "--source", str(self.new))["status"], "Waits")
+        self.assertEqual((self.update(place, "--now")["status"], self.has(place), self.has(self.dev)), ("Updated", True, False))
+        self.assertIn("update_due", self.ok("resume", self.dev))  # there it is still to come
+
+
+for _name in [n for n in vars(test_merging.PlanOnDev) if n.startswith("test_")]:
+    setattr(AskedFor, _name, None)
 
 
 class Shipped(unittest.TestCase):

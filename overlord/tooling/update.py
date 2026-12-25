@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in the project
 import apart
 import assignments
 import durable
-from intake import LOCAL, _lock
+from intake import LOCAL, _lock, _lock_path
 import planted
 from project_files import CURSOR, IGNORE, git, ignored, left_out
 import spec
@@ -55,9 +55,10 @@ BROWSER = ("overlord/docs/map/index.html", "overlord/docs/status.html")
 BOARD, EXPLAINED = "overlord/docs/roadmap.md", re.compile(r"<!--\r?\nWork has names:.*?-->", re.S)
 
 
-def version(root):
-    """(0, 6, 0) from the greeting in agent.md."""
-    found = re.search(r"Overlord v(\d+)\.(\d+)\.(\d+)", (root / "overlord/agent.md").read_text(encoding="utf-8"))
+def version(root, commit=""):
+    """(0, 6, 0) from the greeting in agent.md, as it is now or in a commit."""
+    text = (git(root, "show", f"{commit}:./overlord/agent.md") or "") if commit else (root / "overlord/agent.md").read_text(encoding="utf-8")
+    found = re.search(r"Overlord v(\d+)\.(\d+)\.(\d+)", text)
     return tuple(map(int, found.groups())) if found else (0,)
 
 
@@ -515,6 +516,7 @@ def update(source, project, *, dry=False, replace=False):
                 git(project, "rm", "--cached", "--quiet", "--", name)
                 result.setdefault("out_of_git", []).append(name)
         committed, why = (None, "") if out else _commit(project, list(dict.fromkeys([*touched, *left])), result.get("out_of_git", []), f"Update Overlord to {_name(new)}")
+    _lock_path(info).with_suffix(".update.json").unlink(missing_ok=True)  # one that was asked for while a module was built
     made = _run_work(project, "map")
     problems = _run_work(project, "gate", "--verify")
     result.update(map=made.get("error") or made.get("map"), problems=problems.get("error") or problems.get("problems"))

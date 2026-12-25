@@ -179,7 +179,7 @@ Without native tools, run `python3 overlord/tooling/intake.py` or `python3 overl
 - `spec` and `style`: see [Specification and style guide](#specification-and-style-guide). `spec --outcome passed --markdown-file FINDINGS` records what the second reader found. `spec --decisions-to-files [--dry-run]`, only when the user asks: gives each decision of section 11 a file of its own.
 - `lean [--since REF]`: places that are often bloat, in the project or in what changed. `tidy --id MODULE`: begins the tidying up after a milestone, and with `--outcome` records it.
 - `review --id MODULE`: what a reviewer needs, and with `--outcome` the result.
-- `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks, best between two modules.
+- `status [--open]`: the status page for the user. `update [--dry-run]`: a new version of Overlord, only when the user asks. While a module is built here it `Waits`, and `update_due` in `resume` says when it comes: before the next module begins. `--now` does not wait, `--cancel` takes it back.
 - `move --to FOLDER [--dry-run]`: takes the project with its module folders and all open work to a new folder, only when the user asks. Write your notes before it: afterwards the old folder only says where the project is. Copy a project in no other way.
 - `first_commit`: makes the repository with its first commit. `in_git [--on | --off | --alone | --team] [--dry-run]`: see [Branches](#branches).
 - `cleanup [--dry-run]`: see [Branches](#branches). With `--approved --file NAME` it removes what the user agreed to.
