@@ -180,11 +180,19 @@ def same(one, other):
 
 
 def _full(word):
-    """The word of a command with the home folder for ~, with the separators that follow it."""
+    """The word of a command with the home folder for ~, with the separators that follow it. Of several homes the one that holds this project comes
+    first, and it alone for a file of the project: a folder that the project left may still have the same one."""
+    homes, project = _homes(), Path(__file__).resolve().parents[2]
+    own = _parse(str(project)) or ("", ())
+    low = lambda drive, folders: (drive, tuple(name.lower() if drive else name for name in folders))  # noqa: E731
+    holds = [home for home in sorted(homes, key=lambda home: -len(home[1])) if low(own[0], own[1][:len(home[1])]) == low(*home)]
+
     def spell(match):
-        rest, made = match[1], []
-        for drive, folders in _homes():
-            sign = "\\\\" if rest.startswith("\\\\") else "\\" if drive and not rest.startswith("/") else "/"
-            made.append((f"{drive.upper()}:" if drive else "") + sign + sign.join(folders))
-        return next((one for one in made if len(made) > 1 and os.path.exists(one + rest)), made[0] if made else "~") + rest
+        rest = match[1]
+
+        def path(home):
+            sign = "\\\\" if rest.startswith("\\\\") else "\\" if home[0] and not rest.startswith("/") else "/"
+            return (f"{home[0].upper()}:" if home[0] else "") + sign + sign.join(home[1]) + rest
+        found = [path(home) for home in dict.fromkeys([*holds, *homes])] if len(homes) > 1 else []
+        return next((one for one in found if os.path.exists(one) or Path(one).is_relative_to(project)), path(homes[0]) if homes else f"~{rest}")
     return re.sub(r"(?:(?<![\w~])(?<!pytest-of-)|(?<=-[A-Za-z]))~((?:[\\/][^\s\"';,)]*)?)(?![\w~])", spell, word)

@@ -72,6 +72,25 @@ class Forms(unittest.TestCase):
         expect("/Volumes/DISK/home/ann/app/overlord/tooling/private.py", {"/Volumes/DISK/home/ann/app": "~/app", "/Volumes/DISK/x": "/Volumes/DISK/x"})
         expect("/srv/site/home/app/overlord/tooling/private.py", {"/srv/site/home/app/a.py": "/srv/site/home/app/a.py"})  # the project itself is nobody's home
 
+    def test_a_command_runs_in_the_home_that_holds_the_project(self):
+        """The project moved to another disk, and its old folder is still there."""
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve() / "ann"
+            disk = base.parent / "disk/Users/ann"
+            for place in (base, disk):
+                for name in ("shop/.venv/bin/python", "tools/lint.py"):
+                    (place / name).parent.mkdir(parents=True)
+                    (place / name).write_text("", encoding="utf-8")
+            (base / "tools/mine.py").write_text("", encoding="utf-8")
+            (base / "shop/old.py").write_text("", encoding="utf-8")
+            private._known.cache_clear()
+            self.addCleanup(private._known.cache_clear)
+            with home(str(base)), mock.patch.object(private, "__file__", str(disk / "shop/overlord/tooling/private.py")):
+                found = {word: Path(private._full(f"~/{word}")) for word in ("shop/.venv/bin/python", "tools/lint.py", "tools/mine.py", "shop/old.py", "nowhere")}
+            self.assertEqual(found, {"shop/.venv/bin/python": disk / "shop/.venv/bin/python", "tools/lint.py": disk / "tools/lint.py", "tools/mine.py": base / "tools/mine.py",
+                                     "shop/old.py": disk / "shop/old.py",  # of this project, and missing here: the old folder's is no answer
+                                     "nowhere": base / "nowhere"})
+
     def test_the_name_in_the_folders_of_pytest(self):
         self.expect("/home/annexample", {
             "PosixPath('/tmp/pytest-of-annexample/pytest-3/test_a0/x.log')": "PosixPath('/tmp/pytest-of-~/pytest-3/test_a0/x.log')",
