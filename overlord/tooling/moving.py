@@ -124,8 +124,8 @@ def move(info, to, *, dry=False):
             for old, new in folders.items():
                 if old != root:  # git writes down on both sides where the other one is
                     admin = target / ".git" / Path(git(old, "rev-parse", "--absolute-git-dir").strip()).resolve().relative_to(root / ".git")
-                    (admin / "gitdir").write_text(f"{(new / '.git').as_posix()}\n", encoding="utf-8", newline="\n")
-                    (new / ".git").write_text(f"gitdir: {admin.as_posix()}\n", encoding="utf-8", newline="\n")
+                    durable.write(admin / "gitdir", f"{(new / '.git').as_posix()}\n")
+                    durable.write(new / ".git", f"gitdir: {admin.as_posix()}\n")
             for new in copied.values():
                 (new / MOVED).unlink()
             left = f" Only {', '.join(only)} did not go along: the project makes that again." if only else ""
