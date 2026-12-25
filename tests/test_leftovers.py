@@ -207,6 +207,20 @@ class Project(test_v12.Finish):
         self.assertIn("main.py:3 is wrong", (self.docs / "reviews/M1.md").read_text(encoding="utf-8"))
         self.assertIn("follow-up module M2", (self.root / choices.FILE).read_text(encoding="utf-8"))
 
+    def test_what_the_modules_check_finds_red_is_repaired_also_when_no_hunt_is_left(self):
+        self.last_hunt("auto", "main.py:3 is wrong")
+        self.assertTrue(self.document()["next_action"].startswith("Run `work.py check --id M1`"))
+        self.write("check_x.py", test_v12.test_v09.FAIL)
+        self.check("M1")
+        for approval in ("auto", "user"):  # 3.6-hunt decides about hunts alone
+            work.work("assign", path=self.info, approvals=[f"3.6-hunt={approval}"])
+            said = work.work("resume", path=self.info)
+            self.assertEqual((said["step"], said["assigned"]["key"]), ("3.6", "3.6-test"))
+            self.assertTrue(said["next_action"].startswith("Repair what the last check of M1 found red, without a question: the limits hold for hunts and reviews. Then run `work.py check --id M1`"), said["next_action"])
+        self.write("check_x.py", test_v12.test_v09.PASS)
+        self.assertTrue(self.check("M1")["next_action"].startswith("Run `work.py check --id M1`"))
+        self.assertNotIn("error", self.gate("M1"))
+
     def last_hunt(self, approval, found):
         """The third hunt fails, with a module after this one that builds on it."""
         work.work("assign", path=self.info, approvals=[f"3.6-hunt={approval}"])

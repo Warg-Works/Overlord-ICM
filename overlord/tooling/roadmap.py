@@ -1596,14 +1596,17 @@ def _develop(rm, checks, log, mod, held=()):
     if not mod.done:
         after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
         missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
+        last = next((c for c in reversed(checks) if c.get("item") == mid), {})
+        run = (f"Repair what the last check of {mid} found red, without a question: the limits hold for hunts and reviews. Then run"
+               if last.get("passed") is False and last.get("exit_code") and last.get("error") in (None, "beside") else "Run")
         if mod.platforms and not missing:
             return "3.6", mid, f"Gate module {mid}."
         if len(mod.platforms) == 1:
-            return "3.6", mid, f"Run `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
+            return "3.6", mid, f"{run} `work.py check --id {mid}` on {missing[0]}, then gate module {mid}."
         if mod.platforms:
             carry = "copy overlord/ to the other machine and back, as git leaves it out" if rm.left_out() else "commit the roadmap and check logs before switching machines"
-            return "3.6", mid, f"Run `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
-        return "3.6", mid, f"Run `work.py check --id {mid}`, then gate module {mid}."
+            return "3.6", mid, f"{run} `work.py check --id {mid}` on {', '.join(missing)} ({carry}), then gate module {mid}."
+        return "3.6", mid, f"{run} `work.py check --id {mid}`, then gate module {mid}."
     if "inspected" not in mod.fields and not light(mod):
         return "3.6", mid, f"Review module {mid} with fresh eyes: {_inspect(mid)}"
     if _rehunt(rm, mod):
