@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -770,7 +771,9 @@ class Containers(Finished):
         place = self.worktree("m3-part-three")
         with self.program(place) as running:
             self.box("m3-db", ConmonPid=running.pid)
-            self.assertEqual(self.names(self.clean(dry=True), "goes") & {"m3-db"}, {"m3-db"})
+            self.assertIn("m3-db", self.names(self.clean(dry=True), "goes"))
+            shutil.rmtree(place)  # the folder can be gone before it
+            self.assertIn("m3-db", self.names(self.clean(dry=True), "goes"))
 
     def test_a_container_that_goes_while_they_are_listed_keeps_nothing_from_being_seen(self):
         self.box("m1-pg", "M1")

@@ -185,7 +185,7 @@ def labels(root, module):
 
 
 def _listed(root, *kind):
-    """Each container, or pod, of an engine as it describes it. None where it does not run; one that goes meanwhile is left out."""
+    """Each container, or pod, of an engine as it describes it. Nothing where it does not run; one that goes meanwhile is left out."""
     ids = (_run(root, *kind, "ps", *["-a"] * (len(kind) == 1), "-q", "--no-trunc")[0] or "").split()
     look = [*kind, "inspect", *["--type", "container"] * (len(kind) == 1)]
     whole = _run(root, *look, *ids)[0] if ids and len(kind) == 1 else None  # not every podman describes several pods at once
@@ -205,7 +205,7 @@ def _connected(pid):
 
 def _started(root, rm, one):
     """The module from whose folder or scratch folder a container was started, or "". Compose writes that down, and what looks after a container of podman still works there."""
-    at = ((one.get("Config") or {}).get("Labels") or {}).get(COMPOSE) or sys.platform == "linux" and _quiet(os.readlink, f"/proc/{one['State'].get('ConmonPid') or '-'}/cwd")
+    at = ((one.get("Config") or {}).get("Labels") or {}).get(COMPOSE) or sys.platform == "linux" and _quiet(os.readlink, f"/proc/{one['State'].get('ConmonPid') or '-'}/cwd").removesuffix(" (deleted)")
     for folder in (Path(at), *Path(at).parents) if at else ():
         if folder.parent.name == f"overlord-scratch-{_name(root)}":
             return folder.name.upper()
