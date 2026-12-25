@@ -7,7 +7,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | Command | Does |
 | --- | --- |
 | `status --open` | Opens the status page |
-| `update` | Updates Overlord (`--source PATH`, `--dry-run`). While a module is being built it waits and comes before the next one (`--now`, `--cancel`) |
+| `update` | Updates Overlord (`--source PATH`, `--dry-run`). While a module is being built it waits and comes before the next one (`--now`, `--cancel`). `--dry-run` names that module |
 | `move --to FOLDER` | Takes the project to a new folder, with its open work and module folders. The old folder stays and says where the project is (`--dry-run` previews) |
 | `merge` | Before a branch goes into `dev`: brings `dev` in, so that Overlord's files don't conflict on GitHub |
 | `wait --id M5 --markdown "QUESTION"` | Lets a module, feature or task wait for you, for something outside (`--for outside`) or for another one (`--for M4`), while the rest goes on. `--outcome passed --markdown "ANSWER"` ends it. `--outcome merged`: a finished module is in `dev`, where Git cannot tell |

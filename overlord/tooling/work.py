@@ -3993,11 +3993,28 @@ def _update_words(way):
     return f"The user asked for an update of Overlord, and it comes before the next module begins. {f'{way}, and there run' if way else 'Run'} `python3 overlord/tooling/work.py update`, then resume."
 
 
+def _update_waits(path):
+    """(the module that an update waits for, or "", and what `update` answers then). Both are "" when it would not wait. One that is built in a folder
+    of its own holds up no update of the project's folder."""
+    lines = _lines(_root(path))
+    try:
+        saved = _pending(path.read_text(encoding="utf-8"), path)
+        folder = _update_note(path).parents[2] != _root(path) and not (lines and lines[0] == lines[2])
+        module = _own_module(_root(path)) if folder else _built_here(path, saved)
+        why = ("This is the folder of one module." if folder else f"{module} is being built here." if module else
+               "The last commits here are on no branch, and resume says how to keep them." if lines and not lines[0] else "")
+        way = "" if why else _to_dev(path, saved)
+    except (OSError, ValueError):
+        return "", ""  # a broken record: the new version may be able to repair it
+    return module, _update_words(way) if way else why and (  # what resume says too: one of the two has to be the way on
+        f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then.")
+
+
 def _update(path, source, *, dry=False, replace=False, now=False, cancel=False):
     """Update Overlord, or note it while a module is being built here: then `resume` says when it is due."""
     stay(path)
     note = _update_note(path)
-    asked, own, lines = _asked_update(note), note.parents[2] == _root(path), _lines(_root(path))
+    asked, own = _asked_update(note), note.parents[2] == _root(path)
     if cancel:
         note.unlink(missing_ok=True)
         return {"next_action": "Go on. Nobody asks for an update any more."}
@@ -4006,18 +4023,9 @@ def _update(path, source, *, dry=False, replace=False, now=False, cancel=False):
         return update.fetch(path, source, dry=dry, replace=replace)
     wanted = {"source": str(Path(source).expanduser().resolve()) if Path(source).expanduser().is_dir() else source, "replace": replace}
     durable.write(note, json.dumps({**wanted, "tried": True}))
-    try:
-        saved = {} if now else _pending(path.read_text(encoding="utf-8"), path)
-        why = ("" if now else "This is the folder of one module." if not own and not (lines and lines[0] == lines[2]) else
-               f"{module} is being built here." if (module := _built_here(path, saved)) else
-               "The last commits here are on no branch, and resume says how to keep them." if lines and not lines[0] else "")
-        way = "" if now or why else _to_dev(path, saved)
-    except (OSError, ValueError):
-        why = way = ""  # a broken record: the new version may be able to repair it
-    if why or way:
+    if waits := "" if now else _update_waits(path)[1]:
         durable.write(note, json.dumps(wanted))
-        return {"status": "Waits", "next_action": _update_words(way) if way else  # what resume says too: one of the two has to be the way on
-                f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then."}
+        return {"status": "Waits", "next_action": waits}
     result = update.fetch(path, source, replace=replace)
     if "error" in result:
         return {**result, "next_action": "The next module does not wait for this update. Settle what is wrong, with the user where it needs them, and run `work.py update` again."}
@@ -5316,7 +5324,7 @@ def _work(
                     return refused(_on_its_branch(root, rm, item))
                 if item in rm.items and not outcome and markdown.strip():
                     shown, noted = {name for name in status.LOOK.findall(markdown) if (root / "overlord/docs" / name).is_file()}, [one for _, one in roadmap._unseen(rm.items[rm.module_of(item)])]
-                    taken = " ".join(markdown.split()) not in noted and any(shown <= set(status.LOOK.findall(one)) for one in noted)
+                    taken = " ".join(markdown.replace("|", "/").split()) not in noted and any(shown <= set(status.LOOK.findall(one)) for one in noted)
                     if len(shown) < 2 or taken:
                         return refused(("These pictures belong to a change that waits already, and one answer would clear both. " if len(shown) > 1 else "")
                                        + "Name both pictures in --markdown, before and after, as files of overlord/docs: {0}-before.png, {0}-after.png.".format(_picture(rm.module_of(item), markdown, noted)))

@@ -490,6 +490,8 @@ def update(source, project, *, dry=False, replace=False):
         if (project / OLD_WORKFLOW).is_file():
             result["no_longer_used"] = (f"{OLD_WORKFLOW}: Overlord's checks run on this computer now and wait for no server. Tell the user, and delete it when the user "
                                         "agrees. If GitHub requires its check “pipeline” before a merge, they have to end that rule first.")
+        if dry:
+            result.update(_waits(info))
         if found["changed_here"] and not replace:
             return {**result, "status": "Blocked", "changed_here": found["changed_here"],
                     "error": "These workflow files were changed in this project. Nothing was written. Show the user what differs. "
@@ -543,6 +545,16 @@ def update(source, project, *, dry=False, replace=False):
             "next_action": "Read the new overlord/agent.md. Tell the user what changed, then commit if they want commits."}
 
 
+def _waits(info):
+    """What `work.py update` would wait for in this project: this script itself waits for nothing."""
+    import work  # which imports this file
+    try:
+        module, why = work._update_waits(info)
+    except Exception:  # noqa: BLE001  a preview does not fail for that
+        return {}
+    return {"waits_for": [module] * bool(module), **({"waits": why} if why else {})}
+
+
 def _named(project):
     """Whether a harness is named for a role, so that each has sessions of its own."""
     try:
@@ -582,7 +594,7 @@ def main():
     parser.add_argument("--uninstall", action="store_true", help="Take Overlord out of the project. Its code, docs/ and the records in overlord/ stay.")
     parser.add_argument("--records", action="store_true", help="With --uninstall: also remove the project's records (roadmap, reviews, checks, notes, settings).")
     parser.add_argument("--force", action="store_true", help="With --uninstall: also remove changed workflow files, and files that git cannot bring back.")
-    parser.add_argument("--dry-run", action="store_true", help="Only say what would change.")
+    parser.add_argument("--dry-run", action="store_true", help="Only say what would change, and which module `work.py update` would wait for.")
     parser.add_argument("--replace", action="store_true", help="Also replace workflow files that were changed in the project.")
     parser.add_argument("--shipped", action="store_true", help=f"Write {SHIPPED} of a copy of Overlord, before its release.")
     args = parser.parse_args()
