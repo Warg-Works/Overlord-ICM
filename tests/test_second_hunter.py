@@ -113,8 +113,12 @@ class Refused(test_v09.Fixing):
         r = self.hunt("limit", "Try again on Friday.")
         self.assertEqual((r["step"], r["assigned"]["role"]), ("3.6", "builder"))  # whoever hunts may not be able to answer
         for words in ("Ask the user who hunts for bugs in module M1", f"the usage limit of {FIRST} was reached", f"opencode opus high, or opencode fable high, or waiting until the limit of {FIRST} ends and then work.py assign --owner \"hunter={FIRST}\".",
-                      "in this folder", "only after work.py merge there", "work.py wait --id M1"):
+                      "in this folder", "work.py wait --id M1"):
             self.assertIn(words, r["next_action"])
+        there = "Named on dev, a second tester is known in the folder of a module only after work.py merge there."
+        self.assertNotIn(there, r["next_action"])
+        self.write("overlord/_config/branches.json", '{"parallel_modules": true}')
+        self.assertIn(f"Then resume. {there}", work.work("status", path=self.info)["next_action"])
         waits = work.work("wait", path=self.info, item="M1", markdown="Who hunts M1?")
         self.assertNotIn("error", waits)
         r = work.work("wait", path=self.info, item="M1", outcome="passed", markdown="Opus")
@@ -158,11 +162,13 @@ class Refused(test_v09.Fixing):
         for words in ("It was flagged.", "The filter of the provider."):  # the app and the agent say it in different words
             again = self.hunt("refused", words)
             self.assertEqual(again["error"], f'{FIRST} is noted already. {SECOND} does the quality check now. If that one cannot either, say so with --from "{SECOND}".')
-            self.assertNotIn("error", self.hunt("refused", words, sender=FIRST))
+            again = self.hunt("refused", words, sender=FIRST)
+            self.assertEqual(("error" in again, again["not_noted"]), (False, f'{FIRST} is noted already. {SECOND} does the quality check now. If that one cannot either, say so with --from "{SECOND}".'))
             self.assertEqual(self.who(work.work("status", path=self.info)), ("hunter", SECOND))
         self.assertEqual(self.log("reviews/M1.md").count("quality check, not done"), 1)
-        self.hunt("refused", sender=SECOND)
+        self.assertNotIn("not_noted", self.hunt("refused", sender=SECOND))
         self.assertIn("The user says who does the quality check now", self.hunt("limit")["error"])
+        self.assertEqual(self.hunt("refused", sender=SECOND)["not_noted"], f"{SECOND} is noted already. The user says who does the quality check now: resume.")
 
     def test_an_answer_about_the_last_hunt_names_no_hunter(self):
         self.assign("preset=standard")
@@ -232,6 +238,13 @@ class Refused(test_v09.Fixing):
         r = self.hunt("refused")
         self.assertEqual(self.who(r), ("hunter", "codex gpt-6.2-sol max"))
         self.assertIn("as the provider of the model in use refused", r["next_action"])
+        self.assertEqual(self.hunt("refused")["error"], 'The model in use is noted already. codex gpt-6.2-sol max does the quality check now. If that one cannot either, say so with --from "codex gpt-6.2-sol max".')
+
+    def test_where_nobody_is_named_the_question_speaks_of_the_model_in_use(self):
+        r = self.hunt("limit")
+        self.assertIn('or waiting until the limit of the model in use ends and then work.py assign --owner "hunter=any".', r["next_action"])
+        self.assertTrue(self.assign("hunter=any")["next_action"].startswith("Do the quality check of module M1"))
+        self.assertNotIn("not hunted by", self.roadmap())
 
     def test_the_words_belong_to_a_hunt(self):
         for action in ("review", "document"):
@@ -257,7 +270,10 @@ class Refused(test_v09.Fixing):
         run("hunter-1", "resume")
         first = run("hunter-1", "hunt", item="M1", outcome="refused")
         self.assertIn(f"Step 3.6 belongs to {SECOND} now, in a fresh session: run work.py handoff", first["next_action"])
-        run("hunter-1", "hunt", item="M1", outcome="refused")
+        again = run("hunter-1", "hunt", item="M1", outcome="refused", markdown="Opus was refused.")  # it can mean the second one, and nobody else would notice
+        self.assertEqual(("error" in again, again["not_noted"]), (False, f'{FIRST} is noted already. {SECOND} does the quality check now. If that one cannot either, say so with --from "{SECOND}".'))
+        self.assertNotIn("not_noted", first)
+        self.assertNotIn("Opus was refused", self.log("reviews/M1.md"))
         self.assertEqual(self.who(work.work("status", path=self.info)), ("hunter", SECOND))
         self.assertIn("belongs to", run("hunter-1", "hunt", item="M1", outcome="passed", markdown="No bugs.")["error"])
         table = (self.info.parent.parent / "_config/assignments.md").read_text(encoding="utf-8")

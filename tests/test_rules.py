@@ -316,6 +316,22 @@ class OnSeveralComputers(InEveryFolder):
             self.doCleanups()
             self.setUp()
 
+    def test_a_hook_that_refuses_the_rules_keeps_the_branch_out_of_dev(self):
+        first, _ = self.again()
+        hook = self.dev / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho not today >&2\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        before = self.git(first, "rev-parse", "HEAD")
+        for words in ("git did not commit them. Repair that, commit this file, then run work.py merge again. Git said: not today$", "^Commit overlord/docs/session-notes.md first.$"):
+            with self.assertRaisesRegex(ValueError, words):
+                self.do("merge", first)
+        self.assertEqual(self.git(first, "rev-parse", "HEAD"), before)
+        self.assertIn("Speak plainly.", self.read("overlord/docs/session-notes.md", first))
+        hook.unlink()
+        self.git(first, "commit", "-qam", "Notes")
+        self.assertIn("may go into dev", self.ok("merge", first)["next_action"])
+
     def test_taken_back_in_the_folder_of_dev_and_said_again_elsewhere_before_the_commit(self):
         self.elsewhere("Speak plainly.")
         first = self.branch("M1")

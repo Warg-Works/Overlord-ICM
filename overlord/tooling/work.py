@@ -2264,7 +2264,10 @@ def _merge(path, trailers=()):
         if not (source := _ahead(root, dev)):
             rm = _roadmap(path)[1]
             _put_right(root)
-            if _git(root, "status", "--porcelain", "--", NOTES) and not run("commit", "--quiet", "-m", "The rules as the user said them last", *(f"--trailer={t}" for t in trailers), "--", NOTES).returncode:
+            if _git(root, "status", "--porcelain", "--", NOTES):
+                done = run("commit", "--quiet", "-m", "The rules as the user said them last", *(f"--trailer={t}" for t in trailers), "--", NOTES)
+                if done.returncode:
+                    raise ValueError(f"The rules in {NOTES} are now as the user said them last, but git did not commit them. Repair that, commit this file, then run work.py merge again. Git said: {(done.stderr or done.stdout).strip()[-600:]}")
                 result["committed"] = (_git(root, "rev-parse", "--short", "HEAD") or "").strip()
             due = _merge_check(path, rm)
             return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), **due,
@@ -3251,6 +3254,11 @@ def _turned_away(rm, module):
     return [(assignments.row_of(name), *more) for name, *more in re.findall(r"(?:^|, )(.+?) \((refused|limit) ([\d-]+)\)", rm.items[module].fields.get(NOT_BY, ""))]
 
 
+def _named(row, the="the"):
+    """What a sentence calls whoever a row names, also where assignments.md names no harness. `the`: "The" where it begins one."""
+    return f"{the} model in use" if row["harness"] == "any" else assignments.called(row)
+
+
 def _for_app(why):
     """The same words as the desktop app looks for them, in `instead` and in the question who does the check: those from before v0.25.0."""
     return why.replace(" refused the quality check on ", " refused the hunt on ")
@@ -3266,7 +3274,7 @@ def _hunter(path, rm, module):
     if second and assignments.provider(second) in {assignments.provider(row) for row, *_ in tried} - {""}:
         second = None  # the presets can have changed the first one since
     who = next((one for one in (first, second) if one and not any(assignments.alike(one, row) for row, *_ in tried)), None)
-    return who, " and ".join(NO_HUNT[why].format("the model in use" if row["harness"] == "any" else assignments.called(row), day) for row, why, day in tried)
+    return who, " and ".join(NO_HUNT[why].format(_named(row), day) for row, why, day in tried)
 
 
 def _hunting(path, rm, module, action):
@@ -3275,15 +3283,15 @@ def _hunting(path, rm, module, action):
     if not why:
         return action
     if who:
-        return f"{action} That is {assignments.called(who)} now, in a fresh session, as {why}."
+        return f"{action} That is {_named(who)} now, in a fresh session, as {why}."
     tried = _turned_away(rm, module)
     first = assignments.lookup(assignments.read(path), "3.6-hunt")
     back = lambda row: f"{'hunter' if assignments.alike(row, first) else assignments.SECOND_KEY}={assignments.called(row)}"  # noqa: E731
     named = [*assignments.choices(assignments.said(path), [row for row, *_ in tried]),
-             *[f"waiting until the limit of {assignments.called(row)} ends and then work.py assign --owner \"{back(row)}\"" for row, kind, _ in tried if kind == "limit"]]
+             *[f"waiting until the limit of {_named(row)} ends and then work.py assign --owner \"{back(row)}\"" for row, kind, _ in tried if kind == "limit"]]
     return (f"Ask the user who hunts for bugs in module {module}, as {_for_app(why)}, and assignments.md names nobody else. Offer {', or '.join(named) or 'a model of another provider'}. "
-            f"Their choice: work.py assign --owner \"{assignments.SECOND_KEY}=<harness> <model> <effort>\" in this folder, which also holds the next time. Then resume. "
-            "Named on dev, a second tester is known in the folder of a module only after work.py merge there.")
+            f"Their choice: work.py assign --owner \"{assignments.SECOND_KEY}=<harness> <model> <effort>\" in this folder, which also holds the next time. Then resume."
+            + " Named on dev, a second tester is known in the folder of a module only after work.py merge there." * rm.parallel_on)
 
 
 def _assigned(path, result):
@@ -3319,19 +3327,21 @@ def _hunts_again(path, keys, before):
 
 def _cannot_hunt(path, rm, item, why, words, sender=""):
     """Note that whoever should hunt cannot, so that the next one does. It counts as no hunt. When somebody is noted already, it has to be clear that
-    this is not said about them again: by the session, or by `sender`."""
+    this is not said about them again: by the session, or by `sender`. When it is, nothing is written down: returns the words for that, or ""."""
     roadmap._built_module(rm, item)
     tried, left = _turned_away(rm, item), _hunter(path, rm, item)[0]
     who = left or assignments.lookup(assignments.read(path), "3.6-hunt")
     told = assignments.row_of(sender) if sender else _doer if os.environ.get("OVERLORD_SESSION") and _doer.get("role") == "hunter" else None
-    if told and any(assignments.alike(told, row) for row, *_ in tried):
-        return  # that one is noted already
+    now = f"{_named(left, 'The')} does the quality check now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who does the quality check now: resume."
+    already = lambda row: f"{_named(row, 'The')} is noted already. {now}"  # noqa: E731
+    if same := [row for row, *_ in tried if told and assignments.alike(told, row)]:
+        return already(same[0])
     if (tried or sender) and not (told and left and (left["harness"] == "any" or assignments.alike(told, left))):
-        raise ValueError("".join(f"{assignments.called(row)} is noted already. " for row, *_ in tried[-1:]) + (
-            f"{assignments.called(left)} does the quality check now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who does the quality check now: resume."))
+        raise ValueError(already(tried[-1][0]) if tried else now)
     _note_away(rm.items[item], [*tried, (who, why, str(date.today()))])
     said = _hunter(path, rm, item)[1].rpartition(" and ")[2]
     _review_log(path, item, "quality check, not done", f"{said[0].upper()}{said[1:]}." + f" It said: {' '.join(words.split())}" * bool(words.strip()))
+    return ""
 
 
 def _who_hunted(path, rm, module):
@@ -3568,7 +3578,8 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
         raise ValueError("Pass what the reviewer found with --markdown-file.")
     answer = hunting and outcome == "passed" and item in rm.items and roadmap._no_fixes(rm, rm.items[item])  # about what the last hunt found: nobody hunted again
     if outcome in NO_HUNT:
-        _cannot_hunt(path, rm, item, outcome, markdown, sender)
+        noted = _cannot_hunt(path, rm, item, outcome, markdown, sender)
+        same = {"not_noted": noted} if noted else {}
         markdown = ""
     elif hunting:
         root = path.parent.parent.parent
@@ -3589,13 +3600,13 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
     if hunting and outcome in ("passed", "failed") and not _hunter(path, rm, item)[0]:
         del rm.items[item].fields[NOT_BY]  # it could after all, such as when its limit had ended
     _atomic_write(doc, _backlog(rm.render(), item, markdown))
-    now = {"next_action": _hunting(path, rm, item, f"Do the quality check of module {item}: {roadmap._hunt(item)}")} if outcome in NO_HUNT else {}
+    now = {**same, "next_action": _hunting(path, rm, item, f"Do the quality check of module {item}: {roadmap._hunt(item)}")} if outcome in NO_HUNT else {}
     if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
         return text, rm, now
     step, _, action = roadmap.position(rm, _checks(path))
     updated = _move(text, step, f"{'Quality check' if hunting else 'Review'} of {item}: {outcome}.", action)
     if outcome in NO_HUNT:  # the next step names who goes on, also with an access and data review, but not after a fix or the tidying up of a signed module
-        return updated, rm, now if "signoff" in rm.items[item].fields and now["next_action"] not in action else {}
+        return updated, rm, now if "signoff" in rm.items[item].fields and now["next_action"] not in action else same
     if outcome == "failed" and hunting:
         return updated, rm, {}
     if outcome == "failed":
