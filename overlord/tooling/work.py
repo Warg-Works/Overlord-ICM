@@ -1718,6 +1718,56 @@ def _is_proof(path, module, command, directory, files):
 OWN = ["work.py", "check"]  # the command of a check whose tests Overlord chose, when they need several
 
 
+def _neighbours(root, rm, module, checks, command, where):
+    """What a test command names beside the tests of a module that is being built: test files that the project had before it, and folders with such. None when it
+    names nothing and would run all. `where` it runs can be a copy of the project."""
+    known = next((n for n in range(len(command), 0, -1) if batch.known_runner(command[:n])), 0)
+    words = [word for word in command[known:] if not word.startswith("-") and word != "discover"]
+    if not known or not words:
+        return None if known else []
+    base = _base(root, module, rm.items[module].fields.get("was", "")) or "HEAD"
+    own = {t.fields.get("test") for t in rm.descendants(module)} | {f for c in checks if _in_module(c.get("item") or "", module) for f in c.get("failed_files", ())}
+    own |= {*_names(root, "diff", "--name-only", "--no-renames", "--relative", base)}  # the module changed it
+    before = {n for n in _names(root, "ls-tree", "-r", "--name-only", base) if _is_test(rm, n)} - own
+
+    def places(word):
+        full, typed = Path(os.path.normpath(where / word)), Path(os.path.normpath(word))
+        if full.is_relative_to(root):
+            return [full.relative_to(root).as_posix()]
+        parts = full.parts[1:]
+        return ["/".join(parts[n:]) for n in range(len(parts) - (1 if typed.is_absolute() else len(typed.parts)) + 1)]
+
+    def beside(word):
+        names, dotted = places(word.split("::")[0]), word.split(".")
+        files = [*names, *(place for n in range(len(dotted), 0, -1) for place in places("/".join(dotted[:n]) + ".py"))]  # unittest takes the names of modules
+        return not own & {*files} and any(place in before for place in files) or any(place == "." or any(n.startswith(f"{place}/") for n in before) for place in names)
+    return [word for word in words if beside(word)]
+
+
+def _too_much(module, found):
+    """Why a run that names these does not begin while a module is built, or ""."""
+    if found == []:
+        return ""
+    what = f"{_few(found)} {'is' if len(found) == 1 else 'are'} no test of {module}." if found else "This names no test and would run all of them."
+    return (f"{what} While {module} is planned and built only its own tests run, also against a trial version: what it breaks elsewhere is found once, at the end of the module "
+            "(Test runs in overlord/agent.md).")
+
+
+def not_now(command, where):
+    """Why a session does not try this test command now, or "". A broken record keeps nobody from trying something."""
+    path = INFO_PATH.resolve()
+    try:
+        saved = _read_cursor(path.read_text(encoding="utf-8"), path)
+        if saved.get("status") != "Active" or not (saved["step"] or "").startswith("3."):
+            return ""
+        rm, checks = _roadmap(path)[1], _checks(path)
+        step, item = roadmap.position(rm, checks)[:2]
+        module = rm.module_of(item) if item in rm.items else ""
+        return _too_much(module, _neighbours(_root(path), rm, module, checks, command, Path(where))) if module and step <= "3.4" else ""
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
 def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=None, item=None, rerun=False, listed=(), parts=(), says=None, merging=False):
     """`parts`: what `_own_list` chose, and `says` what it chose. `merging`: for the merge of a signed-off module,
     whatever step the project is at. The cursor then stays where it is."""
@@ -1761,6 +1811,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         except ValueError:
             if not _is_proof(path, module, command, directory, files):
                 raise
+    if step[0] == "3" and not rerun and rm.items[item].kind == "task" and (why := _too_much(module, _neighbours(root, rm, module, earlier_checks, command, directory) or [])):
+        raise ValueError(why)
     if step[0] == "3" and not rerun and not merging and (why := _in_vain(path, text, rm, item, earlier_checks, {
             "command": command, "cwd": directory.relative_to(root).as_posix(), "files": dict.fromkeys(files), "list": says,
             "overlord": ".".join(map(str, _overlord_version(path)))})):
@@ -3980,6 +4032,18 @@ def _known_misses(path, docs):
     return lines[:8]
 
 
+def _tests_now(rm, module, item, key):
+    """Which tests run in this step, for the brief, or ""."""
+    never = "Never the neighbouring tests, a folder or all of them: what breaks elsewhere is found once, at the end of the module."
+    trial = (f"No trial version: {module} is on the light path." if roadmap.light(rm.items[module]) else
+             f"A trial version only for a technique that is unclear or risky, of that part alone, with only the new tests of that part, by `{ASIDE}`.")
+    new = [f"`{t.fields['test']}`" for t in rm.descendants(module) if not t.done and "test" in t.fields]
+    said = {"3-plan": f"none. {trial} {never}", "3.4-test": f"only the new ones, {_few(new)}, until each has failed. {trial} {never}",
+            **({key: f"only `{rm.items[item].fields['test']}`. {never}" for key in ("3.4-code", "3.4-fix")} if "test" in rm.items[item].fields else {}),
+            **dict.fromkeys(("3.6-hunt", "3.6-review"), f"only the test of what you examine. {never}")}.get(key)
+    return f"**Tests now**: {said}" if said else ""
+
+
 def _brief(path, saved, notes=("", "", "")):
     """The step brief: what the next model needs for its step and nothing else, from the records and the notes of
     the one before. Short enough for one screen. None outside of Stages 3 to 5."""
@@ -3999,6 +4063,8 @@ def _brief(path, saved, notes=("", "", "")):
     lines += [""] * bool(chain) + [f"- {one.id} {one.title}" + "".join(f" | {k}: {v}" for k, v in one.fields.items() if k in ("test", "report", "look", "depends", "path"))
               for one in chain]
     module = chain[0].id if chain else ""
+    if module and (now := _tests_now(rm, module, item, key)):
+        lines[4:4] = ["", now]
     if module and (plan := docs / "modules" / f"{module}.md").is_file():
         said = [line.strip() for line in plan.read_text(encoding="utf-8").splitlines() if item and re.search(rf"\b{re.escape(item)}\b", line)]
         lines += [f"- In {module}.md: {line}" for line in said[:3]]
@@ -4401,7 +4467,11 @@ def _work(
             try:
                 root = path.parent.parent.parent
                 names = _files(path, files, _is_overlord(root)) if files else affected.changed_files(root, since)
-                return {**saved, "affected": affected.save(root, affected.affected(root, _project_fields(text)["name"], names))} if names else refused("Nothing has changed.")
+                now = ""
+                if (saved["step"] or "").startswith("3.") and saved.get("item"):
+                    rm = _roadmap(path)[1]
+                    now = _tests_now(rm, rm.module_of(saved["item"]), saved["item"], assignments.key_for(saved["step"], saved.get("next_action")))
+                return {**saved, "affected": affected.save(root, affected.affected(root, _project_fields(text)["name"], names)), **({"tests_now": now} if now else {})} if names else refused("Nothing has changed.")
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "plant":

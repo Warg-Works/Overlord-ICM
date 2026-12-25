@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +16,7 @@ import affected  # noqa: E402
 import batch  # noqa: E402
 import pipeline  # noqa: E402
 import project_files  # noqa: E402
+import test_v04  # noqa: E402
 import work  # noqa: E402
 from test_merging import BOARD, Worktrees  # noqa: E402
 
@@ -625,6 +628,60 @@ class Lists(unittest.TestCase):
         for command in (["mvn", "test", "-Dtest=FooTest"], ["java", old], ["build", "--grep", "one"]):  # these run that one alone
             with self.subTest(command=command), self.assertRaisesRegex(ValueError, f"Nothing shows how to run {new}."):
                 self.ways([new], whole={old: (".", command)}, every=[old])
+
+
+class OnlyItsOwn(test_v04.V04):
+    """While a module is planned and built only its own tests run. What it breaks elsewhere is found once, at its end."""
+    tasks = "  - [ ] M1.1.1 T Adds | test: tests/test_new.py\n  - [ ] M1.1.2 T Counts | test: tests/test_grown.py\n"
+    HEAD = [sys.executable, "-m", "unittest"]
+
+    def setUp(self):
+        super().setUp()
+        for name in ("old", "older", "grown"):
+            self.write(f"tests/test_{name}.py", "import unittest\n\n\nclass A(unittest.TestCase):\n    def test_it(self):\n        pass\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "Before")
+        self.write("tests/test_new.py", "import unittest\n\n\nclass A(unittest.TestCase):\n    def test_it(self):\n        self.fail('no code')\n")
+
+    def check_of(self, *names, item="M1.1.1"):
+        return work.work("check", path=self.info, command=[*self.HEAD, *names], files=[n for n in names if n.endswith(".py")], kind="behavior", item=item)
+
+    def aside(self, *command, where=None):
+        tool = self.root / "overlord/tooling/batch.py"
+        shutil.copytree(Path(work.__file__).parent, tool.parent, dirs_exist_ok=True, ignore=shutil.ignore_patterns("info.md", "graph.md", "__pycache__"))
+        return subprocess.run([sys.executable, "-B", str(tool), "--aside", *command], cwd=where or self.root, capture_output=True, text=True)
+
+    def test_the_check_of_a_task_runs_no_test_that_was_there_before_the_module(self):
+        self.assertRegex(self.check_of("tests/test_new.py", "tests/test_old.py")["error"], r"^tests/test_old.py is no test of M1\. .* once, at the end of the module")
+        self.assertFalse(self.check_of("tests/test_new.py")["passed"])
+        self.assertTrue(self.check_of("tests/test_grown.py", item="M1.1.2")["passed"])  # there before, and the test of a task
+        self.write("tests/test_older.py", (self.root / "tests/test_older.py").read_text(encoding="utf-8") + "\n# the module changes what this one expects\n")
+        self.assertIn("passed", self.check_of("tests/test_new.py", "tests/test_older.py"))
+
+    def test_a_trial_version_runs_against_the_new_tests_alone(self):
+        trial = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, trial, ignore_errors=True)
+        shutil.copytree(self.root / "tests", trial / "try" / "tests")
+        for where in (self.root, trial / "try"):
+            said = self.aside(*self.HEAD, "tests/test_new.py", where=where)
+            self.assertIn("no code", said.stdout, said.stderr)
+            for words in (["tests/test_new.py", "tests/test_old.py"], ["tests.test_old"], [str(Path(where) / "tests/test_old.py")], ["discover", "-s", "tests"], ["discover"]):
+                said = self.aside(*self.HEAD, *words, where=where)
+                self.assertEqual((said.returncode, said.stdout), (1, ""), words)
+                self.assertIn("no test of M1" if words != ["discover"] else "names no test", said.stderr, words)
+        self.assertEqual(self.aside(sys.executable, "-c", "print('any other program')").stdout.strip(), "any other program")
+
+    def test_the_brief_names_the_tests_of_the_step(self):
+        brief = lambda step, action: work._brief(self.info, {"step": step, "status": "Active", "next_action": action})  # noqa: E731
+        planned = brief("3.3", "Add tasks with test paths for feature M1.1.")
+        self.assertIn("**Tests now**: none.", planned)
+        self.assertIn("only the new tests of that part", planned)
+        self.assertIn("**Tests now**: only the new ones, `tests/test_new.py`, `tests/test_grown.py`", brief("3.4", "Write a failing test for M1.1.1"))
+        self.assertIn("**Tests now**: only `tests/test_new.py`.", brief("3.4", "Write least code to make M1.1.1 pass"))
+        self.assertIn("only the new ones", work.work("affected", path=self.info, files=["main.py"])["tests_now"])  # whoever asks what a change can break
+        (self.docs / "roadmap.md").write_text(self.roadmap().replace("| depends: none", "| depends: none | path: light", 1), encoding="utf-8")
+        self.assertIn("No trial version: M1 is on the light path.", brief("3.3", "Add tasks with test paths for feature M1.1."))
 
 
 if __name__ == "__main__":

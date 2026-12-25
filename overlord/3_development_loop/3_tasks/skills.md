@@ -11,6 +11,8 @@ Break each feature into tasks. One task is one observable behavior with its own 
 
 When the work is a comparison that ends in a choice (a library, a format, a rendering path), write an evaluation task instead: `  - [ ] M<n>.F.K E <title> | report: <path>`. The report lives in the project, outside `overlord/`. A task has `test:` or `report:`, never both.
 
+While you plan, no test runs that the project had before the module ([when a trial version is worth it](../4_build_task/skills.md#all-tasks)).
+
 When the user wants to approve plans (`3-plan` in [assignments.md](../../_config/assignments.md)), `resume` says so after the last task is written: show features and tasks in a few lines with a link to `M<n>.md`, and after “approve plan” run `python3 overlord/tooling/work.py approve_plan --id=M<n> --approved`.
 
 Then run `python3 overlord/tooling/work.py weigh --id=M<n>`. It records the module's path from its plan: light when it has at most 2 features and 6 tasks and names nothing risky (stored data, security, the network, money, deleting, a public interface), otherwise full. On the light path each feature runs its tests once (the check of its last task counts when it ran them all), the module gets one hunt and no separate review. Tell the user the path in one line. A module that only shows things (pages, texts, looks) and names nothing risky takes the light path whatever its size: `--light --markdown "<why>"`. `--full` always works; any other `--light` against the plan needs their word and `--approved`.

@@ -867,11 +867,12 @@ def main(argv):
     root, here = Path(__file__).resolve().parents[2], Path.cwd()
     project_files.end_with_me()
     if argv[0] == "--aside":
+        import work  # it imports this file too
         argv, most = argv[1:], apart.aside()
         os.environ[apart.JOBS] = str(min(most, _given() or most))
-        if not argv:
-            print(__doc__.strip(), file=sys.stderr)
-            return 2
+        if not argv or (why := work.not_now(argv, here)):
+            print(why if argv else __doc__.strip(), file=sys.stderr)
+            return 1
     with tempfile.TemporaryFile(dir=apart.parent()) as output:
         try:
             silent = project_files.silence(root)
