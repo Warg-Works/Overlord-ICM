@@ -19,7 +19,7 @@ Read with [3.4 Build task](../skills.md), only when the task reads or writes a d
 
 ## Tests
 
-Two callers at once, the program stopped between two writes, the same request twice. Use a real database, not a stand-in. Test files run beside each other: each process makes a database of its own, named after `OVERLORD_BATCH`, or its own container on a free port.
+Two callers at once, the program stopped between two writes, the same request twice. Use a real database, not a stand-in. Test files run beside each other: each process makes a database of its own, named after `OVERLORD_BATCH`, in the one container of the module ([its labels](../../../2_architecture_and_planning/7_set_up_project/skills.md)), or its own container on a free port.
 
 Run all migrations once for each run and give every test a copy of that database: `CREATE DATABASE … TEMPLATE …` in PostgreSQL, a copy of the file in SQLite. Only tests of the migrations themselves begin with an empty one.
 

@@ -1,6 +1,7 @@
 """Save Overlord design and later workflow checkpoints in the project."""
 
 import argparse
+import contextlib
 import functools
 import hashlib
 from datetime import date, datetime
@@ -1840,7 +1841,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     # Those that came to their end: one that was stopped does not say how long it takes.
     runs = [c for c in earlier_checks if "seconds" in c and c.get("exit_code") is not None and private.same(c.get("command"), command)
             and c.get("cwd") == directory.relative_to(root).as_posix()]
-    with _announce(path, shlex.join(command), item, runs) as running, tempfile.TemporaryFile(dir=apart.parent()) as output:
+    with _announce(path, shlex.join(command), item, runs) as running, _labelled(root, module), tempfile.TemporaryFile(dir=apart.parent()) as output:
         _show_status(path, text, running)
         started = time.time()
         try:
@@ -3334,8 +3335,22 @@ ASIDE = "python3 overlord/tooling/batch.py --aside COMMAND..."
 
 
 def _scratch(root, module):
-    """Where something is tried while a module is built, and how it is started without holding up the rest of the computer."""
-    return {"scratch": place, "aside": ASIDE} if (place := cleanup.scratch(root, module)) else {}
+    """Where something is tried while a module is built, how it is started without holding up the rest of the computer, and what a container gets so that it goes with the module."""
+    return {**({"scratch": place, "aside": ASIDE} if (place := cleanup.scratch(root, module)) else {}), **({"labels": words} if (words := cleanup.labels(root, module)) else {})}
+
+
+@contextlib.contextmanager
+def _labelled(root, module):
+    """The tests of a module find the labels for what they start in OVERLORD_LABELS."""
+    before, words = os.environ.get("OVERLORD_LABELS"), cleanup.labels(root, module) if module else ""
+    if words:
+        os.environ["OVERLORD_LABELS"] = words
+    try:
+        yield
+    finally:
+        if words:
+            os.environ.pop("OVERLORD_LABELS")
+            os.environ.update({"OVERLORD_LABELS": before} if before is not None else {})
 
 
 def _review(text, path, item, outcome, markdown, approved, hunting=False):
@@ -4482,7 +4497,7 @@ def _work(
                 if not command or not bugs:
                     raise ValueError("Pass the test command with --command and the list of bugs with --bugs.")
                 starts = lambda words: _executable(list(words), directory)  # noqa: E731
-                with _announce(path, shlex.join(command), item), batch.room() as jobs:
+                with _announce(path, shlex.join(command), item), _labelled(root, (saved.get("item") or "").partition(".")[0]), batch.room() as jobs:
                     head, tests = batch.split(root, directory, command, silent=silent, starts=starts) or ((), ())
                     first = {"pytest": ["-x"], "unittest": ["-f"]}.get(affected.runner(head), [])  # the run ends at the first test that notices the bug
                     return {**saved, "planted": planted.plant(root, bugs, starts(command), directory, limit, _planted_path(path), lambda names: _files(path, names), silent, jobs,

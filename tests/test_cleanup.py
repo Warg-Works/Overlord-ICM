@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -41,8 +42,10 @@ class Finished(test_merging.Worktrees):
         self.git(self.dev, "remote", "add", "origin", str(self.server))
         self.git(self.dev, "push", "-q", "origin", "main", "dev")
         clock = mock.patch.object(cleanup, "time", SimpleNamespace(time=lambda: time.time() + 30 * cleanup.DAY))  # nothing sets back when a file last changed
-        clock.start()
-        self.addCleanup(clock.stop)
+        none = mock.patch.object(cleanup, "engines", lambda: [])  # the containers of this computer are nobody's business here
+        for patch in (clock, none):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def settings(self, **values):
         self.write(self.dev, cleanup.FILE, json.dumps(values))
@@ -99,7 +102,7 @@ class Finished(test_merging.Worktrees):
         running = subprocess.Popen([sys.executable, "-c", code, *([] if at is None else [str(place)])], cwd=at or place, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
             running.stdout.readline()
-            yield
+            yield running
         finally:
             running.communicate()
 
@@ -667,6 +670,137 @@ class Remove(unittest.TestCase):
         self.assertFalse((base / "gone").exists())
         self.assertEqual([oct((base / name).stat().st_mode & 0o777) for name in ("", "outside", "outside/file")], ["0o750", "0o500", "0o400"])
         (base / "outside").chmod(0o700)
+
+
+class Containers(Finished):
+    """What a module started goes with it: its test databases ran for days, and held its folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.boxes, self.pods, self.removed, real = [], [], [], cleanup._run
+        run = lambda root, *command, **more: self.engine(*command[1:]) if command[0] == "podman" else real(root, *command, **more)  # noqa: E731
+        for patch in (mock.patch.object(cleanup, "_run", run), mock.patch.object(cleanup, "engines", lambda: ["podman"]), mock.patch.object(cleanup, "_connected", lambda pid: self.connected)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.connected, self.name = False, cleanup._name(self.dev)
+
+    def engine(self, *words):
+        """What podman says and does, for these containers."""
+        pods, words = words[0] == "pod", [word for word in words if word != "pod"]
+        some = self.pods if pods else self.boxes
+        if words[0] == "ps":
+            return "\n".join(one["Id"] for one in some), ""
+        found = [one for one in some if one["Id"] in words]
+        if words[0] == "rm" and found:
+            self.assertEqual(words[1:-1], ["--force"] if pods else ["--force", "--volumes"])
+            some.remove(found[0])
+            self.removed.append(found[0]["Name"])
+        return (json.dumps(found), "") if found else (None, "no such thing")
+
+    def box(self, name, module="", project=None, pod="", volumes=(), at="", infra=False, **state):
+        labels = {"overlord.project": project or self.name, "overlord.module": module} if module else {}
+        self.boxes.append({"Id": f"id-{name}", "Name": name, "Pod": pod and f"id-{pod}", "IsInfra": infra, "State": {"Running": True, "Pid": 1, **state},
+                           "Mounts": [{"Type": "volume", "Name": one} for one in volumes], "Config": {"Labels": {**labels, **({cleanup.COMPOSE: str(at)} if at else {})} or None}})
+
+    def pod(self, name, module=""):
+        self.pods.append({"Id": f"id-{name}", "Name": name, "Labels": {"overlord.project": self.name, "overlord.module": module} if module else None})
+        self.box(f"{name}-infra", pod=name, infra=True)
+
+    def test_what_carries_the_label_of_a_merged_module_goes_and_nothing_else(self):
+        self.box("m1-pg", "M1", volumes=["a" * 64, "kept"])
+        self.pod("m2-pod", "M2")
+        self.box("m2-pg", pod="m2-pod")
+        self.box("m9-pg", "M9")
+        self.box("theirs", "M1", project="shop-12345678")
+        self.box("the-users-own")
+        done = self.clean()
+        self.assertEqual(self.removed, ["m1-pg", "m2-pg", "m2-pod"])
+        self.assertEqual(done["cleaned"], "Removed 1 container and 1 pod. The list is in overlord/docs/cleaned.md.")
+        self.assertEqual({one["name"] for one in done.get("stays", [])}, set())
+        self.assertEqual({one["name"]: one["why"] for one in self.clean(dry=True)["stays"]}, {"m9-pg": "M9 is not finished"})
+        self.assertIn("container m1-pg", self.log())
+
+    def test_they_stay_before_the_merge_while_a_check_runs_and_when_the_user_says_so(self):
+        self.box("m1-pg", "M1")
+        rm = work._roadmap(self.dev / "overlord/tooling/info.md")[1]
+        things = lambda busy="", **config: [one.why for one in cleanup.look(self.dev, rm, work._lines(self.dev), {**cleanup.DEFAULTS, **config}, {}, None, None, busy)  # noqa: E731
+                                            if one.kind == "container"]
+        self.assertEqual(things("a check is running"), ["a check is running"])
+        self.assertEqual((things(), things(finished_modules="off")), ([""], []))
+        rm.in_dev = lambda module: False
+        self.assertEqual(things(), ["M1 is not in dev yet"])
+        self.settings(finished_modules="ask")
+        self.assertEqual(self.names(self.clean(), "asks"), {"m1-pg"})
+        self.assertEqual(self.removed, [])
+
+    def test_without_a_label_only_what_nobody_uses_goes(self):
+        self.built("m3-part-three")
+        place = self.worktree("m3-part-three")
+        self.box("m3-db", at=place, volumes=["b" * 64])
+        self.box("m3-kept", at=place / "ops", volumes=["prices"])
+        self.box("own", at=self.dev)
+        self.box("m9-try", at=self.scratch("M9"))
+        self.box("m4-try", at=self.scratch("M4") / "plan", Running=False)
+        self.connected = True
+        stays = self.why()
+        self.assertEqual(self.removed, ["m4-try"])  # nobody is connected to what does not run
+        self.assertEqual((stays["m3-db"], stays["m3-kept"]), ("it has no label of its module, and somebody is connected to it", "it has no label of its module, and keeps the volume prices"))
+        self.assertNotIn("own", stays)
+        self.connected = None
+        self.assertIn("nobody can say here whether somebody is connected", self.why()["m3-db"])
+        self.connected = False
+        self.assertEqual(self.names(self.clean()), {"m3-db"})
+        self.assertEqual([one["Name"] for one in self.boxes], ["m3-kept", "own", "m9-try"])
+
+    def test_a_pod_without_a_label_is_one_thing(self):
+        self.built("m3-part-three")
+        place = self.worktree("m3-part-three")
+        self.pod("m3-pod")
+        self.box("m3-db", pod="m3-pod", at=place)
+        self.box("other", pod="m3-pod", at=self.dev)
+        self.clean()
+        self.assertEqual(self.removed, [])  # somebody put another one into it
+        self.boxes.pop()
+        self.assertEqual(self.names(self.clean()), {"m3-pod"})
+        self.assertEqual(self.removed, ["m3-db", "m3-pod"])
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux says where a container was started")
+    def test_podman_remembers_the_folder_in_which_it_was_started(self):
+        self.built("m3-part-three")
+        place = self.worktree("m3-part-three")
+        with self.program(place) as running:
+            self.box("m3-db", ConmonPid=running.pid)
+            self.assertEqual(self.names(self.clean(dry=True), "goes") & {"m3-db"}, {"m3-db"})
+
+    def test_a_container_that_goes_while_they_are_listed_keeps_nothing_from_being_seen(self):
+        self.box("m1-pg", "M1")
+        self.box("gone", "M1")
+        whole = self.engine
+        self.engine = lambda *words: (None, "no such container") if "id-gone" in words else whole(*words)
+        self.clean()
+        self.assertEqual(self.removed, ["m1-pg"])
+
+    def test_the_words_for_a_new_one_are_given_to_the_session_and_to_its_tests(self):
+        words = f"--label overlord.project={self.name} --label overlord.module=M9"
+        self.assertEqual(self.ok("resume", self.dev)["labels"], words)
+        self.assertEqual(self.do("hunt", self.dev, item="M1")["reviewer"]["labels"], words.replace("M9", "M1"))
+        self.write(self.dev, "tests/nine.py", f"import os\nraise SystemExit(os.environ.get('OVERLORD_LABELS') != {words!r})\n")
+        self.assertTrue(self.ok("check", self.dev, command=["python3", "tests/nine.py"], files=["tests/nine.py"], kind="behavior", item="M9.1.1")["passed"])
+        self.assertNotIn("OVERLORD_LABELS", os.environ)
+        with mock.patch.object(cleanup, "engines", lambda: []):
+            self.assertNotIn("labels", self.ok("resume", self.dev))
+
+
+class Engines(unittest.TestCase):
+    def test_nothing_is_said_where_there_is_none(self):
+        with mock.patch.object(cleanup.shutil, "which", lambda name: None):
+            self.assertEqual((cleanup.engines(), cleanup.labels(Path.cwd(), "M1")), ([], ""))
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux says who is connected")
+    def test_a_connection_is_seen(self):
+        with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname()):
+            self.assertIs(cleanup._connected(os.getpid()), True)
+        self.assertIsNone(cleanup._connected(-1))
 
 
 if __name__ == "__main__":
