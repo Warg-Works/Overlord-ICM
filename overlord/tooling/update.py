@@ -549,10 +549,13 @@ def _waits(info):
     """What `work.py update` would wait for in this project: this script itself waits for nothing."""
     import work  # which imports this file
     try:
-        module, why = work._update_waits(info)
+        (module, why, way), old = work._update_waits(info), version(info.parents[2])
     except Exception:  # noqa: BLE001  a preview does not fail for that
         return {}
-    return {"waits_for": [module] * bool(module), **({"waits": why} if why else {})}
+    if old < (0, 23):  # there `work.py update` waits for nothing
+        return {"waits_for": [], **({"next_action": f"{why} The Overlord of this project, {_name(old)}, does not wait for that: `work.py update` changes it at once. Run it when {module} is finished."} if module else {})}
+    waits = f"{why} `work.py update` would note it, and it would come before the next module begins." if why else f"`work.py update` would wait until you are on dev. {way}." if way else ""
+    return {"waits_for": [module] * bool(module), **({"waits": waits} if waits else {})}
 
 
 def _named(project):

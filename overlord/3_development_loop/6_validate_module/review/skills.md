@@ -2,7 +2,7 @@
 
 For the reviewer: an agent that did not build this module. You report. You change no files, tick nothing and approve nothing.
 
-Everything here tests the project's own code, as regression tests do. Describe each finding as a defect: what the code does wrong, and the test that shows it. Keep each finding about this code: no steps to misuse it, no harmful input meant for other systems. Model providers filter such words and may stop the session.
+This is a quality check of the project's own code, as regression tests do it. Describe each finding as a defect: what the code does wrong, and the test that shows it.
 
 ## Inputs
 
@@ -28,4 +28,4 @@ The brief may list what the author of this code is known to miss: look there fir
 
 ## Outputs
 
-Only a serious defect fails the review: lost data, a skipped or wrong approval or a hole in security, however rare, and a crash or another fault that an ordinary user meets at usual sizes, speeds and settings, accessibility included. So is, where the style guide names an idea, a page for customers or visitors that shows nothing of it, or loses it below the first screen. Worst first, one entry for each: `file:line`, what goes wrong, and the inputs that show it. Write everything else as one line `- Backlog: <file:line and what>` each, such as tests that prove too little, findings in test code, and defects that need rare input or a rare combination, such as a tiny window with very large text. Say what you could not check. "No defects found" is a good result; do not invent any.
+Only a serious defect fails the review: lost data, a skipped or wrong approval, or access for somebody who may not have it, however rare, and a crash or another fault that an ordinary user meets at usual sizes, speeds and settings, accessibility included. So is, where the style guide names an idea, a page for customers or visitors that shows nothing of it, or loses it below the first screen. Worst first, one entry for each: `file:line`, what goes wrong, and the inputs that show it. Write everything else as one line `- Backlog: <file:line and what>` each, such as tests that prove too little, findings in test code, and defects that need rare input or a rare combination, such as a tiny window with very large text. Say what you could not check. "No defects found" is a good result; do not invent any.

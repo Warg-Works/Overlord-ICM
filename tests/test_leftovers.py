@@ -142,6 +142,16 @@ class Urgent(unittest.TestCase):
         found = self.placed("[ ] M2 Report | depends: M1\n- [x] M2.1 F X | gate: g\n  - [x] M2.1.1 T Y | test: u.py | red: a | green: b", "[ ] M3 Export | depends: M2", holds=["M2", "M3"])
         self.assertEqual(list(found.items()), [("M1", "none"), ("M2", "M1"), ("M4", "M1"), ("M3", "M2, M4")])
 
+    def test_one_that_is_built_in_parallel_has_begun_on_its_own_branch(self):
+        rm = board("auto")
+        rm.limits["max_hunts"] = 1
+        there = Roadmap.parse(rm.render().replace("### [ ] M2 Other | depends: none\n", "### [ ] M2 Other | depends: none\n- [x] M2.1 F X | gate: g\n  - [x] M2.1.1 T Y | test: u.py | red: a | green: b\n"))
+        self.assertEqual([m.id for m in roadmap.can_wait(rm, rm.items["M1"])], ["M2"])
+        rm.others = lambda: {"M2": there}
+        self.assertEqual(roadmap.can_wait(rm, rm.items["M1"]), [])
+        roadmap.hunt(rm, "M1", "failed", today="2026-12-25", urgent=True, holds=["M2"])
+        self.assertEqual(rm.items["M2"].fields["depends"], "none")
+
 
 class Main(unittest.TestCase):
     """What a follow-up module repairs is in dev already: dev goes into main after it."""
@@ -216,7 +226,7 @@ class Project(test_v12.Finish):
             work.work("assign", path=self.info, approvals=[f"3.6-hunt={approval}"])
             said = work.work("resume", path=self.info)
             self.assertEqual((said["step"], said["assigned"]["key"]), ("3.6", "3.6-test"))
-            self.assertTrue(said["next_action"].startswith("Repair what the last check of M1 found red, without a question: the limits hold for hunts and reviews. Then run `work.py check --id M1`"), said["next_action"])
+            self.assertTrue(said["next_action"].startswith("Repair what the last check of M1 found red, without a question: no limit on hunts counts here. Then run `work.py check --id M1`"), said["next_action"])
         self.write("check_x.py", test_v12.test_v09.PASS)
         self.assertTrue(self.check("M1")["next_action"].startswith("Run `work.py check --id M1`"))
         self.assertNotIn("error", self.gate("M1"))
@@ -243,6 +253,10 @@ class Project(test_v12.Finish):
         self.assertNotIn("error", self.hunt("failed", "- Urgent: main.py:3 writes the old sum over the new one.\n  Holds up: M2.\n- Urgent: main.py:5 forgets a line. Holds up: none\n- Backlog: M3 is slow"))
         self.assertEqual(self.order(), ["M1", "M4", "M2", "M3"])
         self.assertIn("### [ ] M2 Report | depends: M1, M4\n### [ ] M3 Help | depends: none\n", self.roadmap())
+
+    def test_the_names_can_go_on_in_the_next_line_and_end_with_the_list(self):
+        self.last_hunt("auto", "- Urgent: main.py:3 writes the old sum over the new one. (Holds up: M2 (its\n  table),\n  and `M3`, not M1.)")
+        self.assertIn("### [ ] M2 Report | depends: M1, M4\n### [ ] M3 Help | depends: M4\n", self.roadmap())
 
     def test_a_module_that_no_finding_touches_goes_on_and_the_status_says_what_main_waits_for(self):
         self.last_hunt("auto", "- Urgent: main.py:3 writes the old sum over the new one. Holds up: none")

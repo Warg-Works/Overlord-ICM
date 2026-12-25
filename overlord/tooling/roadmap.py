@@ -850,11 +850,12 @@ def _no_fixes(rm, mod):
 
 def can_wait(rm, mod, building=False):
     """The modules after this one that have not begun, and so can wait for a repair of it. `building`: only those that build on it, also through others."""
-    built, found = {mod.id}, []
+    built, found, there = {mod.id}, [], rm.others()
+    begun = lambda one: any(i.done for board in (rm, there.get(one.id, rm)) for i in board.descendants(one.id))  # noqa: E731  in parallel on its own branch, too
     for one in rm.modules()[rm.modules().index(mod) + 1:]:
         if built & set(_needs(one)):
             built.add(one.id)
-        found += [one] * ("signoff" not in one.fields and not any(i.done for i in rm.descendants(one.id)) and (one.id in built or not building))
+        found += [one] * ("signoff" not in one.fields and not begun(one) and (one.id in built or not building))
     return found
 
 
@@ -1597,7 +1598,7 @@ def _develop(rm, checks, log, mod, held=()):
         after = max((log.get(_evidence(f), (-1,))[0] for f in feats), default=-1)
         missing = _missing_platforms(mod, checks, after, _task_tests(rm, mid))
         last = next((c for c in reversed(checks) if c.get("item") == mid), {})
-        run = (f"Repair what the last check of {mid} found red, without a question: the limits hold for hunts and reviews. Then run"
+        run = (f"Repair what the last check of {mid} found red, without a question: no limit on hunts counts here. Then run"
                if last.get("passed") is False and last.get("exit_code") and last.get("error") in (None, "beside") else "Run")
         if mod.platforms and not missing:
             return "3.6", mid, f"Gate module {mid}."

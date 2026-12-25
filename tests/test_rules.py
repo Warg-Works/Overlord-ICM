@@ -239,6 +239,7 @@ class OnSeveralComputers(InEveryFolder):
         self.elsewhere("Speak plainly.", "Two digits.", "Third.")
         self.elsewhere("Two digits.", "Third.")
         (self.dev / ".git/overlord-rules.txt").write_text("+ Speak plainly.\n+ Two digits.\n- Third.\n+ New.\n- Old.\n", encoding="utf-8")
+        self.write(self.dev, "overlord/docs/session-notes.md", "# Session Notes\n\n## Rules from the user\n\n- Two digits.\n")  # as v0.23.0 took the third one out
         self.assertEqual(self.seen(self.dev), ["- Two digits.", "- New."])
         self.assertEqual(self.kept(), ["- Third.", "+ New."])
 
@@ -255,6 +256,86 @@ class OnSeveralComputers(InEveryFolder):
         self.assertNotIn("Speak plainly.", self.read("overlord/docs/session-notes.md", first))
         self.assertEqual([self.seen(place) for place in (self.dev, first)], [[], []])
         self.assertEqual(self.kept(), [])
+
+    def test_what_is_said_again_holds_although_a_folder_here_takes_it_out_of_dev(self):
+        self.elsewhere("Speak plainly.")
+        first, second = self.branch("M1"), self.branch("M2")
+        self.ok("rule", first, markdown="Speak plainly.", cancel=True)
+        self.commit(first, "Notes")
+        self.ok("rule", second, markdown="Speak plainly.")
+        for _ in range(2):
+            self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
+        self.build("M1")
+        self.assertIn("## Rules from the user\n\n- Speak plainly.\n", self.read("overlord/docs/session-notes.md", first))
+        self.finish("M1")
+        self.merge("M1")
+        self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
+        self.assertEqual(self.kept(), [])
+
+    def test_a_rule_that_another_computer_said_again_survives_the_update_from_0_23(self):
+        """v0.23.0 kept “- rule” without the state of dev that it was said to."""
+        self.elsewhere("Speak plainly.")
+        self.elsewhere()
+        self.elsewhere("Speak plainly.")
+        (self.dev / ".git/overlord-rules.txt").write_text("+ Speak plainly.\n- Speak plainly.\n", encoding="utf-8")
+        first = self.branch("M1")
+        self.assertEqual(self.seen(first), ["- Speak plainly."])
+        self.build("M1")
+        self.assertIn("Speak plainly.", self.read("overlord/docs/session-notes.md", first))
+
+    def test_also_when_dev_never_took_it_out(self):
+        """Said and taken back here before a commit, and said by another computer since."""
+        self.elsewhere("Speak plainly.")
+        (self.dev / ".git/overlord-rules.txt").write_text("+ Speak plainly.\n- Speak plainly.\n", encoding="utf-8")
+        self.assertEqual(self.seen(self.branch("M1")), ["- Speak plainly."])
+        self.assertEqual(self.kept(), [])
+
+    def again(self):
+        """M1 takes a rule back, passes its last gate and is committed. Then the user says it again in the folder of M2."""
+        self.elsewhere("Speak plainly.")
+        first, second = self.branch("M1"), self.branch("M2")
+        self.ok("rule", first, markdown="Speak plainly.", cancel=True)
+        self.build("M1")
+        self.finish("M1")
+        self.assertNotIn("Speak plainly.", self.read("overlord/docs/session-notes.md", first))
+        self.assertIn("The notes on m1-one say otherwise: run work.py merge there before it goes into dev.", self.ok("rule", second, markdown="Speak plainly.")["next_action"])
+        return first, second
+
+    def test_said_again_after_the_last_gate_of_a_module_it_comes_back_with_its_merge(self):
+        for dev_moved in (True, False):
+            with self.subTest(dev_moved=dev_moved):
+                first, second = self.again()
+                if dev_moved:
+                    self.write(self.dev, "src/more.py", "D = 4\n")
+                    self.commit(self.dev, "More")
+                r = self.merge("M1")
+                self.assertIn("committed", r)
+                self.assertIn("Speak plainly.", self.read("overlord/docs/session-notes.md"))
+                self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
+                self.assertEqual(self.kept(), [])
+            self.doCleanups()
+            self.setUp()
+
+    def test_taken_back_in_the_folder_of_dev_and_said_again_elsewhere_before_the_commit(self):
+        self.elsewhere("Speak plainly.")
+        first = self.branch("M1")
+        self.ok("rule", self.dev, markdown="Speak plainly.", cancel=True)
+        self.assertNotIn("say otherwise", self.ok("rule", first, markdown="Speak plainly.")["next_action"])
+        self.assertEqual(self.git(self.dev, "status", "--porcelain"), "")
+        self.assertEqual([self.seen(place) for place in (self.dev, first)], [["- Speak plainly."]] * 2)
+        self.ok("rule", self.dev, markdown="New.")
+        self.ok("rule", first, markdown="New.", cancel=True)
+        self.assertEqual(self.git(self.dev, "status", "--porcelain"), "")
+
+    def test_said_again_on_a_branch_that_had_it_before_dev_took_it_out(self):
+        self.elsewhere("Speak plainly.")
+        first = self.branch("M1")
+        self.elsewhere()
+        self.ok("rule", first, markdown="Speak plainly.")
+        self.ok("merge", first)
+        self.bring("M1")
+        self.assertEqual((self.seen(self.dev), self.kept()), (["- Speak plainly."], []))
+        self.assertIn("Speak plainly.", self.read("overlord/docs/session-notes.md"))
 
     def test_the_server_knows_more_than_the_dev_of_this_computer(self):
         self.elsewhere("Speak plainly.")

@@ -172,13 +172,13 @@ def row_of(words):
 
 
 def provider(row):
-    """Who runs the model that a row names, or "" when the name does not say it."""
-    model = row["model"].lower()
-    if CLAUDE.fullmatch(model) or not model and row["harness"] == "claude-code":
+    """Who made the model that a row names, or "" when the name does not say it. A model that others pass on, such as openrouter/openai/gpt-5, has its maker before its name."""
+    *makers, model = row["model"].lower().split("/")
+    if model.startswith("claude") or CLAUDE.fullmatch(model) or not model and row["harness"] == "claude-code":
         return "anthropic"
     if re.match(r"gpt|codex|o\d", model) or not model and row["harness"] == "codex":
         return "openai"
-    return model.partition("/")[0] if "/" in model else ""
+    return makers[-1] if makers else ""
 
 
 def alike(one, other):
@@ -213,7 +213,8 @@ def _with_second(text, words):
     elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["harness"]) or not re.fullmatch(r"[\w./:@# \[\]-]*", row["model"]):
         raise ValueError(f"{SECOND_KEY} is a harness with a model, such as opencode opus high, or none, not: {words}")
     elif alike(row, first := lookup(parse(text), "3.6-hunt")) or provider(row) and provider(row) == provider(first):
-        raise ValueError(f"The second hunter takes over when the provider of the first one, {called(first)}, refuses the hunt or is at its limit. So it needs a model of another provider than {called(row)}.")
+        raise ValueError(f"The second hunter takes over when the provider of the first one, {called(first)}, refuses the hunt or is at its limit. So it needs a model of another provider than {called(row)}. "
+                         f"With --owner \"hunter={called(row)}\" that one hunts from now on.")
     else:
         words = called(row)
     if SECOND.search(text):

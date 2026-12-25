@@ -2263,6 +2263,9 @@ def _merge(path, trailers=()):
             result["not_fetched"] = f"The server did not answer, so this is the {dev} that this computer knows."
         if not (source := _ahead(root, dev)):
             rm = _roadmap(path)[1]
+            _put_right(root)
+            if _git(root, "status", "--porcelain", "--", NOTES) and not run("commit", "--quiet", "-m", "The rules as the user said them last", *(f"--trailer={t}" for t in trailers), "--", NOTES).returncode:
+                result["committed"] = (_git(root, "rev-parse", "--short", "HEAD") or "").strip()
             due = _merge_check(path, rm)
             return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), **due,
                     "next_action": f"Nothing to do: {now} has everything that is in {dev}." + (f" {_to_merge(path, due)}" if due else "")}
@@ -2306,7 +2309,9 @@ def _merge(path, trailers=()):
             result["map"] = f"{error} Fix it, then run work.py map."
     if not _out_of_git(root):
         _not_in_git(path.parent.parent / "docs")
-    for place in () if _out_of_git(root) else (merging.BOARD, merging.INFO, merging.GRAPH, unsaved.IGNORED, "overlord/docs/map"):
+    if now not in (dev, main):
+        _put_right(root)
+    for place in () if _out_of_git(root) else (merging.BOARD, merging.INFO, merging.GRAPH, NOTES, unsaved.IGNORED, "overlord/docs/map"):
         run("add", "-A", "--", place)
     done = run("commit", "--quiet", "--no-edit", *(f"--trailer={t}" for t in trailers))
     if done.returncode:
@@ -3267,9 +3272,13 @@ def _hunting(path, rm, module, action):
     if who:
         return f"{action} That is {assignments.called(who)} now, in a fresh session, as {why}."
     tried = _turned_away(rm, module)
-    named = [*assignments.choices(assignments.said(path), [row for row, *_ in tried]), *["waiting until the limit ends"] * any(kind == "limit" for _, kind, _ in tried)]
-    return (f"Ask the user who hunts for bugs in module {module}, as {why}, and assignments.md names nobody else. Offer {', '.join(named) or 'a model of another provider'}. "
-            f"Their choice: work.py assign --owner \"{assignments.SECOND_KEY}=<harness> <model> <effort>\", which also holds the next time. Then resume.")
+    first = assignments.lookup(assignments.read(path), "3.6-hunt")
+    back = lambda row: f"{'hunter' if assignments.alike(row, first) else assignments.SECOND_KEY}={assignments.called(row)}"  # noqa: E731
+    named = [*assignments.choices(assignments.said(path), [row for row, *_ in tried]),
+             *[f"waiting until the limit of {assignments.called(row)} ends and then work.py assign --owner \"{back(row)}\"" for row, kind, _ in tried if kind == "limit"]]
+    return (f"Ask the user who hunts for bugs in module {module}, as {why}, and assignments.md names nobody else. Offer {', or '.join(named) or 'a model of another provider'}. "
+            f"Their choice: work.py assign --owner \"{assignments.SECOND_KEY}=<harness> <model> <effort>\" in this folder, which also holds the next time. Then resume. "
+            "Named on dev, a second hunter is known in the folder of a module only after work.py merge there.")
 
 
 def _assigned(path, result):
@@ -3283,14 +3292,39 @@ def _assigned(path, result):
     return {**result, "assigned": {**own, **{field: who[field] for field in assignments.ANY}, "instead": why}} if who and why else result
 
 
-def _cannot_hunt(path, rm, item, why, words):
-    """Note that whoever should hunt cannot, so that the next one does. It counts as no hunt."""
+def _note_away(module, tried):
+    """Write down who cannot hunt in a module, as _turned_away reads it."""
+    module.fields.pop(NOT_BY, None)
+    if tried:
+        module.fields[NOT_BY] = ", ".join(f"{assignments.called(row)} ({kind} {day})" for row, kind, day in tried)
+
+
+def _hunts_again(path, keys, before):
+    """The user named who hunts: what was noted about that model and its provider, such as a limit, holds no longer. `before`: assignments.md until now."""
+    was, now = ((assignments.lookup(assignments.parse(text), "3.6-hunt"), assignments.second_hunter(text)) for text in (before, assignments.said(path)))
+    named = [new for own, old, new in zip(({"hunter", "3.6-hunt"}, {assignments.SECOND_KEY}), was, now) if new and (new != old or own & {*keys})]
+    try:
+        doc, rm = _roadmap(path)
+    except (OSError, ValueError):
+        return  # no roadmap yet
+    for module in [m for m in rm.modules() if NOT_BY in m.fields] if named else ():
+        _note_away(module, [one for one in _turned_away(rm, module.id) if not any(assignments.alike(row, one[0]) or assignments.provider(row) == assignments.provider(one[0]) != "" for row in named)])
+        _atomic_write(doc, rm.render())
+
+
+def _cannot_hunt(path, rm, item, why, words, sender=""):
+    """Note that whoever should hunt cannot, so that the next one does. It counts as no hunt. When somebody is noted already, it has to be clear that
+    this is not said about them again: by the session, or by `sender`."""
     roadmap._built_module(rm, item)
-    tried, who = _turned_away(rm, item), _hunter(path, rm, item)[0] or assignments.lookup(assignments.read(path), "3.6-hunt")
-    if _doer.get("role") == "hunter" and any(assignments.alike(_doer, row) for row, *_ in tried):
-        return  # that session said it before
-    tried = [*(one for one in tried if not assignments.alike(one[0], who)), (who, why, str(date.today()))]
-    rm.items[item].fields[NOT_BY] = ", ".join(f"{assignments.called(row)} ({kind} {day})" for row, kind, day in tried)
+    tried, left = _turned_away(rm, item), _hunter(path, rm, item)[0]
+    who = left or assignments.lookup(assignments.read(path), "3.6-hunt")
+    told = assignments.row_of(sender) if sender else _doer if os.environ.get("OVERLORD_SESSION") and _doer.get("role") == "hunter" else None
+    if told and any(assignments.alike(told, row) for row, *_ in tried):
+        return  # that one is noted already
+    if (tried or sender) and not (told and left and (left["harness"] == "any" or assignments.alike(told, left))):
+        raise ValueError("".join(f"{assignments.called(row)} is noted already. " for row, *_ in tried[-1:]) + (
+            f"{assignments.called(left)} hunts now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who hunts now: resume."))
+    _note_away(rm.items[item], [*tried, (who, why, str(date.today()))])
     said = _hunter(path, rm, item)[1].rpartition(" and ")[2]
     _review_log(path, item, "bug hunt, not done", f"{said[0].upper()}{said[1:]}." + f" It said: {' '.join(words.split())}" * bool(words.strip()))
 
@@ -3301,7 +3335,8 @@ def _who_hunted(path, rm, module):
     if who and who["harness"] == "any":
         return ""
     rows = assignments.read(path)
-    who = who or assignments.lookup(rows, "3.6-hunt")
+    if (who := who or assignments.lookup(rows, "3.6-hunt"))["harness"] == "any":
+        return ""
     did = [what for key, what in (("3-plan", "planned"), ("3.4-code", "built")) if (one := assignments.lookup(rows, key))["harness"] != "any" and assignments.alike(who, one)]
     return f"Hunter: {assignments.called(who)}" + f", in a fresh session, as the same model {' and '.join(did)} the module" * bool(did) + "." + f" {why[:1].upper()}{why[1:]}." * bool(why) + "\n\n"
 
@@ -3475,7 +3510,7 @@ def _labelled(root, module):
             os.environ.update({"OVERLORD_LABELS": before} if before is not None else {})
 
 
-def _review(text, path, item, outcome, markdown, approved, hunting=False):
+def _review(text, path, item, outcome, markdown, approved, hunting=False, sender=""):
     """Without an outcome: what a reviewer, or whoever hunts for bugs, needs to begin. With one: record what they found."""
     doc, rm = _roadmap(path)
     if not hunting and not outcome and (wait := _unaccepted(path)):
@@ -3526,8 +3561,9 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         }}
     if outcome not in ("skipped", *NO_HUNT) and not markdown.strip():
         raise ValueError("Pass what the reviewer found with --markdown-file.")
+    answer = hunting and outcome == "passed" and item in rm.items and roadmap._no_fixes(rm, rm.items[item])  # about what the last hunt found: nobody hunted again
     if outcome in NO_HUNT:
-        _cannot_hunt(path, rm, item, outcome, markdown)
+        _cannot_hunt(path, rm, item, outcome, markdown, sender)
         markdown = ""
     elif hunting:
         root = path.parent.parent.parent
@@ -3537,24 +3573,24 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False):
         log = path.parent.parent / "docs" / "reviews" / f"{item}.md"  # the follow-up module may also be chosen later, for what the last hunt found
         found = markdown if outcome == "failed" else spec.read(log).rpartition(": bug hunt, failed\n")[2] if log.is_file() else ""
         urgent = re.findall(r"^- Urgent:.*?(?=^(?:[-*#]|\d+\.) |\Z)", found, re.M | re.S)
-        named = [re.search(r"\bHolds up:[*_` ]*(none|M\d.*)", one) for one in urgent]
+        named = [re.match(r"[*_`\s]*(none|M\d+(?:(?:[,;&*_`\s]|and)+M\d+)*)", re.sub(r"\([^)]*\)", "", (re.split(r"\bholds up:", one, maxsplit=1, flags=re.I) + [""])[1]), re.I) for one in urgent]
         holds = [name for one in named for name in re.findall(r"\bM\d+\b", one[1])] if all(named) else None
         if choice := roadmap.hunt(rm, item, outcome, today=str(date.today()), approved=approved, seen=seen, urgent=bool(urgent), holds=holds):
             choices.note(_root(path), "3.6-hunt", item, f"{choice}; this hunt {outcome}" + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
     else:
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])
     if markdown.strip():
-        _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", (_who_hunted(path, rm, item) if hunting and outcome != "skipped" else "") + markdown)
+        _review_log(path, item, f"{'bug hunt, ' if hunting else ''}{outcome}", (_who_hunted(path, rm, item) if hunting and outcome != "skipped" and not answer else "") + markdown)
     if hunting and outcome in ("passed", "failed") and not _hunter(path, rm, item)[0]:
         del rm.items[item].fields[NOT_BY]  # it could after all, such as when its limit had ended
     _atomic_write(doc, _backlog(rm.render(), item, markdown))
+    now = {"next_action": _hunting(path, rm, item, f"Hunt for bugs in module {item}: {roadmap._hunt(item)}")} if outcome in NO_HUNT else {}
     if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
-        return text, rm, {}
+        return text, rm, now
     step, _, action = roadmap.position(rm, _checks(path))
     updated = _move(text, step, f"{'Bug hunt in' if hunting else 'Review of'} {item}: {outcome}.", action)
-    if outcome in NO_HUNT:
-        said = _hunting(path, rm, item, f"Hunt for bugs in module {item}: {roadmap._hunt(item)}")
-        return updated, rm, {} if said in action else {"next_action": said}
+    if outcome in NO_HUNT:  # the next step names who goes on, also with a security pass, but not after a fix or the tidying up of a signed module
+        return updated, rm, now if "signoff" in rm.items[item].fields and now["next_action"] not in action else {}
     if outcome == "failed" and hunting:
         return updated, rm, {}
     if outcome == "failed":
@@ -3766,8 +3802,9 @@ def _pass_on(path, saved, action, sender, receiver, notes, owners, approvals=(),
                  + (f"Say resume there in the session of the {assignments.ROLE_OF[new['key']]}, or in a new one." if receiver == sender else "Open it and say resume.")}
     if changed != text:
         _atomic_write(table, changed)
-        if action == "assign" and "running_check" not in saved:
-            saved = _pending(path.read_text(encoding="utf-8"), path)  # it can answer who hunts
+    if action == "assign" and owners and "running_check" not in saved:
+        _hunts_again(path, _pairs(owners, "--owner", ""), text)
+        saved = _pending(path.read_text(encoding="utf-8"), path)  # it can answer who hunts
     if reply and (brief := _brief(path, saved, notes)):  # what the next one needs, before the row that starts it
         made = path.parent.parent / "docs" / "step-brief.md"
         _made(made)
@@ -3994,8 +4031,8 @@ def _update_words(way):
 
 
 def _update_waits(path):
-    """(the module that an update waits for, or "", and what `update` answers then). Both are "" when it would not wait. One that is built in a folder
-    of its own holds up no update of the project's folder."""
+    """(the module that an update waits for, why it waits, the way to dev that it needs first), each "" when there is none. A module that is built in
+    a folder of its own holds up no update of the project's folder."""
     lines = _lines(_root(path))
     try:
         saved = _pending(path.read_text(encoding="utf-8"), path)
@@ -4003,11 +4040,9 @@ def _update_waits(path):
         module = _own_module(_root(path)) if folder else _built_here(path, saved)
         why = ("This is the folder of one module." if folder else f"{module} is being built here." if module else
                "The last commits here are on no branch, and resume says how to keep them." if lines and not lines[0] else "")
-        way = "" if why else _to_dev(path, saved)
+        return module, why, "" if why else _to_dev(path, saved)
     except (OSError, ValueError):
-        return "", ""  # a broken record: the new version may be able to repair it
-    return module, _update_words(way) if way else why and (  # what resume says too: one of the two has to be the way on
-        f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then.")
+        return "", "", ""  # a broken record: the new version may be able to repair it
 
 
 def _update(path, source, *, dry=False, replace=False, now=False, cancel=False):
@@ -4023,9 +4058,11 @@ def _update(path, source, *, dry=False, replace=False, now=False, cancel=False):
         return update.fetch(path, source, dry=dry, replace=replace)
     wanted = {"source": str(Path(source).expanduser().resolve()) if Path(source).expanduser().is_dir() else source, "replace": replace}
     durable.write(note, json.dumps({**wanted, "tried": True}))
-    if waits := "" if now else _update_waits(path)[1]:
+    _, why, way = ("", "", "") if now else _update_waits(path)
+    if why or way:
         durable.write(note, json.dumps(wanted))
-        return {"status": "Waits", "next_action": waits}
+        return {"status": "Waits", "next_action": _update_words(way) if way else  # what resume says too: one of the two has to be the way on
+                f"{why} The update is noted and comes before the next module begins: resume in the project's own folder says when. Go on until then."}
     result = update.fetch(path, source, replace=replace)
     if "error" in result:
         return {**result, "next_action": "The next module does not wait for this update. Settle what is wrong, with the user where it needs them, and run `work.py update` again."}
@@ -4502,9 +4539,31 @@ def _dev_notes(root):
     return dev, None if text is None else _rules_in(text)
 
 
+def _left_with(root, dev, ref="HEAD"):
+    """The rules that the notes on dev had when this branch left it."""
+    since = (_git(root, "merge-base", ref, dev) or "").strip()
+    return _rules_in(_git(root, "show", f"{since}:./{NOTES}")) if since else {}
+
+
+def _on_the_way(root, dev):
+    """({rule: branch}, {rule: branch}): the rules that a folder or an open branch here takes out of dev, and those that one brings."""
+    inside, places = (_git(root, "rev-parse", "--show-prefix") or "").strip(), []
+    for block in (_git(root, "worktree", "list", "--porcelain") or "").split("\n\n"):
+        rows = dict(row.partition(" ")[::2] for row in block.splitlines())
+        if "HEAD" in rows and (Path(rows["worktree"]) / inside / NOTES).is_file():
+            places.append((rows.get("branch") or rows["HEAD"], _noted_in(Path(rows["worktree"]) / inside)))
+    places += [(one, _rules_in(_git(root, "show", f"{one}:./{NOTES}"))) for one in (_git(root, "for-each-ref", "--format=%(refname)", f"--no-merged={dev}", "refs/heads") or "").split()]
+    out, new = {}, {}
+    for branch, own in places:
+        base = _left_with(root, dev, branch)
+        out.update(dict.fromkeys(base.keys() - own.keys(), branch))
+        new.update(dict.fromkeys(own.keys() - base.keys(), branch))
+    return out, new
+
+
 def _not_on_dev(root, dev, there):
-    """{rule: "+" or "-"} for what was said or taken back on this computer and the notes on dev do not say yet. The other lines go: from then on
-    the notes decide, or a rule would return that another computer took back. An "@" line names dev as it was; v0.23.0 wrote none, and skips them."""
+    """{rule: "+" or "-"} for what was said or taken back on this computer and does not stand on dev yet. The other lines go: from then on the notes
+    decide, or a rule would return that another computer took back. An "@" line names dev as it was; v0.23.0 wrote none, and skips them."""
     lines, mark = {}, ""
     if not (said := _said_here(root)) or not said.is_file():
         return {}
@@ -4514,28 +4573,22 @@ def _not_on_dev(root, dev, there):
             lines.pop(row[2:], None)
             lines[row[2:]] = row[0], mark
         mark = row[2:] if row[:2] == "@ " else ""
+    out, new = ({}, {}) if there is None else _on_the_way(root, dev)
 
     @functools.lru_cache(maxsize=None)
     def gone(mark):
         """The rules that a commit on dev took out since."""
         found = set()
         for one in (_git(root, "log", "--first-parent", "-m", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=%x00", *([f"{mark}..{dev}"] if mark else [dev]), "--", NOTES) or "").split("\0"):
-            out, new = ({_words(row[1:]) for row in one.splitlines() if row[:1] == sign} for sign in "-+")
-            found |= out - new
+            less, more = ({_words(row[1:]) for row in one.splitlines() if row[:1] == sign} for sign in "-+")
+            found |= less - more
         return found
 
-    @functools.lru_cache(maxsize=None)
-    def still():
-        """The rules in the notes of every folder and branch here that dev lacks."""
-        inside = (_git(root, "rev-parse", "--show-prefix") or "").strip()
-        folders = [Path(row[9:]) / inside for row in (_git(root, "worktree", "list", "--porcelain") or "").splitlines() if row.startswith("worktree ")]
-        branches = (_git(root, "for-each-ref", "--format=%(refname:short)", f"--no-merged={dev}", "refs/heads") or "").split()
-        return {rule for notes in [*map(_noted_in, folders), *(_rules_in(_git(root, "show", f"{one}:./{NOTES}")) for one in branches)] for rule in notes}
-
     def settled(one, sign, mark):
-        if sign == "+":
-            return one in there or one in gone(mark)
-        return one in gone(mark) and bool(mark) or one not in there and one not in still()
+        if (one in there) == (sign == "+"):  # dev says the same, and nothing from here will change that
+            return one not in (out if sign == "+" else new)
+        # Else it is settled when dev said the same in between. Of an old "-" nobody knows since when: a branch of this computer would still have it.
+        return one in gone(mark) if mark or sign == "+" else one not in out
     left = {one: how for one, how in lines.items() if there is None or not settled(one, *how)}
     text = "".join(f"@ {mark}\n" * bool(mark) + f"{sign} {one}\n" for one, (sign, mark) in left.items())
     if text.encode() != was and said.read_bytes() == was:
@@ -4553,8 +4606,7 @@ def _rules_here(path):
     for place in (Path(one) for one in (_home(root), root) if one):
         if not (place / NOTES).is_file() or (own := _noted_in(place)) == there:
             continue
-        since = "" if there is None else (_git(place, "merge-base", "HEAD", _git(root, "rev-parse", dev).strip()) or "").strip()
-        base = _rules_in(_git(place, "show", f"{since}:./{NOTES}")) if since else {}
+        base = {} if there is None else _left_with(place, dev)
         for one in base.keys() - own.keys():
             found.pop(one, None)
         found.update({one: rule for one, rule in own.items() if rule != base.get(one)})
@@ -4563,20 +4615,24 @@ def _rules_here(path):
     return found
 
 
-def _take_out(path):
-    """Take the rules that the user took back out of the notes in this folder, or its branch would bring them to dev again."""
-    root, notes = _root(path), _root(path) / NOTES
-    back = _not_on_dev(root, *_dev_notes(root))
-    if own := [rule for one, rule in _noted_in(root).items() if back.get(one) == "-"]:
-        try:
-            text = notes.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            return  # a gate does not fail for that
-        found = RULE.search(text)
-        kept = found[0]
-        for rule in own:
-            kept = re.sub(rf"^{re.escape(rule)}[ \t]*(?:\n|\Z)", "", kept, count=1, flags=re.M)
-        _write_as_it_was(notes, text[:found.start()] + kept + text[found.end():])
+def _put_right(root):
+    """Before the notes of this folder go to dev: take out the rules that the user took back elsewhere, and put back those that they said again."""
+    dev, there = _dev_notes(root)
+    said, noted = _not_on_dev(root, dev, there), _noted_in(root)
+    again = {} if there is None or "+" not in said.values() else {one: rule for one, rule in _left_with(root, dev).items() if said.get(one) == "+"}
+    if (rules := {**{one: rule for one, rule in noted.items() if said.get(one) != "-"}, **{one: rule for one, rule in again.items() if one not in noted}}) != noted:
+        with contextlib.suppress(UnicodeDecodeError):  # no gate fails for that
+            _write_rules(root / NOTES, rules)
+
+
+def _write_rules(notes, rules):
+    """Put these rules into session notes, in the place of those there."""
+    text = (notes.read_text(encoding="utf-8") if notes.is_file() else "# Session Notes").rstrip("\n") + "\n"
+    if not RULE.search(text):
+        at = re.search(r"^## ", text, re.M)
+        text = f"{text[:at.start()] if at else text + chr(10)}{RULES}\n\n{text[at.start():] if at else ''}"
+    found = RULE.search(text)
+    _write_as_it_was(notes, text[:found.start()] + "\n".join([RULES, *["", *rules.values()] * bool(rules)]) + "\n" + (f"\n{text[found.end():]}" if text[found.end():] else ""))
 
 
 def _rules(path):
@@ -4591,7 +4647,7 @@ def _rule(path, words, everywhere=False, cancel=False):
     line = private.clean(_words(words.strip()))
     if not line or "\n" in words.strip():
         raise ValueError("A rule is one line, such as: Ask before a new library comes in.")
-    here, notes, all_, shared = _rules_here(path), _root(path) / NOTES, _rules(path), _lessons_file()
+    root, here, all_, shared = _root(path), _rules_here(path), _rules(path), _lessons_file()
     rows = shared.read_bytes().splitlines(keepends=True) if shared.is_file() else []
     left = [row for row in rows if row.rstrip() != f"{EVERYWHERE}{line}".encode()]
     if cancel and (left == rows if everywhere else line not in here):
@@ -4602,17 +4658,22 @@ def _rule(path, words, everywhere=False, cancel=False):
     elif everywhere:
         _learn(path, line, "user")
     elif cancel or line not in here:
-        text = (notes.read_text(encoding="utf-8") if notes.is_file() else "# Session Notes").rstrip("\n") + "\n"
-        if not RULE.search(text):
-            at = re.search(r"^## ", text, re.M)
-            text = f"{text[:at.start()] if at else text + chr(10)}{RULES}\n\n{text[at.start():] if at else ''}"
-        found, own = RULE.search(text), _noted_in(_root(path))
-        kept = "\n".join(rule for one, rule in own.items() if one != line) if cancel else "\n".join(filter(None, [found[1].strip("\n"), f"- {line}" * (line not in own)]))
-        _write_as_it_was(notes, text[:found.start()] + "\n".join([RULES] + [f"\n{kept}"] * bool(kept)) + "\n" + (f"\n{text[found.end():]}" if text[found.end():] else ""))
-        if said := _said_here(_root(path)):
-            at = (_git(_root(path), "rev-parse", dev) or "").strip() if (dev := _dev_notes(_root(path))[0]) else ""
+        own = _noted_in(root)
+        _write_rules(root / NOTES, {one: rule for one, rule in own.items() if one != line} if cancel else {**own, line: own.get(line, f"- {line}")})
+        if said := _said_here(root):
+            at = (_git(root, "rev-parse", dev) or "").strip() if (dev := _dev_notes(root)[0]) else ""
             durable.append(said, f"@ {at}\n" * bool(at) + f"{'-' if cancel else '+'} {line}\n")
+        if (home := _home(root)) and (Path(home) / NOTES).is_file():  # dev is open there, and nobody passes a gate on it
+            _put_right(Path(home))
     return _rules(path)
+
+
+def _against(path, words, cancel):
+    """The other branch here whose notes would undo what was just said about a rule, or ""."""
+    root = _root(path)
+    dev, there = _dev_notes(root)
+    branch = "" if there is None else _on_the_way(root, dev)[cancel].get(private.clean(_words(words.strip())), "").removeprefix("refs/heads/")
+    return "" if branch == (_git(root, "branch", "--show-current") or "").strip() else branch
 
 
 def _write_as_it_was(file, text):
@@ -4848,8 +4909,9 @@ def _work(
             try:
                 rules = _rule(path, markdown, chosen == "everywhere", cancel)
                 left = (_git(root, "status", "--porcelain", "--", "overlord/docs/session-notes.md") or "").strip()
+                other = "" if chosen == "everywhere" else _against(path, markdown, cancel)
                 return {**saved, "rules": rules, "next_action": "Commit overlord/docs/session-notes.md with your next commit, for everybody else who works on the project. " * bool(left)
-                        + (saved["next_action"] or "")}
+                        + f"The notes on {other} say otherwise: run work.py merge there before it goes into dev. " * bool(other) + (saved["next_action"] or "")}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "metrics":
@@ -5026,7 +5088,7 @@ def _work(
 
         if action in ("review", "hunt"):
             try:
-                updated, rm, extra = _review(text, path, item, outcome, markdown, approved, hunting=action == "hunt")
+                updated, rm, extra = _review(text, path, item, outcome, markdown, approved, action == "hunt", sender)
             except (OSError, ValueError) as error:
                 return refused(str(error))
             if rm:
@@ -5453,7 +5515,7 @@ def _work(
         if action == "gate":
             covered = green.get("inputs") or list(green["files"]) if not (signoff or reopen) else []
             _keep_out(_root(path))
-            _take_out(path)
+            _put_right(_root(path))
             notes = _commit_notes(path, rm, item, covered, checks)
             if code:
                 result["review_again"] = f"Code that the review read changed: {_few(code)}."
@@ -5563,7 +5625,7 @@ def main():
                         "With issues: a setting as NAME=VALUE, such as reported_issues=on. Repeat for each. Only when the user asks for it.")
     parser.add_argument("--take", type=int, action="append", default=[], metavar="N", help="With issues: the user wants this reported issue as work (needs --approved). Repeat for each.")
     parser.add_argument("--decline", type=int, action="append", default=[], metavar="N", help="With issues: the user does not want it (needs --approved). Repeat for each.")
-    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch.")
+    parser.add_argument("--from", dest="sender", default="", help="With handoff: your harness, such as claude-code, codex or opencode, or the key of a section it owns, such as 2-arch. With hunt --outcome refused or limit: who cannot hunt, such as 'opencode opus high'.")
     parser.add_argument("--to", default="", help="With handoff: the harness that goes on. Default: the one assigned to the step. With move: the project's new folder.")
     parser.add_argument("--done", default="", help="With handoff: what you finished.")
     parser.add_argument("--next", default="", help="With handoff: what comes next. Default: the saved next action.")
