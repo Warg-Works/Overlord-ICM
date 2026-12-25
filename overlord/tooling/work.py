@@ -2849,6 +2849,7 @@ def _merge_check(path, rm, running=None):
         return said("missing", f"{_few(gone)}, {'a test' if len(gone) == 1 else 'tests'} of the module, {'is' if len(gone) == 1 else 'are'} not in it.")
     if not (tests := sorted(own & there | changed)):
         return said("passed")
+    repaired = []
     for check, left in _for_merge(path, rm, module, tests):
         item, passed = check.get("item"), check["passed"]
         of_repair = passed and left and item in fixes and not {*left} & (fixes[item] | changed)
@@ -2869,14 +2870,14 @@ def _merge_check(path, rm, running=None):
             came = _came_in(root, check, new, head)
             if repair and not came:
                 break  # the module is in dev, and the tests of its repair are all that this branch changed
-            changed = new if new and not came else []
+            repaired = new if new and not came else []
             repair, why = None, (f"{dev} came in at {came[:7]}, and the module's check has not passed on it yet." if came else
                                  f"{_few(new)} {'is' if len(new) == 1 else 'are'} not what the module's check passed on." if new else never)
     if repair and not why:
         return said("passed", check=repair)
     found = said("missing", why or never)
-    if changed:  # by a repair, which runs its own test
-        found["merge_check"]["changed"] = changed
+    if repaired:  # it runs its own test
+        found["merge_check"]["changed"] = repaired
     return found
 
 
