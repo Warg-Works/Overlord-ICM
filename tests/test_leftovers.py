@@ -88,6 +88,15 @@ class Auto(unittest.TestCase):
         step, item, said = roadmap.position(Roadmap.parse(rm.render()), [])
         self.assertEqual((step, item), ("3.1", "M3"))
         self.assertIn("overlord/docs/reviews/M1.md", said)
+        self.assertNotIn("rule behind", said)
+
+    def test_a_follow_up_of_a_follow_up_begins_with_the_rule_behind_both(self):
+        text = BOARD.format(title="Lists").replace("### [ ] M2 Other | depends: none\n", "### [ ] M2 M1 leftovers | depends: M1 | findings: overlord/docs/reviews/M1.md | leftovers: M3 | signoff: 2026-12-22\n"
+                                                   "### [ ] M3 M2 leftovers | depends: M2 | findings: overlord/docs/reviews/M2.md\n")
+        rm = Roadmap.parse(text.replace("| depends: none\n- [x]", "| depends: none | leftovers: M2 | signoff: 2026-12-21\n- [x]"))
+        said = roadmap._develop(rm, [], [], rm.items["M3"])[2]
+        for part in ("overlord/docs/reviews/M2.md", "overlord/docs/reviews/M1.md", "rule behind", "has not seen your plan", "M3.md", "deviate --id M3"):
+            self.assertIn(part, said)
 
 
 class Urgent(unittest.TestCase):

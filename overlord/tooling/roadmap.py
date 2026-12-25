@@ -2,6 +2,7 @@
 import itertools
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 import batch
 import limits
@@ -1496,6 +1497,19 @@ def _repair(rm, checks, log, mod, held=()):
     return None
 
 
+def _start_from(rm, mod):
+    """What a follow-up module is planned from, or "". When the module before it was a follow-up too, one more repair for each case would leave the next one."""
+    if "findings" not in mod.fields:
+        return ""
+    last = rm.items.get(PurePosixPath(mod.fields["findings"]).stem)
+    said = f" Start from what the last hunt of {last.id if last else mod.fields['depends']} found and left: {mod.fields['findings']}."
+    if last is None or "findings" not in last.fields:
+        return said
+    return (f"{said} {last.id} was itself made for what a hunt left: {last.fields['findings']}. If both are about the same question, look first for the rule behind them, "
+            f"which is missing or wrong, and plan no repair of single cases: let a fresh sub-agent that has not seen your plan name it from both files, the specification and the code. "
+            f"Write it into {mod.id}.md, and where the specification says something else, deviate --id {mod.id}.")
+
+
 def _develop(rm, checks, log, mod, held=()):
     """The step in a module that is not signed off, or None when all that is left of it waits."""
     mid, feats = mod.id, rm.children(mod.id)
@@ -1510,8 +1524,7 @@ def _develop(rm, checks, log, mod, held=()):
     if rm.visual and own and not mod.done and "ui" not in mod.fields and not any(rm.children(f.id) for f in own):
         return "3.2", mid, _design(mid)
     if not feats or not any(rm.children(f.id) for f in feats):
-        found = f" Start from what the last hunt of {mod.fields['depends']} found and left: {mod.fields['findings']}." if "findings" in mod.fields else ""
-        return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + found
+        return "3.1", mid, f"Plan module {mid}: add features" + (", then its UX and UI, then tasks." if rm.visual and not own else " and tasks.") + _start_from(rm, mod)
     if why := rm.deviation(mid):
         return "3.1", mid, why
     if unplanned(rm, mod):
