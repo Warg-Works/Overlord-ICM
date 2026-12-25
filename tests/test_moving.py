@@ -1,6 +1,8 @@
 """A project moves to another folder: one place goes on, the other one says where."""
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -148,6 +150,143 @@ class Moving(test_merging.Worktrees):
                 self.assertEqual((self.new.exists(), (self.dev / intake.MOVED).exists()), (False, False))
         with mock.patch.object(moving.shutil, "disk_usage", lambda place: mock.Mock(free=10)):
             self.refused("room")
+
+    def test_two_moves_at_once_leave_one_place(self):
+        """The second one looked at everything, and got the lock when the first was done: its copy stays whole, and the old folder leads there."""
+        tries = intake._try_lock
+
+        def after_the_other(handle):
+            if not (self.dev / intake.MOVED).exists():
+                self.assertEqual(self.tool(self.dev, "work", "move", "--to", str(self.new))["status"], "Moved")
+            return tries(handle)
+        with mock.patch.object(intake, "_try_lock", after_the_other), self.assertRaises(intake.Moved) as said:
+            self.move()
+        self.assertEqual((said.exception.place, (self.new / "overlord/agent.md").is_file()), (self.new, True))
+        self.assertIn("moved_to", self.tool(self.dev, "work", "resume"))
+        self.assertNotIn("moved_to", self.tool(self.new, "work", "resume"))
+
+    def test_two_programs_that_move_it(self):
+        both = [subprocess.Popen([sys.executable, "-B", "overlord/tooling/work.py", "move", "--to", str(self.new)], cwd=self.dev, stdout=subprocess.PIPE, encoding="utf-8") for _ in range(2)]
+        said = [json.loads(one.communicate()[0]) for one in both]
+        self.assertEqual((sorted("error" in one for one in said), {one["status"] for one in said} <= {"Moved", "Running"}), ([False, True], True), said)
+        self.assertIn("moved_to", self.tool(self.dev, "work", "resume"))
+        self.assertNotIn("moved_to", self.tool(self.new, "work", "resume"))
+
+    def test_two_projects_that_want_the_same_place(self):
+        other, copy = self.base / "other", shutil.copytree
+        workspace.make_workspace(other)
+
+        def meanwhile(old, *args, **more):
+            if old == self.dev:
+                self.refused("already", root=other)
+            return copy(old, *args, **more)
+        with mock.patch.object(moving.shutil, "copytree", meanwhile):
+            self.assertEqual(self.move()["status"], "Moved")
+        self.assertTrue((self.new / "src/shared.py").is_file())
+        self.assertNotIn("moved_to", self.tool(other, "intake", "resume"))
+        # Whoever comes between the look at a free place and the first file there keeps what they wrote.
+        shutil.rmtree(self.new.parent)
+        free = moving._free
+
+        def taken(root, place):
+            free(root, place)
+            self.write(self.new, "notes.txt", "mine")
+        with mock.patch.object(moving, "_free", taken):
+            self.refused("already", root=other)
+        self.assertEqual([f.name for f in self.new.iterdir()], ["notes.txt"])
+
+    def test_what_is_written_while_the_module_folders_are_copied(self):
+        self.git(self.dev, "worktree", "add", "-q", str(self.module), "-b", "m1-one", "dev")
+        self.write(self.module, "src/one/it.py", "open = 1\n")
+        copy = shutil.copytree
+        for name, meanwhile in (("late.py", lambda: self.write(self.dev, "src/late.py", "written = 'by somebody'\n")), (".git", lambda: self.commit(self.module, "M1.1: late"))):
+            def wrong(old, *args, **more):
+                made = copy(old, *args, **more)
+                if old == self.module:
+                    meanwhile()
+                return made
+            with self.subTest(name), mock.patch.object(moving.shutil, "copytree", wrong):
+                self.refused(rf"{re.escape(name)}.* changed while it was copied")
+                self.assertEqual([(place.exists(), (old / intake.MOVED).exists()) for old, place in ((self.dev, self.new), (self.module, self.new.parent / "Größe-m1-one"))], [(False, False)] * 2)
+        self.assertEqual(self.move()["status"], "Moved")
+        self.assertIn("M1.1: late", self.git(self.new, "log", "--format=%s", "m1-one"))
+
+    def test_a_command_that_waited_for_the_move_sees_it(self):
+        tries, before = intake._try_lock, self.listed(self.dev)
+
+        def ends_first(handle):
+            if (self.dev / intake.MOVED).exists():
+                return tries(handle)
+            moving._note(self.dev, "This project moved", "It is elsewhere.", "moved", self.new)
+            return False
+        with mock.patch.object(intake, "_try_lock", ends_first), self.assertRaisesRegex(intake.Moved, "It is elsewhere"):
+            self.do("wait", self.dev, item="M2", markdown="Which colour?")
+        self.assertEqual({name: data for name, data in self.listed(self.dev).items() if name != intake.MOVED}, before)
+
+    def test_who_only_looks_stops_nothing(self):
+        copy = shutil.copytree
+
+        def looks(old, *args, **more):
+            made = copy(old, *args, **more)
+            if old == self.dev:
+                for command in ("resume", "status"):
+                    self.assertNotIn("error", self.tool(self.dev, "work", command))
+            return made
+        with mock.patch.object(moving.shutil, "copytree", looks):
+            self.assertNotIn("written_late", self.move())
+
+    def test_what_is_written_after_the_last_look_is_named(self):
+        settle = moving._settle
+
+        def late(*args):
+            self.write(self.dev, "src/late.py", "")
+            settle(*args)
+        with mock.patch.object(moving, "_settle", late):
+            self.assertIn("late.py", self.move()["written_late"])
+
+    def test_a_full_disk_and_a_file_that_is_held(self):
+        writes = moving.durable.write
+
+        def full(file, data):
+            if file.name.startswith("OVERLORD") and file.parent == place:
+                raise OSError(28, "No space left on device")
+            writes(file, data)
+        for place in (self.dev, self.new):
+            with self.subTest(place.name), mock.patch.object(moving.durable, "write", full):
+                self.refused("Nothing was moved: No space left on device")
+                self.assertEqual([f for folder in (self.dev, self.new) for f in folder.glob("OVERLORD*")], [])
+        replaces, tries = os.replace, []
+
+        def held(source, file):  # Windows, while somebody reads there
+            tries.append(file)
+            if Path(file) == self.dev / intake.MOVED and tries.count(file) == 1:
+                raise PermissionError(13, "Access is denied")
+            replaces(source, file)
+        with mock.patch.object(moving.os, "replace", held):
+            self.assertEqual(self.move()["status"], "Moved")
+        self.assertIn("moved_to", self.tool(self.dev, "work", "resume"))
+
+    def test_what_does_not_work_in_the_new_place_is_said(self):
+        self.write(self.base, "shared/a.txt", "a\n")
+        self.write(self.dev, "node_modules/x.js", "")
+        for name, to in (("docs/out", "../../shared"), ("docs/own", "../src"), ("docs/broken", "nowhere"), ("docs/again", "../node_modules/x.js")):
+            (self.dev / name).parent.mkdir(exist_ok=True)
+            try:
+                (self.dev / name).symlink_to(to, target_is_directory=not to.endswith("js"))
+            except OSError:
+                self.skipTest("no right to make a link")
+        with mock.patch.object(moving.cleanup, "_scratches", lambda root: [self.base / "overlord-scratch-project-1234/m1"]):
+            r = self.move()
+        self.assertTrue(r["dead_links"].startswith("docs/out "), r)
+        self.assertIn("overlord-scratch-project-1234", r["from_before"])
+
+    def test_a_folder_that_git_refuses(self):
+        self.write(self.base, "empty", "")
+        with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(self.base / "empty")}):
+            self.refused("safe.directory")
+        with mock.patch.object(moving, "git", lambda *args: None):
+            self.refused("Git cannot read")
+        self.assertFalse(self.new.exists())
 
     def test_a_copy_that_was_cut_off_leads_back_and_is_made_again(self):
         with mock.patch.object(moving.shutil, "copytree", side_effect=KeyboardInterrupt), mock.patch.object(moving.apart, "remove"), self.assertRaises(KeyboardInterrupt):

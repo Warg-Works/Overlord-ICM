@@ -396,6 +396,7 @@ def _lock(info_path, *, wait=3, read=False):
                                                                "Retry in a moment.")
             yield running
             return
+        stay(info_path)  # who waited may have waited for the move
         try:
             _running_path(info_path).unlink(missing_ok=True)  # left behind by a check that was killed
         except OSError:
