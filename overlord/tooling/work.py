@@ -3058,6 +3058,7 @@ def _commit(path, message, inputs, trailers=()):
 
 # What a first commit leaves to the user, beside their own data (cleanup.PERSONAL): the files of keys, also those that are no text.
 KEYS = re.compile(r"(?:.*/)?(?:\.(?:aws|ssh)/.*|[._]netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:env|pem|key|p12|pfx|jks|keystore|kdbx))", re.I)
+LARGE = 50 * 1024 * 1024  # of these GitHub warns, and it refuses twice as much; out of a history they never go again
 
 
 def _first_commit(text, root, trailers=()):
@@ -3077,7 +3078,8 @@ def _first_commit(text, root, trailers=()):
         subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True)
     if (dirty := _open(root)) is None:
         return {"commit_error": distrusted(root) or "git init failed. Run it by hand and read what it says."}
-    left = [n for n in dirty if cleanup.PERSONAL.fullmatch(Path(n).name) or KEYS.fullmatch(n)]
+    left = [n for n in dirty if cleanup.PERSONAL.fullmatch(Path(n).name) or KEYS.fullmatch(n)
+            or n.endswith("/") or (root / n).is_file() and (root / n).stat().st_size > LARGE]  # git names a folder only when it is another repository
     made = _put(root, sorted(set(dirty) - set(left)), left, "Start the history of this project", trailers)
     return {**made, **({"next_action": "Add what stands in not_committed to .gitignore. What the project needs of it, commit by its name."} if left and "committed" in made else {})}
 

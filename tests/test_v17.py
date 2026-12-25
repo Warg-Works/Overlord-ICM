@@ -1048,6 +1048,22 @@ class NoGit(only(test_v15.Folder)):
 
     WHO = {f"GIT_{role}_{part}": "t@example.com" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")}
 
+    def test_the_first_commit_leaves_large_files_and_other_repositories_open(self):
+        self.install()
+        self.at("2.7")
+        self.write("main.py", "print(1)\n")
+        self.write("model.bin", "x" * 2000)
+        with mock.patch.dict(os.environ, self.WHO), mock.patch.object(work, "LARGE", 1000):
+            for name in ("lib/begun", "lib/new"):
+                self.write(f"{name}/a.py", "print(2)\n")
+                self.git("init", "-q", name)
+            self.git("-C", "lib/begun", "add", "-A")
+            self.git("-C", "lib/begun", "commit", "-qm", "One")
+            result = self.ok("first_commit")
+        self.assertEqual(result["not_committed"], ["lib/begun/", "lib/new/", "model.bin"])
+        self.assertIn("main.py", self.in_commits())
+        self.assertFalse([name for name in self.in_commits() if name.startswith(("lib", "model"))])
+
     def test_a_first_commit_after_git_add(self):
         self.install()
         self.at("2.7")
