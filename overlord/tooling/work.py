@@ -4222,7 +4222,7 @@ def _brief(path, saved, notes=("", "", "")):
         lines += ["", "## Changed since the last brief", "", f"- Now: step {step} {item}".rstrip(), *[f"- {line}" if not line.startswith(" ") else line for line in since.strip().splitlines()[:20] if line.strip()]]
     ids = [one.id for one in chain]
     if ids and not blind and (kept := docs / "session-notes.md").is_file():
-        said = [line for line in kept.read_text(encoding="utf-8").splitlines() if line not in rules and any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
+        said = [line for line in kept.read_text(encoding="utf-8").splitlines() if line not in "\n".join(rules).splitlines() and any(re.search(rf"\b{re.escape(i)}\b", line) for i in ids)]
         if said:
             lines += ["", "## From the session notes", "", *said[:6]]
     done, following, watch = (" ".join((n or "").split()) for n in notes)
@@ -4295,34 +4295,75 @@ def _not_in_git(docs):
 
 
 RULES = "## Rules from the user"
+RULE = re.compile(rf"^{RULES}[ \t]*\n(.*?)(?=^## |\Z)", re.M | re.S)
 EVERYWHERE = "- [user] "  # how a rule for all their projects begins among the lessons
 
 
+def _rules_in(notes):
+    """{the first line of a rule: the rule} from session notes. Indented lines belong to the one above."""
+    found = RULE.search(notes.read_text(encoding="utf-8")) if notes.is_file() else None
+    return {_words(one): one.rstrip() for one in re.split(r"\n+(?=\S)", found[1].strip("\n")) if one.strip()} if found else {}
+
+
+def _words(rule):
+    return " ".join(re.sub(r"^\s*[-*]\s", "", rule.partition("\n")[0]).split())
+
+
+def _said_here(root):
+    """Where git keeps what belongs to this computer: a rule that is said or taken back holds from there at once, in every folder of the project and on
+    every branch. None without git."""
+    at, _, within = ("" if of_home(root) else _git(root, "rev-parse", "--git-common-dir", "--show-prefix") or "").partition("\n")
+    within = re.sub(r"\W+", "-", f"/{within.strip()}").rstrip("-")  # a repository can hold several projects
+    return (root / at).resolve() / f"overlord-rules{within}.txt" if at else None
+
+
+def _rules_here(path):
+    """The rules for this project, as _rules_in. The notes of another branch, and of a module's folder, can lack one or still have it."""
+    root, home, name = _root(path), _home(_root(path)), "overlord/docs/session-notes.md"
+    found = {**(_rules_in(Path(home) / name) if home else {}), **_rules_in(root / name)}
+    for line in said.read_text(encoding="utf-8").splitlines() if (said := _said_here(root)) and said.is_file() else ():
+        if line[:2] == "+ ":
+            found.setdefault(line[2:], f"- {line[2:]}")
+        else:
+            found.pop(line[2:], None)
+    return found
+
+
 def _rules(path):
-    """What the user wants from now on, in full: in this project from the session notes, in all of theirs from the lessons."""
-    notes, shared = path.parent.parent / "docs" / "session-notes.md", _lessons_file()
-    here = re.search(rf"^{RULES}[ \t]*\n(.*?)(?=^## |\Z)", notes.read_text(encoding="utf-8"), re.M | re.S) if notes.is_file() else None
-    return [*(here[1].strip().splitlines() if here else ()),
-            *(f"- {row[len(EVERYWHERE):]}" for row in (shared.read_text(encoding="utf-8").splitlines() if shared.is_file() else ()) if row.startswith(EVERYWHERE))]
+    """What the user wants from now on, in full: in this project, and in all of theirs from the lessons."""
+    shared = _lessons_file()
+    return list(dict.fromkeys([*_rules_here(path).values(), *(f"- {row[len(EVERYWHERE):]}" for row in (shared.read_text(encoding="utf-8").splitlines() if shared.is_file() else ())
+                                                              if row.startswith(EVERYWHERE))]))
 
 
-def _rule(path, words, everywhere=False):
-    """Keep one rule of the user, for this project or for all of theirs. Returns how many hold here."""
-    line = " ".join(words.split())
+def _rule(path, words, everywhere=False, cancel=False):
+    """Keep one rule of the user, for this project or for all of theirs, or take it back. Returns those that hold here."""
+    line = private.clean(_words(words.strip()))
     if not line or "\n" in words.strip():
         raise ValueError("A rule is one line, such as: Ask before a new library comes in.")
-    if everywhere:
+    here, notes, all_, shared = _rules_here(path), path.parent.parent / "docs" / "session-notes.md", _rules(path), _lessons_file()
+    if cancel and (f"- {line}" not in all_ if everywhere else line not in here):
+        raise ValueError("This rule holds in all projects of the user. With --everywhere it is taken back in all." if f"- {line}" in all_ else f"There is no such rule. These hold: {' '.join(all_) or 'none'}")
+    if everywhere and cancel:
+        _write_as_it_was(shared, "".join(f"{row}\n" for row in shared.read_text(encoding="utf-8").splitlines() if row != EVERYWHERE + line))
+    elif everywhere:
         _learn(path, line, "user")
-    elif f"- {line}" not in _rules(path):
-        notes = path.parent.parent / "docs" / "session-notes.md"
-        text = notes.read_text(encoding="utf-8") if notes.is_file() else "# Session Notes\n"
-        if not re.search(rf"^{RULES}[ \t]*$", text, re.M):
+    elif cancel or line not in here:
+        text = (notes.read_text(encoding="utf-8") if notes.is_file() else "# Session Notes").rstrip("\n") + "\n"
+        if not RULE.search(text):
             at = re.search(r"^## ", text, re.M)
-            text = f"{text[:at.start()] if at else text.rstrip() + chr(10) * 2}{RULES}\n\n{text[at.start():] if at else ''}"
-        found = re.search(rf"^{RULES}[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-        rest = text[found.end():]
-        durable.write(notes, f"{text[:found.start()]}{RULES}\n\n" + "\n".join([*found[1].strip().splitlines(), f"- {line}"]) + "\n" + (f"\n{rest}" if rest else ""))
-    return len(_rules(path))
+            text = f"{text[:at.start()] if at else text + chr(10)}{RULES}\n\n{text[at.start():] if at else ''}"
+        found, own = RULE.search(text), _rules_in(notes)
+        kept = "\n".join(rule for one, rule in own.items() if one != line) if cancel else "\n".join(filter(None, [found[1].strip("\n"), f"- {line}" * (line not in own)]))
+        _write_as_it_was(notes, text[:found.start()] + "\n".join([RULES] + [f"\n{kept}"] * bool(kept)) + "\n" + (f"\n{text[found.end():]}" if text[found.end():] else ""))
+        if said := _said_here(_root(path)):
+            durable.append(said, f"{'-' if cancel else '+'} {line}\n")
+    return _rules(path)
+
+
+def _write_as_it_was(file, text):
+    """Write a file with the line ends that it has."""
+    durable.write(file, text.replace("\n", "\r\n") if file.is_file() and b"\r\n" in file.read_bytes() else text)
 
 
 def _lessons_file():
@@ -4344,7 +4385,7 @@ def _learn(path, words, step=""):
     text = file.read_text(encoding="utf-8") if file.is_file() else "# Lessons\n\nWhat the user's projects taught, in general words. Every step brief shows the lines of its step first.\n\n"
     entry = f"- [{step}] {line}" if step else f"- {line}"
     if entry not in text.splitlines():
-        durable.write(file, text.rstrip("\n") + "\n" + entry + "\n")
+        _write_as_it_was(file, text.rstrip("\n") + "\n" + entry + "\n")
         text = file.read_text(encoding="utf-8")
     return sum(row.startswith("- ") for row in text.splitlines())
 
@@ -4491,7 +4532,7 @@ def _work(
                 saved["issues_due"] = left
             if "built_in" not in saved and (brief := _step_brief(path, saved)):
                 return {"step_brief": brief, **saved}
-            return saved
+            return {**({"rules": rules} if (rules := _rules(path)) else {}), **saved}
 
         def refused(message):
             # The next action still points to the real cursor after a stale call.
@@ -4543,7 +4584,10 @@ def _work(
                 return refused(str(error))
         if action == "rule":
             try:
-                return {**saved, "rules": _rule(path, markdown, chosen == "everywhere")}
+                rules = _rule(path, markdown, chosen == "everywhere", cancel)
+                left = (_git(root, "status", "--porcelain", "--", "overlord/docs/session-notes.md") or "").strip()
+                return {**saved, "rules": rules, "next_action": "Commit overlord/docs/session-notes.md with your next commit, for everybody else who works on the project. " * bool(left)
+                        + (saved["next_action"] or "")}
             except (OSError, ValueError) as error:
                 return refused(str(error))
         if action == "metrics":
@@ -5221,7 +5265,7 @@ def main():
     parser.add_argument("--team", dest="chosen", action="store_const", const="team", help="With in_git: the user works in a team. The same as --on, and nobody asks again.")
     parser.add_argument("--alone", dest="chosen", action="store_const", const="alone", help="With in_git: the user works alone. Git goes on as before, and nobody asks again.")
     parser.add_argument("--everywhere", dest="chosen", action="store_const", const="everywhere", help="With rule: it holds in all projects of the user, in general words. Without it, in this one.")
-    parser.add_argument("--cancel", action="store_true", help="With stop, and with update that waits: take the request back.")
+    parser.add_argument("--cancel", action="store_true", help="With stop, and with update that waits: take the request back. With rule: take back the one in --markdown.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
                         "a module, feature or task that comes first, or look: the user has not seen yet what changed for people, and only the release waits. --outcome passed says that it is over, with the user's answer as --markdown.")

@@ -11,7 +11,7 @@ From the root of your project, `python3 overlord/tooling/work.py <command>`:
 | `move --to FOLDER` | Takes the project to a new folder, with its open work and module folders. The old folder stays and says where the project is (`--dry-run` previews) |
 | `merge` | Before a branch goes into `dev`: brings `dev` in, so that Overlord's files don't conflict on GitHub |
 | `wait --id M5 --markdown "QUESTION"` | Lets a module, feature or task wait for you, for something outside (`--for outside`) or for another one (`--for M4`), while the rest goes on. `--outcome passed --markdown "ANSWER"` ends it. `--outcome merged`: a finished module is in `dev`, where Git cannot tell |
-| `rule --markdown "Ask before a new library"` | Keeps what you want from now on in front of every agent, in this project or `--everywhere` |
+| `rule --markdown "Ask before a new library"` | Keeps what you want from now on in front of every agent, in this project or `--everywhere`. `--cancel` takes it back |
 | `cleanup` | Removes what finished modules left behind. `--dry-run` lists what goes, what it asks about and what stays, with sizes and reasons. `--approved --file NAME` removes what it asked about |
 | `handoff --from claude-code --to codex` | Passes the work to another tool |
 | `assign --owner "3.4-code=codex gpt-5 high"` | Changes who does a section |
