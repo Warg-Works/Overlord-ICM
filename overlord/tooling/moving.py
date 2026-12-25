@@ -109,10 +109,8 @@ def _copy(old, new, root, again):
     if _cut_off(root, new):
         apart.remove(new)
     new.mkdir(parents=True, exist_ok=True)
-    try:
-        (new / MOVED).open("x").close()  # of two that want this place one gets it
-    except FileExistsError:
-        raise _taken(root, new) from None
+    if not durable.claim(new / MOVED):
+        raise _taken(root, new)
     if any(file.name != MOVED for file in new.iterdir()):
         (new / MOVED).unlink()
         raise _taken(root, new)
@@ -166,7 +164,7 @@ def _settle(folders, copied):
         (new / MOVED).unlink(missing_ok=True)
     for old in folders:
         if (old / READY).exists():
-            os.replace(old / READY, old / MOVED)
+            durable.put(old / READY, old / MOVED)
 
 
 def move(info, to, *, dry=False):

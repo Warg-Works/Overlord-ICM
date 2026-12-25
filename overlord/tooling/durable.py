@@ -43,22 +43,36 @@ def write(path, data):
             handle.flush()
             os.fsync(handle.fileno())
         temporary.chmod(mode)
-        for attempt in range(60):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:  # Windows refuses while another process reads the file
-                if os.name != "nt" or attempt == 59:
-                    raise
-                time.sleep(0.05)
-        if os.name != "nt":  # the new name is on the disk too
-            folder = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(folder)
-            finally:
-                os.close(folder)
+        put(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def put(ready, path):
+    """Give a file that is written already the name under which it counts."""
+    for attempt in range(60):
+        try:
+            os.replace(ready, path)
+            break
+        except PermissionError:  # Windows refuses while another process reads the file
+            if os.name != "nt" or attempt == 59:
+                raise
+            time.sleep(0.05)
+    if os.name != "nt":  # the new name is on the disk too
+        folder = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
+
+
+def claim(path):
+    """Make this file, empty, and say whether it was not there: of two that try at the same time one gets it."""
+    try:
+        path.open("x").close()
+    except FileExistsError:
+        return False
+    return True
 
 
 def append(path, text):
