@@ -603,14 +603,18 @@ class Scratch(Finished):
                 self.assertEqual(self.names(self.clean(), "asks"), {str(place.parent)})
                 change(place)
                 again = self.clean(approved=True, files=[str(place.parent)])
-                self.assertEqual((self.names(again), self.names(again, "asks")), (set(), {str(place.parent)}))
+                self.assertEqual((self.names(again), self.names(again, "asks")), (set(), set()))
                 self.assertIn("Something in it changed since the question", again["next_action"])
+                self.assertEqual(self.names(self.clean(approved=True, files=[str(place.parent)])), set())  # in the same breath: nobody was asked
                 self.assertTrue(place.is_dir())
+                self.assertEqual(self.names(self.clean(), "asks"), {str(place.parent)})
                 self.assertEqual(self.names(self.clean(approved=True, files=[str(place.parent)])), {str(place.parent)})
 
     def test_a_yes_that_nobody_asked_for_is_asked_first(self):
         place = self.clone("M1").parent
-        self.assertEqual(self.names(self.clean(approved=True, files=[str(place)])), set())
+        for _ in range(2):
+            self.assertEqual(self.names(self.clean(approved=True, files=[str(place)])), set())
+        self.assertEqual(self.names(self.clean(), "asks"), {str(place)})
         self.assertEqual(self.names(self.clean(approved=True, files=[str(place)])), {str(place)})
 
     def test_a_repository_that_a_folder_elsewhere_works_with_stays(self):

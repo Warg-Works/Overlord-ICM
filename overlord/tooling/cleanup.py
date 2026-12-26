@@ -772,7 +772,8 @@ def run(root, rm, lines, gh, merged, *, busy="", building="", dry=False, approve
             return {"status": "Preview", **{key: [one.shown() for one in some] for key, some in (("goes", gone), ("asks", asks), ("stays", stays))}}
         asked = {name: at for name, at in (noted.get("asked") or {}).items()  # a build comes up again, a scratch folder does not
                  if now - datetime.fromisoformat(at) < timedelta(days=config["unused_days"]) or os.path.isabs(name) and os.path.isdir(name)}
-        new = [one for one in asks if approved or (SERVER if one.kind == "server branch" else one.name) not in asked]
+        asked = {name: at for name, at in asked.items() if name not in [one.name for one in other]}  # the next run without a yes asks about them
+        new = [one for one in asks if one not in other and (approved or (SERVER if one.kind == "server branch" else one.name) not in asked)]
         once, new = [one for one in new if one.kind == "server branch"], [one for one in new if one.kind != "server branch"]
         durable.write(_shared(root) / "overlord-cleanup.json", json.dumps({
             "at": now.isoformat(), "said": _said(gone) if gone else noted.get("said") or "", "kept": {one.name: one.why for one in stays if not one.early}, "server": server,
@@ -787,9 +788,10 @@ def run(root, rm, lines, gh, merged, *, busy="", building="", dry=False, approve
         "ask_once": once and f"May Overlord from now on also delete merged branches on the server, such as {once[0].name}? Ask the user, whatever is on auto, and write the answer into "
                              f"{SERVER} in {FILE}: \"auto\" for yes, \"off\" for no. Say that it counts for everybody who uses the project when that file is in git, "
                              "and also for a colleague's merged branch that was once checked out here.",
-        "next_action": new and f"Ask the user which of `asks` may go, whatever is on auto, and run it with those names: {COMMAND} --approved {names}. Without an answer they stay, and you go on."
-                              + " Say of each whose `why` begins with “" + LOST + "” what it is and that nobody can bring it back, and advise to keep it." * any(one.holds.startswith(LOST) for one in new)
-                              + f" Kept, although they said yes: {', '.join(one.name for one in other)}. Something in it changed since the question, or nobody asked it yet." * bool(other),
+        "next_action": " ".join(filter(None, (new and f"Ask the user which of `asks` may go, whatever is on auto, and run it with those names: {COMMAND} --approved {names}. Without an answer they stay, and you go on."
+                              + " Say of each whose `why` begins with “" + LOST + "” what it is and that nobody can bring it back, and advise to keep it." * any(one.holds.startswith(LOST) for one in new),
+                                                      other and f"Kept, although they said yes: {', '.join(one.name for one in other)}. Something in it changed since the question, or nobody asked it yet. "
+                                                      f"Run {COMMAND} without --approved: it says what is there now. Ask the user about that, and take only their answer to it for a yes."))),
     }.items() if value}
 
 

@@ -478,11 +478,11 @@ def _compact(path):
     return {"bytes_before": before, "bytes_after": after, **({"left_alone": kept} if kept else {})}
 
 
-def _checks(path, *, recent=False):
+def _checks(path, *, recent=False, timed=False):
     """Every check record that has an id, oldest first, whatever log it is in: test-results.md (setup, Stages 4 and 5) or that of a module.
-    `recent` drops test-results.md records from before the current release."""
+    `recent` drops test-results.md records from before the current release. `timed`: [(when it ended, record)]."""
     logs = [_log_checks(_project_doc(path, "test-results.md").read_text(encoding="utf-8"), recent=recent), *(_log_checks(log.read_text(encoding="utf-8")) for log in _module_logs(path))]
-    if sum(map(bool, logs)) < 2:
+    if sum(map(bool, logs)) < 2 and not timed:
         return [c for log in logs for c in log]
     ended = lambda c: c.get("at") or c.get("finished_at_ns", 0) / 1e9  # noqa: E731: the second is of a project that repaired v0.25.0 itself
     when, rows = _commit_times(_root(path), {c["commit"] for log in logs for c in log if c.get("commit") and not ended(c)}), []
@@ -491,7 +491,14 @@ def _checks(path, *, recent=False):
         for c in log:
             last = max(last, ended(c) or when.get(c.get("commit"), 0))
             rows.append((last, c))
-    return [c for _, c in sorted(rows, key=lambda row: row[0])]
+    rows.sort(key=lambda row: row[0])
+    return rows if timed else [c for _, c in rows]
+
+
+def _now(path):
+    """The time for a new check: after every other one, also when a clock was wrong, here or on the computer that they come from."""
+    newest = max((at for at, _ in _checks(path, timed=True)), default=0)
+    return round(max(time.time(), newest + 0.01), 2)
 
 
 _times = {}
@@ -1977,7 +1984,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         half = (CHECK_EXCERPT_LENGTH - 26) // 2
         excerpt = excerpt[:half] + "\n... output omitted ...\n" + excerpt[-half:]
     evidence = {
-        "id": uuid4().hex[:12], "at": round(time.time(), 2), "step": step, "kind": kind, "exit_code": exit_code,
+        "id": uuid4().hex[:12], "at": _now(path), "step": step, "kind": kind, "exit_code": exit_code,
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
         "files": before, "output_tail": excerpt, **({"timeout": limit} if limit else {}),
         "item": item, "error": error or None, "platform": _platform(), "hash": "lf", "seconds": seconds,
