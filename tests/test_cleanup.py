@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 import unittest
@@ -503,6 +504,110 @@ class Scratch(Finished):
         (place.parent / "m3").chmod(0o755)
         self.assertEqual(self.names(self.clean()), {str(place)})
         self.assertTrue((outside / "mine.txt").is_file() and (place.parent / "m3").is_dir())
+
+    def test_a_module_has_one_folder_whatever_the_temporary_folder_of_a_session(self):
+        first, other = self.scratch("M9"), self.base / "session"
+        (other / "opencode").mkdir(parents=True)
+        def there(module, **env):
+            with mock.patch.object(tempfile, "tempdir", str(other)), mock.patch.dict(os.environ, env):
+                return self.scratch(module)
+        for env in ({}, {"OPENCODE": "1"}):
+            self.assertEqual(there("M9", **env), first)
+        opened = there("M8", OPENCODE="1")  # OpenCode began this one, in the folder that it opens without a question
+        self.assertEqual(opened.parents[1], other / "opencode")
+        self.assertEqual(there("M8"), opened)
+        old = other / first.parent.name / "m7"  # as a version before made it
+        old.mkdir(mode=0o700, parents=True)
+        old.parent.chmod(0o700)
+        self.assertEqual(there("M7"), old)
+        with mock.patch.object(tempfile, "tempdir", str(other)):
+            self.assertEqual({*cleanup._scratches(self.dev)}, {first, opened, old})
+        with mock.patch.object(apart, "make", lambda place, make=apart.make: other in Path(place).parents and make(place)):  # a sandbox opens only its own
+            self.assertEqual(there("M6"), other / first.parent.name / "m6")
+
+    def clone(self, module, name="copy"):
+        place = self.scratch(module) / name
+        self.git(self.base, "clone", "-q", str(self.dev), str(place))
+        return place
+
+    def asked(self, **more):
+        return {one["name"]: one["why"] for one in self.clean(**more).get("asks", [])}
+
+    def test_a_clone_goes_with_a_yes_and_is_asked_about_once(self):
+        place = self.clone("M1").parent
+        (place / "copy/src/same.py").symlink_to("shared.py")
+        self.git(place / "copy", "add", "-A")
+        (place / "copy/src/same.py").unlink()  # nothing on the disk is lost
+        found = self.clean()
+        self.assertEqual([(one["name"], one["why"]) for one in found["asks"]], [(str(place), "it holds a git repository of which the project or a server has every commit, and nothing is open there but what git ignores")])
+        self.assertIn("size", found["asks"][0])
+        self.assertIn(f"cleanup --approved --file {place}", found["next_action"])
+        self.assertNotIn("nobody can bring it back", found["next_action"])
+        self.assertTrue(place.is_dir())
+        for days in (0, 40):
+            with mock.patch.object(cleanup, "datetime", self.later(days)):
+                self.assertNotIn("asks", self.clean())
+                self.assertNotIn("cleanup_due", self.ok("resume", self.dev))
+        self.assertEqual(self.names(self.clean(approved=True, files=[str(place)])), {str(place)})
+        self.assertFalse(place.exists())
+
+    def later(self, days):
+        class Later(cleanup.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return super().now(tz) + cleanup.timedelta(days=days)
+        return Later
+
+    def test_work_that_is_nowhere_else_is_named(self):
+        self.write(self.dev, ".gitignore", self.read(".gitignore", self.dev) + "\n*.key\n.env\n")
+        self.commit(self.dev, "Ignore")
+        words, lost = {}, "it holds work that is nowhere else: "
+        def case(module, said):
+            place = self.clone(module)
+            words[str(place.parent)] = said and lost + said
+            return place
+        one = case("M1", "1 commit, src/new.py in copy")
+        self.write(one, "src/shared.py", "own = 1\n")
+        self.commit(one, "Own")
+        self.write(one, "src/new.py", "own = 2\n")
+        two = case("M2", "a.py, b.py, c.py, 2 more files in copy; plan.md")
+        for name in "abcde":
+            self.write(two, f"{name}.py", f"{name} = 1\n")
+        self.write(two.parent, "plan.md", "Mine.")
+        three = case("M3", "")  # what was tried there and then came into the project
+        self.write(three, "src/tried.py", "tried = 1\n")
+        self.write(self.dev, "src/tried.py", "tried = 1\n")
+        self.commit(self.dev, "Tried")
+        four = case("M4", "1 commit in tree")  # a worktree of the project itself
+        cleanup.apart.remove(four)
+        self.git(self.dev, "worktree", "add", "-q", "--detach", str(four.parent / "tree"), "dev")
+        self.write(four.parent / "tree", "src/shared.py", "own = 4\n")
+        self.commit(four.parent / "tree", "Own")
+        five = case("M5", "")
+        self.write(five, ".env", "KEY=1")
+        found = self.clean()
+        asked = {one["name"]: one["why"] for one in found["asks"]}
+        self.assertEqual({name: why for name, why in asked.items() if why.startswith(lost)}, {name: why for name, why in words.items() if why})
+        self.assertIn("the project or a server has every commit", asked[str(three.parent)])
+        self.assertEqual(self.names_why(found), {str(five.parent): "it holds copy/.env"})
+        self.assertIn("nobody can bring it back, and advise to keep it", found["next_action"])
+        self.assertEqual(self.names(self.clean(approved=True, files=[str(four.parent)])), {str(four.parent)})
+        self.assertNotIn("m4", self.git(self.dev, "worktree", "list"))
+        self.assertTrue(one.is_dir() and two.is_dir())
+
+    def test_what_a_server_has_is_no_work_of_its_own(self):
+        place = self.scratch("M1") / "library"
+        self.git(self.base, "init", "-q", str(self.base / "library"))
+        self.write(self.base / "library", "README.md", "A library.\n")
+        self.commit(self.base / "library", "Library")
+        self.git(self.base, "clone", "-q", str(self.base / "library"), str(place))
+        self.assertIn("1 commit in library", self.clean(dry=True)["asks"][0]["why"])  # it came from a folder that may go too
+        for url, own in (("https://example.org/library.git", False), ("git@example.org:library.git", False), ("file:///gone/library", True)):
+            self.git(place, "remote", "set-url", "origin", url)
+            self.assertEqual("nowhere else" in self.clean(dry=True)["asks"][0]["why"], own, url)
+        self.git(self.base, "init", "-q", "--bare", str(self.scratch("M2") / "server.git"))
+        self.git(self.base, "init", "-q", str(self.scratch("M3") / "empty"))
+        self.assertEqual([one["why"].split(":")[0] for one in self.clean(dry=True)["asks"]][1:], ["it holds a git repository of which the project or a server has every commit, and nothing is open there but what git ignores"] * 2)
 
     def test_each_step_and_each_hunter_and_reviewer_gets_the_folder_of_the_module(self):
         self.assertEqual(self.ok("resume", self.dev)["scratch"], str(self.scratch("M9")))
