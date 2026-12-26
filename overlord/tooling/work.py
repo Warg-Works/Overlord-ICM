@@ -479,15 +479,32 @@ def _compact(path):
 
 
 def _checks(path, *, recent=False):
-    """Every check record that has an id, oldest first within each module.
+    """Every check record that has an id, oldest first, whatever log it is in: test-results.md (setup, Stages 4 and 5) or that of a module.
+    `recent` drops test-results.md records from before the current release."""
+    logs = [_log_checks(_project_doc(path, "test-results.md").read_text(encoding="utf-8"), recent=recent), *(_log_checks(log.read_text(encoding="utf-8")) for log in _module_logs(path))]
+    if sum(map(bool, logs)) < 2:
+        return [c for log in logs for c in log]
+    ended = lambda c: c.get("at") or c.get("finished_at_ns", 0) / 1e9  # noqa: E731: the second is of a project that repaired v0.25.0 itself
+    when, rows = _commit_times(_root(path), {c["commit"] for log in logs for c in log if c.get("commit") and not ended(c)}), []
+    for log in logs:
+        last = 0  # a log is in order itself
+        for c in log:
+            last = max(last, ended(c) or when.get(c.get("commit"), 0))
+            rows.append((last, c))
+    return [c for _, c in sorted(rows, key=lambda row: row[0])]
 
-    test-results.md comes first (setup, Stages 4 and 5), then each
-    per-module log. `recent` drops test-results.md records from before the current release.
-    """
-    checks = _log_checks(_project_doc(path, "test-results.md").read_text(encoding="utf-8"), recent=recent)
-    for log in _module_logs(path):
-        checks += _log_checks(log.read_text(encoding="utf-8"))
-    return checks
+
+_times = {}
+
+
+def _commit_times(root, commits):
+    """{commit: when it was made}, as far as git still has them. A check from before v0.26.0 names no time, but the commit on which it ran."""
+    asked = sorted(one for one in commits if (root, one) not in _times)
+    for at in range(0, len(asked), 500):
+        part = asked[at:at + 500]
+        found = dict(reversed(line.split()) for line in (_git(root, "rev-list", "--no-walk=unsorted", "--timestamp", "--ignore-missing", *part) or "").splitlines())
+        _times.update({(root, one): next((int(when) for name, when in found.items() if name.startswith(one)), 0) for one in part})
+    return {one: _times[root, one] for one in commits}
 
 
 def _limits(path, seconds):
@@ -1960,7 +1977,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         half = (CHECK_EXCERPT_LENGTH - 26) // 2
         excerpt = excerpt[:half] + "\n... output omitted ...\n" + excerpt[-half:]
     evidence = {
-        "id": uuid4().hex[:12], "step": step, "kind": kind, "exit_code": exit_code,
+        "id": uuid4().hex[:12], "at": round(time.time(), 2), "step": step, "kind": kind, "exit_code": exit_code,
         "passed": passed, "command": command, "cwd": directory.relative_to(root).as_posix(),
         "files": before, "output_tail": excerpt, **({"timeout": limit} if limit else {}),
         "item": item, "error": error or None, "platform": _platform(), "hash": "lf", "seconds": seconds,
@@ -2931,7 +2948,9 @@ def _own_list(path, text, rm, item, step, due, given):
     else:
         begun = it.fields.get("tidy", "").split()[1:] if suite and it else []
         changed = _names(root, "diff", "--name-only", "--relative", begun[2]) if len(begun) > 2 else [] if suite else _module_files(path, rm, it, due)
-        new, direct, every = affected.of_module(root, _project_fields(text)["name"], changed, {posixpath.splitext(t)[1] for t in named} - {""})
+        helpers = {}
+        new, direct, every = affected.of_module(root, _project_fields(text)["name"], changed, {posixpath.splitext(t)[1] for t in named} - {""}, helpers)
+        helpers = {one: by for one, by in helpers.items() if one not in named}
         every |= {*named} & {*there(named)}
         new, direct = ([], []) if bare else (new, direct)
         chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if is_code(n))]
@@ -2939,7 +2958,7 @@ def _own_list(path, text, rm, item, step, due, given):
             return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if is_code(n)], {"pipeline": len(pipeline.steps(root))}
         files += [n for n in _project_files(root) if is_code(n)] if suite and not begun else []  # stage 4 speaks for the code as it is now
         last = None if bare or due and not {*given} & every else _last_list(rm, it, checks, step if suite else "", begun)
-        failed = there(last.get("failed_files", [])) if last else []
+        failed = [n for n in there(last.get("failed_files", [])) if n not in helpers] if last else []
         if last and not last.get("passed") and not failed:
             last = None  # nobody can say what failed
         tests = list(dict.fromkeys([*chosen, *(n for n in asked if n in every)]))
@@ -2961,6 +2980,8 @@ def _own_list(path, text, rm, item, step, due, given):
         else:
             says = {"own": len(tests), "direct": len(direct)} if len(direct) <= DIRECT else {"own": len(tests), "direct": 0, "left": len(direct)}
             tests += [t for t in direct if t not in tests] if says["direct"] else []
+        if out := {one: f"{by} includes it as text, so it is no test of its own" for one, by in sorted(helpers.items()) if suite or one in changed or one in asked}:
+            says["left_out"] = out
         if "after" not in says:
             files = [n for n in files if n in tests or n not in every]  # the evidence names no test that did not run
     if not tests:
@@ -4125,9 +4146,9 @@ def _await_check(path, options):
         return _with_merge(path, {**saved, **said(new[0])})
     if first:
         return {**saved, "error": f"`{first['command']}` ended without a result: it was stopped, or it was no check of an item. Run it again if you need one."}
-    logs = [text for log in sorted([_project_doc(path, "test-results.md"), *_module_logs(path)], key=lambda f: f.stat().st_mtime) if (text := _log_checks(log.read_text(encoding="utf-8")))]
-    nothing = f"No check is running in {_root(path)}. {'`last_check` ended before. ' if logs else ''}{saved.get('next_action') or ''}"
-    return _with_merge(path, {**saved, "next_action": nothing.strip(), **({"last_check": said(logs[-1][-1])} if logs else {})})
+    done = _checks(path)
+    nothing = f"No check is running in {_root(path)}. {'`last_check` ended before. ' if done else ''}{saved.get('next_action') or ''}"
+    return _with_merge(path, {**saved, "next_action": nothing.strip(), **({"last_check": said(done[-1])} if done else {})})
 
 
 def _building(path, saved, lines):

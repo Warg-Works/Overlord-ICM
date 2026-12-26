@@ -490,6 +490,35 @@ class Crates(Built):
             self.assertIn("tests/sums.rs", work._checks(self.dev / "overlord/tooling/info.md")[-1]["files"])
 
 
+class Included(Built):
+    """A file among the tests that another one takes in as text is a helper, though nothing imports it."""
+
+    def test_a_helper_is_not_run_by_itself_and_is_named(self):
+        self.write(self.dev, "Cargo.toml", "[package]\nname = \"x\"\n")
+        self.commit(self.dev, "Crate")
+        self.built()
+        self.write(self.root, "tests/common/guest.js", "throw new Error('only inside the guest')\n")
+        self.write(self.root, "tests/common/guest.rs", 'pub const GUEST: &str = include_str!("guest.js");\n')
+        self.write(self.root, "tests/common/other.js", "console.log('a real one')\n")
+        self.write(self.root, "overlord/_config/affected.json", json.dumps({"runners": {".js": ["python3", "-c", "import sys; sys.exit('guest' in str(sys.argv))"]}}))
+        self.commit(self.root, "Guest")
+        said, ran = self.run_own()
+        self.assertTrue(said["passed"], said["output"])
+        self.assertEqual(said["list"]["left_out"], {"tests/common/guest.js": "tests/common/guest.rs includes it as text, so it is no test of its own"})
+        self.assertIn("tests/common/other.js", ran)
+        self.assertNotIn("tests/common/guest.js", ran)
+
+    def test_what_counts_as_included(self):
+        for name, text in (("Cargo.toml", ""), ("tests/a.js", ""), ("tests/b.js", ""), ("tests/c.js", ""), ("tests/d.js", ""), ("tests/test_e.js", ""), ("tests/data/f.js", ""), ("sub/tests/g.js", ""),
+                           ("tests/one.rs", 'include_bytes!(\n    "a.js"\n);\nconst B: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/b.js"));\n// include_str!("c.js")\nlet d = "d.js";\ninclude_str!("test_e.js");\n'),
+                           ("tests/two_test.go", "package x\n\n//go:embed data/*.js\nvar f embed.FS\n")):
+            self.write(self.dev, name, text)
+        helpers = {}
+        every = affected.of_module(self.dev, "x", ["tests/a.js"], helpers=helpers)[2]
+        self.assertEqual(helpers, {"tests/a.js": "tests/one.rs", "tests/b.js": "tests/one.rs", "tests/data/f.js": "tests/two_test.go"})
+        self.assertTrue({"tests/test_e.js"} <= every and not every & {*helpers}, every)
+
+
 class PassedOver(Built):
     def test_a_test_whose_runner_does_not_take_it_is_asked_for_once(self):
         self.built()
