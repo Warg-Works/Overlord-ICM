@@ -9,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_merging  # noqa: E402
+import work  # noqa: E402
 
 NOTES, BOARD = "overlord/docs/session-notes.md", "overlord/docs/roadmap.md"
 
@@ -66,14 +67,71 @@ class Yes(test_merging.Worktrees):
         self.commit(self.dev, "M1, squashed")
         self.assertEqual(self.said(), [])
 
-    def test_the_words_are_optional_and_the_last_ones_count(self):
-        self.assertNotIn("words", self.yes(words="")["merge_approved"][0])
+    def test_there_is_no_yes_without_words_and_the_last_ones_count(self):
+        for words in ("", "  "):
+            self.refuses("Pass what the user said", self.one, approved=True, markdown=words)
         self.assertEqual([one["words"] for one in self.yes(words="Go\n ahead")["merge_approved"]], ["Go ahead"])
 
     def test_the_user_takes_it_back(self):
         self.yes()
         self.assertNotIn("merge_approved", self.ok("merge", self.one, cancel=True))
         self.assertEqual(self.said(), [])
+
+    def served(self):
+        """A server that has dev as it is now."""
+        self.git(self.base, "init", "-q", "--bare", str(self.base / "server.git"))
+        self.git(self.dev, "remote", "add", "origin", str(self.base / "server.git"))
+        self.git(self.dev, "push", "-q", "origin", "dev")
+
+    def test_code_that_only_this_computer_has_ends_it(self):
+        self.served()
+        self.yes()
+        self.beside("private")
+        r = self.ok("merge", self.one)
+        self.assertEqual((r["merged"], self.said()), ("dev", []))
+        self.assertIn("what only the dev of this computer has: src/private/more.py", r["next_action"])
+        self.beside("three")
+        r = self.yes()  # and one said before that code is in is none either
+        self.assertNotIn("merge_approved", r)
+        self.assertIn("src/three/more.py", r["next_action"])
+        self.yes()  # now they know
+        self.assertEqual(self.said(), self.M1)
+
+    def test_the_dev_of_the_server_and_records_of_this_computer_keep_it(self):
+        self.served()
+        self.yes()
+        self.beside()
+        self.git(self.dev, "push", "-q", "origin", "dev")
+        self.assertEqual(self.ok("merge", self.one)["merged"], "origin/dev")
+        self.assertEqual(self.said(), self.M1)
+        self.write(self.dev, NOTES, self.read(NOTES) + "\nTold.\n")
+        self.commit(self.dev, "Notes")
+        self.assertEqual(self.ok("merge", self.one)["merged"], "dev")
+        self.assertEqual(self.said(), self.M1)
+
+    def test_a_hook_that_changes_the_commit_ends_it(self):
+        self.yes()
+        self.beside()
+        hook = self.dev / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\necho 'more = 1' >> src/one/it.py\ngit add src/one/it.py\n", encoding="utf-8")
+        hook.chmod(0o755)
+        (self.dev / ".git/hooks/pre-merge-commit").write_bytes(hook.read_bytes())
+        (self.dev / ".git/hooks/pre-merge-commit").chmod(0o755)
+        self.assertIn("a hook of git changed the commit", self.ok("merge", self.one)["next_action"])
+        self.assertEqual(self.said(), [])
+
+    def test_a_conflict_that_git_remembers_is_one(self):
+        for name in ("rerere.enabled", "rerere.autoupdate"):
+            self.git(self.one, "config", name, "true")
+        self.write(self.one, "src/one/more.py", "mine = 1\n")
+        self.commit(self.one, "Mine")
+        self.beside("one", "theirs = 1\n")
+        self.git(self.one, "merge", "--no-edit", "dev", fails=True)
+        self.write(self.one, "src/one/more.py", "both = 1\n")
+        self.commit(self.one, "Both")
+        self.git(self.one, "reset", "-q", "--hard", "HEAD~1")
+        work._say_yes(self.one, "m1-one", "dev", self.head(self.one), words="Yes")
+        self.assertEqual(list(self.ok("merge", self.one)["conflicts"]), ["src/one/more.py"])
 
     def test_a_commit_with_only_records_keeps_it(self):
         self.yes()
@@ -176,16 +234,16 @@ class Yes(test_merging.Worktrees):
 
     def test_what_is_no_yes_to_a_merge_is_refused(self):
         two = self.branch("M2")
-        self.refuses("M2 is not signed off yet", two, approved=True)
+        self.refuses("M2 is not signed off yet", two, approved=True, markdown="Yes")
         self.refuses("belong to merge --approved", self.one, markdown="Yes")
         self.refuses("belong to merge --approved", self.one, receiver="main")
-        self.refuses("into dev or main", self.one, approved=True, receiver="m2-two")
-        self.refuses("into dev or main", self.dev, approved=True, receiver="dev")
+        self.refuses("into dev or main", self.one, approved=True, markdown="Yes", receiver="m2-two")
+        self.refuses("into dev or main", self.dev, approved=True, markdown="Yes", receiver="dev")
         self.write(self.one, "src/one/it.py", "said = 1\n")
-        self.refuses("^Commit src/one/it.py first", self.one, approved=True)
+        self.refuses("^Commit src/one/it.py first", self.one, approved=True, markdown="Yes")
         self.bring("M1")
         self.git(self.one, "checkout", "-q", "--", ".")
-        self.refuses("dev has everything of m1-one already", self.one, approved=True)
+        self.refuses("dev has everything of m1-one already", self.one, approved=True, markdown="Yes")
         self.assertEqual(self.said(), [])
 
     def test_old_ones_make_no_command_slower(self):
@@ -226,7 +284,7 @@ class Yes(test_merging.Worktrees):
         run = lambda *words: json.loads(subprocess.run([sys.executable, "-B", "overlord/tooling/work.py", *words], cwd=self.one, capture_output=True, text=True, encoding="utf-8").stdout)  # noqa: E731
         run("merge", "--approved", "--markdown", "Yes")
         self.assertEqual(run("status")["merge_approved"][0]["words"], "Yes")
-        self.assertIn("into dev or main", run("merge", "--approved", "--into", "other")["error"])
+        self.assertIn("into dev or main", run("merge", "--approved", "--markdown", "Yes", "--into", "other")["error"])
         run("merge", "--cancel")
         self.assertNotIn("merge_approved", run("status"))
 

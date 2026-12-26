@@ -28,8 +28,22 @@ class Names(test_v04.V04):
     def test_source_code_is_never_a_record(self):
         record = self.named("**")
         self.assertTrue(record("a/b.json"))
-        for name in ("main.py", "src/lib.rs", "src/a.ts", "x.sql", "tests/a.test.js", "main.go"):
+        for name in ("main.py", "src/lib.rs", "src/a.ts", "x.sql", "tests/a.test.js", "main.go", "bench/run.sh", "bench/RUN.PS1", "a/View.Vue", "a/page.html", "a/b.css", "x.rb", "package.json", "a/package-lock.json",
+                     "tsconfig.base.json", "uv.lock", "Makefile", "bench/Dockerfile", "bench/run", ".env", "ci.yml", "a.YAML", "Cargo.toml", "CMakeLists.txt", "requirements-dev.txt", "pom.xml"):
             self.assertFalse(record(name), name)
+        for name in ("evidence/M1.json", "bench/build-times.json", "bench/package-sizes.csv", "a/output.txt", "a/run.log", "a/x.png", "a/x.bin"):
+            self.assertTrue(record(name), name)
+
+    def test_the_test_of_a_task_and_what_a_check_names_are_never_records(self):
+        self.write("evidence/run.json", "0")
+        record = self.named("evidence", "*.json")
+        self.assertTrue(record("evidence/run.json"))
+        self.green(files=("check_x.py", "main.py", "evidence/run.json"))
+        self.write("evidence/run.json", "1")
+        self.assertIn("evidence/run.json", self.gate("M1.1.1")["error"])
+        board = self.root / "overlord/docs/roadmap.md"
+        board.write_text(board.read_text(encoding="utf-8").replace("test: check_x.py", "test: evidence/case.json"), encoding="utf-8")
+        self.assertFalse(project_files.records(self.root)("evidence/case.json"))
 
     def test_a_wrong_setting_is_said_by_the_check_and_breaks_nothing_else(self):
         for wrong in ('{"records": "evidence"}', '{"records": [""]}', '{"records": ["/"]}', '{"records": [1]}', '{"records": ["/tmp/x"]}'):
@@ -59,6 +73,10 @@ class Names(test_v04.V04):
         self.assertEqual([one["result"] for one in pipeline.run(self.root)["steps"]], ["unchanged", "unchanged"])
         self.write("main.py", "OK = 1\n")
         self.assertEqual([one["result"] for one in pipeline.run(self.root)["steps"]], ["passed", "passed"])
+        self.write("overlord/_config/pipeline.json", json.dumps({"steps": [{"name": "one", "command": ["python3", "-c", "pass"], "inputs": ["evidence/run.json"]}]}))
+        pipeline.run(self.root)
+        self.write("evidence/run.json", "2")  # a step that names the file itself wants it
+        self.assertEqual([one["result"] for one in pipeline.run(self.root)["steps"]], ["passed"])
 
 
 class Merge(test_merging.MayMerge):

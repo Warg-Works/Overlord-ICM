@@ -63,7 +63,7 @@ class Finished(test_v12.TamperProof):
         saved = self.ok("resume")
         self.assertEqual((saved["step"], saved["next_action"]), ("3.4", said))
         (self.root / FILE).unlink()  # nor may the whole file go
-        self.assertIn(f"{FILE} has 2 fewer tests than when M1.1.1 passed", self.ok("resume")["next_action"])
+        self.assertIn(f"{FILE} is gone, the test with which M1.1.1 passed. Put it back, or dispute it", self.ok("resume")["next_action"])
         self.tests("one", "two")
         self.assertIn("M1.1 tests", self.ok("resume")["next_action"])
 
@@ -85,7 +85,8 @@ class Finished(test_v12.TamperProof):
         self.assertIn("change the test of M1.1.1 as decided, and run work.py check --id M1.1.1 with it first", self.refused("dispute", item="M1.1.1", outcome="passed", markdown="Changed."))
         self.tests("one")
         self.assertTrue(self.run_check("M1.1.1", [FILE, "main.py"])["passed"])
-        self.dispute("passed", "Changed as decided.")
+        self.assertEqual(self.dispute("passed", "Changed as decided.")["test_count"], f"{FILE} had 2 tests and has 1 now.")
+        self.assertIn(f"{FILE} had 2 tests and has 1 now.", self.log("reviews/M1.md"))
         self.assertEqual(self.done(), before)
         for item in ("M1.1", None):  # also of M1.1.2, which has the same tests
             if item:
@@ -131,6 +132,26 @@ class Finished(test_v12.TamperProof):
         self.assertIn("go on without the user", self.ok("resume")["next_action"])
         self.dispute("passed", "It stands.")
         self.assertNotIn("dispute:", self.log("roadmap.md"))
+
+    def test_a_test_file_that_is_gone_is_said_in_plain_words(self):
+        self.dispute()
+        self.dispute("failed", "Wrong by D-1.")
+        (self.root / FILE).unlink()
+        said = self.refused("dispute", item="M1.1.1", outcome="passed", markdown="Gone.")
+        self.assertEqual(said, f"{FILE}, the test of M1.1.1, is gone. Put the file back, with what the decision leaves to be tested.")
+
+    def test_nothing_is_finished_or_signed_off_with_an_open_dispute(self):
+        self.assertTrue(self.run_check("M1.1", [FILE, "main.py"])["passed"])
+        self.dispute()
+        why = "The dispute about the test of M1.1.1 is not decided"
+        self.assertIn(why, self.refused("gate", item="M1.1"))
+        rm = roadmap.Roadmap.parse(self.log("roadmap.md"))
+        for one in rm.items.values():
+            one.done = True
+        rm.items["M1"].fields.update(hunted="2026-12-01", inspected="2026-12-01")
+        with self.assertRaisesRegex(roadmap.GateError, why):
+            roadmap.gate(rm, "M1", [], today="2026-12-01", signoff=True, approved=True)
+        self.assertNotIn("signoff", rm.items["M1"].fields)
 
     def test_the_tests_of_a_signed_module_are_nobodys_dispute(self):
         board = self.docs / "roadmap.md"

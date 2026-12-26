@@ -70,7 +70,7 @@ def _digest(root, inputs):
         files = [place] if place.is_file() else sorted(p for p in place.rglob("*") if p.is_file() and not SKIP & set(p.relative_to(root).parts)) \
             if place.is_dir() else []
         for file in files:
-            if record(file.relative_to(root).as_posix()):
+            if (file != place or not inputs) and record(file.relative_to(root).as_posix()):
                 continue
             data = file.read_bytes()
             total.update(file.relative_to(root).as_posix().encode() + b"\0" + data.replace(b"\r\n", b"\n") + b"\0")

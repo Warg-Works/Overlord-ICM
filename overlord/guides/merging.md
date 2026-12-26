@@ -12,7 +12,7 @@ When the user says yes to this merge, run `work.py merge --approved --markdown "
 
 `--approved` is only for a yes that the user gave to this very merge. Never use it for your own judgement, for an older yes, or for a general one such as "merge what is ready": for that they set `merge_into_dev` to `auto`, and `merge_approved` is not needed.
 
-A yes to a merge into `dev` holds on when the branch only gets commits of Overlord's own records, or when `work.py merge` brings `dev` in without a conflict. `head` is then the new commit, and `merge_check` still has to say `may_merge` for it. Any other commit ends the yes, and so does a conflict: ask again. A yes to a merge into `main` holds for exactly that commit. `work.py merge --cancel` takes a yes back.
+A yes to a merge into `dev` holds on when the branch only gets commits of Overlord's own records, or when `work.py merge` brings `dev` in without a conflict. `head` is then the new commit, and `merge_check` still has to say `may_merge` for it. The yes ends when that brings in code that only the `dev` of this computer has and the server doesn't, or when a hook of git changed the commit. Any other commit ends the yes, and so does a conflict: ask again. A yes to a merge into `main` holds for exactly that commit. `work.py merge --cancel` takes a yes back.
 
 ## Copilot reviews
 

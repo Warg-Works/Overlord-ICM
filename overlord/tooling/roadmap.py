@@ -430,15 +430,20 @@ def _shrunk(rm, log, it, gate):
     return next(_fewer(rm, log, it, (gate.get("shape") or {}).get), "") if LOCK_TESTS else ""
 
 
+GONE = (0, 0, "gone")  # the shape of a test file that is not there
+
+
 def _fewer(rm, log, it, shape):
-    """What tests the finished tasks below an item lost. `shape(test)`: how many tests and skips that file has now."""
+    """What tests the finished tasks below an item lost. `shape(test)`: how many tests and skips that file has now, or GONE."""
     for task in (t for t in rm.descendants(it.id) if t.kind == "task" and t.done and not t.evaluation):
         test, seen = task.fields.get("test", ""), [log[one] for one in (task.fields.get("green"), task.fields.get("rechecked")) if one in log]
         was = (max(seen, key=lambda one: one[0])[1].get("shape") or {}).get(test) if seen else None
         if not was or not (now := shape(test)):
             continue
         way = f"dispute it when a later decision makes it wrong: work.py dispute --id {task.id} --markdown \"D-<n>: <why>\"."
-        if now[0] < was[0]:
+        if now == GONE:
+            yield f"{test} is gone, the test with which {task.id} passed. Put it back, or {way}"
+        elif now[0] < was[0]:
             yield f"{test} has {was[0] - now[0]} fewer tests than when {task.id} passed. Put back what is gone, or {way}"
         elif now[1] > was[1]:
             yield f"{test} skips more tests than when {task.id} passed. Remove the skip, or {way}"
@@ -452,10 +457,18 @@ def removed(rm, checks, module, shape):
     return next(_fewer(rm, _log(checks), rm.items[module], lambda test: None if test in argued else shape(test)), "")
 
 
+def _argued(rm, it):
+    """Why an item is not finished while somebody holds a test below it to be wrong, or ""."""
+    tasks = [t.id for t in rm.descendants(it.id) if "dispute" in t.fields]
+    return tasks and f"The dispute about the test of {', '.join(tasks)} is not decided or not closed yet: work.py resume says what comes next." or ""
+
+
 def unready(rm, it, checks):
     """Why a feature or a module cannot be gated whatever its next check says: [reason]. What is not ticked yet is not named: then the check is for something else."""
     mod, found = rm.items[rm.module_of(it.id)], []
     if it.kind == "feature" and (problem := _no_flow_test(rm, it)):
+        found.append(problem)
+    if problem := _argued(rm, it):
         found.append(problem)
     if bad := verify(rm, checks, rm.descendants(it.id)):
         found.append(f"{it.id} refused, {'. '.join(bad[:5])}")
@@ -584,6 +597,8 @@ def gate(rm, item_id, checks, *, today, signoff=False, approved=False, reopen=Fa
         if signoff:
             if unticked:
                 raise GateError(f"module {item_id} has unticked items: {', '.join(unticked)}")
+            if problem := _argued(rm, it):
+                raise GateError(problem)
             if not approved:
                 raise GateError(f"signoff needs the user's approval: approve module {item_id}")
             if not hunted(rm, it):
@@ -1193,6 +1208,17 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash="", checks=()):
     if now == "user":
         answered(it)
     return choice
+
+
+def counted(rm, item_id, checks, now):
+    """How many tests there were before a dispute changed them and how many there are now, or "" when it changed none."""
+    it = rm.items.get(item_id)
+    if it is None or it.fields.get("dispute") != "test":
+        return ""
+    test, held = it.fields["test"], [it.fields.get("rechecked"), it.fields.get("green")]
+    own = [c for c in checks if c.get("item") == item_id and test in (c.get("shape") or {})]
+    before = next((c for one in held for c in own if one and c.get("id") == one), None) or next((c for c in reversed(own) if c["files"].get(test) == it.fields.get("retest")), None) or next(iter(own), None)
+    return f"{test} had {before['shape'][test][0]} tests and has {now[0]} now." if before else ""
 
 
 PLANNER_TESTS = "The planner writes the module's tests from its criteria before any code."

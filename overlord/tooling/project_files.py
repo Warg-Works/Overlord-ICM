@@ -26,6 +26,18 @@ LOW = 5  # how far tests step back behind the programs of the person at the comp
 IGNORE, CURSOR = ".gitignore", "overlord/tooling/info.md"
 FOLDER = r"^/overlord/[[:space:]]*$"
 MINUTE = 60
+# What a project is made of, beside the languages of `readers`. None of it is ever a record: a change there can change what a check says.
+PARTS = tuple("""
+    .sh .bash .zsh .fish .ksh .bat .cmd .ps1 .psm1 .awk .sed .py .pyw .pyx .pxd .ipynb .rb .erb .rake .gemspec .php .phtml .pl .pm .t .lua .tcl .r .rmd .jl .scala .sc .sbt .kts .groovy .gradle .clj .cljs
+    .cljc .edn .ex .exs .eex .heex .erl .hrl .hs .lhs .cabal .ml .mli .fs .fsi .fsx .vb .dart .zig .nim .cr .d .v .sv .svh .vhd .vhdl .ada .adb .ads .f .f90 .f95 .for .pas .pp .lisp .cl .el .scm .rkt .sol .move
+    .gd .gdshader .tscn .tres .unity .prefab .asm .s .inc .hxx .hh .ipp .tpp .cu .cuh .metal .glsl .vert .frag .comp .hlsl .wgsl .proto .thrift .fbs .capnp .graphql .gql .prisma .wasm .wat
+    .html .htm .xhtml .css .scss .sass .less .styl .vue .svelte .astro .mdx .hbs .handlebars .mustache .ejs .pug .jade .haml .slim .liquid .njk .j2 .jinja .jinja2 .tmpl .tpl .twig .svg .xaml .axaml .qml .ui
+    .yaml .yml .toml .ini .cfg .conf .config .properties .env .lock .lockb .sum .mod .work .mk .mak .cmake .ninja .bazel .bzl .star .nix .tf .tfvars .hcl .bicep .cue .jsonnet .dhall .rego .dockerfile .containerfile
+    .csproj .fsproj .vbproj .vcxproj .sln .slnx .props .targets .xcconfig .pbxproj .plist .entitlements .storyboard .xib .podspec .service .timer .socket .desktop .spec .patch .diff .in .am .ac .m4 .po .pot .ftl
+""".split())
+BUILD_FILES = re.compile(r"\.?(?:package|npm-shrinkwrap|tsconfig|jsconfig|composer|deno|jsr|bower|lerna|nx|project|turbo|vercel|firebase|angular|babelrc|eslintrc|prettierrc|swcrc|biome|renovate|tslint|manifest|schema|settings|"
+                         r"config|launchsettings|appsettings|global|vcpkg|conanfile|cmakepresets|cmakeuserpresets|cmakelists|pom|build|ivy|androidmanifest|packages|devcontainer|app|eas)(?:\..+)?\.(?:jsonc?|json5|txt|xml)"
+                         r"|.*(?:tsconfig.*|[._-]lock)\.json|(?:requirements|constraints).*\.txt")
 CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
 # Comments that a tool may read, languages with "// ", and folders whose files may be the text that a test compares with.
 FOR_TOOLS = re.compile(r"(?i)^\W|\w:\S|^[\w-]+:|[\\@]|/\*|\*/|ignore|disable|enable|pragma|expect|format|output|region|coding|global|cover|\bno(?:qa|lint|sec|inspection)|\b(?:type|fmt|lint)\b")
@@ -102,7 +114,8 @@ def _is_code(name):
 
 def records(root, strict=False):
     """Whether a name is one of the records that the project names in checks.json, such as the evidence that a check writes or a stored measurement. They
-    make no check stale. Source code is never one. `strict`: a wrong setting is an error, and otherwise none."""
+    make no check stale. Never one: source code, scripts, settings and what a build reads (PARTS, BUILD_FILES), a name without an ending, such as Makefile or
+    a script, and the test of a task. What a check got by its own name is none for that check: `work._by_name`. `strict`: a wrong setting is an error, and otherwise none."""
     from readers import SUFFIXES  # which imports this file
     try:
         named = check_settings(root).get(RECORDS, [])
@@ -112,8 +125,18 @@ def records(root, strict=False):
         if strict:
             raise ValueError(f'{RECORDS} in {CHECK_CONFIG} is a list of files, folders and patterns of this project, such as ["evidence", "bench/*.json"].')
         named = []
-    found, code = [pattern(place) for one in named for place in (one.rstrip("/"), f"{one.rstrip('/')}/**")], (*SUFFIXES, *SLASHES, ".sql")
-    return lambda name: not name.endswith(code) and any(one.match(name) for one in found)
+    if not named:
+        return lambda name: False
+    found, code = [pattern(place) for one in named for place in (one.rstrip("/"), f"{one.rstrip('/')}/**")], (*SUFFIXES, *SLASHES, *MARKUP, *PARTS, ".sql", ".ddl", ".psql", ".pgsql")
+    try:
+        tests = {test.strip() for test in re.findall(r"\| *test: *([^|\n]+)", (Path(root) / "overlord/docs/roadmap.md").read_text(encoding="utf-8", errors="replace"))}
+    except OSError:
+        tests = set()
+
+    def made_of(name):
+        own = name.rpartition("/")[2].lower()
+        return own.endswith(code) or not os.path.splitext(own)[1] or bool(BUILD_FILES.fullmatch(own)) or name in tests
+    return lambda name: any(one.match(name) for one in found) and not made_of(name)
 
 
 def code_names(root):
