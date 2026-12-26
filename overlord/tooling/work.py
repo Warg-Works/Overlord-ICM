@@ -1881,7 +1881,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     # It may decide later whether a commit may be merged. What the tests write themselves is new to git and does not count.
     beside = _not_committed(root) if head and wide else None
     is_code = project_files.code_names(root)
-    code = lambda: beside is not None and (names := [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", head) if is_code(n)]) and _git(root, "diff", "--full-index", head, "--", *names)  # noqa: E731
+    code = lambda: beside is not None and {n: project_files._content(root, n) for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", head) if is_code(n)}  # noqa: E731
     was = code()
     exit_code, ended, failed, broken, untaken = None, [], [], [], []
     detail = error = ""
@@ -2277,12 +2277,20 @@ def _merge_approved(root):
         with contextlib.suppress(ValueError, KeyError, TypeError):  # half a line, as after a power cut
             one = json.loads(line)
             said[one["branch"], one["into"]] = one
+    left = {into: _not_in(root, into) for into in {into for _, into in said}}  # asked once for all, since the file keeps every yes there was
     for (branch, into), one in said.items():
-        tip = _tip(root, branch)
-        if (tip and one.get("head") and (tip == one["head"] or into == dev and _only_records(root, one["head"], tip)) and not _inside(root, tip, into)
+        tip = left[into].get(branch)
+        if (tip and one.get("head") and (tip == one["head"] or into == dev and _only_records(root, one["head"], tip))
                 and not any(_holds(root, there, branch) for there in (f"refs/remotes/origin/{into}", f"refs/heads/{into}"))):
             found.append({**one, "head": tip})
     return {"merge_approved": found} if found else {}
+
+
+def _not_in(root, into):
+    """{branch: its last commit} of those here that are not in this branch, neither here nor on the server."""
+    listed = [_git(root, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", f"--no-merged={there}/{into}", "refs/heads") for there in ("refs/heads", "refs/remotes/origin")]
+    found = [dict(line.split() for line in one.splitlines()) for one in listed if one is not None]  # None: there is no such branch
+    return {name: tip for name, tip in found[0].items() if all(name in one for one in found)} if found else {}
 
 
 def _only_records(root, old, new):

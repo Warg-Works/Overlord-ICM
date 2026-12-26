@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overlord" / "tooling"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -185,6 +186,27 @@ class Yes(test_merging.Worktrees):
         self.bring("M1")
         self.git(self.one, "checkout", "-q", "--", ".")
         self.refuses("dev has everything of m1-one already", self.one, approved=True)
+        self.assertEqual(self.said(), [])
+
+    def test_old_ones_make_no_command_slower(self):
+        self.yes()
+        counts = []
+
+        class Counted(subprocess.Popen):
+            def __init__(self, *args, **more):
+                counts[-1] += 1
+                super().__init__(*args, **more)
+        for more in (0, 50):
+            with (self.dev / ".git/overlord-merges.txt").open("a", encoding="utf-8") as file:
+                file.writelines(json.dumps({"branch": f"m{n}-old", "into": "dev", "head": self.head(self.one), "at": "2026-12-01 10:00"}) + "\n" for n in range(100, 100 + more))
+            counts.append(0)
+            with mock.patch.object(subprocess, "Popen", Counted):
+                self.assertEqual(self.said(), self.M1)
+        self.assertEqual(counts[0], counts[1])
+
+    def test_only_the_server_has_it_already(self):
+        self.yes()
+        self.git(self.dev, "update-ref", "refs/remotes/origin/dev", "m1-one")
         self.assertEqual(self.said(), [])
 
     def test_a_line_cut_off_by_a_power_cut_loses_nothing_else(self):
