@@ -192,15 +192,7 @@ class Refused(test_v09.Fixing):
 
     def test_a_refusal_while_a_fix_is_hunted_later_says_who_hunts_now(self):
         """In stage 4 and 5, and while another module is built, the hunt of a fix is no step of its own."""
-        self.hunt("passed", "No bugs found.")
-        self.document()
-        self.check("M1")
-        self.gate("M1")
-        self.review("passed")
-        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
-        self.add("- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n")
-        self.build("M1.2.1", "M1.2")
-        self.assign("preset=standard")
+        self.fixed()
         kept = self.info.read_bytes()
         for step in ("4.1", "5.1", "3.4"):
             with self.subTest(step):
@@ -214,6 +206,45 @@ class Refused(test_v09.Fixing):
                 r = self.hunt("refused")
                 self.assertIn(f"Do the quality check of module M1: run work.py quality --id M1 and give what it returns to the agent that does the check. That is {SECOND} now, in a fresh session, as the provider of {FIRST} refused", r["next_action"])
                 self.assertEqual(r["step"][0], step[0])
+
+    def fixed(self):
+        """M1 is signed off, and a fix was added and built since."""
+        self.hunt("passed", "No bugs found.")
+        self.document()
+        self.check("M1")
+        self.gate("M1")
+        self.review("passed")
+        self.assertNotIn("error", self.gate("M1", signoff=True, approved=True))
+        self.add("- [ ] M1.2 F Fix: zero\n  - [ ] M1.2.1 T Zero | test: check_x.py\n")
+        self.build("M1.2.1", "M1.2")
+        self.assign("preset=standard")
+
+    def test_in_stage_4_and_5_the_check_comes_up_until_somebody_did_it(self):
+        self.fixed()
+        kept, board, table = self.info.read_bytes(), self.roadmap(), (self.root / "overlord/_config/assignments.md").read_bytes()
+        said = lambda: (r := work.work("resume", path=self.info))["next_action"] + r["step"][0]  # noqa: E731
+        for step in ("4.1", "5.1"):
+            for new in (f"second-hunter={SECOND}", f"hunter={FIRST}"):  # another one, or the first again since its limit ended
+                with self.subTest(step=step, new=new):
+                    self.info.write_bytes(kept)
+                    (self.docs / "roadmap.md").write_text(board, encoding="utf-8")
+                    (self.root / "overlord/_config/assignments.md").write_bytes(table)
+                    workspace.set_cursor(self.info, step, f"overlord/{work.STEPS[step][0]}/skills.md", "Go on.")
+                    before = said()
+                    self.assertNotIn("quality check", before)
+                    self.hunt("limit")
+                    self.assertIn("Ask the user who hunts for bugs in module M1", said())
+                    self.assign(new)
+                    self.assertIn("Do the quality check of module M1: run work.py quality --id M1", said())
+                    self.assertEqual(said()[-1], step[0])
+                    self.assertNotIn("error", self.hunt("passed", "No bugs found."))
+                    self.assertEqual(said(), before)
+                    self.assertNotIn("check due", self.roadmap())
+
+    def test_a_model_without_a_harness_is_called_by_its_name(self):
+        self.assertEqual([assignments.named(assignments.row_of(words)) for words in ("any", "any gpt-6.2-sol high", "codex", "opencode opus high")],
+                         ["the model in use", "gpt-6.2-sol high", "codex", "opencode opus high"])
+        self.assertEqual(assignments.named(assignments.row_of("any"), "The"), "The model in use")
 
     def test_a_refused_security_pass_is_no_other_hunt(self):
         self.assign("preset=standard", f"second-hunter={SECOND}")

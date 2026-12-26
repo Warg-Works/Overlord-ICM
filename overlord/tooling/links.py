@@ -20,6 +20,11 @@ ADDRESS = re.compile(r"url\(\s*([\w@.+/-]+)")
 USUAL = {"package.json", "README.md", "pyproject.toml", "Cargo.toml", "go.mod", ".gitignore"}
 ENDINGS = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", "/index.js", "/index.ts")
 WHOLE = re.compile(r"\b(?:copytree|r?glob)\(")
+# What a compiler puts into another file as it is: include_str!("guest.py") of Rust, //go:embed guest.py of Go. No reader follows these.
+RUST = re.compile(r"\binclude(?:_str|_bytes)?!\s*[(\[{]((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)")
+GO = re.compile(r"(?m)^//go:embed[ \t]+(.+)$")
+# A file with tests of its own, whatever includes it.
+HOLDS = re.compile(r"(?m)^[ \t]*(?:(?:async[ \t]+)?def[ \t]+test|(?:it|test|describe|suite)(?:\.\w+)*[ \t]*\(|#\[[\w:]*test|@\w*Test\b|func[ \t]+Test|class[ \t]+\w*Test)")
 MANY = 10  # with fewer tests, one that all of them need says as much as any other
 
 
@@ -61,10 +66,31 @@ class Links:
         named = {f for f in code if NAMED.search(f) and not f.endswith("/conftest.py")}
         helped = {used for f in code for used in self.uses[f]}
         endings = {posixpath.splitext(f)[1] for f in named}
-        self.tests = named | {f for f in code if IN_TESTS.search(f) and f not in helped and posixpath.splitext(f)[1] not in endings
+        self.included = self._included()
+        for file, by in self.included.items():
+            self.uses[by].add(file)
+        self.tests = named | {f for f in code if IN_TESTS.search(f) and f not in helped and f not in self.included and posixpath.splitext(f)[1] not in endings
                               and not f.endswith(("/conftest.py", "/__init__.py"))}
         self._breaks()
         self._helpers()
+
+    def _included(self):
+        """{file: the file that includes it as text} for those on the side of the tests. One with the name of a test or with tests in it stays
+        a test, and so does one that only a folder or a pattern includes: that says nothing about the single file."""
+        found, helpers = {}, {f for f in self.side if not NAMED.search(f) and not HOLDS.search(self.project.text(f))}
+        for file in sorted(f for f in self.known if f.endswith((".rs", ".go"))) if helpers else ():
+            here, text = posixpath.dirname(file), re.sub(r"(?m)^\s*//(?!go:embed).*$", "", self.project.text(file))
+            if file.endswith(".go"):
+                names = [(here, name.strip("\"`").removeprefix("all:")) for row in GO.findall(text) for name in re.findall(r"\"[^\"]+\"|`[^`]+`|\S+", row)]
+            else:
+                above = [posixpath.dirname(one) for one in self.known if posixpath.basename(one) == "Cargo.toml" and file.startswith(one[:-len("Cargo.toml")])]
+                names = [(base, "".join(parts).lstrip("/") if base != here else "".join(parts)) for row in RUST.findall(text) if (parts := re.findall(r"\"([^\"\n]*)\"", row.replace('"CARGO_MANIFEST_DIR"', "")))
+                         for base in (above if "CARGO_MANIFEST_DIR" in row else [here])]
+            for base, name in names:
+                place = posixpath.normpath(posixpath.join(base, name))
+                if place in helpers and place != file:
+                    found.setdefault(place, file)
+        return found
 
     def _find(self, name, bases, endings=("",)):
         """The project's file or folder that a quoted name means, from the first of these folders that has it."""

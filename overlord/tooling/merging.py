@@ -32,6 +32,11 @@ def is_record(name):
     return name in (BOARD, INFO, GRAPH, DESIGN, SPECIFICATION) or bool(PAGES.fullmatch(name) or LOGS.fullmatch(name) or decisions.FILE.fullmatch(name))
 
 
+def is_own_record(name):
+    """Whether Overlord writes this file for itself. The project's documents, the plans and the decisions are none of these."""
+    return name in (BOARD, INFO, GRAPH, TIME, *ANEW, "overlord/docs/handoff.md") or bool(PAGES.fullmatch(name) or LOGS.fullmatch(name))
+
+
 def _lines(text):
     return re.findall(r"[^\n]*\n|[^\n]+", text)
 

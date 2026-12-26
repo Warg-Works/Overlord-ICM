@@ -2,7 +2,7 @@
 
 Run the Interpretable Context Methodology for software projects.
 
-Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.25.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results.
+Only in the very first session of a project, when nothing was begun yet (saved step 1.1 and no project brief), begin your first visible reply with “Hello, I am Overlord v0.26.0, and I will be assisting you today.” Every other session, also after resume or a handoff, begins without a greeting. Give only necessary questions, decisions, blockers and results.
 
 ## Output rules
 
@@ -112,7 +112,7 @@ Overlord chooses the tests: `overlord_check` with `id` alone, or `work.py check 
 | Merge into `dev` | nothing while the code is what the module's checks passed on; after a repair its test, as above; when `dev` brought code in, the test files that the module added or changed |
 | End of a milestone ([3.8](3_development_loop/8_tidy_up/skills.md)) | every test of the project, by [pipeline.json](_config/pipeline.json) when it has steps for a milestone; after a repair only what failed |
 
-Run nothing else, unless the user asks for more. A command of your own counts for a module only when it names these files, and after that for the files of a repair that it lists. The price: a break far from the change is found at the end of the milestone. When Overlord does not know how a test runs, it asks for one check with `--command` and `--file`, and knows it from then on.
+Run nothing else, unless the user asks for more. A command of your own counts for a module only when it names these files, and after that for the files of a repair that it lists. The price: a break far from the change is found at the end of the milestone. When Overlord does not know how a test runs, it asks for one check with `--command` and `--file`, and knows it from then on. A file among the tests that a Rust or Go file includes as text, and that defines no tests, is a helper and not run by itself: `left_out` in the answer names it.
 
 Several test files run in batches ([how](2_architecture_and_planning/7_set_up_project/skills.md#tests-in-batches)). A file that fails beside others and passes alone fails the check all the same: it shares a database, a port, a folder or a name with others. Repair that. To end a run, interrupt it or `kill` its process, never with `-9`.
 
@@ -138,9 +138,9 @@ A pull request into `dev` is merged once `merge_check` in `resume` and `status` 
 
 Use merge commits. Squashing would lose the commits by which Overlord finds the work of a module. Nothing goes into `main` or `dev` directly, except a project's first setup and, with parallel modules, their plan ([3.1](3_development_loop/1_finalize_module_plan/skills.md)). Both hold the same files, tests included. Without a `dev`, make it from `main`. Where the two have other names (`master`, `develop`), use those. An urgent repair starts from `main` and goes into it, and then `main` into `dev`.
 
-A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Without a server, merge locally the same way.
+A gate with signoff and the handoff return `merge`, which says what is due. Push, open and merge only what the user agreed to. Write their yes to a merge down before you merge: `work.py merge --approved --markdown "<their words>"` ([only for a yes to this merge](guides/merging.md#the-users-yes)). Without a server, merge locally the same way.
 
-After each merge into `dev`, run `work.py cleanup` there. It removes what finished modules left behind (branches, worktrees, containers, `scratch`) and finds old builds, as [cleanup.json](_config/cleanup.json) allows. Tell the user its line `cleaned`, and ask what stands in `asks` and `ask_once`. Copies of the code (without `.git`), small scripts and logs that you make only to try something go into `scratch`, the folder that `resume`, `quality` and `review` return. It is deleted later: only what a commit has is safe there. `aside` beside it starts what you or a sub-agent try: it comes last, and takes at most a quarter of the processor. A container or pod that you start for a module gets `labels`, and goes with it.
+After each merge into `dev`, run `work.py cleanup` there. It removes what finished modules left behind (branches, worktrees, containers, `scratch`) and finds old builds, as [cleanup.json](_config/cleanup.json) allows. Tell the user its line `cleaned`, and ask what stands in `asks` and `ask_once`. Copies of the code (without `.git`), small scripts and logs that you make only to try something go into `scratch`, the one folder of the module, which `resume`, `quality` and `review` return in every session. It is deleted later: only what a commit has is safe there. `aside` beside it starts what you or a sub-agent try: it comes last, and takes at most a quarter of the processor. A container or pod that you start for a module gets `labels`, and goes with it.
 
 In [branches.json](_config/branches.json) the user can leave merges into `dev` to you and have Copilot review every pull request. When one of them is on, or `merge` says so, follow [merging.md](guides/merging.md). Merging into `main` always needs the user's yes to exactly that merge, whatever is set to `auto`.
 

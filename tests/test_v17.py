@@ -920,6 +920,31 @@ class Proofs(only(test_v12.SpecifiedModule)):
         self.assertTrue(self.check(["python3", "check_x.py"], "check_x.py", item="M1.1.1")["passed"])
         self.assertIn("leaves out src/a.rs, src/b.rs, src/page.ts", waits())
 
+    def test_the_newest_result_counts_whatever_module_made_it(self):
+        """M9 is a later module by its number, and its proof is the older one."""
+        self.proof("Hypothesis", "python3 check_x.py")
+        self.red()
+        log = self.root / "overlord/docs/checks/M1.md"
+        def record(number, passed, **when):
+            return "\n\n<!-- overlord-check " + json.dumps({"id": f"a{number}", "passed": passed, "command": ["python3", "check_x.py"], "cwd": ".", "item": f"M{number}", "files": {"check_x.py": "0"}, **when}) + " -->\n"
+        last = lambda: [c["id"] for c in work._checks(self.info) if c["id"][0] == "a"][-1]  # noqa: E731
+        begun = log.read_text(encoding="utf-8")
+        for nine, one, newest in (({"at": 5e9}, {"at": 6e9}, "a1"), ({"at": 6e9}, {"at": 5e9}, "a9"), ({"finished_at_ns": 5e18}, {"finished_at_ns": 6e18}, "a1"), ({"commit": "old"}, {"at": 6e9}, "a1"), ({"commit": "old"}, {"commit": "new"}, "a1"), ({"commit": "new"}, {"commit": "old"}, "a9")):
+            with self.subTest(nine=nine, one=one), mock.patch.object(work, "_commit_times", lambda root, commits: {"old": 10, "new": 20}):
+                log.write_text("# Checks\n" + record(1, True, **one), encoding="utf-8")
+                log.with_name("M9.md").write_text("# Checks\n" + record(9, False, **nine), encoding="utf-8")
+                self.assertEqual(last(), newest)
+                self.assertEqual("failed" in work._unproven(self.info, work._roadmap(self.info)[1], "M1"), newest == "a9")
+        log.write_text(begun, encoding="utf-8")
+        log.with_name("M9.md").unlink()
+
+    def test_git_says_when_a_commit_was_made(self):
+        run = lambda *args, **env: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.root, check=True, capture_output=True, text=True, env={**os.environ, **env}).stdout.strip()  # noqa: E731
+        run("init", "-q")
+        run("commit", "-q", "--allow-empty", "-m", "One", GIT_COMMITTER_DATE="1700000000 +0000")
+        head = run("rev-parse", "HEAD")[:12]
+        self.assertEqual(work._commit_times(self.root, {head, "0123456789ab"}), {head: 1700000000, "0123456789ab": 0})
+
     def test_which_proofs_are_made_before_the_code(self):
         for proof, command, early in (("TLA+", "./prove", True), ("PlusCal", "./prove", True), ("model checked", "java -jar tla2tools.jar x.tla", True), ("Kani", "cargo kani", False),
                                       ("Hypothesis", "pytest tests/test_atlas.py", False), ("Lean 4", "lake build --wfail", False)):

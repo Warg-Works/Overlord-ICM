@@ -19,12 +19,25 @@ import apart
 # Never part of a check, deliverable or map, and what a walk skips where git cannot say what belongs to it.
 WORKFLOW_ROOTS = {"overlord", ".git", ".opencode", ".agents", ".claude"}
 BUILD_FOLDERS = {"target", "node_modules", "__pycache__", "dist", "build", "venv", "env"}
-CHECK_CONFIG, SILENT, REPORTS = "overlord/_config/checks.json", "stop_after_silent_minutes", "crash_reports"
+CHECK_CONFIG, SILENT, REPORTS, RECORDS = "overlord/_config/checks.json", "stop_after_silent_minutes", "crash_reports", "records"
+CORES, NICE = "cores", "nice"  # how much of the computer the checks of a project may take
 LOW = 5  # how far tests step back behind the programs of the person at the computer; more, and beside a long build they would hardly get on
 # What keeps Overlord out of the project's commits is a line of .gitignore. The cursor stands for the whole folder: it is always there.
 IGNORE, CURSOR = ".gitignore", "overlord/tooling/info.md"
 FOLDER = r"^/overlord/[[:space:]]*$"
 MINUTE = 60
+# What a project is made of, beside the languages of `readers`. None of it is ever a record: a change there can change what a check says.
+PARTS = tuple("""
+    .sh .bash .zsh .fish .ksh .bat .cmd .ps1 .psm1 .awk .sed .py .pyw .pyx .pxd .ipynb .rb .erb .rake .gemspec .php .phtml .pl .pm .t .lua .tcl .r .rmd .jl .scala .sc .sbt .kts .groovy .gradle .clj .cljs
+    .cljc .edn .ex .exs .eex .heex .erl .hrl .hs .lhs .cabal .ml .mli .fs .fsi .fsx .vb .dart .zig .nim .cr .d .v .sv .svh .vhd .vhdl .ada .adb .ads .f .f90 .f95 .for .pas .pp .lisp .cl .el .scm .rkt .sol .move
+    .gd .gdshader .tscn .tres .unity .prefab .asm .s .inc .hxx .hh .ipp .tpp .cu .cuh .metal .glsl .vert .frag .comp .hlsl .wgsl .proto .thrift .fbs .capnp .graphql .gql .prisma .wasm .wat
+    .html .htm .xhtml .css .scss .sass .less .styl .vue .svelte .astro .mdx .hbs .handlebars .mustache .ejs .pug .jade .haml .slim .liquid .njk .j2 .jinja .jinja2 .tmpl .tpl .twig .svg .xaml .axaml .qml .ui
+    .yaml .yml .toml .ini .cfg .conf .config .properties .env .lock .lockb .sum .mod .work .mk .mak .cmake .ninja .bazel .bzl .star .nix .tf .tfvars .hcl .bicep .cue .jsonnet .dhall .rego .dockerfile .containerfile
+    .csproj .fsproj .vbproj .vcxproj .sln .slnx .props .targets .xcconfig .pbxproj .plist .entitlements .storyboard .xib .podspec .service .timer .socket .desktop .spec .patch .diff .in .am .ac .m4 .po .pot .ftl
+""".split())
+BUILD_FILES = re.compile(r"\.?(?:package|npm-shrinkwrap|tsconfig|jsconfig|composer|deno|jsr|bower|lerna|nx|project|turbo|vercel|firebase|angular|babelrc|eslintrc|prettierrc|swcrc|biome|renovate|tslint|manifest|schema|settings|"
+                         r"config|launchsettings|appsettings|global|vcpkg|conanfile|cmakepresets|cmakeuserpresets|cmakelists|pom|build|ivy|androidmanifest|packages|devcontainer|app|eas)(?:\..+)?\.(?:jsonc?|json5|txt|xml)"
+                         r"|.*(?:tsconfig.*|[._-]lock)\.json|(?:requirements|constraints).*\.txt")
 CITE = re.compile(r"@spec[ \t]+(N?FR-\d+(?:[ \t]*,[ \t]*N?FR-\d+)*)")
 # Comments that a tool may read, languages with "// ", and folders whose files may be the text that a test compares with.
 FOR_TOOLS = re.compile(r"(?i)^\W|\w:\S|^[\w-]+:|[\\@]|/\*|\*/|ignore|disable|enable|pragma|expect|format|output|region|coding|global|cover|\bno(?:qa|lint|sec|inspection)|\b(?:type|fmt|lint)\b")
@@ -97,6 +110,39 @@ def left_out(root):
 def _is_code(name):
     """Not one of Overlord's or a tool's own files, nor a page: those change after the code is finished."""
     return name.split("/")[0] not in WORKFLOW_ROOTS and not name.endswith((".md", ".pyc", "/"))
+
+
+def records(root, strict=False):
+    """Whether a name is one of the records that the project names in checks.json, such as the evidence that a check writes or a stored measurement. They
+    make no check stale. Never one: source code, scripts, settings and what a build reads (PARTS, BUILD_FILES), a name without an ending, such as Makefile or
+    a script, and the test of a task. What a check got by its own name is none for that check: `work._by_name`. `strict`: a wrong setting is an error, and otherwise none."""
+    from readers import SUFFIXES  # which imports this file
+    try:
+        named = check_settings(root).get(RECORDS, [])
+    except ValueError:
+        named = []  # the check itself says so
+    if not isinstance(named, list) or not all(isinstance(one, str) and one.strip("/ ") and not one.startswith("/") for one in named):
+        if strict:
+            raise ValueError(f'{RECORDS} in {CHECK_CONFIG} is a list of files, folders and patterns of this project, such as ["evidence", "bench/*.json"].')
+        named = []
+    if not named:
+        return lambda name: False
+    found, code = [pattern(place) for one in named for place in (one.rstrip("/"), f"{one.rstrip('/')}/**")], (*SUFFIXES, *SLASHES, *MARKUP, *PARTS, ".sql", ".ddl", ".psql", ".pgsql")
+    try:
+        tests = {test.strip() for test in re.findall(r"\| *test: *([^|\n]+)", (Path(root) / "overlord/docs/roadmap.md").read_text(encoding="utf-8", errors="replace"))}
+    except OSError:
+        tests = set()
+
+    def made_of(name):
+        own = name.rpartition("/")[2].lower()
+        return own.endswith(code) or not os.path.splitext(own)[1] or bool(BUILD_FILES.fullmatch(own)) or name in tests
+    return lambda name: any(one.match(name) for one in found) and not made_of(name)
+
+
+def code_names(root):
+    """Which names are code of this project whose change makes a check stale."""
+    record = records(root)
+    return lambda name: _is_code(name) and not record(name)
 
 
 def _listed(root, *args, env=None):
@@ -175,8 +221,9 @@ def code_state(root):
 
     It reads the files itself, so it needs no access to write, and the settings of git for line ends change nothing.
     """
+    is_code = code_names(root)
     try:
-        names = {n for n in _listed(root, "ls-files", "--cached", "--others", "--exclude-standard") if _is_code(n)}
+        names = {n for n in _listed(root, "ls-files", "--cached", "--others", "--exclude-standard") if is_code(n)}
         files = [f"{name}\0{value}" for name in sorted(names) if (value := _content(root, name))]
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -267,9 +314,25 @@ def end_with_me():
         signal.signal(signal.SIGINT, lambda *_: None)
 
 
+def _around(cwd):
+    """The project that this folder is in, or None when none says anything about its checks."""
+    return next((folder for folder in (Path(cwd).resolve(), *Path(cwd).resolve().parents) if (folder / CHECK_CONFIG).is_file()), None)
+
+
+def share(root):
+    """(how many threads of the processor the checks of a project may use, or None for as many as are free, how far they step back behind other programs)"""
+    found = check_settings(root) if root else {}
+    cores, back = found.get(CORES), found.get(NICE, LOW)
+    if cores is not None and (type(cores) is not int or cores < 1):
+        raise ValueError(f"{CORES} in {CHECK_CONFIG} is a whole number from 1, such as 8. Without it a check takes what is free.")
+    if type(back) is not int or not 0 <= back <= 19:
+        raise ValueError(f"{NICE} in {CHECK_CONFIG} is a whole number from 0 to 19; with 19 everything else comes first.")
+    return cores, back
+
+
 def _wants_reports(cwd):
     """Whether the project of this folder wants the system's crash reports and memory dumps of its tests."""
-    root = next((folder for folder in (Path(cwd).resolve(), *Path(cwd).resolve().parents) if (folder / CHECK_CONFIG).is_file()), None)
+    root = _around(cwd)
     wanted = check_settings(root).get(REPORTS, False) if root else False
     if not isinstance(wanted, bool):
         raise ValueError(f"{REPORTS} in {CHECK_CONFIG} is true or false.")
@@ -301,15 +364,22 @@ def _without_reports(cwd):
         undo()
 
 
+def _class(back):
+    """The priority of Windows that comes closest."""
+    return subprocess.NORMAL_PRIORITY_CLASS if not back else subprocess.IDLE_PRIORITY_CLASS if back >= apart.LAST else subprocess.BELOW_NORMAL_PRIORITY_CLASS
+
+
 def start(command, cwd, output, place):
-    """Start a test command that writes to the file `output`, in its place (apart.Place), with a low priority: the desktop stays quick."""
+    """Start a test command that writes to the file `output`, in its place (apart.Place), with a low priority: the desktop stays quick.
+    `cores` and `nice` of the project hold for it and for all that it starts, also for what knows of no limit."""
+    cores, back = share(_around(cwd))
     # Python keeps what it prints to a file to itself for a while, which would look like silence: PYTHONUNBUFFERED in the place.
-    with _without_reports(cwd):
+    with _without_reports(cwd), apart.only(cores):
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=place.env,
-                                   **({"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {"start_new_session": True}))
+                                   **({"creationflags": _class(back)} if os.name == "nt" else {"start_new_session": True}))
     if os.name != "nt":
         try:
-            os.setpriority(os.PRIO_PGRP, process.pid, max(LOW, os.getpriority(os.PRIO_PROCESS, 0)))
+            os.setpriority(os.PRIO_PGRP, process.pid, max(back, os.getpriority(os.PRIO_PROCESS, 0)))
         except OSError:
             pass  # it ended already
         except BaseException:
@@ -360,7 +430,7 @@ def ended(why):
 def run(command, cwd, seconds, output, silent=None, jobs=1):
     """Exit code of a command that writes to the file `output`. After `seconds`, or when nothing new came for `silent` seconds, it is stopped with
     everything that it started. None: no such limit. `jobs`: how many workers it may start, see batch.room."""
-    place, keep = apart.Place(jobs), False
+    place, keep = apart.Place(jobs, cwd), False
     try:
         process = start(command, cwd, output, place)
         started, size, quiet, look = time.monotonic(), 0, 0, min(1, silent / 10) if silent else 1

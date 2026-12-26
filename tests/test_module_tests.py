@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -488,6 +489,87 @@ class Crates(Built):
                 said = self.ok("check", self.dev, item="M3")
                 self.assertEqual((said["passed"], "ran test --workspace" in said["output"]), (passed, True), said["output"])
             self.assertIn("tests/sums.rs", work._checks(self.dev / "overlord/tooling/info.md")[-1]["files"])
+
+
+class Included(Built):
+    """A file among the tests that another one takes in as text is a helper, though nothing imports it."""
+
+    def test_a_helper_is_not_run_by_itself_and_is_named(self):
+        self.write(self.dev, "Cargo.toml", "[package]\nname = \"x\"\n")
+        self.commit(self.dev, "Crate")
+        self.built()
+        self.write(self.root, "tests/common/guest.js", "throw new Error('only inside the guest')\n")
+        self.write(self.root, "tests/common/guest.rs", 'pub const GUEST: &str = include_str!("guest.js");\n')
+        self.write(self.root, "tests/common/other.js", "console.log('a real one')\n")
+        self.write(self.root, "overlord/_config/affected.json", json.dumps({"runners": {".js": ["python3", "-c", "import sys; sys.exit('guest' in str(sys.argv))"]}}))
+        self.commit(self.root, "Guest")
+        said, ran = self.run_own()
+        self.assertTrue(said["passed"], said["output"])
+        self.assertEqual(said["list"]["left_out"], {"tests/common/guest.js": "tests/common/guest.rs includes it as text, so it is no test of its own"})
+        self.assertIn("tests/common/other.js", ran)
+        self.assertNotIn("tests/common/guest.js", ran)
+
+    def test_what_counts_as_included(self):
+        for name, text in (("Cargo.toml", ""), ("tests/a.js", ""), ("tests/b.js", ""), ("tests/c.js", ""), ("tests/d.js", ""), ("tests/test_e.js", ""), ("tests/data/f.js", ""), ("sub/tests/g.js", ""),
+                           ("tests/one.rs", 'include_bytes!(\n    "a.js"\n);\nconst B: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/b.js"));\n// include_str!("c.js")\nlet d = "d.js";\ninclude_str!("test_e.js");\n'),
+                           ("tests/two_test.go", "package x\n\n//go:embed data/f.js *.js data\nvar f embed.FS\n")):
+            self.write(self.dev, name, text)
+        helpers = {}
+        every = affected.of_module(self.dev, "x", ["tests/a.js"], helpers=helpers)[2]
+        self.assertEqual(helpers, {"tests/a.js": "tests/one.rs", "tests/b.js": "tests/one.rs", "tests/data/f.js": "tests/two_test.go"})
+        self.assertTrue({"tests/test_e.js"} <= every and not every & {*helpers}, every)
+
+
+    def test_a_file_with_tests_of_its_own_stays_a_test(self):
+        real = {"api.rs": "#[test]\nfn fails() { panic!() }\n", "wait.rs": "#[tokio::test(flavor = \"current_thread\")]\nasync fn waits() {}\n", "api.py": "class A:\n    def test_it(self):\n        pass\n",
+                "api.js": "test('it', () => {})\n", "more.js": "describe.each([1])('it', () => {})\n", "api.java": "  @Test\n  void it() {}\n"}
+        self.write(self.dev, "Cargo.toml", "")
+        for name, text in real.items():
+            self.write(self.dev, f"tests/{name}", text)
+        self.write(self.dev, "tests/plain.js", "1\n")
+        self.write(self.dev, "tests/docs.rs", "".join(f'include_str!("{name}");\n' for name in [*real, "plain.js"]))
+        helpers = {}
+        every = affected.of_module(self.dev, "x", ["tests/api.rs"], {".rs"}, helpers)[2]
+        self.assertEqual(helpers, {"tests/plain.js": "tests/docs.rs"})
+        self.assertTrue({f"tests/{name}" for name in real if name.endswith((".js", ".java"))} <= every, every)
+
+    def test_a_failing_test_that_another_one_includes_still_fails_the_module(self):
+        self.built()
+        self.write(self.root, "tests/one/docs.rs", 'include_str!("api.js");\n')
+        self.write(self.root, "tests/one/api.js", "test('it', () => { throw 1 })\n")
+        self.write(self.root, "overlord/_config/affected.json", json.dumps({"runners": {".js": ["python3", "-c", "raise SystemExit(1)"]}}))
+        self.commit(self.root, "Docs")
+        self.assertFalse(self.run_own()[0]["passed"])
+
+
+class Clock(Built):
+    """The time of a computer can be wrong, and results come from several computers."""
+    def later(self, seconds):
+        real = time.time
+        return mock.patch.object(work.time, "time", lambda: real() + seconds)
+
+    def test_a_result_from_the_future_stops_no_later_one(self):
+        self.signed()
+        log = self.root / "overlord/docs/checks/M1.md"
+        begun, at, rest = log.read_text(encoding="utf-8").rpartition('"at":')
+        log.write_text(begun + at + re.sub(r"^[\d.]+", str(time.time() + 90 * 86400), rest), encoding="utf-8")
+        self.commit(self.root, "A result of a computer whose clock is wrong")
+        Table.end(self)
+        self.assertTrue(self.run_own("M3", self.dev)[0]["passed"])
+        self.assertEqual(work._checks(self.dev / "overlord/tooling/info.md")[-1]["item"], "M3")
+        self.assertIn("Nothing changed since", str(self.do("check", self.dev, item="M3")))  # it is known as the last one
+        self.ok("hunt", self.dev, item="M3", outcome="passed", markdown="No bugs.")
+        self.ok("tidy", self.dev, item="M3", outcome="passed", markdown="Nothing is worth it.")
+
+    def test_after_the_clock_was_set_back_a_new_failure_counts_over_an_older_pass(self):
+        self.built()
+        with self.later(3600):
+            self.run_own()
+        log = self.root / "overlord/docs/checks/M1.md"
+        log.rename(log.with_name("M2.md"))  # the older one belongs to another module
+        self.write(self.root, "tests/one/test_it.py", "raise SystemExit(1)\n")
+        self.assertFalse(self.ok("check", self.root, item="M1", command=["python3", "tests/one/test_it.py"], files=["src/one", "tests/one"], kind="behavior")["passed"])
+        self.assertFalse(work._checks(self.root / "overlord/tooling/info.md")[-1]["passed"])
 
 
 class PassedOver(Built):

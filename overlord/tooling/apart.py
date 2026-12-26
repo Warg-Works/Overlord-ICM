@@ -1,10 +1,13 @@
 """What keeps the test runs on a computer apart: a number and a temporary folder for each, and the folder that all runs of the user share."""
+import contextlib
 import hashlib
 import itertools
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
+import sys
 import tempfile
 import time
 
@@ -13,6 +16,8 @@ NAMES = ("TMPDIR", "TEMP", "TMP")
 JOBS = "OVERLORD_JOBS"  # the variable that says how many workers a run may start
 SHARED = [Path(f"{place}/overlord-runs-{os.getuid()}") for place in ("/var/tmp", "/tmp")] if hasattr(os, "getuid") else []  # the same for every session
 LAST = 15  # how far side work steps back: behind the checks too
+FREE_CPU = 0.15  # the share of the processor that stays free for the person at the computer
+CARGO_JOBS = re.compile(r"(?m)^\s*(?:build\s*\.\s*jobs\s*=|build\s*=\s*\{[^}]*\bjobs\s*=|\[build\](?:.*\n(?!\s*\[))*?\s*jobs\s*=)")
 KEPT = 86400  # seconds that the folder of a run that failed stays
 
 
@@ -133,29 +138,76 @@ def remove(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def _keep_to(most):
+    """From now on this process, and what it starts, uses the last so many threads of the processor. Returns what undoes it. macOS cannot do that."""
+    if os.name == "nt":
+        import ctypes
+        kernel, me, mine, every = ctypes.WinDLL("kernel32"), ctypes.c_void_p(-1), ctypes.c_size_t(), ctypes.c_size_t()
+        if kernel.GetProcessAffinityMask(me, ctypes.byref(mine), ctypes.byref(every)):
+            kernel.SetProcessAffinityMask(me, ctypes.c_size_t(sum([1 << n for n in range(64) if mine.value >> n & 1][-most:])))
+            return lambda: kernel.SetProcessAffinityMask(me, mine)
+    elif hasattr(os, "sched_setaffinity"):
+        before = os.sched_getaffinity(0)
+        os.sched_setaffinity(0, sorted(before)[-most:])
+        return lambda: os.sched_setaffinity(0, before)
+    return lambda: None
+
+
+@contextlib.contextmanager
+def only(most):
+    """What starts in here keeps to so many threads of the processor, with all that it starts itself. None: it may use every one."""
+    undo = lambda: None  # noqa: E731
+    try:
+        undo = _keep_to(most) if most else undo
+    except OSError:
+        pass  # a system that allows less: OVERLORD_JOBS still says how many
+    try:
+        yield
+    finally:
+        undo()
+
+
 def aside():
     """From now on this process and all that it starts come last, and get at most a quarter of the processor. Returns how many threads of it that is."""
     most = max(1, (os.cpu_count() or 1) // 4)
     try:
-        if os.name == "nt":  # a check starts what it runs with a low priority there
-            import ctypes
-            kernel, me, mine, every = ctypes.WinDLL("kernel32"), ctypes.c_void_p(-1), ctypes.c_size_t(), ctypes.c_size_t()
-            if kernel.GetProcessAffinityMask(me, ctypes.byref(mine), ctypes.byref(every)):
-                kernel.SetProcessAffinityMask(me, ctypes.c_size_t(sum([1 << n for n in range(64) if mine.value >> n & 1][-most:])))
-        else:
+        if os.name != "nt":  # a check starts what it runs with a low priority there
             os.setpriority(os.PRIO_PROCESS, 0, max(LAST, os.getpriority(os.PRIO_PROCESS, 0)))
-            if hasattr(os, "sched_setaffinity"):
-                os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[-most:])
+        _keep_to(most)
     except OSError:
-        pass  # a system that allows less: OVERLORD_JOBS still says how many
+        pass  # as in `only`
     return most
+
+
+def _cargo_knows(cwd):
+    """Whether a settings file of cargo that holds in this folder says how many jobs it may start. The variable would overrule it."""
+    here = Path(cwd).resolve()
+    for place in (*(folder / ".cargo" for folder in (here, *here.parents)), Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")):
+        for name in ("config.toml", "config"):
+            try:
+                if CARGO_JOBS.search((place / name).read_text(encoding="utf-8", errors="replace")):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def limits(jobs, cwd):
+    """The variables that tell a build tool how many workers it may start. What the user set stays. A test may start a build that no check knows of."""
+    found = {"CARGO_BUILD_JOBS": str(jobs), "CMAKE_BUILD_PARALLEL_LEVEL": str(jobs), "PYTEST_XDIST_AUTO_NUM_WORKERS": str(jobs)}
+    if sys.platform in ("linux", "darwin"):
+        # Not -j: `make` alone would run in parallel then, which not every Makefile bears, and `make -j` would not heed it. With -l it starts nothing more on a full computer.
+        found["MAKEFLAGS"] = f"-l{max(1, int((os.cpu_count() or 1) * (1 - FREE_CPU)))}"
+    if "CARGO_BUILD_JOBS" not in os.environ and _cargo_knows(cwd):
+        del found["CARGO_BUILD_JOBS"]
+    return {**found, **{name: os.environ[name] for name in found if name in os.environ}}
 
 
 class Place:
     """The place of one run of tests: `number` is unique among all that run on this computer now. `env` tells the run about it, and how many
-    workers it may start: `jobs`. Cargo and pytest-xdist hear that in their own words, unless the user says it."""
+    workers it may start: `jobs`. Build tools and pytest-xdist hear that in their own words, see `limits`. `cwd`: where it runs."""
 
-    def __init__(self, jobs=1):
+    def __init__(self, jobs=1, cwd="."):
         self.number, self.lock = number(home(), "batch")
         try:
             above = parent()
@@ -170,7 +222,7 @@ class Place:
         except BaseException:
             self.lock.close()
             raise
-        self.env = {"PYTHONUNBUFFERED": "1", "CARGO_BUILD_JOBS": str(jobs), "PYTEST_XDIST_AUTO_NUM_WORKERS": str(jobs), **os.environ,
+        self.env = {"PYTHONUNBUFFERED": "1", **limits(jobs, cwd), **os.environ,
                     "OVERLORD_BATCH": str(self.number), JOBS: str(jobs), **dict.fromkeys(NAMES, str(self.folder))}
 
     def leave(self, keep=False):

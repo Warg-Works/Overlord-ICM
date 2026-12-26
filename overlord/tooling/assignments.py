@@ -169,6 +169,11 @@ def called(row):
     return " ".join(filter(None, (row["harness"], row["model"], row["effort"])))
 
 
+def named(row, the="the"):
+    """What a sentence calls whoever a row names, also where assignments.md names no harness. `the`: "The" where it begins one."""
+    return called(row) if row["harness"] != "any" else called({**row, "harness": ""}) if row["model"] else f"{the} model in use"
+
+
 def row_of(words):
     """The other way round: {"harness", "model", "effort"} from "opencode opus high"."""
     harness, *words = words.split() or ["any"]
@@ -217,7 +222,7 @@ def _with_second(text, words):
     elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["harness"]) or not re.fullmatch(r"[\w./:@# \[\]-]*", row["model"]):
         raise ValueError(f"{SECOND_KEY} is a harness with a model, such as opencode opus high, or none, not: {words}")
     elif alike(row, first := lookup(parse(text), "3.6-hunt")) or provider(row) and provider(row) == provider(first):
-        raise ValueError(f"The second tester takes over when the provider of the first one, {called(first)}, refuses the quality check or is at its limit. So it needs a model of another provider than {called(row)}. "
+        raise ValueError(f"The second tester takes over when the provider of the first one, {named(first)}, refuses the quality check or is at its limit. So it needs a model of another provider than {named(row)}. "
                          f"With --owner \"hunter={called(row)}\" that one does the quality check from now on.")
     else:
         words = called(row)

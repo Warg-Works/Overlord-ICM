@@ -161,9 +161,10 @@ def affected(root, project, files):
     return {key: value for key, value in found.items() if value or key in {"changed", "untouched"}}
 
 
-def of_module(root, project, files, endings=()):
+def of_module(root, project, files, endings=(), helpers=None):
     """(the test files among these changed files, those that import or name a source file among the others themselves, all test files of the project). A language
-    that no reader knows has only the first and the last, by their names and the `endings` of the roadmap's tests."""
+    that no reader knows has only the first and the last, by their names and the `endings` of the roadmap's tests. `helpers` gets {file: the one that includes it}
+    of those that lie among the tests and are none."""
     read, overlord = {}, is_overlord(root)
     whole = Project(root, project, overlord)
     try:
@@ -171,7 +172,9 @@ def of_module(root, project, files, endings=()):
     except ValueError:  # no code that a reader knows
         components = []
     graph = links.Links(whole, {p: f.uses for p, f in read.items()}, {p: f.missing for p, f in read.items()}, [], overlord)
-    every = {*graph.tests, *(t for c in components for t in _tests(c, set(whole.files))), *(f for f in graph.known if f.endswith(tuple(endings)) and links.NAMED.search(f))}
+    every = {*graph.tests, *(t for c in components for t in _tests(c, set(whole.files))), *(f for f in graph.known if f.endswith(tuple(endings)) and links.NAMED.search(f))} - {*graph.included}
+    if helpers is not None:
+        helpers.update(graph.included)
     others = set(files) - every - graph.side
     sources = {f for f in others if f.endswith((*links.SUFFIXES, *links.PAGES))}  # many tests name a page of the docs or a data file, and few of them depend on it
     named = links.chosen(links.settings(root)[1], others, sorted(every))[0]

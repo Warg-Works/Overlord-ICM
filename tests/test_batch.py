@@ -680,11 +680,16 @@ class Together(Project):
 
     def test_a_command_that_is_not_split_takes_its_part_of_the_room(self):
         one = self.shared()
-        with batch.room() as jobs:
+        with batch.room(self.root) as jobs:
             self.assertEqual((jobs, one.others()), (6, [(6, False)]))  # 85 % of 16 threads for two runs
         self.assertEqual(one.others(), [])
-        with mock.patch.dict(os.environ, {"OVERLORD_JOBS": "3"}), batch.room() as jobs:  # a part of another run
+        with mock.patch.dict(os.environ, {"OVERLORD_JOBS": "3"}), batch.room(self.root) as jobs:  # a part of another run
             self.assertEqual((jobs, one.others()), (3, []))
+        self.write("overlord/_config/checks.json", '{"cores": 2}')
+        with batch.room(self.root) as jobs:
+            self.assertEqual((jobs, one.others()), (2, [(2, False)]))
+        with mock.patch.dict(os.environ, {"OVERLORD_JOBS": "3"}), batch.room(self.root) as jobs:
+            self.assertEqual(jobs, 2)
 
     def test_one_step_at_a_time(self):
         one, two = self.shared(), self.shared()
