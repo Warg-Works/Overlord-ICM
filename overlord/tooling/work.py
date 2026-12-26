@@ -490,7 +490,9 @@ def _checks(path, *, recent=False):
 
 
 def _limits(path, seconds):
-    """(time limit, silence that ends a run), in seconds or None. A limit that the caller gives is the only one."""
+    """(time limit, silence that ends a run), in seconds or None. A limit that the caller gives is the only one. A wrong setting is said here, before anything runs."""
+    project_files.share(_root(path))
+    project_files.records(_root(path), strict=True)
     if seconds is None:
         return None, project_files.silence(_root(path))
     if type(seconds) is not int or seconds < 1:
@@ -1335,8 +1337,8 @@ def _changed(path, check):
             names.update(dict.fromkeys(_files(path, check["inputs"])))
         except ValueError:
             pass  # a whole folder is gone: its files are missing below
-    now = _hash_files(root, _files(path, names))
-    return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n) and not _same_code(root, check, n))
+    now, record = _hash_files(root, _files(path, names)), project_files.records(root)
+    return sorted(n for n in {*hashes, *now} if hashes.get(n) != now.get(n) and not record(n) and not _same_code(root, check, n))
 
 
 def _few(names):
@@ -1854,7 +1856,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         raise ValueError(why)
     if step == "4.1" and says and "all" in says and (why := _pipeline_problem(path, "module")):  # the checkpoint asks for all of it after the suite
         raise ValueError(f"Nothing ran. {why}")
-    before = _hash_files(root, files)
+    before, record = _hash_files(root, files), project_files.records(root)
     bare = _without_red(rm, earlier_checks, item, before) if step[0] == "3" and not rerun and rm.items[item].kind != "task" else []
     first = step[0] == "3" and not rerun and rm.items[item].kind == "task" and bool(_without_red(rm, earlier_checks, item, before))  # it has to fail now
     ours, parts = bool(parts), [(_check_directory(root, place), *more) for place, *more in parts or [(cwd, command, listed, True, ())]]
@@ -1868,7 +1870,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
     head, wide = (_git(root, "rev-parse", "HEAD") or "").strip()[:12], step[0] in "345" and not (item and rm.items[item].kind == "task")
     # It may decide later whether a commit may be merged. What the tests write themselves is new to git and does not count.
     beside = _not_committed(root) if head and wide else None
-    code = lambda: beside is not None and _git(root, "diff", "--full-index", head, "--", ".", ":!*.md", *(f":!{one}" for one in WORKFLOW_ROOTS))  # noqa: E731
+    is_code = project_files.code_names(root)
+    code = lambda: beside is not None and (names := [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", head) if is_code(n)]) and _git(root, "diff", "--full-index", head, "--", *names)  # noqa: E731
     was = code()
     exit_code, ended, failed, broken, untaken = None, [], [], [], []
     detail = error = ""
@@ -1890,7 +1893,7 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
                     batches = batch.run(root, place, starts(batch.to_first(split[0]) if each else split[0]), split[1], output, limit, silent, say=lambda text: _progress(path, running, text), each=bool(each))
                     result = batches.code
                 else:
-                    with batch.room() as jobs:
+                    with batch.room(root) as jobs:
                         result = _run(starts(batch.to_first(words) if first else words), place, limit, output, silent, jobs=jobs)
                 output.flush()
                 output.seek(begun)
@@ -1915,8 +1918,9 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
         output.seek(0)
         tail = _ends(output, size)
         kept = _ends(output, size, lambda part: private.relative(part, root))
-    if before != (now := _hash_files(root, files)):
-        detail, error = f"Checked files changed during execution: {_few(sorted(n for n in {*before, *now} if before.get(n) != now.get(n)))}. Rerun with stable source and test files, and let git ignore what a test writes.", "changed"
+    now = _hash_files(root, files)
+    if moving := sorted(n for n in {*before, *now} if before.get(n) != now.get(n) and not record(n)):
+        detail, error = f"Checked files changed during execution: {_few(moving)}. Rerun with stable source and test files, and let git ignore what a test writes.", "changed"
     if (moved := code() != was) and merging:
         detail, error = "The code changed while the check ran. Commit it, then run the check again.", "changed"
     if untaken and not detail and not any(eachs) and {*broken} <= {*untaken}:
@@ -2702,6 +2706,8 @@ def _new_code(root, rm, check, commit):
         return None
     there = {name: entry.split()[2] for entry in _names(root, "ls-tree", "-r", commit) for entry, _, name in [entry.partition("\t")]} if beside else {}
     names = {n for n in since.split("\0") if n and n not in beside} | {n for n, blob in beside.items() if there.get(n, "") != blob}
+    record = project_files.records(root)
+    names = {n for n in names if not record(n)}
     old = lambda n: (_git(root, "show", f"{one}:./{n}") or "" for one in (check["commit"], commit))  # noqa: E731
     code = [n for n in names if (n in check["files"] or project_files._is_code(n)) and not (n in update.MARKS and update.own_lines(root, n, *old(n)))
             and (n in beside or not all(old(n)) or not project_files.same_code(n, *old(n)))]
@@ -2745,8 +2751,9 @@ def _copies_of_dev(root):
 
 def _came_in(root, check, new, commit):
     """The merge on this branch since this check that brought some of these files in, any code when they are None, or ""."""
+    is_code = project_files.code_names(root)
     return next((m for m in (_git(root, "rev-list", "--first-parent", "--merges", f"{check.get('commit')}..{commit}", *(f"^{one}" for one in _copies_of_dev(root))) or "").split()
-                 if any(project_files._is_code(n) if new is None else n in new for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", f"{m}^1", m))), "")
+                 if any(is_code(n) if new is None else n in new for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", f"{m}^1", m))), "")
 
 
 def _kept(root, check, commit):
@@ -2777,7 +2784,7 @@ def _own_list(path, text, rm, item, step, due, given):
     suite = not due and (step == "3.8" or step in ("4.1", "4.2") and not item)
     if not suite and not it:
         raise ValueError("Pass --id with a roadmap item, or --command and --file.")
-    there = lambda names: [n for n in names if (root / n).is_file()]  # noqa: E731
+    there, is_code = lambda names: [n for n in names if (root / n).is_file()], project_files.code_names(root)
     mine = [it, *rm.descendants(item)] if it else []
     asked, own, given = given, there(dict.fromkeys(t.fields["test"] for t in mine if t.kind == "task" and "test" in t.fields)), _files(path, given) if given else []
     named = {t.fields["test"]: t.id for t in rm.items.values() if "test" in t.fields}
@@ -2794,10 +2801,10 @@ def _own_list(path, text, rm, item, step, due, given):
         new, direct, every = affected.of_module(root, _project_fields(text)["name"], changed, {posixpath.splitext(t)[1] for t in named} - {""})
         every |= {*named} & {*there(named)}
         new, direct = ([], []) if bare else (new, direct)
-        chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if project_files._is_code(n))]
+        chosen, files = sorted(every) if suite else list(dict.fromkeys([*own, *new])), [*given, *there(n for n in changed if is_code(n))]
         if suite and pipeline.whole(root):
-            return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if project_files._is_code(n)], {"pipeline": len(pipeline.steps(root))}
-        files += [n for n in _project_files(root) if project_files._is_code(n)] if suite and not begun else []  # stage 4 speaks for the code as it is now
+            return [(".", ["python3", "overlord/tooling/pipeline.py"], [], False, [])], list(dict.fromkeys([*chosen, *files])) or [n for n in _project_files(root) if is_code(n)], {"pipeline": len(pipeline.steps(root))}
+        files += [n for n in _project_files(root) if is_code(n)] if suite and not begun else []  # stage 4 speaks for the code as it is now
         last = None if bare or due and not {*given} & every else _last_list(rm, it, checks, step if suite else "", begun)
         failed = there(last.get("failed_files", [])) if last else []
         if last and not last.get("passed") and not failed:
@@ -3173,7 +3180,8 @@ def _code_since(root, rm, tree):
     def same(name):
         old = (_git(root, "show", f"{tree}:./{name}") or "").replace("\r\n", "\n")
         return name in update.MARKS and update.own_lines(root, name, old) or old and (root / name).is_file() and project_files.same_code(name, old, spec.read(root / name))
-    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n) and not same(n)]
+    record = project_files.records(root)
+    return [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", tree, now) if not _is_test(rm, n) and not record(n) and not same(n)]
 
 
 def _unhunted(root, rm, module):
@@ -3432,7 +3440,7 @@ def _names(root, *args):
 
 def _plain_state(root):
     """A name for the project's files as they are now, for a project without git."""
-    files = _hash_files(root, [n for n in _project_files(root) if not n.endswith(".md")])
+    files = _hash_files(root, filter(project_files.code_names(root), _project_files(root)))
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -3459,7 +3467,8 @@ def _tidy(text, path, item, outcome, markdown, approved):
                               and ("pipeline" in (c.get("list") or ()) or not pipeline.whole(root))), None)
                 now_tree = _source_tree(root)
                 names = _names(root, "diff", "--name-only", "--relative", begun[2], now_tree) if len(begun) > 2 and now_tree else []
-                missing = [n for n in names if (root / n).is_file() and n not in (check or {}).get("files", {})]
+                record = project_files.records(root)
+                missing = [n for n in names if (root / n).is_file() and n not in (check or {}).get("files", {}) and not record(n)]
                 if not check or not check.get("passed") or _changed(path, check) or missing:
                     raise ValueError(f"The milestone is complete, and no module ran the whole suite. Run it once on this code: check --id {item}"
                                      + (f", with --file for {', '.join(missing[:5])} too." if missing and check else "."))
@@ -4990,7 +4999,7 @@ def _work(
                 if not command or not changes:
                     raise ValueError("Pass the test command with --command and the list of changes with --changes.")
                 starts = lambda words: _executable(list(words), directory)  # noqa: E731
-                with _announce(path, shlex.join(command), item), _labelled(root, (saved.get("item") or "").partition(".")[0]), batch.room() as jobs:
+                with _announce(path, shlex.join(command), item), _labelled(root, (saved.get("item") or "").partition(".")[0]), batch.room(root) as jobs:
                     head, tests = batch.split(root, directory, command, silent=silent, starts=starts) or ((), ())
                     first = {"pytest": ["-x"], "unittest": ["-f"]}.get(affected.runner(head), [])  # the run ends at the first test that notices the change
                     return {**saved, "planted" if named == "plant" else "mutated": planted.plant(root, changes, starts(command), directory, limit, _planted_path(path), lambda names: _files(path, names), silent, jobs,

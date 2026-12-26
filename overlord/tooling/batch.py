@@ -39,7 +39,7 @@ LEAST, MOST = 5, 120  # seconds that a batch should take: starting a process cos
 AGAIN = 10  # files that failed beside others and run once more alone; with more of them the project's tests share something, or are broken
 NEED = 300  # MB that one more batch may take, until the runs of the project say it
 WORKER = 1024  # MB for each worker of a command that is not split: a compiler or a browser takes about that
-FREE_CPU = 0.15  # the share of the processor that stays free for the person at the computer
+FREE_CPU = apart.FREE_CPU
 ROOM, FULL, TIGHT, BLIND = "room", "full", "tight", "blind"
 LATER = "one more at a time"
 
@@ -190,7 +190,7 @@ class Pace:
         if not running:
             return ""
         if self.most and running >= self.most:
-            return "that is what the run around it may start"
+            return "that is all that it may start"
         if any(waits and have < running for have, waits in others):
             self.level = running
             return "another run comes first"
@@ -263,15 +263,17 @@ class Shared:
 
 
 @contextmanager
-def room():
-    """The number of workers for a command that does not run in batches. The other runs see it as taken until the end."""
+def room(root):
+    """The number of workers for a command that does not run in batches, at most `cores` of the project. The other runs see it as taken until the end."""
+    most = project_files.share(root)[0]
     if given := _given():
-        yield given
+        yield min(given, most or given)
         return
     shared, meter = Shared(), Meter()
     try:
         time.sleep(3 * TICK)
         jobs = workers(meter.look(), [have for have, _ in shared.others()])
+        jobs = min(jobs, most or jobs)
         shared.tell(jobs, False)
         yield jobs
     finally:
@@ -545,9 +547,9 @@ class Outcome:
 
 
 class Batch:
-    def __init__(self, files, again, beside):
+    def __init__(self, files, again, beside, directory):
         self.files, self.again, self.beside = files, again, beside
-        self.place, self.output = apart.Place(), None
+        self.place, self.output = apart.Place(1, directory), None
         self.begun, self.size, self.quiet = time.monotonic(), 0, 0
 
     def leave(self, keep=False):
@@ -672,7 +674,7 @@ class Batches:
     # The batches.
 
     def begin(self, files, again=False):
-        batch = Batch(files, again, bool(self.running))
+        batch = Batch(files, again, bool(self.running), self.directory)
         try:
             batch.output = tempfile.TemporaryFile(dir=apart.parent())
             batch.process = project_files.start([*(self.head if self.each else one_worker(self.head, batch.place.folder)), *files], self.directory, batch.output, batch.place)
@@ -760,7 +762,7 @@ class Batches:
 
     def go(self):
         self.shared, self.again = Shared(), False
-        self.pace = Pace(self.shared.inside)
+        self.pace = Pace(min(filter(None, (self.shared.inside, project_files.share(self.root)[0])), default=None))
         started = looked = time.monotonic()
         try:
             self._read()
@@ -880,7 +882,7 @@ def main(argv):
             if found := split(root, here, argv, silent=silent):
                 code = run(root, here, *found, output, silent=silent, say=printer()).code
             else:
-                with room() as jobs:
+                with room(root) as jobs:
                     code = project_files.run(argv, here, None, output, silent, jobs=jobs)
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             code = 1

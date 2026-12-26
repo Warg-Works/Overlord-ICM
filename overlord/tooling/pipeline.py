@@ -63,13 +63,15 @@ def _argv(command):
 
 
 def _digest(root, inputs):
-    """One hash over the input files of a step, with CRLF read as LF. Without inputs these are all files of the project."""
-    total = hashlib.sha256()
+    """One hash over the input files of a step, with CRLF read as LF. Without inputs these are all files of the project. Its records count for nothing."""
+    total, record = hashlib.sha256(), project_files.records(root)
     for name in sorted(inputs or project_files.project_files(root, project_files.is_overlord(root))):
         place = Path(root) / name
         files = [place] if place.is_file() else sorted(p for p in place.rglob("*") if p.is_file() and not SKIP & set(p.relative_to(root).parts)) \
             if place.is_dir() else []
         for file in files:
+            if record(file.relative_to(root).as_posix()):
+                continue
             data = file.read_bytes()
             total.update(file.relative_to(root).as_posix().encode() + b"\0" + data.replace(b"\r\n", b"\n") + b"\0")
     return total.hexdigest()
@@ -110,7 +112,7 @@ def run(root, ci=False, when=None, say=None, again=""):
                     done_ = batch.run(root, root, _argv(parts[0]), left or parts[1], output, own, silent, say=say and (lambda text, name=name: say(f"{name}: {text}")))
                     code, failed = done_.code, done_.failed
                 else:
-                    with batch.room() as jobs:
+                    with batch.room(root) as jobs:
                         code = project_files.run(_argv(step["command"]), root, own, output, silent, jobs=jobs)
             except project_files.Silent as error:
                 code, why = None, str(error)
