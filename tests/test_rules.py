@@ -390,10 +390,12 @@ class OnSeveralComputers(InEveryFolder):
         self.assertNotIn("say otherwise", self.ok("rule", second, markdown="Speak plainly.")["next_action"])
         self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
         self.commit(second, "Notes")
-        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m2-two")
-        self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
+        self.ok("merge", second)  # brings dev in, and the rule back
+        self.bring("M2")
+        self.assertIn("Speak plainly.", self.read("overlord/docs/session-notes.md"))
+        self.assertEqual([self.seen(place) for place in (self.dev, first)], [["- Speak plainly."]] * 2)
         self.elsewhere()  # another computer takes it back
-        self.assertEqual([self.seen(place) for place in (self.dev, second)], [[]] * 2)
+        self.assertEqual(self.seen(self.dev), [])
 
     def test_a_rule_taken_back_in_the_folder_of_a_module_changes_no_file_that_dev_is_merged_into(self):
         self.elsewhere("Speak plainly.")

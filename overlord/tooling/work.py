@@ -168,7 +168,7 @@ def _roadmap(path):
     rm.unsecured = lambda module: _unsecured(path, module)
     rm.unproven = lambda module: _unproven(path, rm, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
-    rm.removed = lambda module, checks: "" if _lines(root) and _own_module(root) != module else _removed(root, rm, module, checks)  # another branch has other tests
+    rm.removed = lambda module, checks: lost if (lost := _removed(root, rm, module, checks)) and not (_lines(root) and _own_module(root) != module) else ""  # another branch has other tests; git is asked last, for it is slow
     rm.left_out = lambda: _out_of_git(root)
     rm.parallel_on = _wants_parallel(root) and not rm.left_out()
     if (own := _own_module(root)) in rm.items:
