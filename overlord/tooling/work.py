@@ -665,6 +665,8 @@ def _pending(text, path, *, include_context=False):
                 if step[0] == "5":
                     result["next_action"] = f"{result['next_action'] or ''} Before anything goes live: {roadmap.unseen(rm)}"
             step = found if rm.named and item and "signoff" in rm.items[rm.module_of(item)].fields else step
+            if step[0] in "45" and (due := next((m.id for m in rm.modules() if CHECK_DUE in m.fields), "")):  # it is no step of its own here, and the stage says nothing of it
+                result["next_action"] = _hunting(path, rm, due, _check_again(due))
         except (OSError, ValueError):
             pass  # the step itself reports a broken roadmap
     if step and step.startswith("3.") and result["status"] == "Active":
@@ -3350,17 +3352,13 @@ def _before_signoff(path, rm, module, changed, code, signoff=True):
 
 # Why somebody cannot do the quality check, as `quality --outcome` takes it: the name of the tester and the day complete it.
 NO_HUNT = {"refused": "the provider of {} refused the quality check on {}", "limit": "the usage limit of {} was reached on {}"}
+CHECK_DUE = "check due"  # the field of a signed module whose fix still waits for its quality check, since the tester could not do it: since when
 NOT_BY = "not hunted by"  # the field of a module that names them: "opencode gpt-6.2-sol max (refused 2026-12-25)"
 
 
 def _turned_away(rm, module):
     """[(who cannot hunt in a module, `refused` or `limit`, since when)]"""
     return [(assignments.row_of(name), *more) for name, *more in re.findall(r"(?:^|, )(.+?) \((refused|limit) ([\d-]+)\)", rm.items[module].fields.get(NOT_BY, ""))]
-
-
-def _named(row, the="the"):
-    """What a sentence calls whoever a row names, also where assignments.md names no harness. `the`: "The" where it begins one."""
-    return f"{the} model in use" if row["harness"] == "any" else assignments.called(row)
 
 
 def _for_app(why):
@@ -3378,7 +3376,11 @@ def _hunter(path, rm, module):
     if second and assignments.provider(second) in {assignments.provider(row) for row, *_ in tried} - {""}:
         second = None  # the presets can have changed the first one since
     who = next((one for one in (first, second) if one and not any(assignments.alike(one, row) for row, *_ in tried)), None)
-    return who, " and ".join(NO_HUNT[why].format(_named(row), day) for row, why, day in tried)
+    return who, " and ".join(NO_HUNT[why].format(assignments.named(row), day) for row, why, day in tried)
+
+
+def _check_again(module):
+    return f"Do the quality check of module {module}: {roadmap._hunt(module)}"
 
 
 def _hunting(path, rm, module, action):
@@ -3387,12 +3389,12 @@ def _hunting(path, rm, module, action):
     if not why:
         return action
     if who:
-        return f"{action} That is {_named(who)} now, in a fresh session, as {why}."
+        return f"{action} That is {assignments.named(who)} now, in a fresh session, as {why}."
     tried = _turned_away(rm, module)
     first = assignments.lookup(assignments.read(path), "3.6-hunt")
     back = lambda row: f"{'hunter' if assignments.alike(row, first) else assignments.SECOND_KEY}={assignments.called(row)}"  # noqa: E731
     named = [*assignments.choices(assignments.said(path), [row for row, *_ in tried]),
-             *[f"waiting until the limit of {_named(row)} ends and then work.py assign --owner \"{back(row)}\"" for row, kind, _ in tried if kind == "limit"]]
+             *[f"waiting until the limit of {assignments.named(row)} ends and then work.py assign --owner \"{back(row)}\"" for row, kind, _ in tried if kind == "limit"]]
     return (f"Ask the user who hunts for bugs in module {module}, as {_for_app(why)}, and assignments.md names nobody else. Offer {', or '.join(named) or 'a model of another provider'}. "
             f"Their choice: work.py assign --owner \"{assignments.SECOND_KEY}=<harness> <model> <effort>\" in this folder, which also holds the next time. Then resume."
             + " Named on dev, a second tester is known in the folder of a module only after work.py merge there." * rm.parallel_on)
@@ -3436,8 +3438,8 @@ def _cannot_hunt(path, rm, item, why, words, sender=""):
     tried, left = _turned_away(rm, item), _hunter(path, rm, item)[0]
     who = left or assignments.lookup(assignments.read(path), "3.6-hunt")
     told = assignments.row_of(sender) if sender else _doer if os.environ.get("OVERLORD_SESSION") and _doer.get("role") == "hunter" else None
-    now = f"{_named(left, 'The')} does the quality check now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who does the quality check now: resume."
-    already = lambda row: f"{_named(row, 'The')} is noted already. {now}"  # noqa: E731
+    now = f"{assignments.named(left, 'The')} does the quality check now. If that one cannot either, say so with --from \"{assignments.called(left)}\"." if left else "The user says who does the quality check now: resume."
+    already = lambda row: f"{assignments.named(row, 'The')} is noted already. {now}"  # noqa: E731
     if same := [row for row, *_ in tried if told and assignments.alike(told, row)]:
         return already(same[0])
     if (tried or sender) and not (told and left and (left["harness"] == "any" or assignments.alike(told, left))):
@@ -3702,10 +3704,14 @@ def _review(text, path, item, outcome, markdown, approved, hunting=False, sender
         roadmap.inspect(rm, item, outcome, today=str(date.today()), approved=approved, seen=_source_tree(_root(path))[:12])
     if markdown.strip():
         _review_log(path, item, f"{'quality check, ' if hunting else ''}{outcome}", (_who_hunted(path, rm, item) if hunting and outcome != "skipped" and not answer else "") + markdown)
+    if hunting:
+        rm.items[item].fields.pop(CHECK_DUE, None)
+    if outcome in NO_HUNT and "signoff" in rm.items[item].fields:
+        rm.items[item].fields[CHECK_DUE] = str(date.today())
     if hunting and outcome in ("passed", "failed") and not _hunter(path, rm, item)[0]:
         del rm.items[item].fields[NOT_BY]  # it could after all, such as when its limit had ended
     _atomic_write(doc, _backlog(rm.render(), item, markdown))
-    now = {**same, "next_action": _hunting(path, rm, item, f"Do the quality check of module {item}: {roadmap._hunt(item)}")} if outcome in NO_HUNT else {}
+    now = {**same, "next_action": _hunting(path, rm, item, _check_again(item))} if outcome in NO_HUNT else {}
     if "signoff" in rm.items[item].fields and outcome != "failed" and _read_cursor(text, path)["step"][0] in "45":  # a fix: the project goes on where it is
         return text, rm, now
     step, _, action = roadmap.position(rm, _checks(path))
@@ -4668,16 +4674,31 @@ def _left_with(root, dev, ref="HEAD"):
     return _rules_in(_git(root, "show", f"{since}:./{NOTES}")) if since else {}
 
 
+def _worktrees(root):
+    """[(a folder of this repository, {what git says of it: value})], the project's own first."""
+    blocks = [dict(row.partition(" ")[::2] for row in block.splitlines()) for block in (_git(root, "worktree", "list", "--porcelain") or "").split("\n\n")]
+    return [(Path(rows["worktree"]), rows) for rows in blocks if "worktree" in rows]
+
+
+def _of_dev(root):
+    """The folders, other than this one, in which nobody passes a gate, so that a rule in their notes would go into dev as it lies there: the project's own,
+    and one in which dev is open."""
+    inside, dev = (_git(root, "rev-parse", "--show-prefix") or "").strip(), (_lines(root) or ["", "", ""])[2]
+    dev = [place / inside for place, rows in _worktrees(root) if dev and rows.get("branch") == f"refs/heads/{dev}"]
+    return [place for place in dict.fromkeys([*map(Path, filter(None, [_home(root)])), *dev]) if place.resolve() != root.resolve() and (place / NOTES).is_file()]
+
+
 def _on_the_way(root, dev):
     """({rule: branch}, {rule: branch}): the rules that a folder or an open branch here takes out of dev, and those that one brings."""
     inside, places = (_git(root, "rev-parse", "--show-prefix") or "").strip(), []
-    for block in (_git(root, "worktree", "list", "--porcelain") or "").split("\n\n"):
-        rows = dict(row.partition(" ")[::2] for row in block.splitlines())
-        if "HEAD" in rows and (Path(rows["worktree"]) / inside / NOTES).is_file():
-            places.append((rows.get("branch") or rows["HEAD"], _noted_in(Path(rows["worktree"]) / inside)))
-    places += [(one, _rules_in(_git(root, "show", f"{one}:./{NOTES}"))) for one in (_git(root, "for-each-ref", "--format=%(refname)", f"--no-merged={dev}", "refs/heads") or "").split()]
-    out, new = {}, {}
-    for branch, own in places:
+    for place, rows in _worktrees(root):
+        if "HEAD" in rows and (place / inside / NOTES).is_file():
+            places.append((rows.get("branch") or rows["HEAD"], _noted_in(place / inside)))
+    kept = {one: _rules_in(_git(root, "show", f"{one}:./{NOTES}")) for one in (_git(root, "for-each-ref", "--format=%(refname)", f"--no-merged={dev}", "refs/heads") or "").split()}
+    out, new, gone = {}, {}, {one for one in kept if _holds(root, dev, one.removeprefix("refs/heads/"))}  # squashed into dev: a merge would change nothing
+    for branch, own in [*places, *kept.items()]:
+        if branch in gone and own == kept[branch]:
+            continue
         base = _left_with(root, dev, branch)
         out.update(dict.fromkeys(base.keys() - own.keys(), branch))
         new.update(dict.fromkeys(own.keys() - base.keys(), branch))
@@ -4786,10 +4807,10 @@ def _rule(path, words, everywhere=False, cancel=False):
         if said := _said_here(root):
             at = (_git(root, "rev-parse", dev) or "").strip() if (dev := _dev_notes(root)[0]) else ""
             durable.append(said, f"@ {at}\n" * bool(at) + f"{'-' if cancel else '+'} {line}\n")
-        if (home := _home(root)) and (Path(home) / NOTES).is_file():  # nobody passes a gate there, so what is not committed there gives way. The rest stays as it is: git merges into no changed file
-            own, kept = _noted_in(Path(home)), _rules_in(_git(Path(home), "show", f"HEAD:./{NOTES}"))
+        for place in _of_dev(root):  # what is not committed there gives way. The rest stays as it is: git merges into no changed file
+            own, kept = _noted_in(place), _rules_in(_git(place, "show", f"HEAD:./{NOTES}"))
             if (line in own) == cancel != (line in kept):
-                _write_rules(Path(home) / NOTES, {one: rule for one, rule in {**own, line: kept.get(line, "")}.items() if rule})
+                _write_rules(place / NOTES, {one: rule for one, rule in {**own, line: kept.get(line, "")}.items() if rule})
     return _rules(path)
 
 
@@ -4798,7 +4819,8 @@ def _against(path, words, cancel):
     root = _root(path)
     dev, there = _dev_notes(root)
     branch = "" if there is None else _on_the_way(root, dev)[cancel].get(private.clean(_words(words.strip())), "").removeprefix("refs/heads/")
-    return "" if branch == (_git(root, "branch", "--show-current") or "").strip() else branch
+    squashed = branch and branch in _lines(root)[3] and _went_in(root, branch, _lines(root)[2])  # and dev went on since: GitHub knows
+    return "" if squashed or branch == (_git(root, "branch", "--show-current") or "").strip() else branch
 
 
 def _write_as_it_was(file, text):

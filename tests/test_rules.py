@@ -364,6 +364,37 @@ class OnSeveralComputers(InEveryFolder):
         self.ok("rule", first, markdown="New.", cancel=True)
         self.assertEqual(self.git(self.dev, "status", "--porcelain"), "")
 
+    def test_the_same_when_dev_is_open_in_a_folder_of_its_own(self):
+        self.elsewhere("Speak plainly.")
+        first, own = self.branch("M1"), self.base / "project-dev"
+        self.git(self.dev, "switch", "-q", "main")
+        self.git(self.dev, "worktree", "add", "-q", str(own), "dev")
+        self.ok("rule", own, markdown="Speak plainly.", cancel=True)
+        self.assertNotIn("Speak plainly.", self.read("overlord/docs/session-notes.md", own))
+        self.assertNotIn("say otherwise", self.ok("rule", first, markdown="Speak plainly.")["next_action"])
+        self.assertEqual(self.git(own, "status", "--porcelain"), "")
+        self.assertEqual([self.seen(place) for place in (own, first)], [["- Speak plainly."]] * 2)
+        self.ok("rule", own, markdown="New.")
+        self.ok("rule", first, markdown="New.", cancel=True)
+        self.assertEqual(self.git(own, "status", "--porcelain"), "")
+
+    def test_a_finished_branch_that_was_squashed_into_dev_says_nothing_any_more(self):
+        self.elsewhere("Speak plainly.")
+        first, second = self.branch("M1"), self.branch("M2")
+        self.ok("rule", first, markdown="Speak plainly.", cancel=True)
+        self.commit(first, "Notes")
+        self.assertIn("The notes on m1-one say otherwise", self.ok("rule", second, markdown="Speak plainly.")["next_action"])
+        self.ok("rule", second, markdown="Speak plainly.", cancel=True)
+        self.git(self.dev, "merge", "-q", "--squash", "m1-one")
+        self.commit(self.dev, "M1, squashed")
+        self.assertNotIn("say otherwise", self.ok("rule", second, markdown="Speak plainly.")["next_action"])
+        self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
+        self.commit(second, "Notes")
+        self.git(self.dev, "merge", "-q", "--no-ff", "--no-edit", "m2-two")
+        self.assertEqual([self.seen(place) for place in (self.dev, first, second)], [["- Speak plainly."]] * 3)
+        self.elsewhere()  # another computer takes it back
+        self.assertEqual([self.seen(place) for place in (self.dev, second)], [[]] * 2)
+
     def test_a_rule_taken_back_in_the_folder_of_a_module_changes_no_file_that_dev_is_merged_into(self):
         self.elsewhere("Speak plainly.")
         first = self.branch("M1")
