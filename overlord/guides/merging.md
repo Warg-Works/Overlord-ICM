@@ -6,6 +6,14 @@ The user decides in [branches.json](../_config/branches.json). Change it only wh
 
 `merge_check` says `may_merge` when the test files that the module added or changed passed on this computer on the code of exactly the commit in `head`, with all code of `dev` (`into_head`) in it, without waiting for a server. What `why` misses is mostly `work.py check --id MODULE`, after `dev` or a repair brought code in. When that fails, the signoff stays: repair it on the branch, commit, check again, then merge. Server checks of the project's own are respected; `.github/workflows/overlord-pipeline.yml`, which older versions of Overlord wrote, is none.
 
+## The user's yes
+
+When the user says yes to this merge, run `work.py merge --approved --markdown "<their words>"` on the branch, with `--into main` for an urgent repair. `merge_approved` in `resume` and `status` then says which `branch` may go `into` which one, at which commit (`head`), and when they said so (`at`).
+
+`--approved` is only for a yes that the user gave to this very merge. Never use it for your own judgement, for an older yes, or for a general one such as "merge what is ready": for that they set `merge_into_dev` to `auto`, and `merge_approved` is not needed.
+
+A yes to a merge into `dev` holds on when the branch only gets commits of Overlord's own records, or when `work.py merge` brings `dev` in without a conflict. `head` is then the new commit, and `merge_check` still has to say `may_merge` for it. Any other commit ends the yes, and so does a conflict: ask again. A yes to a merge into `main` holds for exactly that commit. `work.py merge --cancel` takes a yes back.
+
 ## Copilot reviews
 
 With `"copilot_review": true`, GitHub's Copilot reviews every pull request, also those into `main`.

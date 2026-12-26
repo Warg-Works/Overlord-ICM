@@ -2243,12 +2243,89 @@ def _seen(root, rm, fields, name, place):
     words = fields.get(name, "").split()
     if len(words) <= place or not re.match(r"\d{4}-", words[0]) or _git(root, "cat-file", "-e", words[place]) is None:
         return False
-    return not [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", words[place], "HEAD") if project_files._is_code(n) and not _is_test(rm, n)]
+    is_code = project_files.code_names(root)
+    return not [n for n in _names(root, "diff", "--name-only", "--no-renames", "--relative", words[place], "HEAD") if is_code(n) and not _is_test(rm, n)]
 
 
-def _merge(path, trailers=()):
+def _yeses_file(root):
+    """Where git keeps the merges that the user said yes to, beside the rules: on this computer, for every folder and branch of the project, and in no commit."""
+    return rules.with_name(rules.name.replace("overlord-rules", "overlord-merges", 1)) if (rules := _said_here(root)) else None
+
+
+def _merge_approved(root):
+    """{"merge_approved": [{"branch", "into", "head", "at", "words"}]}: the merges that the user said yes to, or {}. `head` is the last commit of the branch.
+    A yes ends with the next commit. One to a merge into dev stays when the commits since then hold nothing but Overlord's own records, and `_merge` moves it on
+    when it brought dev in without a conflict: else the user is asked again whenever another module is in dev first."""
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace") if (file := _yeses_file(root)) else ""
+    except OSError:
+        text = ""
+    if not text or not (lines := _lines(root)):
+        return {}
+    said, dev, found = {}, lines[2], []
+    for line in text.splitlines():
+        with contextlib.suppress(ValueError, KeyError, TypeError):  # half a line, as after a power cut
+            one = json.loads(line)
+            said[one["branch"], one["into"]] = one
+    for (branch, into), one in said.items():
+        tip = _tip(root, branch)
+        if (tip and one.get("head") and (tip == one["head"] or into == dev and _only_records(root, one["head"], tip)) and not _inside(root, tip, into)
+                and not any(_holds(root, there, branch) for there in (f"refs/remotes/origin/{into}", f"refs/heads/{into}"))):
+            found.append({**one, "head": tip})
+    return {"merge_approved": found} if found else {}
+
+
+def _only_records(root, old, new):
+    """Whether each commit since `old` changed nothing but Overlord's own records, without a merge."""
+    if _git(root, "merge-base", "--is-ancestor", old, new) is None or _git(root, "rev-list", "--merges", "-n1", f"{old}..{new}") != "":
+        return False
+    names, place = _git(root, "log", "--format=", "--name-only", "--no-renames", "-z", f"{old}..{new}"), (_git(root, "rev-parse", "--show-prefix") or "").strip()
+    return names is not None and all(name.startswith(place) and merging.is_own_record(name[len(place):]) for name in names.replace("\n", "").split("\0") if name)
+
+
+def _say_yes(root, branch, into, head, at="", words=""):
+    """Write down that the user said yes to this merge, or with no `head` that they took it back."""
+    durable.append(_yeses_file(root), json.dumps({"branch": branch, "into": into, "head": head, "at": at or f"{datetime.now():%Y-%m-%d %H:%M}", **({"words": words} if words else {})}, ensure_ascii=False) + "\n")
+
+
+def _merge_as_said(path, trailers, approved, into, words, cancel):
+    """`merge`, and with `approved` the user's yes to exactly this merge: into dev from the branch of a module, into main from dev, or `into`."""
+    root = _root(path)
+    if not approved and not cancel:
+        if into or words:
+            raise ValueError("--into and --markdown belong to merge --approved, after the user's yes to this merge.")
+        return _merge(path, trailers)
+    if not (lines := _lines(root)):
+        raise ValueError("merge needs a git repository with a commit.")
+    now, main, dev, _, known = lines
+    into = into or (main if now == dev else dev)
+    if into not in (main, dev) or now in ("", into, main):
+        raise ValueError(f"A yes is for a merge into {dev} or {main}, and is said on the branch that goes there. This is {now or 'no branch'}.")
+    if cancel:
+        _say_yes(root, now, into, "")
+        return {**_merge_approved(root), "next_action": f"{now} does not go into {into} until the user says yes again."}
+    if into not in known:
+        raise ValueError(f"There is no branch {into} yet.")
+    if (module := _roadmap(path)[1].items.get(_own_module(root))) and "signoff" not in module.fields:
+        raise ValueError(f"{module.id} is not signed off yet. Ask the user about its merge after that.")
+    if _inside(root, _tip(root, now), into):
+        raise ValueError(f"{into} has everything of {now} already.")
+    say = lambda: _say_yes(root, now, into, _tip(root, now), words=" ".join(words.split()))  # noqa: E731
+    if into == dev:
+        result = _merge(path, trailers, say)
+        if "conflicts" in result:
+            result["next_action"] += " The user did not say yes to that: ask again when it is put together, and add --approved then."
+    elif mine := unsaved.unsaved(root, ".", new=False):
+        raise ValueError(f"Commit {_few(mine)} first.")
+    else:
+        say()
+        result = {"next_action": f"The user said yes: {now} goes into {into} as it is now. Another commit on {now} needs another yes."}
+    return {**result, **_merge_approved(root)}
+
+
+def _merge(path, trailers=(), say=None):
     """Bring dev into the branch of a module and settle Overlord's records, or settle a merge that is in progress. A conflict in the
-    project's own files stops it, and the next call goes on from there."""
+    project's own files stops it, and the next call goes on from there. `say` writes down the user's yes to the commit that stands then."""
     root = _root(path)
     if not (lines := _lines(root)):
         raise ValueError("merge needs a git repository with a commit.")
@@ -2256,7 +2333,7 @@ def _merge(path, trailers=()):
     run = lambda *args: subprocess.run(["git", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",  # noqa: E731
                                        errors="replace", timeout=300, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
     other = lambda: (_git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") or "").split()[:1]  # noqa: E731
-    result, kept = {}, None
+    result, kept, yes = {}, None, None
     if not other():
         if now in ("", dev, main):
             raise ValueError(f"You are on {now or 'no branch'}. Switch to the branch of the module: it takes {dev} in, and then goes into {dev} without a conflict in Overlord's records.")
@@ -2275,16 +2352,19 @@ def _merge(path, trailers=()):
                     run("reset", "--quiet", "--", NOTES)
                     raise ValueError(f"Git did not commit {NOTES}, where the user's rules stand. Repair that, commit this file, then run work.py merge again. Git said: {(done.stderr or done.stdout).strip()[-600:]}")
                 result["committed"] = (_git(root, "rev-parse", "--short", "HEAD") or "").strip()
+            if say:
+                say()
             due = _merge_check(path, rm)
             return {"merged": "", **result, "version": rm.version, **_new_tags(root, rm, dev), **due,
                     "next_action": f"Nothing to do: {now} has everything that is in {dev}." + (f" {_to_merge(path, due)}" if due else "")}
-        kept = merging.of_this_computer(root)
+        kept, said = merging.of_this_computer(root), _merge_approved(root).get("merge_approved", ())
         if listed:
             run("checkout", "--quiet", "HEAD", "--", ".")  # only what Overlord makes again
         done = run("merge", "--no-ff", "--no-commit", source)
         if not other():
             raise ValueError((done.stderr or done.stdout).strip()[-600:])
         result["merged"] = source
+        yes = next((one for one in said if (one["branch"], one["into"]) == (now, dev)), None)
     head, (their,) = (_git(root, "rev-parse", "HEAD") or "").strip(), other()
     made = merging.once(root, f"{head} {their}", lambda: merging.settle(root, head, their, head_first=now in (dev, main), kept=kept))
     result.update({key: value for key, value in made.items() if key != "faults"})
@@ -2326,6 +2406,10 @@ def _merge(path, trailers=()):
     if done.returncode:
         raise ValueError(f"Everything is put together, but git did not commit: {(done.stderr or done.stdout).strip()[-600:]} Repair that, then run work.py merge again.")
     _show_status(path, text)
+    if say:
+        say()
+    elif yes:  # nobody had to settle a conflict, or this were another call
+        _say_yes(root, now, dev, _tip(root, now), yes["at"], yes.get("words", ""))
     tags, due = _new_tags(root, rm, dev), {} if now in (dev, main) else _merge_check(path, rm)
     new = "" if _out_of_git(root) or update.version(root) == update.version(root, head) else f"This brought {update._name(update.version(root))} of Overlord: read overlord/agent.md again. "
     return {**result, "committed": (_git(root, "rev-parse", "--short", "HEAD") or "").strip(), "version": rm.version, "problems": roadmap.verify(rm, _checks(path)) + _unlinked(path, rm), **tags,
@@ -2936,7 +3020,9 @@ def _to_merge(path, due):
         again = _again(path, _roadmap(path)[1], one["module"], one["changed"])
     again = re.sub(r"^[^,]+", r"run `work.py \g<0>`", again)
     if one["may_merge"]:
+        yes = any((said["branch"], said["into"]) == (branch, dev) for said in _merge_approved(root).get("merge_approved", ()))
         return f"{branch} may go into {dev} at {one['head'][:7]}: push it, and see Branches in overlord/agent.md." + (
+            " The user said yes to this merge." if yes else "" if _branch_settings(root)[0] else " After the user's yes to it: work.py merge --approved --markdown \"<their words>\".") + (
             " When GitHub reports a conflict, run `work.py merge` and push again." if _ahead(root, dev, one["head"]) else "")
     todo = {"behind": "Run `work.py merge`.", "running": "Wait for it with `work.py wait`.", "missing": f"Bring it back, commit, and {again}." if one.get("why", "").endswith(" not in it.") else f"R{again[1:]}.",
             "failed": f"Repair it on {branch}, commit, and {again} again. The signoff stays."}[one["state"]]
@@ -4838,7 +4924,7 @@ def _work(
             return {"problems": [durable.advice([d]) for d in broken]}
         text = path.read_text(encoding="utf-8")
         if action == "merge":
-            return _merge(path, trailers)
+            return _merge_as_said(path, trailers, approved, receiver, markdown, cancel)
         if left := [name for name in (merging.INFO, merging.BOARD) if (_root(path) / name).is_file() and merging.MARKS.search(spec.read(_root(path) / name))]:
             raise ValueError(f"A merge stopped in {' and '.join(left)}. Run work.py merge: it settles Overlord's records and names what is left for you.")
         if running is None:
@@ -4857,7 +4943,7 @@ def _work(
         if (who := saved.get("assigned")) and who.get("role"):
             _doer.update(_session_of(path, who, action))
         if action in ("resume", "status"):
-            saved.update(_in_git(root), **_team(text, path))
+            saved.update(_in_git(root), **_team(text, path), **_merge_approved(root))
         if action == "resume":
             saved.update(_no_git(text, path))
             if broken:
@@ -5615,7 +5701,9 @@ def main():
                         "or a quoted pattern such as 'src/**/*.py'. Repeat for each.")
     parser.add_argument("--outcome", choices=("passed", "failed", "skipped", "merged", *NO_HUNT), help="merged: only for wait. refused and limit: only for quality, when the tester's provider refused, or its usage limit is reached; its message goes into --markdown. skipped: only for a review, a quality check or the second reader of spec, with --approved, and for document and module_ui, with the reason.")
     parser.add_argument("--approved", action="store_true",
-                        help="Only after the user's explicit approval: design, module signoff, or an evaluation decision.")
+                        help="Only after the user's explicit approval: design, module signoff, or an evaluation decision. With merge: their yes to exactly this merge, never your own judgement "
+                        "or an older or general yes; their words go into --markdown.")
+    parser.add_argument("--into", dest="to", default="", help="With merge --approved: where the branch goes. Default: dev from the branch of a module, main from dev. An urgent repair goes into main.")
     parser.add_argument("--command", action="append", default=[], help="One check argv item. Repeat for each item.")
     parser.add_argument("--tests-from", action="append", help="With check: a list that affected wrote. Its tests are added to the command and the files. Can be repeated.")
     parser.add_argument("--cwd", default=".", help="Workspace-relative check working directory.")
@@ -5627,7 +5715,7 @@ def main():
     parser.add_argument("--team", dest="chosen", action="store_const", const="team", help="With in_git: the user works in a team. The same as --on, and nobody asks again.")
     parser.add_argument("--alone", dest="chosen", action="store_const", const="alone", help="With in_git: the user works alone. Git goes on as before, and nobody asks again.")
     parser.add_argument("--everywhere", dest="chosen", action="store_const", const="everywhere", help="With rule: it holds in all projects of the user, in general words. Without it, in this one.")
-    parser.add_argument("--cancel", action="store_true", help="With stop, and with update that waits: take the request back. With rule: take back the one in --markdown.")
+    parser.add_argument("--cancel", action="store_true", help="With stop, and with update that waits: take the request back. With rule: take back the one in --markdown. With merge: the user takes back their yes to it.")
     parser.add_argument("--rerun", action="store_true", help="With check: run only the tests that failed in the item's last check. It never counts for a gate.")
     parser.add_argument("--for", dest="until", default="", metavar="WHAT", help="With wait --id: what the item waits for: user (as without it; --markdown is the question), outside, "
                         "a module, feature or task that comes first, or look: the user has not seen yet what changed for people, and only the release waits. --outcome passed says that it is over, with the user's answer as --markdown.")

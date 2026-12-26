@@ -1690,7 +1690,7 @@ def position(rm, checks):
                     return _asked(rm, *found)
         for mod, branch in rm.merges().items() if back else ():
             if said := rm.others().get(mod, rm).items[mod].fields.get("answer"):
-                return "3.7", mod, (f"What {branch} waited for is there: {said}. When that is a yes to the merge: go to {branch}, run work.py merge and bring it into dev now "
+                return "3.7", mod, (f"What {branch} waited for is there: {said}. When that is a yes to the merge: go to {branch}, run work.py merge --approved --markdown \"<their words>\" and bring it into dev now "
                                     f"(overlord/guides/merging.md). Otherwise let {mod} wait again.")
         signed = None
         for mod in (*mine, *rest):
