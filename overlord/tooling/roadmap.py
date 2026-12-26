@@ -100,6 +100,7 @@ class Roadmap:
         self.unsecured = lambda module: False  # a risky module whose access and data review is not written
         self.unproven = lambda module: ""  # which proof of a part that a module builds has not passed
         self.over_budget = lambda module: ""  # why a module used its budget of minutes
+        self.removed = lambda module, checks: ""  # which test a finished task lost without a decided dispute
         self.focus = ""  # the module whose branch this is
         self.parallel_on = False  # the user turned parallel modules on (branches.json): `work.py parallel` offers them
         self.left_out = lambda: False  # whether git leaves Overlord out of the project's commits
@@ -425,18 +426,30 @@ def _no_flow_test(rm, feature):
 
 
 def _shrunk(rm, log, it, gate):
-    """Why a gate check may not count: one of its task tests has fewer tests or more skips than when its task passed."""
-    if not LOCK_TESTS:
-        return ""
-    shape = gate.get("shape") or {}
+    """Why a gate check may not count: one of its task tests has fewer tests or more skips than when its task passed, or than after a decided dispute."""
+    return next(_fewer(rm, log, it, (gate.get("shape") or {}).get), "") if LOCK_TESTS else ""
+
+
+def _fewer(rm, log, it, shape):
+    """What tests the finished tasks below an item lost. `shape(test)`: how many tests and skips that file has now."""
     for task in (t for t in rm.descendants(it.id) if t.kind == "task" and t.done and not t.evaluation):
-        test, green = task.fields.get("test", ""), log.get(task.fields.get("green"), (0, {}))[1]
-        was, now = (green.get("shape") or {}).get(test), shape.get(test)
-        if was and now and now[0] < was[0]:
-            return f"{test} has {was[0] - now[0]} fewer tests than when {task.id} passed. A test is removed only by a decided dispute."
-        if was and now and now[1] > was[1]:
-            return f"{test} skips more tests than when {task.id} passed. Remove the skip, or dispute the test."
-    return ""
+        test, seen = task.fields.get("test", ""), [log[one] for one in (task.fields.get("green"), task.fields.get("rechecked")) if one in log]
+        was = (max(seen, key=lambda one: one[0])[1].get("shape") or {}).get(test) if seen else None
+        if not was or not (now := shape(test)):
+            continue
+        way = f"dispute it when a later decision makes it wrong: work.py dispute --id {task.id} --markdown \"D-<n>: <why>\"."
+        if now[0] < was[0]:
+            yield f"{test} has {was[0] - now[0]} fewer tests than when {task.id} passed. Put back what is gone, or {way}"
+        elif now[1] > was[1]:
+            yield f"{test} skips more tests than when {task.id} passed. Remove the skip, or {way}"
+
+
+def removed(rm, checks, module, shape):
+    """Why nothing in a module goes on before a test is back: a finished task lost one, and nobody disputes it. Said at once and not at the module's end. Or ""."""
+    if not LOCK_TESTS or "signoff" in rm.items[module].fields:
+        return ""
+    argued = {t.fields.get("test") for t in rm.descendants(module) if "dispute" in t.fields}
+    return next(_fewer(rm, _log(checks), rm.items[module], lambda test: None if test in argued else shape(test)), "")
 
 
 def unready(rm, it, checks):
@@ -1122,7 +1135,7 @@ def _disputed(rm, task, argued):
     """The step of a task whose test somebody holds to be wrong."""
     where = f"overlord/docs/reviews/{rm.module_of(task.id)}.md"
     return "3.4", task.id, {
-        "open": f"Decide the dispute about the test of {task.id} ({where}) from the specification: test right (dispute --outcome passed), "
+        "open": f"Decide the dispute about the test of {task.id} ({where}) from the specification{' and the later decision that it names' * task.done}: test right (dispute --outcome passed), "
                 "test wrong (--outcome failed) or the specification unclear (--outcome skipped). You wrote neither the test nor the code.",
         "test": f"Change the test of {task.id} as the reviewer decided ({where}), run check, then close the dispute: dispute --id {task.id} --outcome passed.",
         "user": f"Ask the user about the test of {task.id}: the specification is unclear ({where}). After their answer: dispute --id {task.id} "
@@ -1133,13 +1146,17 @@ def _disputed(rm, task, argued):
         f"questions of the specification, then run dispute --id {task.id} --outcome passed --markdown WHY.")
 
 
-def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
+def dispute(rm, item_id, outcome, *, approved=False, test_hash="", checks=()):
     """Hold the test of a task to be wrong, or decide about it. The builder never changes a test; it opens a dispute (no outcome).
+    The test of a finished task can be wrong by a later decision. The task stays ticked when the changed test passes, and is open again when it fails.
     Returns what was chosen without the user, or ""."""
     choice = ""
     it = rm.items.get(item_id)
-    if it is None or it.kind != "task" or it.evaluation or it.done:
-        raise GateError(f"{item_id} is no open task with a test")
+    if it is None or it.kind != "task" or it.evaluation:
+        raise GateError(f"{item_id} is no task with a test")
+    mod, feature = rm.items[rm.module_of(item_id)], rm.items[it.parent]
+    if it.done and feature.done and "signoff" in mod.fields:
+        raise GateError(f"module {mod.id} is signed off, so nobody has to dispute its tests: change them in the module that makes them wrong")
     now = it.fields.get("dispute", "")
     if outcome is None:
         if now:
@@ -1153,7 +1170,21 @@ def dispute(rm, item_id, outcome, *, approved=False, test_hash=""):
         it.fields["dispute"] = "user"
     elif outcome == "failed" and now != "test":
         it.fields["dispute"] = "test"
+        if it.done and mod.done:
+            _reopen(mod)  # its check ran the old test
     else:
+        if now == "test" and outcome == "passed" and it.done:
+            test, has = it.fields["test"], lambda c: (c.get("files") or {}).get(test)  # noqa: E731
+            before = [has(c) for c in checks if c.get("id") in (it.fields.get("green"), it.fields.get("rechecked"))]
+            last = next((c for c in reversed(checks) if c.get("item") == item_id and has(c) == test_hash != "" and (is_red(c, item_id, test) or _passed(c, item_id, (test,)))), None)
+            if not last or test_hash in before[-1:]:
+                raise GateError(f"change the test of {item_id} as decided, and run work.py check --id {item_id} with it first")
+            if not last["passed"]:
+                it.done = False  # now the code has to follow
+                _reopen(*(one for one in (feature, mod) if one.done))
+            for one in rm.descendants(mod.id):
+                if one.fields.get("test") == test and one.done:
+                    one.fields["rechecked"] = last["id"]  # the others in this file lost the same tests
         if now == "user" and not approved:
             choice = f"the test stood although the specification is unclear, as the approval of 3.4-dispute is {_approval(rm, '3.4-dispute')}"
         if now == "test" and outcome == "passed" and test_hash:
@@ -1175,6 +1206,8 @@ def _write_test(task, note="", *also):
 
 def _build(rm, checks, features, held=()):
     """The step for the first of these features that is not done, or None. What is `held` waits, and with a decision all that comes after it in its feature."""
+    if argued := next((t for f in features for t in rm.children(f.id) if t.done and "dispute" in t.fields and not _below(held, t)), None):
+        return _disputed(rm, argued, argued.fields["dispute"])
     for f in features:
         if f.done or _below(held, f):
             continue
@@ -1573,6 +1606,8 @@ def _develop(rm, checks, log, mod, held=()):
     if not mod.done and (spent := rm.over_budget(mid)):
         return "3.3", mid, (f"{spent}. Ask the user whether to go on. If they do, raise “budget:” in the heading of {mid} "
                             "in the roadmap to the minutes they give, or remove it.")
+    if lost := rm.removed(mid, checks):
+        return "3.4", mid, lost
     new = next((f for f in feats if grown(rm, log, f)), None)
     if new:
         return "3.3", mid, f"Feature {new.id} was finished and has a new task. Reopen it: gate --id {mid} --reopen."

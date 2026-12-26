@@ -168,6 +168,7 @@ def _roadmap(path):
     rm.unsecured = lambda module: _unsecured(path, module)
     rm.unproven = lambda module: _unproven(path, rm, module)
     rm.over_budget = lambda module: _over_budget(path, rm, module)
+    rm.removed = lambda module, checks: "" if _lines(root) and _own_module(root) != module else _removed(root, rm, module, checks)  # another branch has other tests
     rm.left_out = lambda: _out_of_git(root)
     rm.parallel_on = _wants_parallel(root) and not rm.left_out()
     if (own := _own_module(root)) in rm.items:
@@ -1310,6 +1311,11 @@ def _shape(file):
     return [len(TEST_DEFINITION.findall(text)), len(TEST_SKIP.findall(text))]
 
 
+def _removed(root, rm, module, checks):
+    """What test a finished task of this module lost without a decided dispute, or ""."""
+    return roadmap.removed(rm, checks, module, lambda test: _shape(root / test))
+
+
 def _hash_files(root, files):
     return {relative: _content_hash(root / relative) for relative in files}
 
@@ -1834,6 +1840,8 @@ def _run_check(text, path, saved, command, cwd, inputs, kind, timeout_seconds=No
             raise ValueError(away)
         if kind != "behavior":
             raise ValueError("Use kind behavior for development loop checks.")
+        if lost := "" if merging else _removed(_root(path), rm, module, earlier_checks):
+            raise ValueError(lost)
         if roadmap.unplanned(rm, rm.items[module]):
             raise ValueError(f"The user has to approve the plan of module {module} first: approve plan {module}")
     limit, silent = _limits(path, timeout_seconds)
@@ -5477,8 +5485,15 @@ def _work(
                 if outcome is None and not markdown.strip():
                     raise ValueError("Say with --markdown why the test is wrong, by the specification.")
                 test = rm.items[item].fields.get("test", "") if item in rm.items else ""
+                if outcome is None and test and rm.items[item].done:
+                    known = {one.id: one for one in decisions.read(root)}
+                    named = [name for name in re.findall(r"\bD-\d+\b", markdown) if name in known]
+                    if not named:
+                        raise ValueError(f"{item} is done, and its code passed this test. Only a later decision makes it wrong: write that decision down first, and name it in --markdown, such as “D-7: …”.")
+                    if waiting := [name for name in named if known[name].waits]:
+                        raise ValueError(f"{waiting[0]} waits for the user's yes. Dispute the test after it.")
                 changed = _hash_files(path.parent.parent.parent, [test]).get(test) if test and outcome == "passed" else ""
-                if choice := roadmap.dispute(rm, item, outcome, approved=approved, test_hash=changed or ""):
+                if choice := roadmap.dispute(rm, item, outcome, approved=approved, test_hash=changed or "", checks=_checks(path)):
                     choices.note(_root(path), "3.4-dispute", item, choice + (f": {' '.join(markdown.split())[:200]}" if markdown.strip() else ""))
                 if markdown.strip() or outcome:
                     _review_log(path, rm.module_of(item), f"test of {item}, " + (outcome or "disputed"), markdown or "No words.")
